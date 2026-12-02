@@ -165,11 +165,12 @@ def physical_pool(tmp_path, reference_reader):
     return goal, rows
 
 
-@pytest.mark.parametrize("preferred", [18, 20, 22])
+@pytest.mark.parametrize("preferred", [(18,), (20,), (22,), (18, 22)], ids=["short", "baseline", "long", "mixed"])
 def test_checked_reviewer_follows_binding_evidence_and_exports(tmp_path, reference_reader, monkeypatch, preferred):
     goal, rows = physical_pool(tmp_path, reference_reader)
+    goal["candidate_limit"] = goal["design_programs"][0]["candidate_limit"] = len(preferred)
     for row in rows:
-        row["target_accessibility"] = {"status": "measured", "fraction": 0.8 if row["length_nt"] == preferred else 0.2}
+        row["target_accessibility"] = {"status": "measured", "fraction": 0.8 if row["length_nt"] in preferred else 0.2}
     def reviewer(kind, payload, schema):
         response, usage = model(kind, payload, schema)
         if kind == "rank":
@@ -178,7 +179,7 @@ def test_checked_reviewer_follows_binding_evidence_and_exports(tmp_path, referen
             assert "/contexts/0/target_accessibility/fraction" in evidence["fields"]["target_accessibility/fraction"]
             order = [row["id"] for row in sorted(evidence["rows"],
                      key=lambda row: row["values"]["target_accessibility/fraction"], reverse=True)]
-            response.update(ordered_ids=order, preferred_ids=order[:payload["promotion_limit"]], suggested_size=1)
+            response.update(ordered_ids=order, preferred_ids=order[:payload["promotion_limit"]], suggested_size=len(preferred))
         if kind == "explain":
             for item in response["recommendations"]:
                 item["why_chosen"] = "This length covers the assessed site with higher recorded target accessibility."
@@ -189,13 +190,13 @@ def test_checked_reviewer_follows_binding_evidence_and_exports(tmp_path, referen
     picked, _, receipt = shortlist_review.recommend_panel(rows, goal, tmp_path, select_panel=selector(tmp_path),
                                                            allow_model_calls=True, review_strategy="exhaustive")
     assert receipt["status"] == "completed", receipt
-    assert [row["length_nt"] for row in picked] == [preferred]
+    assert sorted(row["length_nt"] for row in picked) == sorted(preferred)
     artifacts = write_assessment_artifacts(rows, picked, goal, tmp_path, review=receipt)
-    record = json.loads(Path(artifacts["recommended_shortlist_json"]).read_text())["records"][0]
-    assert record["length_nt"] == preferred and record["length_selection"]["lengths_nt"] == [18, 20, 22]
-    assert "accessibility" in record["reason"] and record["recommendation_review"]["evidence"]
-    assert str(preferred) == next(csv.DictReader(Path(artifacts["recommended_shortlist_csv"]).read_text().splitlines()))["length_nt"]
-    assert f"{preferred} nt (binding-evidence review)" in Path(artifacts["recommended_shortlist_md"]).read_text()
+    records = json.loads(Path(artifacts["recommended_shortlist_json"]).read_text())["records"]
+    assert [record["length_nt"] for record in records] == [row["length_nt"] for row in picked]
+    csv_rows = list(csv.DictReader(Path(artifacts["recommended_shortlist_csv"]).read_text().splitlines()))
+    assert [int(row["length_nt"]) for row in csv_rows] == [record["length_nt"] for record in records]
+    markdown = Path(artifacts["recommended_shortlist_md"]).read_text()
     assert len(json.loads(Path(artifacts["candidate_assessments_json"]).read_text())["rows"]) == 3
     from aso_agents.report_explorer_data import project_run
     from aso_agents.report_recommendations import recommendations_html
@@ -203,8 +204,12 @@ def test_checked_reviewer_follows_binding_evidence_and_exports(tmp_path, referen
     assert len(explorer["contexts"]) == 1
     assert {r["origin"]["job"] for r in explorer["records"]} == set(explorer["contexts"][0]["producer_jobs"])
     html = recommendations_html(explorer)
-    assert f"{preferred}-nt gapmer (binding-evidence review)" in html
-    assert record["reason"] in html
+    for record in records:
+        assert record["length_selection"]["lengths_nt"] == [18, 20, 22]
+        assert "accessibility" in record["reason"] and record["recommendation_review"]["evidence"]
+        assert f"{record['length_nt']} nt (binding-evidence review)" in markdown
+        assert f"{record['length_nt']}-nt gapmer (binding-evidence review)" in html
+        assert record["antisense_5to3"] in html and record["reason"] in html
 
 
 def test_missing_evidence_skip_and_legacy_reports(tmp_path, reference_reader, monkeypatch):
