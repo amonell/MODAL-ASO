@@ -1,6 +1,6 @@
 # Consistency sandbox
 
-**Run each unchanged prompt five times, then review the final outputs and the recorded decision paths.** The initial batch covers C3, MEF2C, and ANGPT2 for 15 attempts total. Evaluation happens after capture.
+**Run each unchanged prompt five times, then review the final outputs and the recorded decision paths.** The batch covers MEF2C and ANGPT2 for 10 attempts total. Evaluation happens after capture.
 
 ## Capture a batch
 
@@ -11,7 +11,7 @@ python consistency_sandbox/run_batch.py --dry-run
 python consistency_sandbox/run_batch.py
 ```
 
-The default batch runs C3, MEF2C, and ANGPT2 five times each in fresh processes, one at a time. Use `--data-dir /path/to/existing/data` to explicitly select the same installed tools, models, and references for every run. The script supplies the archived MEF2C reply once if the controller asks a single biological-context question. Other clarification requests are recorded and left paused. The batch continues after a paused or failed attempt and exits nonzero if any attempt did not complete.
+The default batch runs MEF2C and ANGPT2 five times each in fresh processes, one at a time. Use `--data-dir /path/to/existing/data` to explicitly select the same installed tools, models, and references for every run. The script supplies the archived MEF2C reply once if the controller asks a single biological-context question. Other clarification requests are recorded and left paused. The batch continues after a paused or failed attempt and exits nonzero if any attempt did not complete.
 
 Each attempt lives in `captures/<batch-id>/<prompt>/repeat_<nn>/`. It contains the prompt, console log, status, any clarification transcript, and the native MODAL-ASO output tree under `output/`. That tree holds the controller trace, state, snapshots and decision log where emitted, alongside the final reports and structured exports. Both captures and the archive are ignored by Git. Installed runtime assets and shared caches continue to use their configured data locations. This script captures runs for later evaluation.
 
