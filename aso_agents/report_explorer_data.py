@@ -339,9 +339,12 @@ def _record(row, context, sites, order, panel_rank=None, *, activity=()):
     if isinstance(exclusion,str):
         exclusion = [exclusion]
     if assessment and assessment.get('selection_eligible') is False:
-        exclusion = [*exclusion,'Excluded by the recorded sequence-motif rules.']
+        if 'comparable_length_binding_evidence' in (assessment.get('unavailable_evidence') or []):
+            exclusion = [*exclusion, 'Insufficient binding evidence to compare lengths.']
+        else:
+            exclusion = [*exclusion,'Excluded by the recorded sequence-motif rules.']
     record = {'id':row_id,'molecule':identity,'context':context['id'],'name':str(source.get('candidate_id') or source.get('Name') or source.get('name') or f'ASO {order}'),
-        'aso':aso,'target':source.get('target_binding_sequence') or source.get('Sequence') or '',
+        'aso':aso, 'length_selection':row.get('length_selection'), 'target':source.get('target_binding_sequence') or source.get('Sequence') or '',
         'chemistry':chemistry_record,'intervals':intervals,'strand':source.get('strand') or source.get('Strand') or source.get('Genomic_strand') or '',
         'location':'; '.join(f"{p['chrom']}:{p['start']:,}–{p['end']:,}" for p in intervals) or 'Location unavailable',
         'start':intervals[0]['start'] if intervals else None,'effect':effect,'predictions':values,

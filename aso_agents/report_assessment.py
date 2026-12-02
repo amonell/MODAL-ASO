@@ -80,7 +80,8 @@ def render_shortlist_markdown(shortlist, pool_molecule_count, *, include_rationa
     records = shortlist.get('records') or []
     reviews = any(prediction_note(record) for record in records)
     guarded = any(record.get('safeguard_status') != 'not_requested' for record in records)
-    headers = ['Order', 'ASO (5′→3′)', 'Status', 'Evidence gaps']
+    from .candidate_presentation import length_description
+    headers = ['Order', 'ASO (5′→3′)', 'Length', 'Status', 'Evidence gaps']
     if reviews:
         headers.append('Review note')
     if guarded:
@@ -116,6 +117,7 @@ def render_shortlist_markdown(shortlist, pool_molecule_count, *, include_rationa
         return str(value if value is not None else 'unavailable').replace('|', '\\|').replace('\n', ' ')
     for record in records:
         values = [record.get('recommendation_order'), record.get('antisense_5to3'),
+                  length_description(record, reviewed=review.get('status') == 'completed'),
                   statuses.get(record.get('recommendation_status'), record.get('recommendation_status')),
                   evidence_gaps(record)]
         if reviews:

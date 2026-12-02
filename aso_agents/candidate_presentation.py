@@ -3,6 +3,27 @@ import json
 import math
 
 
+def physical_length(row):
+    from .report_explorer_data import sequence
+    bases = sequence(row)
+    return len(bases) if bases and set(bases) <= set("ACGTURYSWKMBDHVN") else None
+
+
+def length_description(row, reviewed=False):
+    length = physical_length(row)
+    if length is None:
+        return "Unavailable"
+    source = (row.get("length_selection") or {}).get("source")
+    reason = {"requested_length": "requested length", "configured_length": "configured length",
+              "configured_architecture": "fixed chemistry", "chemistry_baseline": "chemistry baseline",
+              "chemistry_deferred": "chemistry deferred"}.get(source)
+    if source == "binding_evidence_comparison":
+        comparison = row["length_selection"]
+        reason = ("binding-evidence review" if reviewed and comparison.get("comparison_status") == "available"
+                  else "chemistry baseline" if not comparison.get("alternative") else "comparison candidate")
+    return f"{length} nt" + (f" ({reason})" if reason else "")
+
+
 def program_group_labels(goal):
     programs = [program for program in goal.get("design_programs") or []
                 if isinstance(program, dict) and program.get("program_id")]

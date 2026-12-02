@@ -162,7 +162,8 @@ def evidence_catalog(pool):
         entry['overview'].append({'context': context,
             'binding_and_objective': {k: v for k, v in geometry.items() if v is not None},
             'exon_identity': row.get('exon_identity_evidence'),
-            'length': row.get('length'), 'modality': row.get('source_modality'),
+            'length': row.get('length_nt', row.get('length')), 'length_selection': row.get('length_selection'),
+            'modality': row.get('source_modality'),
             'gc_fraction': row.get('gc_fraction'),
             'evidence_status': assessment.get('recommendation_status'),
             'native_prediction': assessment.get('native_prediction'),
@@ -197,7 +198,14 @@ def _comparison_entries(entries):
             result.append(entry)
             continue
         view = dict(entry)
-        view['facts'] = view.pop('review_facts')
+        view['facts'] = dict(view.pop('review_facts'))
+        for overview in view['overview']:
+            if (overview.get('length_selection') or {}).get('comparison_status') == 'available':
+                prefix = f"/contexts/{overview['context']}/"
+                for field in ('length_nt', 'candidate_assessment/duplex_reference/tm_c',
+                              'candidate_assessment/duplex_reference/delta_g_kcal_mol'):
+                    if prefix + field in entry['facts']:
+                        view['facts'][prefix + field] = entry['facts'][prefix + field]
         # The normalized overview can itself repeat thousands of contexts.
         # Their original scientific facts were included in the source pages.
         if len(json.dumps(view['overview'], separators=(',', ':'))) > 8000:
