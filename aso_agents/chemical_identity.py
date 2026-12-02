@@ -63,8 +63,17 @@ def attest_candidate_rows(rows, goal):
         job = jobs.get(row.get("job_id") or row.get("design_job_id") or annotations.get("job_id"))
         configuration = candidate_configuration(row, goal, producing_job=job)
         if job and job.get("program_id") == row.get("program_id") and job.get("length_selection"):
-            row["length_selection"] = deepcopy(job["length_selection"])
-            if (sequence and job["length_selection"].get("source") == "binding_evidence_comparison"
+            plan = job["length_selection"]
+            previous = row.get("length_selection")
+            comparison_status = previous.get("comparison_status") if isinstance(previous, dict) else None
+            row["length_selection"] = deepcopy(plan)
+            # Final export re-attests the selected molecules after the full pool was
+            # assessed. That comparison is valid only for the same producing plan.
+            if (plan.get("source") == "binding_evidence_comparison" and row.get("candidate_assessment")
+                    and comparison_status in ("available", "insufficient_binding_evidence")
+                    and previous == {**plan, "comparison_status": comparison_status}):
+                row["length_selection"]["comparison_status"] = comparison_status
+            if (sequence and plan.get("source") == "binding_evidence_comparison"
                     and job.get("chemistry_length") != len(sequence)):
                 raise ValueError("Physical ASO length differs from its producing job.")
         local = row.get("chemistry_label") or annotations.get("chemistry_label")

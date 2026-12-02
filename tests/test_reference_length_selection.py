@@ -191,7 +191,7 @@ def test_checked_reviewer_follows_binding_evidence_and_exports(tmp_path, referen
                                                            allow_model_calls=True, review_strategy="exhaustive")
     assert receipt["status"] == "completed", receipt
     assert sorted(row["length_nt"] for row in picked) == sorted(preferred)
-    artifacts = write_assessment_artifacts(rows, picked, goal, tmp_path, review=receipt)
+    artifacts = write_assessment_artifacts(rows, attest_candidate_rows(picked, goal), goal, tmp_path, review=receipt)
     records = json.loads(Path(artifacts["recommended_shortlist_json"]).read_text())["records"]
     assert [record["length_nt"] for record in records] == [row["length_nt"] for row in picked]
     csv_rows = list(csv.DictReader(Path(artifacts["recommended_shortlist_csv"]).read_text().splitlines()))
@@ -206,6 +206,7 @@ def test_checked_reviewer_follows_binding_evidence_and_exports(tmp_path, referen
     html = recommendations_html(explorer)
     for record in records:
         assert record["length_selection"]["lengths_nt"] == [18, 20, 22]
+        assert record["length_selection"]["comparison_status"] == "available"
         assert "accessibility" in record["reason"] and record["recommendation_review"]["evidence"]
         assert f"{record['length_nt']} nt (binding-evidence review)" in markdown
         assert f"{record['length_nt']}-nt gapmer (binding-evidence review)" in html
@@ -224,6 +225,11 @@ def test_missing_evidence_skip_and_legacy_reports(tmp_path, reference_reader, mo
     reassessed = assess_candidates(rows, goal)
     assert [row["length_nt"] for row in reassessed if row["candidate_assessment"]["selection_eligible"]] == [20]
     assert all(row["length_selection"]["comparison_status"] == "insufficient_binding_evidence" for row in reassessed)
+    assert [r["length_selection"] for r in attest_candidate_rows(reassessed, goal)] == [
+        r["length_selection"] for r in reassessed]
+    stale = deepcopy(rows[0])
+    stale["length_selection"]["reference"] = "older_reference"
+    assert "comparison_status" not in attest_candidate_rows([stale], goal)[0]["length_selection"]
     assert length_description({"antisense_5to3": CDNA[:19], "start": 10, "end": 200}) == "19 nt"
     assert physical_length({"start": 10, "end": 28, "IDT": "vendor notation"}) is None
 
@@ -287,6 +293,7 @@ def test_atomic_gapmer_tiling_executes_and_subsets_each_length(tmp_path, referen
 
 
 def test_runtime_export_uses_producing_job_and_shows_panel_length(tmp_path, reference_reader, monkeypatch):
+    from aso_molecule import validate_candidate_molecule
     from aso_agents.report_explorer_data import project_run
     from aso_agents.artifact_io import write_json
     from aso_agents.report_recommendations import recommendations_html
@@ -310,8 +317,18 @@ def test_runtime_export_uses_producing_job_and_shows_panel_length(tmp_path, refe
     pool = json.loads(Path(results["candidate_assessments_json"]).read_text())["rows"]
     assert sorted(r["length_nt"] for r in pool) == [18, 20, 22]
     assert all(r["length_selection"]["comparison_status"] == "available" for r in pool)
+    for row in pool:
+        molecule = validate_candidate_molecule(row)
+        length = row["length_nt"]
+        wing = (length - 10) // 2
+        assert molecule["architecture"] == f"{wing}-10-{wing}"
+        assert molecule["nucleotide_sugars_5to3"] == ["2MOE"] * wing + ["DNA"] * 10 + ["2MOE"] * wing
+        assert molecule["linkages_5to3"] == ["PS"] * (length - 1)
     selected = json.loads(Path(results["recommended_shortlist_json"]).read_text())
     assert [r["length_nt"] for r in selected["records"]] == [20]
+    [delivered] = json.loads(Path(results["generated_aso_set_json"]).read_text())["rows"]
+    baseline = next(r for r in pool if r["length_nt"] == 20)
+    assert selected["records"][0]["length_selection"] == delivered["length_selection"] == baseline["length_selection"]
     for report_goal in (goal, {}):
         data = project_run(tmp_path, goal=report_goal)
         assert len(data["records"]) == len({r["molecule"] for r in data["records"]}) == 3
