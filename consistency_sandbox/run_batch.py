@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 
 SANDBOX = Path(__file__).resolve().parent
 REPO = SANDBOX.parent
-CASES = ("c3", "mef2c", "angpt2")
+CASES = ("c3", "mef2c")
 RUN_FLAGS = ("--mode", "agentic", "--agentic-max-steps", "120",
              "--router-max-steps", "25", "--router-log-tool-calls", "--raw-cli", "--no-stream-ui")
 RECORDED_SETTINGS = (
