@@ -86,6 +86,9 @@ def _reference_for_job(goal, program, job, modality, catalog, primary, runtime):
         reference = resolved_reference(goal, catalog.get(label))
         if not reference:
             return None
+        expected = {reference.transcript, reference.transcript.split(".")[0]}
+        if any(tx and tx not in expected for tx in (program.get("transcript_id"), job.get("transcript_id"))):
+            return None
         if reference.gene == "MAPT" and (program.get("intent") or goal.get("intent")) != "knockdown":
             return None
         sequences = runtime._build_isoform_cdna_sequences({label: catalog[label]}, "human")

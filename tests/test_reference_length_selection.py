@@ -122,6 +122,10 @@ def test_reference_binding_and_legacy_run_policy(tmp_path, reference_reader):
         assert len(final["gapmer_design_jobs"]) == 1
         choice = final["gapmer_design_jobs"][0].get("length_selection")
         assert choice == ({"source": "chemistry_baseline"} if flags.get("skip_shortlist") else None)
+    goal["design_programs"][0]["transcript_id"] = "ENST00000000000"
+    prepare_length_jobs(goal, final, "gapmer", FLAGS, reference_reader)
+    assert [j["chemistry_length"] for j in final["gapmer_design_jobs"]] == [20]
+    del goal["design_programs"][0]["transcript_id"]
     prepare_length_jobs(goal, final, "gapmer", FLAGS, reference_reader)
     assert len(final["gapmer_design_jobs"]) == 3
     changed = SimpleNamespace(_build_isoform_cdna_sequences=lambda *_: {"template": CDNA[:-1]})
