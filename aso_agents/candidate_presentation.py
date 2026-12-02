@@ -3,16 +3,23 @@ import json
 import math
 
 
+def length_comparison_modalities(goal, final):
+    return {modality for modality in ("steric", "gapmer")
+            if any(isinstance(job, dict) and
+                   (job.get("length_selection") or {}).get("source") == "binding_evidence_comparison"
+                   for job in (goal.get(f"{modality}_design_jobs") or final.get(f"{modality}_design_jobs") or []))}
+
+
 def physical_length(row):
     from .report_explorer_data import sequence
     bases = sequence(row)
     return len(bases) if bases and set(bases) <= set("ACGTURYSWKMBDHVN") else None
 
 
-def length_description(row, reviewed=False):
+def length_description(row, reviewed=False, *, chemistry_label=""):
     length = physical_length(row)
     if length is None:
-        return "Unavailable"
+        return chemistry_label or "Unavailable"
     source = (row.get("length_selection") or {}).get("source")
     reason = {"requested_length": "requested length", "configured_length": "configured length",
               "configured_architecture": "fixed chemistry", "chemistry_baseline": "chemistry baseline",
@@ -21,7 +28,11 @@ def length_description(row, reviewed=False):
         comparison = row["length_selection"]
         reason = ("binding-evidence review" if reviewed and comparison.get("comparison_status") == "available"
                   else "chemistry baseline" if not comparison.get("alternative") else "comparison candidate")
-    return f"{length} nt" + (f" ({reason})" if reason else "")
+    label = f"{length} nt"
+    if chemistry_label:
+        label = (chemistry_label if chemistry_label.startswith(f"{length}-nt ")
+                 else f"{chemistry_label} · {label}")
+    return label + (f" ({reason})" if reason else "")
 
 
 def program_group_labels(goal):

@@ -197,6 +197,14 @@ def test_checked_reviewer_follows_binding_evidence_and_exports(tmp_path, referen
     assert str(preferred) == next(csv.DictReader(Path(artifacts["recommended_shortlist_csv"]).read_text().splitlines()))["length_nt"]
     assert f"{preferred} nt (binding-evidence review)" in Path(artifacts["recommended_shortlist_md"]).read_text()
     assert len(json.loads(Path(artifacts["candidate_assessments_json"]).read_text())["rows"]) == 3
+    from aso_agents.report_explorer_data import project_run
+    from aso_agents.report_recommendations import recommendations_html
+    explorer = project_run(tmp_path, goal=goal)
+    assert len(explorer["contexts"]) == 1
+    assert {r["origin"]["job"] for r in explorer["records"]} == set(explorer["contexts"][0]["producer_jobs"])
+    html = recommendations_html(explorer)
+    assert f"{preferred}-nt gapmer (binding-evidence review)" in html
+    assert record["reason"] in html
 
 
 def test_missing_evidence_skip_and_legacy_reports(tmp_path, reference_reader, monkeypatch):
@@ -213,6 +221,32 @@ def test_missing_evidence_skip_and_legacy_reports(tmp_path, reference_reader, mo
     assert all(row["length_selection"]["comparison_status"] == "insufficient_binding_evidence" for row in reassessed)
     assert length_description({"antisense_5to3": CDNA[:19], "start": 10, "end": 200}) == "19 nt"
     assert physical_length({"start": 10, "end": 28, "IDT": "vendor notation"}) is None
+
+
+@pytest.mark.parametrize("compare", [False, True])
+def test_report_distinguishes_starting_chemistry_from_panel(compare, tmp_path, reference_reader):
+    from aso_agents.html_report import _build_decision_timeline
+    goal, final = native_job(tmp_path)
+    pipeline._ensure_program_chemistry_profiles(structured_goal=goal, final_payload=final, modality="gapmer")
+    if not compare:
+        goal["design_programs"][0]["length"] = 20
+    prepare_length_jobs(goal, final, "gapmer", FLAGS, reference_reader)
+    title = "Starting chemistry" if compare else "Chemistry selection"
+    length_label = "Starting length" if compare else "Length"
+    decisions = runtime._build_pipeline_decisions(goal, final, [])
+    stage = next(step for step in decisions if step["title"] == title)
+    assert {"label": length_label, "value": "20"} in stage["items"]
+    for profiles in (True, False):
+        if not profiles:
+            for container in (goal, final):
+                container.pop("chemistry_profiles")
+        timeline = _build_decision_timeline(core_payload={}, report_manifest={}, qa_history=[],
+            artifact_inventory={}, structured_goal=goal, final_payload=final)
+        step = next(step for step in timeline if step["title"] == title)
+        if profiles:
+            assert ("20 nt starting length" if compare else "(20 nt)") in step["bullets"][0]
+        else:
+            assert {"label": length_label, "value": 20} in step["facts"]
 
 
 def test_atomic_gapmer_tiling_executes_and_subsets_each_length(tmp_path, reference_reader, monkeypatch):
@@ -248,6 +282,7 @@ def test_atomic_gapmer_tiling_executes_and_subsets_each_length(tmp_path, referen
 
 
 def test_runtime_export_uses_producing_job_and_shows_panel_length(tmp_path, reference_reader, monkeypatch):
+    from aso_agents.report_explorer_data import project_run
     from aso_agents.artifact_io import write_json
     from aso_agents.report_recommendations import recommendations_html
     goal, final = native_job(tmp_path)
@@ -259,6 +294,7 @@ def test_runtime_export_uses_producing_job_and_shows_panel_length(tmp_path, refe
         antisense = target.translate(str.maketrans("ACGT", "TGCA"))[::-1]
         rows.append({"Synthesis": antisense, "IDT": encode_idt_oligo(antisense, job["chemistry_label"]),
                      "Sequence": target, "Chrom": REFERENCE.transcript, "Start": 11, "End": 10+n, "Strand": "+",
+                     "coordinate_system": "1based_inclusive",
                      "selection_rank": 1, "job_id": job["job_id"], "program_id": "p", "source_modality": "gapmer"})
     source = pipeline._write_run_path(tmp_path, "gapmer_tiling", "gapmer_scored_uniqueness.json")
     write_json(source, {"rows": rows})
@@ -271,11 +307,23 @@ def test_runtime_export_uses_producing_job_and_shows_panel_length(tmp_path, refe
     assert all(r["length_selection"]["comparison_status"] == "available" for r in pool)
     selected = json.loads(Path(results["recommended_shortlist_json"]).read_text())
     assert [r["length_nt"] for r in selected["records"]] == [20]
-    row = selected["records"][0]
-    html = recommendations_html({"id": "test", "recommendation_review": selected["review"],
-        "records": [{"id": "row", "aso": row["antisense_5to3"], "chemistry": {"label": "gapmer"},
-                     "panel_rank": 1, "length_selection": row["length_selection"]}]})
-    assert "20 nt (chemistry baseline)" in html
+    for report_goal in (goal, {}):
+        data = project_run(tmp_path, goal=report_goal)
+        assert len(data["records"]) == len({r["molecule"] for r in data["records"]}) == 3
+        assert len(data["contexts"]) == 1
+        context = data["contexts"][0]
+        assert set(context["producer_jobs"]) == {r["origin"]["job"] for r in data["records"]}
+        assert all(r["context"] == context["id"] for r in data["records"])
+        assert {r["name"] for r in data["records"]} == {"ASO 1", "ASO 2", "ASO 3"}
+        assert {r["order"] for r in data["records"]} == {1, 2, 3}
+        for r in data["records"]:
+            assert r["native_rank"] == 1
+            assert sum(p["end"] - p["start"] + 1 for p in r["intervals"]) == len(r["aso"])
+        assert next(f["value"] for f in data["facts"] if f["label"] == "ASOs assessed") == "3"
+        assert [r["aso"] for r in data["records"] if r["panel_rank"]] == [selected["records"][0]["antisense_5to3"]]
+        html = recommendations_html(data)
+        assert "20-nt gapmer (chemistry baseline)" in html
+        assert "20-nt gapmer · 20 nt" not in html
 
 
 def test_paged_comparisons_retain_citable_duplex_values(tmp_path, reference_reader):

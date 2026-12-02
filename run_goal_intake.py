@@ -7807,20 +7807,20 @@ def _build_pipeline_decisions(
 
     chemistry = goal.get("chemistry") or payload.get("chemistry")
     if isinstance(chemistry, dict):
+        from aso_agents.candidate_presentation import length_comparison_modalities
+        comparisons = length_comparison_modalities(goal, payload)
+        length_label = "Starting length" if comparisons else "Length"
         chem_items: List[Dict[str, str]] = []
-        recommendation = chemistry.get("recommendation") if isinstance(chemistry.get("recommendation"), dict) else chemistry.get("recommendation")
-        if isinstance(recommendation, dict):
-            add_item(chem_items, "Chemistry", recommendation.get("CHEMISTRY") or recommendation.get("chemistry"))
-            add_item(chem_items, "Platform", recommendation.get("platform"))
-            add_item(chem_items, "Length", recommendation.get("length"))
-            add_item(chem_items, "Rationale", recommendation.get("rationale"))
-        else:
-            add_item(chem_items, "Chemistry", chemistry.get("CHEMISTRY") or chemistry.get("chemistry"))
-            add_item(chem_items, "Platform", chemistry.get("platform"))
-            add_item(chem_items, "Length", chemistry.get("length"))
-            add_item(chem_items, "Rationale", chemistry.get("rationale"))
+        recommendation = chemistry.get("recommendation") if isinstance(chemistry.get("recommendation"), dict) else chemistry
+        add_item(chem_items, "Chemistry", recommendation.get("CHEMISTRY") or recommendation.get("chemistry"))
+        add_item(chem_items, "Platform", recommendation.get("platform"))
+        add_item(chem_items, length_label, recommendation.get("length"))
+        add_item(chem_items, "Rationale", recommendation.get("rationale"))
         if chem_items:
-            add_stage("Chemistry selection", "LLM-selected chemistry profile.", chem_items)
+            if comparisons:
+                add_stage("Starting chemistry", "The panel lists the chemistry and length of each selected ASO.", chem_items)
+            else:
+                add_stage("Chemistry selection", "LLM-selected chemistry profile.", chem_items)
 
     rbp_result = goal.get("rbp_binding_result") if isinstance(goal, dict) else None
     if isinstance(rbp_result, dict):

@@ -413,6 +413,19 @@ def _requested_objective(goal, root, request=None):
     return '\n\n'.join(objectives)
 
 
+def _comparison_family(job, assessed):
+    # Pool-only reports can recover the exact producer family from their receipts.
+    sources = (job,) if job.get('length_selection') else assessed
+    families = set()
+    for source in sources:
+        choice = source.get('length_selection') or {}
+        if (choice.get('source') != 'binding_evidence_comparison'
+                or not choice.get('parent_job_id') or not choice.get('reference')):
+            return None
+        families.add((choice['parent_job_id'], choice['reference']))
+    return next(iter(families)) if len(families) == 1 else None
+
+
 def project_run(run_dir, *, goal=None, kind='design', request=None):
     """Project every recorded producer; preserve all source data on disk."""
     if not run_dir:
@@ -447,36 +460,35 @@ def project_run(run_dir, *, goal=None, kind='design', request=None):
     by_job = defaultdict(list)
     for row in pool:
         by_job[str(row.get('job_id') or row.get('program_id') or 'saved')].append(row)
-    paths = []
-    for folder in ('steric_jobs','gapmer_jobs'):
-        for name in ('scored_tiles.json','gapmer_scored_uniqueness.json'):
-            paths.extend((root/'artifacts/design'/folder).glob('*/'+name))
-    for name in ('scored_tiles.json','gapmer_scored_uniqueness.json'):
-        path = _root_file(root,name)
-        if path and not paths:
-            paths.append(path)
     raw_by_job = defaultdict(list)
-    for path in sorted(set(paths)):
-        if not path.resolve().is_relative_to(root):
-            continue
-        job_id = path.parent.name if path.parent.name in jobs or path.parent.name in by_job else None
-        if job_id is None and len(by_job)==1:
-            job_id = next(iter(by_job))
-        if job_id is None:
-            job_id = path.parent.name
-        rows = read_record(path).get('rows') or []
-        for row in rows:
-            if isinstance(row,dict):
-                raw_by_job[job_id].append({**row,'job_id':job_id,'source_path':str(path)})
+    for name in ('scored_tiles.json', 'gapmer_scored_uniqueness.json'):
+        per_job = sorted(path for folder in ('steric_jobs', 'gapmer_jobs')
+                         for path in (root/'artifacts/design'/folder).glob('*/' + name))
+        paths = [(path, path.parent.name) for path in per_job]
+        if not paths:
+            merged = _root_file(root, name)
+            if merged:
+                paths.append((merged, None))
+        for path, producer in paths:
+            if not path.resolve().is_relative_to(root):
+                continue
+            fallback = next(iter(by_job)) if len(by_job) == 1 else path.parent.name
+            for row in read_record(path).get('rows') or []:
+                if isinstance(row, dict):
+                    job_id = producer or row.get('job_id') or row.get('design_job_id') or fallback
+                    raw_by_job[job_id].append({**row, 'job_id': job_id, 'source_path': str(path)})
     if not pool and not raw_by_job:
         return None
     panel_by_sequence = defaultdict(list)
     for rank,row in enumerate(panel,1):
         panel_by_sequence[sequence(row)].append((row.get('recommendation_order') or rank,row))
     contexts, records = [], []
+    family_contexts, context_aliases = {}, {}
+    family_sizes = defaultdict(int)
     for job_id in dict.fromkeys([*by_job,*raw_by_job]):
         assessed = by_job[job_id]
         job = jobs.get(job_id) or {}
+        family = _comparison_family(job, assessed)
         program_id = job.get('program_id') or next((r.get('program_id') for r in assessed if r.get('program_id')),None)
         program = programs.get(program_id) or (next(iter(programs.values())) if len(programs)==1 else {})
         routes = {}
@@ -499,8 +511,8 @@ def project_run(run_dir, *, goal=None, kind='design', request=None):
                 'objective':_objective(program,goal.get('gene_symbol')),'metric':'Predicted splice effect' if route else 'Recorded ranking',
                 'metric_note':'Mean of the deletion and replacement simulations. Negative values mean reduced junction use; positive values mean increased use. Individual simulations remain in each ASO’s details. Panel numbers retain the original selection order.' if route else
                     'Candidates follow the saved ordering within this design group. Each ASO’s details retain its selection evidence.',
-                'exons':[],'sites':[],'transcript':''}
-            transcript = program.get('transcript_id') or goal.get('transcript_id')
+                'exons':[],'sites':[],'transcript':family[1] if family else ''}
+            transcript = program.get('transcript_id') or goal.get('transcript_id') or (family[1] if family else None)
             matches = [(name,entry) for name,entry in catalog.items() if transcript and transcript in
                        {name,entry.get('transcript_id'),(entry.get('metadata') or {}).get('versioned_id')}]
             if not matches and len(catalog)==1:
@@ -565,7 +577,9 @@ def project_run(run_dir, *, goal=None, kind='design', request=None):
                 identity = (join_key(row),notation(row))
                 if identity not in seen:
                     combined.append(row); seen.add(identity)
-            for index,row in enumerate(combined,1):
+            family_key = (family, program_id, route, direction, context['transcript'], context.get('assembly'))
+            first_order = family_sizes[family_key] + 1 if family else 1
+            for index,row in enumerate(combined,first_order):
                 rank = None
                 for panel_rank,chosen in panel_by_sequence.get(sequence(row),[]):
                     both_attested = all((item.get('molecule_specification') or {}).get('physical_molecule_sha256')
@@ -597,7 +611,25 @@ def project_run(run_dir, *, goal=None, kind='design', request=None):
             target = next((site for site in context['sites'] if site['target']),None)
             if target:
                 context['label'] = label.rsplit(' · ',1)[0] + ' · ' + target['label']
+            if family:
+                # Candidates keep their physical job IDs and local ranks. A length change
+                # at the same reference and route does not create another target.
+                family_sizes[family_key] += len(combined)
+                shared = family_contexts.get(family_key)
+                if shared is not None:
+                    context_aliases[context_id] = shared['id']
+                    shared['producer_jobs'].append(job_id)
+                    shared['sites'] = list({json.dumps(site, sort_keys=True): site
+                                           for site in [*shared['sites'], *context['sites']]}.values())
+                    continue
+                family_contexts[family_key] = context
+                context['job'] = family[0]
+                context['producer_jobs'] = [job_id]
+                context['metric_note'] += ' Analysis ranks are local to the length and job that produced each ASO.'
             contexts.append(context)
+    if context_aliases:
+        for record in records:
+            record['context'] = context_aliases.get(record['context'], record['context'])
     if not records:
         return None
     all_chemistries = {(r['chemistry']['label'],r['chemistry']['detail'],r['chemistry']['mechanism']) for r in records}
