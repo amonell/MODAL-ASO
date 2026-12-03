@@ -1,6 +1,7 @@
 """A compact, progressively disclosed view of the saved recommendation review."""
 import html
 
+from .candidate_presentation import length_description
 from .report_values import field_label, value_html
 
 
@@ -31,10 +32,12 @@ def recommendations_html(data):
     if panel:
         parts.append('<ol class="report-recommendation-list">')
         for rank, row in sorted(panel.items())[:8]:
+            heading = length_description({'antisense_5to3': row['aso'], 'length_selection': row.get('length_selection')},
+                                         reviewed=completed, chemistry_label=row['chemistry']['label'])
             item = (row.get('recommendation') or {}) if completed else {}
             parts.extend(['<li><div class="report-recommendation-heading"><strong>' + str(rank)
                 + '. <span class="report-sequence">' + esc(row['aso']) + '</span></strong>',
-                '<span class="report-sub">' + esc(row['chemistry']['label']) + '</span></div>',
+                '<span class="report-sub">' + esc(heading) + '</span></div>',
                 '<p>' + esc(item.get('why_chosen') if completed else
                     'Provisional ASO selected using the saved analysis ranking and panel constraints.') + '</p>',
                 '<details><summary>' + ('Why this ASO belongs in the panel' if completed else 'Recorded evidence') + '</summary>',

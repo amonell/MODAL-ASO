@@ -1,3 +1,4 @@
+from aso_agents.length_references import POLICY as LENGTH_SELECTION_POLICY
 from aso_agents.model_defaults import DEFAULT_MODEL
 from aso_agents.paths import runs_root as managed_runs_root
 import csv
@@ -1426,7 +1427,7 @@ def _ensure_program_chemistry_profiles(
             if payload:
                 if not goal_for_program:
                     goal_for_program = _design_goal_for_program(input_goal, program, runtime)
-                requested_length = _requested_oligo_length(goal_for_program) or _requested_oligo_length(structured_goal)
+                requested_length = _requested_oligo_length(goal_for_program) or _requested_oligo_length(input_goal)
                 payload = _apply_requested_length_to_chemistry_payload(payload, requested_length)
                 from aso_chemistry import require_chemistry_length, require_modality_chemistry
                 require_chemistry_length(_normalized_chemistry_label(payload), _chemistry_length(payload))
@@ -43186,6 +43187,8 @@ def initialize_run_state(
     run_dir_override: str = "",
     design_objective_preseed: Any = None,
     request_envelope_preseed: Any = None,
+    *,
+    length_selection_policy: Optional[str] = LENGTH_SELECTION_POLICY,
 ) -> Dict[str, Any]:
     """Create a canonical run state file for agentic execution."""
     request_text = (request or "").strip()
@@ -43223,6 +43226,7 @@ def initialize_run_state(
         "phase": "initialized",
         "request": request_text,
         "flags": {
+            "length_selection": length_selection_policy,
             "skip_router": bool(skip_router),
             "skip_shortlist": bool(skip_shortlist),
             "skip_ensembl_check": bool(skip_ensembl_check),
@@ -44804,6 +44808,7 @@ def tool_execute_design_task(state_path: str) -> Dict[str, Any]:
     if not child_state_path:
         init_result = initialize_run_state(
             request=scoped_request,
+            length_selection_policy=flags.get("length_selection"),
             skip_router=bool(flags.get("skip_router", False)),
             skip_shortlist=bool(flags.get("skip_shortlist", False)),
             skip_ensembl_check=bool(flags.get("skip_ensembl_check", False)),
@@ -50071,12 +50076,15 @@ def _build_steric_chemistry_groups(
     structured_goal: Dict[str, Any],
     final_payload: Dict[str, Any],
     bed_rows: List[List[Any]],
+    length_flags: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     _ensure_program_chemistry_profiles(
         structured_goal=structured_goal,
         final_payload=final_payload,
         modality="steric",
     )
+    from .length_selection import prepare_length_jobs
+    prepare_length_jobs(structured_goal, final_payload, "steric", length_flags or {}, _goal_runtime_module())
     normalized_bed_rows = _normalize_region_rows(bed_rows)
     jobs = _get_design_jobs(final_payload, "steric")
     groups: Dict[str, Dict[str, Any]] = {}
@@ -50090,6 +50098,10 @@ def _build_steric_chemistry_groups(
         payload = _canonicalize_chemistry_payload(job.get("chemistry")) or default_payload
         _assign_job_chemistry(job, payload)
         group_id = str(job.get("chemistry_group_id") or _chemistry_group_id(payload)).strip() or "steric_chemistry"
+        comparison = job.get("length_selection") or {}
+        if comparison.get("alternative"):
+            group_id = f"{group_id}_{comparison['reference']}"
+            job["chemistry_group_id"] = group_id
         group = groups.setdefault(
             group_id,
             {
@@ -50186,12 +50198,14 @@ def _emit_steric_group_tiling_configs(
     structured_goal: Dict[str, Any],
     final_payload: Dict[str, Any],
     bed_rows: List[List[Any]],
+    length_flags: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     groups = _build_steric_chemistry_groups(
         run_dir=run_dir,
         structured_goal=structured_goal,
         final_payload=final_payload,
         bed_rows=bed_rows,
+        length_flags=length_flags,
     )
     if not groups:
         return {"error": "steric_chemistry_groups_missing"}
@@ -50329,6 +50343,7 @@ def tool_emit_tiling_config(
         structured_goal=structured_goal,
         final_payload=final_payload,
         bed_rows=bed_rows,
+        length_flags=state.get("flags") or {},
     )
     if emitted.get("error"):
         return _tool_failure(
@@ -50618,6 +50633,7 @@ def tool_run_steric_tiling(
         structured_goal=structured_goal,
         final_payload=final_payload,
         bed_rows=bed_rows,
+        length_flags=state.get("flags") or {},
     )
     if emitted.get("error"):
         return _tool_failure(
@@ -54503,6 +54519,7 @@ def _score_gapmer_tiles_json(
     isoform_transcripts: Dict[str, Dict[str, Any]],
     all_transcripts_full: Dict[str, Dict[str, Any]],
     iso_label_primary: Optional[str],
+    job_chemistry: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     updated_results = dict(gapmer_results) if isinstance(gapmer_results, dict) else {}
     json_path = str(updated_results.get("json_path") or "").strip()
@@ -54749,7 +54766,9 @@ def _score_gapmer_tiles_json(
         return {"error": "gapmer_uniqueness_annotation_failed"}
     try:
         chemistry_resolver = getattr(runtime, "_resolve_gapmer_chemistry", None)
-        chemistry = chemistry_resolver(structured_goal, tile_len=lengths[0]) if callable(chemistry_resolver) else structured_goal.get("chemistry")
+        # Validate the architecture that produced these tiles, including its own linkages.
+        chemistry_goal = {**structured_goal, "chemistry": job_chemistry} if job_chemistry is not None else structured_goal
+        chemistry = chemistry_resolver(chemistry_goal, tile_len=lengths[0]) if callable(chemistry_resolver) else chemistry_goal.get("chemistry")
         updated_results["preservation_assessment"] = annotate_preservation(
             uniqueness_path, structured_goal, uniqueness_context, cdna_map, chemistry,
             catalog=cdna_source, resolved=isoform_transcripts)
@@ -55641,6 +55660,10 @@ def tool_run_gapmer_tiling(
         final_payload=final_payload,
         modality="gapmer",
     )
+    from .length_selection import prepare_length_jobs
+    prepare_length_jobs(structured_goal, final_payload, "gapmer", state.get("flags") or {}, runtime,
+                        catalog=isoform_transcripts, primary=iso_label_primary)
+    gapmer_jobs = _active_design_jobs(final_payload, "gapmer")
     design_program_goal_copy = getattr(runtime, "_design_program_goal_copy", None)
     for job in gapmer_jobs:
         if not isinstance(job, dict):
@@ -55700,6 +55723,14 @@ def tool_run_gapmer_tiling(
             all_transcripts_full if isinstance(all_transcripts_full, dict) else None,
             job_output_dir,
         )
+        if ((job.get("length_selection") or {}).get("alternative") and isinstance(job_results, dict)
+                and job_results.get("error") == "gapmer_cdna_tiles_empty"):
+            empty = _write_empty_tiles_json(output_path=os.path.join(job_output_dir, "tiles.json"),
+                note="No candidates met the native tile filters at this comparison length.")
+            gapmer_results_by_job[job_id] = {"job_id": job_id, "modality": "gapmer", "output_dir": job_output_dir,
+                "json_path": empty["path"], "json_path_row_count": 0, "empty_by_constraints": True,
+                "tile_len": job["chemistry_length"], "isoform_label": job_iso_label}
+            continue
         if not isinstance(job_results, dict) or job_results.get("error"):
             return _tool_failure(
                 state=state,
@@ -56062,6 +56093,7 @@ def tool_score_gapmer_uniqueness(
         job_score = _score_gapmer_tiles_json(
             gapmer_results=job_result,
             structured_goal=structured_goal,
+            job_chemistry=job.get("chemistry"),
             runtime=runtime,
             isoform_transcripts=isoform_transcripts,
             all_transcripts_full=all_transcripts_full,

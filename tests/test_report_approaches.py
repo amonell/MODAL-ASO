@@ -44,6 +44,28 @@ def test_jobless_ranking_does_not_attach_to_one_of_several_jobs():
     assert groups[0]['approaches'][0]['context_ids'] == []
 
 
+def test_length_variants_share_a_target_and_keep_producer_rankings(tmp_path):
+    goal, _, pool = run_fixture(tmp_path)
+    jobs = goal['steric_design_jobs']
+    for job_id, direction in [('short', 'increase'), ('long', 'increase'), ('other', 'decrease')]:
+        jobs.append({'job_id': job_id, 'program_id': 'p'})
+        pool.append({**pool[0], 'job_id': job_id, 'selected_direction': direction})
+    for job in jobs:
+        job['length_selection'] = {'source': 'binding_evidence_comparison', 'parent_job_id': 'j',
+                                   'reference': 'test-reference'}
+    save(tmp_path, 'artifacts/candidates/candidate_assessments.json', {'rows': pool})
+    data = project_run(tmp_path, goal=goal)
+    by_direction = {c['direction']: c for c in data['contexts']}
+    assert len(data['contexts']) == 2
+    assert set(by_direction['increase']['producer_jobs']) == {'j', 'short', 'long'}
+    assert by_direction['decrease']['producer_jobs'] == ['other']
+    routes = {'goals': [ranked(rank, job=job) for rank, job in [(1, 'short'), (2, 'long'), (1, 'other')]]}
+    ranked_groups = project_approaches(goal, data['contexts'], routes)
+    assert [(g['job'], g['approaches'][0]['rank'], g['approaches'][0]['context_ids']) for g in ranked_groups] == [
+        ('short', 1, [by_direction['increase']['id']]), ('long', 2, [by_direction['increase']['id']]),
+        ('other', 1, [by_direction['decrease']['id']])]
+
+
 def test_executed_site_direction_controls_the_join():
     contexts = [context('up'), context('down', direction='decrease')]
     routing = {'goals': [ranked(1, step_index=0)], 'steps': [{'job_id': 'j', 'step_index': 0,

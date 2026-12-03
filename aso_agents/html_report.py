@@ -4808,6 +4808,10 @@ def _build_decision_timeline(
 
     chemistry_profiles = report_manifest.get("chemistry_profiles") or final_payload.get("chemistry_profiles") or structured_goal.get("chemistry_profiles")
     by_modality = chemistry_profiles.get("by_modality") if isinstance(chemistry_profiles, dict) and isinstance(chemistry_profiles.get("by_modality"), dict) else {}
+    from .candidate_presentation import length_comparison_modalities
+    comparisons = length_comparison_modalities(structured_goal, final_payload)
+    chemistry_title = "Starting chemistry" if comparisons else "Chemistry selection"
+    starting_summary = "These profiles were used to generate candidates. The panel lists the chemistry and length of each selected ASO."
     if by_modality:
         bullets = []
         mixed_modalities = 0
@@ -4821,7 +4825,7 @@ def _build_decision_timeline(
                 length = recommendation.get("length")
                 bullet = f"{modality_name}: {chem_label}" if chem_label else str(modality_name)
                 if length not in (None, ""):
-                    bullet += f" ({length} nt)"
+                    bullet += f" ({length} nt starting length)" if modality_name in comparisons else f" ({length} nt)"
                 if platform:
                     bullet += f" [{platform}]"
                 bullets.append(bullet)
@@ -4830,8 +4834,8 @@ def _build_decision_timeline(
                 program_count = summary.get("program_count")
                 bullets.append(f"{modality_name}: mixed chemistry across {program_count or '?'} program(s)")
         add(
-            "Chemistry selection",
-            "Chemistry was resolved per request type.",
+            chemistry_title,
+            starting_summary if comparisons else "Chemistry was resolved per request type.",
             facts=[
                 {"label": "Request types", "value": len(by_modality)},
                 {"label": "Mixed types", "value": mixed_modalities or None},
@@ -4844,12 +4848,12 @@ def _build_decision_timeline(
         recommendation = chemistry.get("recommendation") if isinstance(chemistry, dict) and isinstance(chemistry.get("recommendation"), dict) else chemistry
         if isinstance(recommendation, dict):
             add(
-                "Chemistry selection",
-                _stringify(recommendation.get("rationale")) or "Chemistry was selected for the output branch.",
+                chemistry_title,
+                starting_summary if comparisons else _stringify(recommendation.get("rationale")) or "Chemistry was selected for the output branch.",
                 facts=[
                     {"label": "Chemistry", "value": recommendation.get("CHEMISTRY") or recommendation.get("chemistry")},
                     {"label": "Platform", "value": recommendation.get("platform")},
-                    {"label": "Length", "value": recommendation.get("length")},
+                    {"label": "Starting length" if comparisons else "Length", "value": recommendation.get("length")},
                 ],
                 badges=[{"text": "chemistry", "tone": "teal"}],
             )

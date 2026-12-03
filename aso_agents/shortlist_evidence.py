@@ -162,7 +162,8 @@ def evidence_catalog(pool):
         entry['overview'].append({'context': context,
             'binding_and_objective': {k: v for k, v in geometry.items() if v is not None},
             'exon_identity': row.get('exon_identity_evidence'),
-            'length': row.get('length'), 'modality': row.get('source_modality'),
+            'length': row.get('length_nt', row.get('length')), 'length_selection': row.get('length_selection'),
+            'modality': row.get('source_modality'),
             'gc_fraction': row.get('gc_fraction'),
             'evidence_status': assessment.get('recommendation_status'),
             'native_prediction': assessment.get('native_prediction'),
@@ -189,6 +190,47 @@ def evidence_catalog(pool):
     return entries
 
 
+def length_comparison_site(entry):
+    """Match contiguous footprints by their RNA 5' edge within the same qualified job."""
+    views = entry.get('overview', ())
+    if len(views) != 1 or not entry.get('eligible'):
+        return None
+    view = views[0]
+    choice = view.get('length_selection') or {}
+    placement = view.get('binding_and_objective') or {}
+    intervals = placement.get('binding_intervals_1based') or []
+    if (choice.get('comparison_status') != 'available' or not choice.get('parent_job_id')
+            or not choice.get('reference') or len(intervals) != 1 or placement.get('strand') not in ('+', '-')):
+        return None
+    interval = intervals[0]
+    start, end = interval.get('start'), interval.get('end')
+    if (not interval.get('chrom') or type(start) is not int or type(end) is not int
+            or start < 1 or end - start + 1 != view.get('length')):
+        return None
+    strand = placement['strand']
+    return (choice['parent_job_id'], choice['reference'], interval['chrom'], strand, start if strand == '+' else end)
+
+
+def length_accessibility_paths(facts, prefixes):
+    """Identify citations to the same measured full-window probability in its original context."""
+    paths = set()
+    for prefix in prefixes:
+        probability = facts.get(prefix + 'target_accessibility_min_probability')
+        if (facts.get(prefix + 'target_accessibility/status') != 'measured'
+                or type(probability) not in (int, float) or not 0 <= probability <= 1):
+            continue
+        for path, value in facts.items():
+            if not path.startswith(prefix) or type(value) not in (int, float) or value != probability:
+                continue
+            field = path[len(prefix):]
+            if (field.rsplit('/', 1)[-1] == 'target_accessibility_min_probability'
+                    or field.startswith('target_accessibility/species_scores/')
+                    or (field.startswith('target_accessibility/measurements/')
+                        and field.endswith('/full_window_unpaired_probability'))):
+                paths.add(path)
+    return paths
+
+
 def _comparison_entries(entries):
     """Use checked source-page nominations without replacing original evidence."""
     result = []
@@ -197,7 +239,15 @@ def _comparison_entries(entries):
             result.append(entry)
             continue
         view = dict(entry)
-        view['facts'] = view.pop('review_facts')
+        view['facts'] = dict(view.pop('review_facts'))
+        for overview in view['overview']:
+            if (overview.get('length_selection') or {}).get('comparison_status') == 'available':
+                prefix = f"/contexts/{overview['context']}/"
+                for field in ('length_nt', 'candidate_assessment/duplex_reference/tm_c',
+                              'candidate_assessment/duplex_reference/delta_g_kcal_mol',
+                              'target_accessibility_min_probability', 'target_accessibility/status'):
+                    if prefix + field in entry['facts']:
+                        view['facts'][prefix + field] = entry['facts'][prefix + field]
         # The normalized overview can itself repeat thousands of contexts.
         # Their original scientific facts were included in the source pages.
         if len(json.dumps(view['overview'], separators=(',', ':'))) > 8000:

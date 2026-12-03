@@ -17,9 +17,10 @@ from aso_agents.report_explorer_data import project_records
 def recommendation_data(count=12):
     rows = []
     for i in range(count):
-        sequence = 'ACGTACGT' + ''.join('ACGT'[(i//4**j)%4] for j in range(5))
+        sequence = 'ACGTACGT' + ''.join('ACGT'[(i//4**j)%4] for j in range(5)) + 'A' * (i % 3)
+        start = 100 + i * 20
         rows.append({'name': 'ASO ' + str(i+1), 'antisense_5to3': sequence,
-            'ordering_notation': sequence, 'binding_intervals_bed0_half_open': [['chr1', 100+i*20, 113+i*20]]})
+            'ordering_notation': sequence, 'binding_intervals_bed0_half_open': [['chr1', start, start + len(sequence)]]})
     data = project_records(rows, kind='design')
     data['recommendation_review'] = {'status': 'completed', 'reviewed_molecule_count': count,
         'summary': 'The panel samples distinct recorded binding sites.',
@@ -249,6 +250,8 @@ class RecommendationBrowserTest(unittest.TestCase):
             downloading.value.save_as(saved)
             exported = list(csv.DictReader(io.StringIO(saved.read_text())))
             self.assertEqual(len(exported), 12)
+            self.assertEqual([int(row['length_nt']) for row in exported],
+                             [len(row['antisense_5to3']) for row in exported])
             self.assertTrue(all(row['recommendation_tradeoff'] for row in exported))
             self.assertEqual([int(row['panel_order']) for row in exported], list(range(1, 13)))
             page.locator('[data-action=show-recommendations]').click()
