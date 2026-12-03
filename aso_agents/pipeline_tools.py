@@ -54519,6 +54519,7 @@ def _score_gapmer_tiles_json(
     isoform_transcripts: Dict[str, Dict[str, Any]],
     all_transcripts_full: Dict[str, Dict[str, Any]],
     iso_label_primary: Optional[str],
+    job_chemistry: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     updated_results = dict(gapmer_results) if isinstance(gapmer_results, dict) else {}
     json_path = str(updated_results.get("json_path") or "").strip()
@@ -54765,7 +54766,9 @@ def _score_gapmer_tiles_json(
         return {"error": "gapmer_uniqueness_annotation_failed"}
     try:
         chemistry_resolver = getattr(runtime, "_resolve_gapmer_chemistry", None)
-        chemistry = chemistry_resolver(structured_goal, tile_len=lengths[0]) if callable(chemistry_resolver) else structured_goal.get("chemistry")
+        # Validate the architecture that produced these tiles, including its own linkages.
+        chemistry_goal = {**structured_goal, "chemistry": job_chemistry} if job_chemistry is not None else structured_goal
+        chemistry = chemistry_resolver(chemistry_goal, tile_len=lengths[0]) if callable(chemistry_resolver) else chemistry_goal.get("chemistry")
         updated_results["preservation_assessment"] = annotate_preservation(
             uniqueness_path, structured_goal, uniqueness_context, cdna_map, chemistry,
             catalog=cdna_source, resolved=isoform_transcripts)
@@ -56090,6 +56093,7 @@ def tool_score_gapmer_uniqueness(
         job_score = _score_gapmer_tiles_json(
             gapmer_results=job_result,
             structured_goal=structured_goal,
+            job_chemistry=job.get("chemistry"),
             runtime=runtime,
             isoform_transcripts=isoform_transcripts,
             all_transcripts_full=all_transcripts_full,

@@ -169,27 +169,35 @@ def physical_pool(tmp_path, reference_reader):
 def test_checked_reviewer_follows_binding_evidence_and_exports(tmp_path, reference_reader, monkeypatch, preferred):
     goal, rows = physical_pool(tmp_path, reference_reader)
     goal["candidate_limit"] = goal["design_programs"][0]["candidate_limit"] = len(preferred)
+    goal["target_accessibility"] = True
     for row in rows:
-        row["target_accessibility"] = {"status": "measured", "fraction": 0.8 if row["length_nt"] in preferred else 0.2}
+        row["target_accessibility"] = {"status": "measured"}
+        row["target_accessibility_min_probability"] = 0.8 if row["length_nt"] in preferred else 0.2
+    explanations = 0
     def reviewer(kind, payload, schema):
+        nonlocal explanations
         response, usage = model(kind, payload, schema)
         if kind == "rank":
             evidence = payload["evidence"]
             # Resolve the recorded measurements of the actual candidates presented to the model.
-            assert "/contexts/0/target_accessibility/fraction" in evidence["fields"]["target_accessibility/fraction"]
+            assert "/contexts/0/target_accessibility_min_probability" in evidence["fields"]["target_accessibility_min_probability"]
             order = [row["id"] for row in sorted(evidence["rows"],
-                     key=lambda row: row["values"]["target_accessibility/fraction"], reverse=True)]
+                     key=lambda row: row["values"]["target_accessibility_min_probability"], reverse=True)]
             response.update(ordered_ids=order, preferred_ids=order[:payload["promotion_limit"]], suggested_size=len(preferred))
         if kind == "explain":
+            explanations += 1
             for item in response["recommendations"]:
                 item["why_chosen"] = "This length covers the assessed site with higher recorded target accessibility."
-                item["evidence_paths"] = ["/contexts/0/target_accessibility/fraction",
-                                          "/contexts/0/candidate_assessment/duplex_reference/tm_c"]
+                item["evidence_paths"] = ["/contexts/0/candidate_assessment/duplex_reference/tm_c"]
+                if explanations > 1 or len(preferred) == 1:
+                    item["evidence_paths"].append("/contexts/0/target_accessibility_min_probability")
         return response, usage
     monkeypatch.setattr(shortlist_review, "_model_call", reviewer)
     picked, _, receipt = shortlist_review.recommend_panel(rows, goal, tmp_path, select_panel=selector(tmp_path),
                                                            allow_model_calls=True, review_strategy="exhaustive")
     assert receipt["status"] == "completed", receipt
+    if len(preferred) > 1:
+        assert explanations >= 2
     assert sorted(row["length_nt"] for row in picked) == sorted(preferred)
     artifacts = write_assessment_artifacts(rows, attest_candidate_rows(picked, goal), goal, tmp_path, review=receipt)
     records = json.loads(Path(artifacts["recommended_shortlist_json"]).read_text())["records"]
@@ -208,6 +216,8 @@ def test_checked_reviewer_follows_binding_evidence_and_exports(tmp_path, referen
         assert record["length_selection"]["lengths_nt"] == [18, 20, 22]
         assert record["length_selection"]["comparison_status"] == "available"
         assert "accessibility" in record["reason"] and record["recommendation_review"]["evidence"]
+        assert any(c["path"].endswith("/target_accessibility_min_probability")
+                   for c in record["recommendation_review"]["evidence"])
         assert f"{record['length_nt']} nt (binding-evidence review)" in markdown
         assert f"{record['length_nt']}-nt gapmer (binding-evidence review)" in html
         assert record["antisense_5to3"] in html and record["reason"] in html
@@ -260,7 +270,7 @@ def test_report_distinguishes_starting_chemistry_from_panel(compare, tmp_path, r
             assert {"label": length_label, "value": 20} in step["facts"]
 
 
-def test_atomic_gapmer_tiling_executes_and_subsets_each_length(tmp_path, reference_reader, monkeypatch):
+def test_atomic_gapmer_tiling_and_scoring_use_each_jobs_chemistry(tmp_path, reference_reader, monkeypatch):
     goal, final = native_job(tmp_path)
     catalog = goal["isoform_transcripts"]
     context = {"payload": {}, "final_payload": final, "structured_goal": goal}
@@ -290,6 +300,31 @@ def test_atomic_gapmer_tiling_executes_and_subsets_each_length(tmp_path, referen
         assert rows and {len(r["Synthesis"]) for r in rows} == {job["chemistry_length"]}
         assert all(r["Start"] <= 55 for r in rows)
     assert final["gapmer_tiling_results"]["job_count"] == 3
+
+    # Intake retains the starting chemistry on the goal while its jobs carry distinct templates.
+    goal["chemistry"] = final["gapmer_design_jobs"][0]["chemistry"]
+    observed = {}
+
+    def resolve_chemistry(scoped_goal, tile_len):
+        label = runtime._resolve_gapmer_chemistry(scoped_goal, tile_len=tile_len)
+        observed[tile_len] = label
+        return label
+
+    scoring_runtime = SimpleNamespace(
+        _apply_initial_tiling_filters=runtime._apply_initial_tiling_filters,
+        _resolve_patient_reference_fasta=runtime._resolve_patient_reference_fasta,
+        _build_isoform_cdna_sequences=runtime._build_isoform_cdna_sequences,
+        _build_gapmer_kmer_index_by_len=runtime._build_gapmer_kmer_index_by_len,
+        _annotate_gapmer_uniqueness=runtime._annotate_gapmer_uniqueness,
+        _resolve_gapmer_chemistry=resolve_chemistry,
+    )
+    monkeypatch.setattr(pipeline, "_goal_runtime_module", lambda: scoring_runtime)
+    monkeypatch.setattr(pipeline, "_annotate_gapmer_offtargets_by_species", lambda **_: {})
+    monkeypatch.setattr(pipeline, "_annotate_repeat_risk_json", lambda **_: {})
+    result = pipeline.tool_score_gapmer_uniqueness(str(tmp_path / "state.json"))
+    assert result["status"] == "gapmer_uniqueness_ready", result
+    assert observed == {18: "4-10-4", 20: "5-10-5", 22: "6-10-6"}
+    assert runtime._resolve_gapmer_chemistry(goal, tile_len=20) == "5-10-5"
 
 
 def test_runtime_export_uses_producing_job_and_shows_panel_length(tmp_path, reference_reader, monkeypatch):
@@ -348,9 +383,12 @@ def test_runtime_export_uses_producing_job_and_shows_panel_length(tmp_path, refe
         assert "20-nt gapmer · 20 nt" not in html
 
 
-def test_paged_comparisons_retain_citable_duplex_values(tmp_path, reference_reader):
+def test_paged_comparisons_retain_citable_binding_values(tmp_path, reference_reader):
     from aso_agents.shortlist_evidence import compact_packet, evidence_catalog
     _, rows = physical_pool(tmp_path, reference_reader)
+    for row in rows:
+        row["target_accessibility"] = {"status": "measured"}
+        row["target_accessibility_min_probability"] = 0.0
     entries = list(evidence_catalog(rows).values())
     for entry in entries:
         entry["review_facts"] = {"/contexts/0/length_nt": entry["facts"]["/contexts/0/length_nt"]}
@@ -358,3 +396,19 @@ def test_paged_comparisons_retain_citable_duplex_values(tmp_path, reference_read
     paths = {p for f in packet["facts"] for p in f["paths"].values()}
     assert "/contexts/0/candidate_assessment/duplex_reference/tm_c" in paths
     assert "/contexts/0/candidate_assessment/duplex_reference/delta_g_kcal_mol" in paths
+    assert "/contexts/0/target_accessibility_min_probability" in paths
+
+
+def test_accessibility_citations_resolve_to_the_compared_window():
+    from aso_agents.shortlist_evidence import length_accessibility_paths
+    prefix = "/contexts/0/"
+    measure = "target_accessibility/measurements/human/0/full_window_unpaired_probability"
+    valid = {"target_accessibility_min_probability", "selection_score_components/target_accessibility_min_probability",
+             "target_accessibility/species_scores/human", measure}
+    facts = {prefix + key: 0.0 for key in valid}
+    facts.update({prefix + "target_accessibility/status": "measured",
+                  prefix + measure.replace("/0/", "/1/"): 0.4, prefix + "native_rank": 0,
+                  "/contexts/1/" + measure: 0.0})
+    assert length_accessibility_paths(facts, [prefix]) == {prefix + key for key in valid}
+    facts[prefix + "target_accessibility/status"] = "unavailable"
+    assert not length_accessibility_paths(facts, [prefix])

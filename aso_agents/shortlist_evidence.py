@@ -190,6 +190,26 @@ def evidence_catalog(pool):
     return entries
 
 
+def length_accessibility_paths(facts, prefixes):
+    """Identify citations to the same measured full-window probability in its original context."""
+    paths = set()
+    for prefix in prefixes:
+        probability = facts.get(prefix + 'target_accessibility_min_probability')
+        if (facts.get(prefix + 'target_accessibility/status') != 'measured'
+                or type(probability) not in (int, float) or not 0 <= probability <= 1):
+            continue
+        for path, value in facts.items():
+            if not path.startswith(prefix) or type(value) not in (int, float) or value != probability:
+                continue
+            field = path[len(prefix):]
+            if (field.rsplit('/', 1)[-1] == 'target_accessibility_min_probability'
+                    or field.startswith('target_accessibility/species_scores/')
+                    or (field.startswith('target_accessibility/measurements/')
+                        and field.endswith('/full_window_unpaired_probability'))):
+                paths.add(path)
+    return paths
+
+
 def _comparison_entries(entries):
     """Use checked source-page nominations without replacing original evidence."""
     result = []
@@ -203,7 +223,8 @@ def _comparison_entries(entries):
             if (overview.get('length_selection') or {}).get('comparison_status') == 'available':
                 prefix = f"/contexts/{overview['context']}/"
                 for field in ('length_nt', 'candidate_assessment/duplex_reference/tm_c',
-                              'candidate_assessment/duplex_reference/delta_g_kcal_mol'):
+                              'candidate_assessment/duplex_reference/delta_g_kcal_mol',
+                              'target_accessibility_min_probability', 'target_accessibility/status'):
                     if prefix + field in entry['facts']:
                         view['facts'][prefix + field] = entry['facts'][prefix + field]
         # The normalized overview can itself repeat thousands of contexts.

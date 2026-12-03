@@ -21,7 +21,7 @@ from .shortlist_facts import apply_mismatch_findings, mismatch_citation_findings
 from .candidate_presentation import molecule_key
 from .splice_recommendations import finite_number
 from .shortlist_evidence import (citation, clean, compact_packet, compact_screening_rows, digest,
-    evidence_catalog, fact_value, indexed_packet, molecule_id, nested_packet, panel_binding_geometry, review_context,
+    evidence_catalog, fact_value, indexed_packet, length_accessibility_paths, molecule_id, nested_packet, panel_binding_geometry, review_context,
     screening_packet)
 
 VERSION = 'evidence-reviewed-shortlist/3'
@@ -186,6 +186,9 @@ and percentages while preserving small nonzero values; keep counts and coordinat
 exact. The supporting citations retain each original measurement.
 For an available length comparison, mention the chosen length or footprint in why_chosen and explain
 its binding-site or specificity tradeoff. Cite its reference duplex Tm or free energy. These reference proxies do not establish potency.
+If the request asks for target RNA accessibility and the full-window unpaired probability is available,
+explain how that prediction bears on the chosen footprint in why_chosen. Cite this ASO's
+target_accessibility_min_probability. A low probability may be a limitation of the choice.
 Cite 1–6 exact paths from that molecule's facts in evidence_paths, supporting both strengths and limits.
 Use the short f_ citation IDs supplied in paths for evidence_paths and for the path
 field of comparison_evidence. The host expands them to exact source paths. Copy
@@ -1278,14 +1281,22 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
                 if entry is None:
                     continue
                 item['evidence_paths'] = list(dict.fromkeys(expand_reference(path) for path in item['evidence_paths']))
-                if any((view.get('length_selection') or {}).get('comparison_status') == 'available'
-                       for view in entry.get('overview', ())):
+                compared = [f"/contexts/{view['context']}/" for view in entry.get('overview', ())
+                            if (view.get('length_selection') or {}).get('comparison_status') == 'available']
+                if compared:
                     if not re.search(r'\b(length|footprint|shorter|longer)\b|\d+[\s–‑-]*(nt|nucleotides?|mer)\b',
                                      item['why_chosen'], re.I):
                         errors.append('Explain the chosen ASO length in why_chosen.')
                     if not any(path.endswith(('/duplex_reference/tm_c', '/duplex_reference/delta_g_kcal_mol'))
                                for path in item['evidence_paths']):
                         errors.append('Support the length choice with a reference duplex value from this ASO.')
+                    if context.get('target_accessibility') is True:
+                        accessibility_paths = length_accessibility_paths(entry['facts'], compared)
+                        if accessibility_paths and (accessibility_paths.isdisjoint(item['evidence_paths'])
+                                or not re.search(r'accessib|unpair|expos|single[- ]stranded|\bopen(?:ing|ness)?\b', item['why_chosen'], re.I)):
+                            handles = [key for key, path in reference_paths.items() if path in accessibility_paths]
+                            errors.append(f"{item['candidate_id']}: explain the footprint's predicted RNA accessibility "
+                                          f"in why_chosen and cite one of {', '.join(handles)}. Keep screening counts in supporting evidence.")
                 for pointer in item['evidence_paths']:
                     try:
                         fact_value(entry, pointer)
