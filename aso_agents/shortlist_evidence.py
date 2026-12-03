@@ -190,6 +190,27 @@ def evidence_catalog(pool):
     return entries
 
 
+def length_comparison_site(entry):
+    """Match contiguous footprints by their RNA 5' edge within the same qualified job."""
+    views = entry.get('overview', ())
+    if len(views) != 1 or not entry.get('eligible'):
+        return None
+    view = views[0]
+    choice = view.get('length_selection') or {}
+    placement = view.get('binding_and_objective') or {}
+    intervals = placement.get('binding_intervals_1based') or []
+    if (choice.get('comparison_status') != 'available' or not choice.get('parent_job_id')
+            or not choice.get('reference') or len(intervals) != 1 or placement.get('strand') not in ('+', '-')):
+        return None
+    interval = intervals[0]
+    start, end = interval.get('start'), interval.get('end')
+    if (not interval.get('chrom') or type(start) is not int or type(end) is not int
+            or start < 1 or end - start + 1 != view.get('length')):
+        return None
+    strand = placement['strand']
+    return (choice['parent_job_id'], choice['reference'], interval['chrom'], strand, start if strand == '+' else end)
+
+
 def length_accessibility_paths(facts, prefixes):
     """Identify citations to the same measured full-window probability in its original context."""
     paths = set()

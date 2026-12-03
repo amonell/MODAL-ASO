@@ -191,6 +191,9 @@ def test_checked_reviewer_follows_binding_evidence_and_exports(tmp_path, referen
                 item["evidence_paths"] = ["/contexts/0/candidate_assessment/duplex_reference/tm_c"]
                 if explanations > 1 or len(preferred) == 1:
                     item["evidence_paths"].append("/contexts/0/target_accessibility_min_probability")
+                    handle = payload.get("same_start_length_phrases", {}).get(item["candidate_id"])
+                    if handle:
+                        item["why_chosen"] += " " + handle + "."
         return response, usage
     monkeypatch.setattr(shortlist_review, "_model_call", reviewer)
     picked, _, receipt = shortlist_review.recommend_panel(rows, goal, tmp_path, select_panel=selector(tmp_path),
@@ -412,3 +415,28 @@ def test_accessibility_citations_resolve_to_the_compared_window():
     assert length_accessibility_paths(facts, [prefix]) == {prefix + key for key in valid}
     facts[prefix + "target_accessibility/status"] = "unavailable"
     assert not length_accessibility_paths(facts, [prefix])
+
+
+@pytest.mark.parametrize("strand,edge", [("+", 100), ("-", 200)])
+def test_length_comparison_uses_the_same_rna_start(strand, edge):
+    from aso_agents.shortlist_evidence import length_comparison_site
+    from aso_agents.shortlist_facts import verified_phrases
+    def entry(length, start_on_rna, probability):
+        start = start_on_rna if strand == "+" else start_on_rna - length + 1
+        interval = {"chrom": "chr11", "start": start, "end": start + length - 1}
+        view = {"context": 0, "length": length, "length_selection": {"comparison_status": "available",
+                "parent_job_id": "p", "reference": REFERENCE.transcript},
+                "binding_and_objective": {"binding_intervals_1based": [interval], "strand": strand}}
+        return {"eligible": True, "overview": [view], "binding_sources": [["/contexts/0/start"]],
+                "facts": {"/contexts/0/start": start, "/contexts/0/length_nt": length,
+                          "/contexts/0/target_accessibility/status": "measured",
+                          "/contexts/0/target_accessibility_min_probability": probability,
+                          "/contexts/0/candidate_assessment/duplex_reference/tm_c": float(40 + length)}}
+    catalog = {"baseline": entry(20, edge, 0.04), "different_start": entry(18, edge + 1, 0.7),
+               "longer": entry(22, edge, 0.01), "shorter": entry(18, edge, 0.09)}
+    assert length_comparison_site(catalog["baseline"]) == length_comparison_site(catalog["longer"])
+    phrases = verified_phrases(catalog, ["baseline"], {}, compare_accessibility=True)
+    [comparison] = [f for f in phrases.values() if f.get("length_comparison")]
+    assert {ref["candidate_id"] for ref in comparison["sources"]} == {"baseline", "longer", "shorter"}
+    assert "0.09 and 58.0 °C for 18 nt" in comparison["text"]
+    assert "0.01 and 62.0 °C for 22 nt" in comparison["text"]

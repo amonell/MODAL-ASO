@@ -21,7 +21,8 @@ from .shortlist_facts import apply_mismatch_findings, mismatch_citation_findings
 from .candidate_presentation import molecule_key
 from .splice_recommendations import finite_number
 from .shortlist_evidence import (citation, clean, compact_packet, compact_screening_rows, digest,
-    evidence_catalog, fact_value, indexed_packet, length_accessibility_paths, molecule_id, nested_packet, panel_binding_geometry, review_context,
+    evidence_catalog, fact_value, indexed_packet, length_accessibility_paths, length_comparison_site,
+    molecule_id, nested_packet, panel_binding_geometry, review_context,
     screening_packet)
 
 VERSION = 'evidence-reviewed-shortlist/3'
@@ -189,6 +190,9 @@ its binding-site or specificity tradeoff. Cite its reference duplex Tm or free e
 If the request asks for target RNA accessibility and the full-window unpaired probability is available,
 explain how that prediction bears on the chosen footprint in why_chosen. Cite this ASO's
 target_accessibility_min_probability. A low probability may be a limitation of the choice.
+When same_start_length_phrases supplies a handle, use it in why_chosen and explain which side of
+the recorded tradeoff motivated the choice. Compare lengths at that RNA start. Comparisons to
+other placements describe different sites. A finalist's rank is not a library-wide maximum.
 Cite 1–6 exact paths from that molecule's facts in evidence_paths, supporting both strengths and limits.
 Use the short f_ citation IDs supplied in paths for evidence_paths and for the path
 field of comparison_evidence. The host expands them to exact source paths. Copy
@@ -1185,6 +1189,12 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
     batches = [part[start:start+16] for part in _batches([catalog[key] for key in selected_ids], include_overviews=True)
                for start in range(0, len(part), 16)] or [[]]
     length_comparators = {}
+    same_start = {}
+    if context.get('target_accessibility') is True:
+        for key, entry in catalog.items():
+            site = length_comparison_site(entry)
+            if site is not None:
+                same_start.setdefault(site, []).append(key)
     for key in ranked_ids:
         for view in catalog[key].get('overview', ()):
             choice = view.get('length_selection') or {}
@@ -1203,13 +1213,15 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
                 family = (choice.get('parent_job_id'), choice.get('reference'))
                 comparisons.extend(key for length, key in length_comparators.get(family, {}).items()
                                    if length != view['length'])
-        other_ids = dict.fromkeys([*comparisons, *ranked_ids])
+        matched = [key for entry in batch for key in same_start.get(length_comparison_site(entry), ())]
+        other_ids = dict.fromkeys([*matched, *comparisons, *ranked_ids])
         for key in [key for key in other_ids if key not in ids][:8]:
             proposed = evidence_entries + [catalog[key]]
             if len(json.dumps(compact_packet(proposed, include_overviews=True), separators=(',', ':'))) <= MAX_PACKET_CHARACTERS:
                 evidence_entries = proposed
         allowed = {e['id']: e for e in evidence_entries}
-        phrases = verified_phrases(allowed, ids, binding_geometry)
+        phrases = verified_phrases(allowed, ids, binding_geometry, compare_accessibility=bool(same_start))
+        length_handles = {fact['candidate_id']: handle for handle, fact in phrases.items() if fact.get('length_comparison')}
         packet = compact_packet(evidence_entries, citation_numbers=True, include_overviews=True)
         reference_paths = {key: path for fact in packet['facts'] for key, path in fact['paths'].items()}
         def expand_reference(path):
@@ -1291,6 +1303,10 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
                                for path in item['evidence_paths']):
                         errors.append('Support the length choice with a reference duplex value from this ASO.')
                     if context.get('target_accessibility') is True:
+                        handle = length_handles.get(item['candidate_id'])
+                        if handle and phrases[handle]['text'].casefold() not in item['why_chosen'].casefold():
+                            errors.append(f"{item['candidate_id']}: use {handle} in why_chosen for the same-start "
+                                          "length comparison. Keep the rest of the sentence short.")
                         accessibility_paths = length_accessibility_paths(entry['facts'], compared)
                         if accessibility_paths and (accessibility_paths.isdisjoint(item['evidence_paths'])
                                 or not re.search(r'accessib|unpair|expos|single[- ]stranded|\bopen(?:ing|ness)?\b', item['why_chosen'], re.I)):
@@ -1320,6 +1336,8 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
             'binding_geometry': binding_geometry,
             'coordinate_observations': [{'candidate_id': key, 'observations': entry.get('coordinate_observations', [])}
                                         for key, entry in allowed.items() if entry.get('coordinate_observations')]}
+        if length_handles:
+            payload['same_start_length_phrases'] = length_handles
         audit_evidence = {**screening_packet(evidence_entries, include_provenance=True, local_ids=False),
                           'candidate_overviews': packet['candidate_overviews']}
         if not selected_ids:
