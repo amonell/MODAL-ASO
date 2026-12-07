@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.1.1 — 2026-12-07
+
+- MODAL-ASO scores conserved gapmers on the required mature transcripts in each species before choosing a panel. The full-library CSV ranks candidates by their lowest predicted inhibition across these transcripts. It identifies missing predictions and records each candidate’s GC content and target RNA accessibility.
+- Within comparable search scopes, native panel selection considers exact and one-mismatch hits to other annotated genes in either species. It then uses the lowest predicted inhibition in five-percentage-point bands, full-site RNA accessibility, and GC proximity to 50%. Exact target conservation and the off-target mismatch budget are independent settings.
+- Reopening a saved, limited library recovers omitted candidates from the matching unselected-candidate file. The report states the available and expected counts when that file is missing or inconsistent. OligoAI reports now record the MODAL-ASO version and, in a source checkout, the commit.
+- The release also includes the updated quick start, reference intake and GPU diagnostics already merged into `main`.
+
 ## 1.1.0 — 2026-11-19
 
 ### Browser interface
