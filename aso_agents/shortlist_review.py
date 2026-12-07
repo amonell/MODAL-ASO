@@ -59,7 +59,10 @@ expression context, applicable motifs, conservation, accessibility, and activity
 when recorded. Check deletion and replacement perturbations separately, including
 opposing signs. Respect OligoAI dose, delivery, transcript, species and chemistry
 coverage; compare predictions under comparable conditions. Missing evidence stays
-unknown. Complete off-target searches and zero matches describe the declared scope.
+unknown. For conserved gapmer knockdown in all requested species, compare the
+lowest required-species inhibition prediction, per-species exact and near matches,
+and target RNA accessibility across the eligible library before choosing the panel.
+Complete off-target searches and zero matches describe the declared scope.
 Gene counts and locus counts have different units. Local site scores describe
 perturbations; keep transcript-product proportions and protein effects unresolved.
 Use chemistry-specific motif applicability. Treat reference duplex Tm as descriptive.

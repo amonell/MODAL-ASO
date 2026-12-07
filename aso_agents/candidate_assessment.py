@@ -194,8 +194,14 @@ def assess_candidates(rows, goal):
         if not molecule:
             missing.append("attested_physical_chemistry")
         accessibility = row.get("target_accessibility")
-        if not isinstance(accessibility, dict) or accessibility.get("status") != "measured":
+        joint = row.get("oligoai_evaluation") or {}
+        if ((not isinstance(accessibility, dict) or accessibility.get("status") != "measured")
+                and joint.get("minimum_target_unpaired_probability") is None):
             missing.append("target_RNA_accessibility")
+        if joint.get("required_mature_transcripts") and joint.get("minimum_predicted_inhibition_percent") is None:
+            missing.append("required_species_mature_RNA_activity")
+        if joint.get("required_mature_transcripts") and not joint.get("other_gene_counts_by_species") and "complete_off_target_screen" not in missing:
+            missing.append("complete_off_target_screen")
         native_status = row.get("recommendation_status")
         guard_priority = row.get("safeguard_priority") or {}
         guard_status = guard_priority.get("status", "not_requested")
@@ -252,7 +258,13 @@ def rank_candidates(rows):
         key = json.dumps([screen.get("mismatch_budget"),screen.get("unit"),screen.get("references_by_species"),
                           screen.get("expression_tissue"),
                           row.get("program_id"),row.get("ranking_scope") or row.get("job_id")], sort_keys=True)
-        if screen.get("unit") in {None,"","unresolved"} or not screen.get("references_by_species"):
+        activity = row.get("oligoai_evaluation") or {}
+        if activity.get("required_mature_transcripts"):
+            # Activity remains comparable when a whole cohort lacks screen data.
+            # Unverified hit counts do not enter the conserved-gapmer sort.
+            key = (key, json.dumps([activity["required_mature_transcripts"], activity.get("conditions"),
+                                    activity.get("screen_mismatch_budget")], sort_keys=True))
+        elif screen.get("unit") in {None,"","unresolved"} or not screen.get("references_by_species"):
             key = (key, index)  # Missing search identity cannot establish comparability.
         groups.setdefault(key, []).append((index,row))
     ranked = list(rows)
@@ -261,6 +273,10 @@ def rank_candidates(rows):
             index,row = item
             assessment = row.get("candidate_assessment") or {}
             screen = assessment.get("off_target") or {}
+            activity = row.get("oligoai_evaluation") or {}
+            if activity.get("required_mature_transcripts"):
+                from .conserved_gapmer_activity import triage_key
+                return evidence_sort_key(row), triage_key(activity), index
             counts = (tuple(v if v is not None else math.inf for v in screen.get("counts_by_mismatch", []))
                       if screen.get("status") == "complete_within_declared_scope" else (math.inf,)*4)
             applicable = sum(flag["applicability"] in {"matches_studied_chemistry", "user_defined"}
@@ -309,6 +325,10 @@ def write_assessment_artifacts(pool, selected, goal, directory, *, review=None):
         native = a.get("native_prediction") or {}
         if native.get("directional_status"):
             reasons.append("Native directional evidence: " + str(native["directional_status"]) + ".")
+        activity = row.get("oligoai_evaluation") or {}
+        if activity.get("minimum_predicted_inhibition_percent") is not None:
+            reasons.append(f"Lowest required-species mature RNA inhibition prediction "
+                           f"{activity['minimum_predicted_inhibition_percent']:.2f}%.")
         guards = a.get("splice_safeguards") or {}
         if guards.get("status") not in {None, "not_requested"}:
             reasons.append("Splice safeguards: " + str(guards["status"]) + ".")

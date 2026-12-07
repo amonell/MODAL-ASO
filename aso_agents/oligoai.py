@@ -17,6 +17,7 @@ import sys
 
 from .response_artifacts import digest, write_json
 from .oligoai_readiness import OligoAIUnavailable
+from . import __version__, conserved_gapmer_activity
 
 SOURCE_REVISION = "487e96177e8e2d736654de5b52b39a34401fd0a5"
 MODEL_REVISION = "a9d91f4ca370cead8e0571e14a16d48a63d0ecee"
@@ -33,6 +34,19 @@ SCOPE = ("OligoAI predicts RNA reduction through RNase H activity in vitro. Its 
 
 def reverse_complement(sequence):
     return sequence.upper().replace("U", "T").translate(str.maketrans("ACGTN", "TGCAN"))[::-1]
+
+
+@lru_cache(maxsize=1)
+def harness_version():
+    root = Path(__file__).resolve().parents[1]
+    value = {"version": __version__}
+    if (root / ".git").exists():
+        try:
+            value["checkout_commit"] = subprocess.check_output(
+                ["git", "-C", str(root), "rev-parse", "HEAD"], stderr=subprocess.DEVNULL, text=True).strip()
+        except (OSError, subprocess.CalledProcessError):
+            pass
+    return value
 
 
 def condition_options(goal, program=None):
@@ -181,6 +195,9 @@ def target_references(goal, runtime, *, catalog=None, cdna=None, genomes=None):
         common = {"label": str(label), "transcript_id": entry.get("transcript_id") or entry.get("id") or str(label),
                   "species": binding.get("species") or entry.get("species") or species,
                   "assembly": binding.get("assembly"), "provenance": provenance}
+        versioned = (entry.get("metadata") or {}).get("versioned_id")
+        if versioned and versioned.split(".")[0] == common["transcript_id"].split(".")[0]:
+            common["versioned_transcript_id"] = versioned
         exons = entry.get("exons_tx") or []
         chrom = entry.get("chrom") or entry.get("seq_region_name") or (entry.get("metadata") or {}).get("seq_region_name")
         strand = entry.get("strand")
@@ -230,7 +247,8 @@ def matching_contexts(sequence, references):
     # Prefer pre-mRNA contexts for a transcript when that reference has a match.
     ordered = sorted(references, key=lambda item: item["kind"] != "pre_mrna")
     for ref in ordered:
-        if ref["kind"] == "mature_rna" and ref["label"] in premrna_labels:
+        identity = (ref.get("species"), ref["label"], ref.get("transcript_id"))
+        if ref["kind"] == "mature_rna" and identity in premrna_labels:
             continue
         full = str(ref["sequence"]).upper().replace("U", "T")
         if set(full) - set("ACGTN"):
@@ -248,7 +266,7 @@ def matching_contexts(sequence, references):
                               "flank_padding_nt": max(0, 50 - index) + max(0, end + 50 - len(full)),
                               "masked_flank_nt": context.count("N")})
                 if ref["kind"] == "pre_mrna":
-                    premrna_labels.add(ref["label"])
+                    premrna_labels.add(identity)
                     gstart = ref["genomic_start0"] + index if ref["strand"] == "+" else ref["genomic_end0"] - end
                     entry["binding_interval_bed0_half_open"] = [ref["chrom"], gstart, gstart + len(target)]
                 result.append(entry)
@@ -348,6 +366,7 @@ def evaluate_candidates(rows, goal, output_dir, *, references=None, runtime=None
         return {}
     result = {"schema_version": "modal-aso-oligoai-evaluation/1.0", "scope": SCOPE,
               "candidate_scope": candidate_scope,
+              "modal_aso": harness_version(),
               "model_sha256": MODEL_SHA256, "source_revision": SOURCE_REVISION,
               "model_revision": MODEL_REVISION, "candidates": []}
     try:
@@ -363,7 +382,18 @@ def evaluate_candidates(rows, goal, output_dir, *, references=None, runtime=None
             needs_references |= settings["enabled"] and not settings.get("unresolved_conditions")
         except (TypeError, ValueError):
             pass
-    if needs_references:
+    mature_rows = {index for index, row in candidates if conserved_gapmer_activity.uses_conserved_cdna(row, goal)}
+    scope = conserved_gapmer_activity.requested_scope(goal) if mature_rows else {}
+    supplied_references = references is not None
+    joint_refs = references if supplied_references else []
+    if needs_references and scope and not supplied_references:
+        try:
+            joint_refs, errors = conserved_gapmer_activity.joint_references(goal, runtime, scope)
+            if errors:
+                result["mature_reference_errors"] = errors
+        except Exception as exc:
+            result["mature_reference_errors"] = {"resolution": f"{type(exc).__name__}: {exc}"}
+    if needs_references and (not scope or len(mature_rows) < len(candidates)):
         try:
             references = references if references is not None else target_references(goal, runtime)
         except Exception as exc:
@@ -376,6 +406,10 @@ def evaluate_candidates(rows, goal, output_dir, *, references=None, runtime=None
         identity = row.get("input_row_id") or f"candidate_{index}"
         entry = {"candidate_id": identity, "candidate_number": index, "name": row.get("name") or identity,
                  "status": "unavailable", "contexts": []}
+        row_refs = references
+        if scope and index in mature_rows:
+            required, row_refs = conserved_gapmer_activity.candidate_references(row, scope, joint_refs)
+            entry.update(required_mature_transcripts=required, program_id=row.get("program_id"), job_id=row.get("job_id"))
         result["candidates"].append(entry)
         try:
             row_conditions = candidate_conditions(row, goal)
@@ -394,7 +428,7 @@ def evaluate_candidates(rows, goal, output_dir, *, references=None, runtime=None
             entry.update(antisense_5to3=record["antisense_5to3"], physical_molecule_sha256=record["physical_molecule_sha256"])
             entry["unencoded_chemistry"] = {key: record[key] for key in ("base_modifications_5to3", "PS_stereochemistry")}
             record, sugars, bonds = model_chemistry(row, goal)
-            contexts = matching_contexts(record["antisense_5to3"], references)
+            contexts = matching_contexts(record["antisense_5to3"], row_refs)
             if not contexts:
                 raise ValueError("no_exact_antisense_site_in_available_target_references")
             for context in contexts:
@@ -451,9 +485,25 @@ def evaluate_candidates(rows, goal, output_dir, *, references=None, runtime=None
             for entry in result["candidates"]:
                 if entry["status"] == "pending":
                     entry.update(status="error", reason=result["inference_error"])
+    for (_, row), entry in zip(candidates, result["candidates"]):
+        if "required_mature_transcripts" in entry:
+            conserved_gapmer_activity.summarize(entry)
+            conserved_gapmer_activity.annotate_screen(entry, row)
+    if scope and joint_refs and goal.get("target_accessibility") is not False:
+        result["mature_target_accessibility"] = conserved_gapmer_activity.annotate_accessibility(
+            result["candidates"], joint_refs, directory / "accessibility")
+    ranking_csv = conserved_gapmer_activity.write_library_ranking(result["candidates"], directory)
+    if ranking_csv:
+        result["activity_ranking_csv"] = ranking_csv
     result["status"] = "complete" if all(c["status"] == "predicted" for c in result["candidates"]) else "incomplete"
     result["predicted_count"] = sum(c["status"] == "predicted" for c in result["candidates"])
     result["candidate_count"] = len(candidates)
+    for _, row in candidates:
+        coverage = (row.get("source_annotations") or {}).get("incomplete_saved_gapmer_pool")
+        if coverage:
+            result.update(status="incomplete", candidate_scope="available_rows_of_previously_limited_pool",
+                          saved_pool_coverage=coverage)
+            break
     result["artifact_json"] = str(directory / "evaluation.json")
     result["artifact_csv"] = str(directory / "predictions.csv")
     write_json(result["artifact_json"], result)
@@ -521,7 +571,19 @@ def markdown_section(evaluation, *, report_dir=None, preview_limit=40):
                       "The ASO explorer and predictions CSV include the full results."])
     lines.extend(["", f"Model: `{MODEL_FILE}`; OligoAI source `{SOURCE_REVISION[:12]}`. "
                   f"Evaluated {evaluation.get('predicted_count', 0)}/{evaluation.get('candidate_count', 0)} gapmers."])
-    for label, field in (("Complete OligoAI evidence", "artifact_json"), ("OligoAI predictions CSV", "artifact_csv")):
+    if evaluation.get("modal_aso"):
+        software = evaluation["modal_aso"]
+        lines.append(f"MODAL-ASO {software['version']}" + (f" (checkout {software['checkout_commit']})."
+                     if software.get("checkout_commit") else "."))
+    if evaluation.get("activity_ranking_csv"):
+        lines.append("The conserved-gapmer activity ranking uses the lowest predicted inhibition across the required "
+                     "mature transcripts and species under the same assay conditions. Missing required results have no activity rank.")
+    if evaluation.get("saved_pool_coverage"):
+        coverage = evaluation["saved_pool_coverage"]
+        lines.append(f"The saved selection contains {coverage['available_count']} of {coverage['eligible_count']} eligible rows. "
+                     "Full-pool scoring requires the matching unselected-candidate file.")
+    for label, field in (("Complete OligoAI evidence", "artifact_json"), ("OligoAI predictions CSV", "artifact_csv"),
+                         ("Conserved gapmers ranked by OligoAI activity (CSV)", "activity_ranking_csv")):
         if evaluation.get(field):
             path = str(evaluation[field])
             if report_dir:

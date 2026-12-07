@@ -27575,6 +27575,43 @@ def _load_candidate_rows_from_json(path: Path) -> List[Dict[str, Any]]:
     return [dict(row) for row in rows if isinstance(row, dict)]
 
 
+def _gapmer_unselected_path(path):
+    return path.with_name(f"{path.stem}.candidate_limit_unselected{path.suffix or '.json'}")
+
+
+def _saved_gapmer_assessment_rows(path):
+    """Reunite the selected and unselected sides of a native pre-assessment limit."""
+    payload = _read_json_object_file(path)
+    rows = [row for row in payload.get("rows") or [] if isinstance(row, dict)]
+    receipt = payload.get("candidate_selection") or {}
+    if not isinstance(receipt, dict):
+        return rows
+    omitted = receipt.get("unselected_record_count", receipt.get("unselected_count"))
+    if type(omitted) is not int or omitted <= 0:
+        return rows
+    eligible = receipt.get("eligible_record_count", receipt.get("eligible_count"))
+    if type(eligible) is int and len(rows) == eligible:
+        return rows
+    companion = _gapmer_unselected_path(path)
+    other = _read_json_object_file(companion)
+    alternatives = other.get("rows")
+    fields = ("method", "candidate_limit", "eligible_count", "selected_count", "unselected_count", "output_path")
+    saved = other.get("candidate_selection") or {}
+    if (len(rows) == receipt.get("selected_record_count", receipt.get("selected_count"))
+            and eligible == len(rows) + omitted and Path(str(receipt.get("output_path") or "")).name == path.name
+            and isinstance(saved, dict) and all(key in receipt and saved.get(key) == receipt[key] for key in fields)
+            and isinstance(alternatives, list) and len(alternatives) == omitted
+            and all(isinstance(r, dict) for r in alternatives)):
+        from .artifact_io import json_sha256
+        records = {json_sha256(row) for group in (rows, alternatives) for row in group}
+        if len(records) == eligible:
+            return [*rows, *alternatives]
+    # Historical reports can travel without their companion. Keep visible scores
+    # for the available records and carry the known shortfall into the evaluation.
+    coverage = {"eligible_count": eligible, "available_count": len(rows), "unselected_path": str(companion)}
+    return [{**row, "incomplete_saved_gapmer_pool": coverage} for row in rows]
+
+
 def _generated_candidate_sources(
     run_dir: str, structured_goal: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
@@ -27639,6 +27676,7 @@ def _collect_generated_candidate_rows(
 ) -> List[Dict[str, Any]]:
     root = Path(run_dir)
     candidate_paths, job_source_meta, route_candidate_paths, ordered_roles = _generated_candidate_sources(run_dir, structured_goal)
+    gapmer_path = _canonical_gapmer_candidate_path(run_dir)
     rows: List[Dict[str, Any]] = []
     # A splice route is a selection view. Its compact CSV can omit screening
     # fields already measured in the scored-tile table. Rejoin only on the full
@@ -27654,7 +27692,9 @@ def _collect_generated_candidate_rows(
     for path in candidate_paths:
         if not path.exists() or path.is_dir():
             continue
-        if path.suffix.lower() == ".json":
+        if path == gapmer_path and path.suffix.lower() == ".json":
+            loaded_rows = _saved_gapmer_assessment_rows(path)
+        elif path.suffix.lower() == ".json":
             loaded_rows = _load_candidate_rows_from_json(path)
         else:
             loaded_rows = _load_candidate_rows_from_csv(path)
@@ -29702,6 +29742,9 @@ def _emit_v2_generated_design_artifacts(run_dir: str, *, review_recommendations=
     dependencies = {path for paths in stage_sources.values() for path in paths
                     if path != _run_path(run_dir, "generated_aso_set.json") and path != output}
     dependencies.update(candidates)
+    gapmer_path = _canonical_gapmer_candidate_path(run_dir)
+    if gapmer_path is not None and gapmer_path.suffix.lower() == ".json":
+        dependencies.add(_gapmer_unselected_path(gapmer_path))
     dependencies.add(_run_path(run_dir, "tiling", "scored_tiles.json"))
     for results_name in ("gapmer_tiling_results", "tiling_results"):
         filtering = ((context.get("final_payload") or {}).get(results_name) or {}).get("required_evidence_filtering") or {}
@@ -29966,7 +30009,7 @@ def _build_v2_generated_design_artifacts(run_dir: str, *, review_recommendations
     annotate_candidate_exon_identity(eligible_rows, structured_goal)
     from .chemical_identity import attest_candidate_rows
     from .candidate_assessment import assess_candidates, write_assessment_artifacts
-    assessment_pool = assess_candidates(attest_candidate_rows(eligible_rows, structured_goal), structured_goal)
+    assessment_pool = attest_candidate_rows(eligible_rows, structured_goal)
     # Activity belongs to the full assessed library, independent of panel size
     # and selection. The evaluator deduplicates identical model inputs and the
     # runner batches inference; selected copies retain their attached evidence.
@@ -29974,6 +30017,7 @@ def _build_v2_generated_design_artifacts(run_dir: str, *, review_recommendations
     oligoai_evaluation = evaluate_candidates(
         assessment_pool, structured_goal, generated_set_path.parent, runtime=_goal_runtime_module(),
         candidate_scope="assessed_pool_before_panel_selection")
+    assessment_pool = assess_candidates(assessment_pool, structured_goal)
     eligible_rows = [row for row in assessment_pool if row["candidate_assessment"]["selection_eligible"]]
     eligible_rows = [row for _, row in _sort_generated_candidate_indexed_rows(list(enumerate(eligible_rows)))]
     from .shortlist_evidence import review_request
@@ -30151,6 +30195,8 @@ def _build_v2_generated_design_artifacts(run_dir: str, *, review_recommendations
         **({"oligoai_evaluation": oligoai_evaluation,
             "oligoai_evaluation_json": oligoai_evaluation["artifact_json"],
             "oligoai_predictions_csv": oligoai_evaluation["artifact_csv"]} if oligoai_evaluation else {}),
+        **({"oligoai_activity_ranking_csv": oligoai_evaluation["activity_ranking_csv"]}
+           if oligoai_evaluation.get("activity_ranking_csv") else {}),
     }
 
 
@@ -55315,9 +55361,7 @@ def _apply_gapmer_constraints_to_result(
         }
         if unselected_rows:
             input_path = Path(final_path)
-            unselected_path = input_path.with_name(
-                f"{input_path.stem}.candidate_limit_unselected{input_path.suffix or '.json'}"
-            )
+            unselected_path = _gapmer_unselected_path(input_path)
             unselected_payload = deepcopy(selection_payload)
             unselected_payload["rows"] = unselected_rows
             unselected_payload["candidate_selection"] = deepcopy(candidate_selection)
