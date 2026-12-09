@@ -1,4 +1,6 @@
 include uv.lock CITATION.cff CHANGELOG.md CONTRIBUTING.md
+include consistency_sandbox/compare_runs.py consistency_sandbox/run_batch.py consistency_sandbox/README.md
+include consistency_sandbox/prompts/*.txt
 recursive-include docs *.md *.png
 recursive-include ci *.py *.sh
 recursive-include tests/fixtures *.json
