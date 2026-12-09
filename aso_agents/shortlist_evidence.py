@@ -175,6 +175,10 @@ def evidence_catalog(pool):
                                   if k in {'status', 'priority'}},
             'unavailable_evidence': assessment.get('unavailable_evidence'),
             'activity': {'status': activity.get('status'), 'conditions': activity.get('conditions'),
+                **{k: activity[k] for k in ('required_mature_transcripts', 'missing_mature_references',
+                    'minimum_predicted_inhibition_percent', 'predicted_inhibition_percent_by_species',
+                    'activity_rank', 'minimum_target_unpaired_probability', 'other_gene_counts_by_species')
+                   if k in activity},
                 'contexts': [{k: v for k, v in item.items() if k in {
                     'transcript_id', 'label', 'species', 'assembly', 'kind', 'status',
                     'context_basis', 'predicted_inhibition_percent', 'flank_padding_nt',

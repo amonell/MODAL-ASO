@@ -62,9 +62,6 @@ def _resolve_num_mismatches(structured_goal: Dict[str, Any], default: int = 2) -
             off_target = constraints.get("off_target_evaluation")
             if isinstance(off_target, dict):
                 candidates.append(off_target.get("max_mismatches"))
-            match_policy = constraints.get("match_policy")
-            if isinstance(match_policy, dict):
-                candidates.append(match_policy.get("max_mismatches"))
         evaluation_targets = structured_goal.get("evaluation_targets")
         if isinstance(evaluation_targets, dict):
             off_target = evaluation_targets.get("off_target")
@@ -73,6 +70,10 @@ def _resolve_num_mismatches(structured_goal: Dict[str, Any], default: int = 2) -
                 if isinstance(match_policy, dict):
                     candidates.append(match_policy.get("max_mismatches"))
                 candidates.append(off_target.get("max_mismatches"))
+        # Retain the legacy unscoped fallback after the explicit off-target settings.
+        policy = constraints.get("match_policy") if isinstance(constraints, dict) else None
+        if isinstance(policy, dict) and policy.get("scope") not in ("on_target", "intended_target", "cross_species_conservation"):
+            candidates.append(policy.get("max_mismatches"))
     for candidate in candidates:
         parsed = _coerce_non_negative_int(candidate)
         if parsed is not None:
