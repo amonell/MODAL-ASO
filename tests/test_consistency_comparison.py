@@ -21,7 +21,7 @@ def batch(root, name, repeats, model):
 
 
 def capture(path, repeat, *, members=("first", "second"), tools=("intake", "export"),
-            status="run_complete", review="completed", code=0):
+            status="run_complete", review="completed", code=0, modality="steric"):
     run = path / "mef2c" / f"repeat_{repeat:02d}"
     write(run / "capture.json", {"status": status, "case": "mef2c", "repeat": repeat, "exit_code": code})
     for filename, content in (("prompt.txt", "saved request"), ("reply.txt", "saved response")):
@@ -30,6 +30,8 @@ def capture(path, repeat, *, members=("first", "second"), tools=("intake", "expo
     write(run / "result.json", {"status": status, "run_dir": "/former/location/output/goal",
         "state_path": "/former/location/output/goal/artifacts/controller/agentic_1/run_state.json"})
     native = run / "output" / "goal" / "artifacts"
+    write(native / "intake" / "structured_goal.json",
+          {"design_programs": [{"program_id": path.name, "modality": modality, "intent": "binding"}]})
     write(native / "controller" / "agentic_1" / "run_state.json",
           {"tool_history": [{"tool": tool, "status": "ok", "ts": path.name} for tool in tools]})
     write(native / "candidates" / "recommended_shortlist.json",
@@ -41,7 +43,7 @@ def test_compare_repeats_and_models_from_moved_captures(tmp_path):
     a, b = batch(tmp_path, "A", 3, "model-A"), batch(tmp_path, "B", 2, "model-B")
     capture(a, 1)
     capture(a, 2, members=("second", "first"))
-    capture(b, 1, tools=("intake", "check", "export"))
+    capture(b, 1, tools=("intake", "check", "export"), modality="gapmer")
     later = capture(b, 2, status="needs_user_input")
     (later / "clarifications.jsonl").write_text('{"questions":["context?"],"reply":null}\n')
     program = Path(__file__).resolve().parents[1] / "consistency_sandbox" / "compare_runs.py"
@@ -55,9 +57,10 @@ def test_compare_repeats_and_models_from_moved_captures(tmp_path):
     assert within["agreement"]["panel_membership"]["fraction"] == 1
     assert within["agreement"]["panel_order"]["fraction"] == 0
     assert across["planned_pairs"] == 6
-    assert across["agreement"]["outcome"] == {"agree": 2, "pairs": 4, "fraction": 0.5}
+    assert across["agreement"]["outcome"] == {"agree": 2, "pairs": 4, "fraction": 0.5, "unavailable_pairs": 0}
+    assert across["agreement"]["program_choices"]["fraction"] == 0.5
     assert across["agreement"]["tool_history"]["fraction"] == 0.5
-    assert across["agreement"]["panel_order"] == {"agree": 1, "pairs": 2, "fraction": 0.5}
+    assert across["agreement"]["panel_order"] == {"agree": 1, "pairs": 2, "fraction": 0.5, "unavailable_pairs": 2}
     assert across["agreement"]["clarifications"]["fraction"] == 0.5
     assert report["batches"][0]["attempts"][0]["sources"]["run_state.json"].startswith("output/goal/")
 
@@ -79,6 +82,6 @@ def test_failed_provisional_empty_and_different_inputs(tmp_path):
     assert rows[5]["panel"] is None and rows[5]["warnings"]
     result = report["comparisons"][0]
     assert result["different_input_pairs"] == 5
-    assert result["agreement"]["panel_membership"] == {"agree": 1, "pairs": 1, "fraction": 1.0}
+    assert result["agreement"]["panel_membership"] == {"agree": 1, "pairs": 1, "fraction": 1.0, "unavailable_pairs": 9}
     with pytest.raises(ValueError, match="only once"):
         compare([a, a])

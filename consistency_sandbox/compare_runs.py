@@ -40,7 +40,7 @@ def read_attempt(batch, case, repeat):
     warnings = []
     row = {"case": case, "repeat": repeat, "directory": str(directory), "warnings": warnings,
            "input_sha256": None, "outcome": None, "completed": False, "tool_history": None,
-           "clarifications": None, "review_status": None, "panel": None, "sources": {}}
+           "clarifications": None, "program_choices": None, "review_status": None, "panel": None, "sources": {}}
 
     def artifact(path):
         if path is None or not path.is_file() or not path.resolve().is_relative_to(directory):
@@ -100,9 +100,14 @@ def read_attempt(batch, case, repeat):
     if result and row["tool_history"] is None:
         warnings.append("Tool history unavailable")
 
+    run = local_output(output, result.get("run_dir"))
+    goal = artifact(resolve_run_file(run, "structured_goal.json")) if run else {}
+    programs = goal.get("design_programs")
+    if isinstance(programs, list) and all(isinstance(p, dict) and isinstance(p.get("modality"), str)
+                                          and isinstance(p.get("intent"), str) for p in programs):
+        row["program_choices"] = sorted([p["modality"], p["intent"]] for p in programs)
     if not row["completed"]:
         return row
-    run = local_output(output, result.get("run_dir"))
     path = resolve_run_file(run, "recommended_shortlist.json") if run else None
     if path is None and isinstance(result.get("artifacts"), dict):
         path = local_output(output, result["artifacts"].get("recommended_shortlist_json"))
@@ -152,7 +157,7 @@ def compare_case(left, right, case):
     second = [row for row in right["attempts"] if row["case"] == case]
     pairs = combinations(first, 2) if left is right else product(first, second)
     metrics = {key: {"agree": 0, "pairs": 0} for key in (
-        "outcome", "clarifications", "tool_history", "review_status", "panel_membership", "panel_order")}
+        "outcome", "clarifications", "tool_history", "program_choices", "review_status", "panel_membership", "panel_order")}
     counts = Counter()
     for a, b in pairs:
         counts["planned"] += 1
@@ -170,6 +175,7 @@ def compare_case(left, right, case):
             tally["pairs"] += 1
             tally["agree"] += set(x) == set(y) if key == "panel_membership" else x == y
     for tally in metrics.values():
+        tally["unavailable_pairs"] = counts["planned"] - counts["missing_input"] - counts["different_input"] - tally["pairs"]
         tally["fraction"] = tally["agree"] / tally["pairs"] if tally["pairs"] else None
     return {"case": case, "batches": [left["batch_id"], right["batch_id"]], "planned_pairs": counts["planned"],
             "missing_input_pairs": counts["missing_input"], "different_input_pairs": counts["different_input"],
