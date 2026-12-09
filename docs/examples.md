@@ -10,6 +10,13 @@ required inputs are collected before detailed design planning.
 modal-aso "Design 10 RNase H-active gapmer ASOs targeting human PCSK9 mRNA."
 ```
 
+With no requested length, new runs can compare the starting length with candidates two nucleotides
+shorter and longer. The reviewer chooses from the assessed molecules within the requested panel count.
+This applies to the human MANE Select references for ANGPTL3, APOC3, CIDEB, HAO1, HSD17B13, LPA,
+NPC1L1, PCSK9 and TTR, plus mature-transcript MAPT gapmer designs. Exact lengths, requested ranges
+and fixed architectures keep their specified lengths. A reference mismatch, insufficient binding
+evidence or a skipped review keeps the chemistry baseline. [Reference annotation](https://www.gencodegenes.org/human/release_42.html)
+
 **Splice modulation**
 
 ```bash

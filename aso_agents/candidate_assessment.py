@@ -12,7 +12,7 @@ import math
 from pathlib import Path
 import re
 
-from .candidate_presentation import molecule_key
+from .candidate_presentation import molecule_key, physical_length
 
 VERSION = "candidate-assessment/2"
 IUPAC = {**dict(zip("ACGT", "ACGT")), "R":"AG", "Y":"CT", "S":"GC", "W":"AT",
@@ -172,6 +172,7 @@ def assess_candidates(rows, goal):
     result = []
     for original in rows:
         row = deepcopy(original)
+        row["length_nt"] = physical_length(row)
         molecule = row.get("molecule_specification") or {}
         sequence = molecule.get("antisense_5to3") or row.get("synthesized_antisense_sequence") or ""
         sequence = sequence.upper().replace("U", "T")
@@ -226,7 +227,29 @@ def assess_candidates(rows, goal):
                 "selection_rank":row.get("selection_rank"), "ranking_scope":row.get("ranking_scope") or row.get("job_id"),
                 "selection_score_components":row.get("selection_score_components")}}
         result.append(row)
+    _check_comparable_lengths(result)
     return result
+
+
+def _check_comparable_lengths(rows):
+    families = {}
+    for row in rows:
+        selection = row.get("length_selection") or {}
+        if selection.get("source") == "binding_evidence_comparison":
+            key = (selection["parent_job_id"], selection["reference"])
+            families.setdefault(key, []).append(row)
+    for family in families.values():
+        lengths = {row["length_nt"] for row in family if row["candidate_assessment"]["selection_eligible"]
+                   and row["candidate_assessment"]["duplex_reference"].get("tm_c") is not None}
+        for row in family:
+            selection = row["length_selection"]
+            assessment = row["candidate_assessment"]
+            available = (selection["baseline_nt"] in lengths and len(lengths) > 1
+                         and assessment["duplex_reference"].get("tm_c") is not None)
+            selection["comparison_status"] = "available" if available else "insufficient_binding_evidence"
+            if selection["alternative"] and not available:
+                assessment["selection_eligible"] = False
+                assessment["unavailable_evidence"].append("comparable_length_binding_evidence")
 
 
 def evidence_sort_key(row):
@@ -294,7 +317,8 @@ def write_assessment_artifacts(pool, selected, goal, directory, *, review=None):
     """Retain full pre-selection evidence and a distinct, explained shortlist."""
     directory = Path(directory)
     from .candidate_export_evidence import export_context, named_rank_components, with_native_ranks, candidate_context_key
-    pool = [{**row, 'recommendation_rank_components':named_rank_components(row)} for row in with_native_ranks(pool)]
+    pool = [{**row, 'length_nt': physical_length(row), 'recommendation_rank_components':named_rank_components(row)}
+            for row in with_native_ranks(pool)]
     rank_lookup = {candidate_context_key(row):row for row in reversed(pool)}
     selected = [{**row, **{key:rank_lookup.get(candidate_context_key(row),{}).get(key,row.get(key))
                           for key in ('native_rank','native_rank_basis')}} for row in selected]
@@ -336,7 +360,8 @@ def write_assessment_artifacts(pool, selected, goal, directory, *, review=None):
             reasons.append("Unavailable evidence: " + ", ".join(a["unavailable_evidence"]) + ".")
         from .shortlist_evidence import molecule_id
         recommendation = (review.get("recommendations") or {}).get(molecule_id(row)) or {}
-        records.append({"recommendation_order":rank,"antisense_5to3":row.get("synthesized_antisense_sequence"),
+        records.append({"length_nt": physical_length(row), "length_selection": row.get("length_selection"),
+            "recommendation_order":rank,"antisense_5to3":row.get("synthesized_antisense_sequence"),
             "molecule_identity":molecule_key(row),"assessment":a,
             "molecule_specification":row.get("molecule_specification"),
             "reason":recommendation.get("why_chosen") or " ".join(reasons),
@@ -365,7 +390,7 @@ def write_assessment_artifacts(pool, selected, goal, directory, *, review=None):
         "pool_artifact":str(pool_path),"pool_sha256":file_sha256(pool_path),
         "count":len(records),"requested_count":goal.get("candidate_limit"),"minimum_count_shortfall":shortfall,"records":records}
     write_json(shortlist_path, shortlist)
-    fields = ["recommendation_order","antisense_5to3","native_rank","native_rank_basis","native_rank_scope",
+    fields = ["recommendation_order","antisense_5to3","length_nt","length_selection","native_rank","native_rank_basis","native_rank_scope",
               "recommendation_rank_components","chrom","start","end","strand","coordinate_system","binding_intervals_1based",
               "program_id","job_id","route_label","primary_objective_site","primary_objective_direction",
               "primary_objective_delta_deletion","primary_objective_delta_replacement","primary_objective_directional_mean",

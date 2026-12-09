@@ -1,5 +1,5 @@
 """Source-backed phrases for exact quantities in a recommendation."""
-from .shortlist_evidence import _leaves, fact_value
+from .shortlist_evidence import _leaves, fact_value, length_comparison_site
 
 
 def binding_sources(row, geometry, context):
@@ -28,10 +28,10 @@ def binding_sources(row, geometry, context):
     return paths
 
 
-def verified_phrases(catalog, ids, geometry):
+def verified_phrases(catalog, ids, geometry, *, compare_accessibility=False):
     """Only offer phrases whose underlying values resolve on the original rows."""
     phrases = {}
-    def add(owner, text, refs):
+    def add(owner, text, refs, *, length_comparison=False):
         if not refs:
             return
         try:
@@ -42,9 +42,36 @@ def verified_phrases(catalog, ids, geometry):
         token = '[[F' + str(len(phrases) + 1) + ']]'
         phrases[token] = {'candidate_id': owner, 'text': text,
                           'sources': [{'candidate_id': key, 'path': path} for key, path in dict.fromkeys(refs)]}
+        if length_comparison:
+            phrases[token]['length_comparison'] = True
+    by_site = {}
+    if compare_accessibility:
+        for candidate, entry in catalog.items():
+            site = length_comparison_site(entry)
+            if site is not None:
+                by_site.setdefault(site, []).append(candidate)
     for key in ids:
         entry = catalog[key]
         sources = entry.get('binding_sources', [])
+        peers = by_site.get(length_comparison_site(entry), []) if by_site else []
+        if len(peers) > 1:
+            refs, options = [], {}
+            for peer in peers:
+                facts = catalog[peer]['facts']
+                prefix = '/contexts/0/'
+                probability_path = prefix + 'target_accessibility_min_probability'
+                tm_path = prefix + 'candidate_assessment/duplex_reference/tm_c'
+                length_path = prefix + 'length_nt'
+                length, probability, tm = (facts.get(path) for path in (length_path, probability_path, tm_path))
+                if (type(length) is not int or length in options or facts.get(prefix + 'target_accessibility/status') != 'measured'
+                        or type(probability) not in (int, float) or type(tm) not in (int, float)):
+                    break
+                options[length] = f'{probability:.3g} and {tm:.1f} °C for {length} nt'
+                refs.extend((peer, path) for path in (length_path, probability_path, tm_path, *catalog[peer]['binding_sources'][0]))
+            else:
+                values = [options[length] for length in sorted(options)]
+                add(key, 'at this RNA start, predicted unpaired probability and reference Tm are '
+                    + ', '.join(values[:-1]) + ' and ' + values[-1], refs, length_comparison=True)
         # The complete geometry still goes to the reviewer. Bound optional
         # writing aids for molecules with many overlapping target definitions.
         for observation in entry.get('coordinate_observations', [])[:6]:

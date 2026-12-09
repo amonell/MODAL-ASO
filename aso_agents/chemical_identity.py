@@ -10,9 +10,12 @@ from aso_molecule import (molecule_record, parse_ordering_notation,
 from aso_recipient_report import attest_record, validate_recipient_report, write_recipient_report
 
 
-def candidate_configuration(row, goal):
+def candidate_configuration(row, goal, *, producing_job=None):
     """Resolve only a bound producer; never borrow a sibling program's chemistry."""
     program_id = row.get("program_id")
+    if (producing_job and producing_job.get("length_selection") and producing_job.get("chemistry")
+            and producing_job.get("program_id") == program_id):
+        return canonical_chemistry_configuration(producing_job["chemistry"])
     profiles = (goal.get("chemistry_profiles") or {}).get("by_program") or {}
     if program_id in profiles:
         return canonical_chemistry_configuration(profiles[program_id])
@@ -48,6 +51,8 @@ def attest_candidate_rows(rows, goal):
     """Attest before publishing; do not change bases, order strings, ranks or sites."""
     from .candidate_presentation import bind_candidate_program_groups
     bound = bind_candidate_program_groups(rows, goal)
+    jobs = {job["job_id"]: job for modality in ("gapmer", "steric")
+            for job in goal.get(modality + "_design_jobs") or [] if isinstance(job, dict) and job.get("job_id")}
     result = []
     for row in bound:
         row = deepcopy(row)
@@ -55,7 +60,22 @@ def attest_candidate_rows(rows, goal):
         sequence = row.get("synthesized_antisense_sequence") or row.get("Synthesis") or annotations.get("Synthesis")
         notation = (row.get("IDT") or row.get("chemistry_idt") or annotations.get("IDT")
                     or annotations.get("chemistry_idt") or "")
-        configuration = candidate_configuration(row, goal)
+        job = jobs.get(row.get("job_id") or row.get("design_job_id") or annotations.get("job_id"))
+        configuration = candidate_configuration(row, goal, producing_job=job)
+        if job and job.get("program_id") == row.get("program_id") and job.get("length_selection"):
+            plan = job["length_selection"]
+            previous = row.get("length_selection")
+            comparison_status = previous.get("comparison_status") if isinstance(previous, dict) else None
+            row["length_selection"] = deepcopy(plan)
+            # Final export re-attests the selected molecules after the full pool was
+            # assessed. That comparison is valid only for the same producing plan.
+            if (plan.get("source") == "binding_evidence_comparison" and row.get("candidate_assessment")
+                    and comparison_status in ("available", "insufficient_binding_evidence")
+                    and previous == {**plan, "comparison_status": comparison_status}):
+                row["length_selection"]["comparison_status"] = comparison_status
+            if (sequence and plan.get("source") == "binding_evidence_comparison"
+                    and job.get("chemistry_length") != len(sequence)):
+                raise ValueError("Physical ASO length differs from its producing job.")
         local = row.get("chemistry_label") or annotations.get("chemistry_label")
         profile = configuration.get("CHEMISTRY") or chemistry_label(local)
         if not profile and notation:

@@ -12,7 +12,8 @@ def project_approaches(goal, contexts, routing=None):
     goals = saved_goals if isinstance(saved_goals, list) else [
         {**item, 'job_id': job_id} for job_id, result in by_job.items()
         for item in result.get('goals') or [] if isinstance(item, dict)]
-    context_jobs = {c.get('job') for c in contexts if c.get('job')}
+    context_jobs = {job_id for c in contexts for job_id in (c.get('producer_jobs') or [c.get('job')])
+                    if job_id}
     jobs = {j['job_id']: j for j in [*(goal.get('steric_design_jobs') or []),
                                      *(goal.get('gapmer_design_jobs') or [])]
             if isinstance(j, dict) and j.get('job_id')}
@@ -68,7 +69,7 @@ def project_approaches(goal, contexts, routing=None):
                         targets[label] = spec.get('direction') or targets[label]
             if args.get('primary_label') in targets:
                 targets[args['primary_label']] = args.get('primary_direction') or targets[args['primary_label']]
-        matches = [c for c in contexts if job_id and c.get('job') == job_id
+        matches = [c for c in contexts if job_id and job_id in (c.get('producer_jobs') or [c.get('job')])
                    and c.get('site') in targets and
                    (not targets[c['site']] or c.get('direction') == targets[c['site']])]
         # Unknown directions cannot attach one rationale to opposite objectives.

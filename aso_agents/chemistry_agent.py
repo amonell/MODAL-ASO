@@ -34,7 +34,7 @@ chemistry_agent = Agent(
         "Never claim that PMO has an IDT MOE/OMe ordering code.\n"
         "When chemistry is unspecified, the usual RNase-H knockdown default is a 20-nt MOE/DNA "
         "5-10-5 full-PS gapmer; the binding/splice-blocking default is a fully MOE/PS steric blocker "
-        "of 20 nt. Explicit constraints take precedence over these defaults.\n"
+        "of 20 nt. These are starting configurations. On eligible references the shortlist reviewer can choose among physically assessed lengths. Explicit constraints take precedence over these defaults.\n"
         "Consider: target_context (cell type/tissue), any constraints (length limits, motif avoidance, platform preferences).\n"
         "An explicit scalar oligo length is exact, not a floor. Every gapmer length must equal "
         "the sum of its two wing counts and its DNA-gap count; do not pair a descriptor "
