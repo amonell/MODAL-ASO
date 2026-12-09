@@ -2,3 +2,4 @@ include uv.lock CITATION.cff CHANGELOG.md CONTRIBUTING.md
 recursive-include docs *.md *.png
 recursive-include ci *.py *.sh
 recursive-include tests/fixtures *.json
+include scripts/summarize_shortlist_timings.py
