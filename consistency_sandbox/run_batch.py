@@ -98,6 +98,10 @@ def main():
     reply = read_prompt(SANDBOX / "prompts" / "mef2c_reply.txt") if "mef2c" in cases else None
     env = os.environ.copy()
     env["MODAL_ASO_SKIP_RUNTIME_INSTALL"] = "1"
+    sys.path.insert(0, str(REPO))
+    from aso_agents.llm_provider import get_provider_config
+    from aso_agents.model_defaults import DEFAULT_MODEL
+    provider = get_provider_config(env, require_credentials=False)
     batch.mkdir(parents=True)
     revision = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO,
                               capture_output=True, text=True, check=True).stdout.strip()
@@ -107,6 +111,7 @@ def main():
         "batch_id": batch_id, "plan": plan, "git_revision": revision,
         "git_status": working_tree, "python": sys.executable, "python_version": platform.python_version(),
         "platform": platform.platform(), "run_flags": RUN_FLAGS, "data_dir": data_dir,
+        "controller_model": {"provider": provider.name, "model": provider.resolve_model(DEFAULT_MODEL)},
         "model_environment": {key: env[key] for key in RECORDED_SETTINGS if key in env},
     })
     incomplete = 0
