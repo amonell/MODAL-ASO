@@ -80,3 +80,109 @@ def test_exhausted_repair_never_accepts_oversize_and_resumes_same_ranking(tmp_pa
     assert receipt(tmp_path)["status"] == "incomplete"
     assert run() == dict(DECISION, summary="Corrected.")
     assert [kind for kind, *_ in calls] == ["rank", "rank_summary", "rank_summary", "rank_summary"]
+    for pos, length in [(2, 964), (3, 925)]:
+        assert calls[pos][1]["summary"] == ORIGINAL["summary"]
+        assert str(length) in " ".join(calls[pos][1]["corrections_needed"])
+        assert "aaa" not in json.dumps(calls[pos][1]) and "bbb" not in json.dumps(calls[pos][1])
+
+
+def test_shortening_cannot_hide_an_invalid_ranking_reason(tmp_path, monkeypatch):
+    first = dict(ORIGINAL, summary="Invalid criterion. " * 51)
+    fresh = dict(DECISION, ordered_ids=["a", "c", "b"], preferred_ids=["a", "c"], summary="Corrected.")
+    calls = []
+
+    def answer(kind, payload, schema):
+        calls.append((kind, payload))
+        if len(calls) == 1:
+            return first, []
+        if kind == "rank_summary":
+            return {"summary": "Looks plausible."}, []
+        return fresh, []
+
+    def check(v):
+        return ["Reconsider the invalid criterion."] if "Invalid criterion." in v["summary"] else []
+
+    monkeypatch.setattr(rank, "_model_call", answer)
+    result = rank._call("rank", {}, rank.RANK_SCHEMA, check, tmp_path, {})
+    assert result == fresh
+    assert [name for name, _ in calls] == ["rank", "rank"]
+    assert calls[-1][1]["previous_response"] == first
+    assert "Reconsider the invalid criterion." in calls[-1][1]["corrections_needed"]
+    assert "Reconsider the invalid criterion." in receipt(tmp_path)["attempts"][0]["validation_errors"]
+
+
+@pytest.mark.parametrize(("kind", "schema"), [
+    ("nominate", rank.NOMINATE_SCHEMA), ("select", rank.SELECT_SCHEMA),
+])
+def test_shortening_preserves_screened_members_and_reviewed_count(tmp_path, monkeypatch, kind, schema):
+    before = {"reviewed_count": 38, "nominated_ids": [6, 2], "summary": "a" * 951}
+    if kind == "select":
+        before["suggested_size"] = 2
+    calls = []
+
+    def answer(stage, payload, requested):
+        calls.append((stage, payload))
+        if len(calls) == 1:
+            return before, []
+        if stage == "rank_summary":
+            return {"summary": "Shorter."}, []
+        return dict(before, nominated_ids=[5, 3], summary="Changed."), []
+
+    monkeypatch.setattr(rank, "_model_call", answer)
+    req = {"evidence": {"ids": list(range(38))}}
+    result = rank._call(kind, req, schema, lambda _: [], tmp_path, {})
+    assert result == dict(before, summary="Shorter.")
+    assert [n for n, _ in calls] == [kind, "rank_summary"]
+    assert "evidence" not in calls[1][1] and "nominated_ids" not in calls[1][1]
+
+
+def test_resume_validates_original_before_shortening(tmp_path, monkeypatch):
+    # The task check can change between opening a previous record and resuming it.
+    checks = []
+    run, calls = exercise(tmp_path, monkeypatch, [
+        ORIGINAL, {"summary": "x" * 920}, {"summary": "y" * 930}, dict(DECISION, summary="Full review."),
+    ], lambda v: checks if v == ORIGINAL else [])
+    with pytest.raises(rank.InvalidReviewResponse):
+        run()
+    checks.append("Reconsider membership.")
+    assert run() == dict(DECISION, summary="Full review.")
+    assert calls[-1][0] == "rank" and calls[-1][1]["previous_response"] == ORIGINAL
+    assert "Reconsider membership." in calls[-1][1]["corrections_needed"]
+
+
+def test_saved_edit_is_rechecked_but_new_full_review_takes_priority(tmp_path, monkeypatch):
+    checks = []
+    shortened = dict(DECISION, summary="Brief.")
+    run, calls = exercise(tmp_path, monkeypatch, [ORIGINAL, {"summary": "Brief."}, shortened],
+                          lambda v: checks if v == ORIGINAL else [])
+    assert run() == shortened
+    checks.append("The original criterion is unsupported.")
+    assert run() == shortened
+    assert calls[-1][0] == "rank" and checks[0] in calls[-1][1]["corrections_needed"]
+    assert run() == shortened
+    assert [stage for stage, _, _ in calls] == ["rank", "rank_summary", "rank"]
+
+
+def test_unmatched_saved_rewrite_cannot_supply_ranked_fields(tmp_path, monkeypatch):
+    full = dict(DECISION, summary="Full review.")
+    run, calls = exercise(tmp_path, monkeypatch, [ORIGINAL, {"summary": "Brief."}, full])
+    run()
+    [path] = (tmp_path / "recommendation_review" / "components").glob("*.json")
+    saved = receipt(tmp_path)
+    saved["attempts"][0]["response"]["preferred_ids"] = ["c"]
+    path.write_text(json.dumps(saved))
+    assert run() == full
+    assert calls[-1][0] == "rank"
+    assert "saved edit" in " ".join(calls[-1][1]["corrections_needed"])
+
+
+@pytest.mark.parametrize("bad", [
+    {"summary": "Private", "unexpected_field": "do not forward"},
+    {"summary": None}, RuntimeError("Private"),
+])
+def test_rewrite_feedback_does_not_forward_rejected_fields(tmp_path, monkeypatch, bad):
+    run, calls = exercise(tmp_path, monkeypatch, [ORIGINAL, bad, {"summary": "Brief."}])
+    run()
+    last = calls[-1][1]
+    assert last["corrections_needed"] and last["summary"] == ORIGINAL["summary"]
+    assert "Private" not in json.dumps(last) and "unexpected_field" not in json.dumps(last)

@@ -388,9 +388,12 @@ def test_canonical_target_alone_cannot_support_an_isoform_selectivity_preference
     assert review._prose_issue('Matches the target isoform and spares TX.2 for selectivity.', context=explicit) is None
 
 
-def test_ranking_reconsiders_unsupported_isoform_preference_before_selecting(tmp_path, monkeypatch):
+@pytest.mark.parametrize("overlong", [False, True])
+def test_ranking_reconsiders_unsupported_isoform_preference_before_selecting(tmp_path, monkeypatch, overlong):
     ranks = []
     def ranked(kind, payload, schema):
+        if kind == 'rank_summary':
+            return {'summary': 'Ranked by predicted inhibition.'}, []
         result, metadata = model(kind, payload, schema)
         if kind == 'rank':
             ranks.append(payload)
@@ -398,6 +401,8 @@ def test_ranking_reconsiders_unsupported_isoform_preference_before_selecting(tmp
                 result['ordered_ids'] = list(payload['evidence']['ids'])
                 result['preferred_ids'] = result['ordered_ids'][:payload['promotion_limit']]
                 result['summary'] = 'Ranked by isoform specificity, then predicted inhibition.'
+                if overlong:
+                    result['summary'] += ' Additional detail.' * 50
             else:
                 assert 'same-gene isoform matches' in ' '.join(payload['corrections_needed'])
         return result, metadata

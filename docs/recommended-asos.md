@@ -68,8 +68,9 @@ Numerical ranking claims receive an additional arithmetic check. Repairs preserv
 the fields already approved by the reviewer and focus on the cited facts; subsequent
 audits retain the full evidence. Panel numbering, signed changes, change magnitudes
 and strand-aware binding positions have separate arithmetic checks. Visible internal
-site notation and contrastive boilerplate receive focused wording repairs. Invalid responses receive bounded
-repair attempts; repeatedly incomplete rankings are retried in smaller batches.
+site notation and contrastive boilerplate receive focused wording repairs. The
+reviewer has a limited number of attempts to repair invalid responses. Repeatedly
+incomplete rankings can be retried in smaller batches.
 Provider outages keep their bounded retry limit. The saved scientific scores,
 sequences and chemistries remain unchanged.
 
@@ -77,6 +78,17 @@ If the review cannot finish, the report identifies a provisional panel from the
 saved analysis and keeps the complete library accessible. If the review finds no
 defensible recommendation, it explains the empty panel. Missing measurements stay
 visible in the supporting evidence.
+
+**When a ranking explanation runs long.** A summary can contain up to 900
+characters. Before shortening it, the program checks the original ranking or
+nomination, including the membership, counts and applicable selection criteria.
+If only the length is wrong, the next call receives the original summary and
+returns one replacement text field. It cannot change the selected IDs, their
+order or the panel size. A rejected rewrite uses another attempt within the same
+budget. The next call receives feedback about the problem, including the length
+of an overlong rewrite. The program checks the merged decision again. If a
+selection criterion fails, the reviewer must revisit the decision itself.
+The component receipt identifies each wording attempt with `revision: summary`.
 
 The run retains `recommendation_review.json`, component receipts, and the explained
 `recommended_shortlist.json`, `.csv` and `.md`. Accepted components can resume after

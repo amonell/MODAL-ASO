@@ -830,6 +830,33 @@ def _only_summary_too_long(response, schema):
             and list(errors[0].absolute_path) == ['summary'])
 
 
+def _summary_feedback(last):
+    """Describe a rejected rewrite without forwarding its text or unexpected fields."""
+    revision = last.get('summary_revision')
+    if _only_summary_too_long(revision, RANK_SUMMARY_SCHEMA):
+        limit = RANK_SUMMARY_SCHEMA['properties']['summary']['maxLength']
+        return [f"The previous rewrite was {len(revision['summary'])} characters. "
+                f"Shorten the original to at most {limit} characters."]
+    return ['The previous rewrite was unavailable or invalid. Return one JSON object with only a summary string.']
+
+
+def _prior_summary_errors(candidate, attempts, schema, check):
+    """An earlier rewrite may have removed the reason a ranking needs reconsideration."""
+    for index in reversed(range(len(attempts))):
+        attempt = attempts[index]
+        if attempt.get('response') != candidate:
+            continue
+        if attempt.get('revision') != 'summary':
+            break  # A later full ranking can agree with the earlier edit.
+        original = next((a.get('response') for a in reversed(attempts[:index])
+                         if a.get('revision') != 'summary'), None)
+        if (not _only_summary_too_long(original, schema)
+                or candidate != {**original, 'summary': candidate['summary']}):
+            return ['Review the full decision again. The saved edit could not be matched to its ranking.']
+        return check(original)
+    return []
+
+
 @timed_component
 def _call(kind, payload, schema, check, directory, configuration):
     """Repair boundedly; only verified successful components are reused."""
@@ -839,6 +866,15 @@ def _call(kind, payload, schema, check, directory, configuration):
     path = Path(directory) / 'recommendation_review' / 'components' / (key + '.json')
     previous = _read(path)
     previous_errors = []
+    attempts = list(previous.get('attempts') or [])
+    has_ranking = kind in {'rank', 'nominate', 'select'}
+
+    def prior_errors(candidate):
+        errors = _validate(candidate, schema, check)
+        if has_ranking and not errors:
+            return _prior_summary_errors(candidate, attempts, schema, check)
+        return errors
+
     batch_count = (payload.get('review_scope') or {}).get('batch_molecule_count', 0)
     can_split = kind == 'nominate' and batch_count >= MIN_SPLIT_NOMINATION_SIZE
     budget = NOMINATION_OUTPUT_TOKENS if kind in {'nominate', 'evidence', 'evidence_audit'} else DEFAULT_OUTPUT_TOKENS
@@ -849,42 +885,45 @@ def _call(kind, payload, schema, check, directory, configuration):
         budget = MAX_OUTPUT_TOKENS
     if (previous.get('key') == key and previous.get('status') == 'accepted'
             and previous.get('response_sha256') == digest(previous.get('response'))):
-        previous_errors = _validate(previous['response'], schema, check)
+        previous_errors = prior_errors(previous['response'])
         if not previous_errors:
             return previous['response']
     if previous.get('key') == key and previous.get('status') == 'incomplete':
-        for attempt in reversed(previous.get('attempts') or []):
+        for attempt in reversed(attempts):
             if 'response' not in attempt:
                 continue
             candidate = deepcopy(attempt['response'])
-            if not _validate(candidate, schema, check):
+            if not prior_errors(candidate):
                 previous.update(status='accepted', response=candidate,
                     response_sha256=digest(candidate), revalidated_previous_attempt=True)
                 write_json(path, previous)
                 return candidate
         if kind == 'nominate':
             exhausted = [a.get('generation_token_budget') or NOMINATION_OUTPUT_TOKENS
-                         for a in previous.get('attempts') or [] if a.get('error_type') == 'ReviewTokenLimit']
+                         for a in attempts if a.get('error_type') == 'ReviewTokenLimit'
+                         and a.get('revision') != 'summary']
             if exhausted:
                 if can_split:
                     raise ReviewBatchTooLarge('nomination_generation_budget_exhausted')
                 # Older receipts stopped at this size. Resume with the next bounded allowance.
                 budget = min(MAX_OUTPUT_TOKENS, max(exhausted) * 2)
-    attempts = list(previous.get('attempts') or [])
     # Resume an unfinished explanation repair with the original decision.
     # Never use partial rewrites as the source of the ranked fields.
     fixed_rank = None
-    if kind == 'rank' and previous.get('key') == key and previous.get('status') == 'incomplete':
+    response = previous.get('response') if previous_errors else None
+    if has_ranking and previous.get('key') == key and previous.get('status') == 'incomplete':
         for prior in reversed(attempts):
             if prior.get('revision') == 'summary':
                 if 'response' in prior:
                     break  # A merged answer failed a substantive check.
                 continue
             if _only_summary_too_long(prior.get('response'), schema):
-                fixed_rank = prior['response']
+                response = prior['response']
+                previous_errors = check(response)
+                if not previous_errors:
+                    fixed_rank = response
             break
     errors = previous_errors
-    response = previous.get('response') if errors else None
     received_response = bool(errors) or fixed_rank is not None
     for _ in range(ATTEMPTS):
         started = time.monotonic()
@@ -899,6 +938,8 @@ def _call(kind, payload, schema, check, directory, configuration):
             if revising:
                 request = {'summary': fixed_rank['summary'], 'output_schema': RANK_SUMMARY_SCHEMA,
                            '_generation_token_budget': budget}
+                if attempts[-1].get('revision') == 'summary':
+                    request['corrections_needed'] = _summary_feedback(attempts[-1])
                 revision, metadata = _model_call('rank_summary', request, RANK_SUMMARY_SCHEMA)
                 errors = _validate(revision, RANK_SUMMARY_SCHEMA, lambda _: [])
                 record = {'summary_revision': revision}
@@ -927,8 +968,14 @@ def _call(kind, payload, schema, check, directory, configuration):
                 response, metadata = _model_call(kind, request, schema)
                 errors = _validate(response, schema, check)
                 record = {'response': response}
-                if kind == 'rank' and errors and _only_summary_too_long(response, schema):
-                    fixed_rank = response
+                if has_ranking and errors and _only_summary_too_long(response, schema):
+                    # All other fields have valid shapes. Check membership and
+                    # the *original* criterion before authorizing a prose edit.
+                    decision_errors = check(response)
+                    if decision_errors:
+                        errors.extend(decision_errors)
+                    else:
+                        fixed_rank = response
             received_response = True
             attempts.append({**record, 'validation_errors': errors, 'model_metadata': metadata,
                              'generation_token_budget': budget})
@@ -947,7 +994,7 @@ def _call(kind, payload, schema, check, directory, configuration):
                 attempts[-1]['model_metadata'] = returned
             errors = ['The preceding response was unavailable or malformed. Return the required JSON.']
             if isinstance(exc, ReviewTokenLimit):
-                split_batch = can_split
+                split_batch = can_split and not revising
                 if not split_batch:
                     budget = min(MAX_OUTPUT_TOKENS, budget * 2)
                 errors = ['The previous generation reached its token allowance. Complete the required JSON concisely.']
