@@ -12,7 +12,7 @@ import html
 import re
 import ast
 
-from .report_presentation import TABLE_CSS, markdown_html
+from .report_presentation import PROVISIONAL_NOTICE, TABLE_CSS, markdown_html
 from .report_values import (
     FIELD_LABELS, VALUE_CSS, VALUE_LABELS, field_label, identity_key,
     parse_collection, readable_prose, value_html,
@@ -606,6 +606,16 @@ def readable_markdown_html(markdown, report_dir=None, *, include_tools=True, hea
     body is rendered once. Unknown headings are visible in their original order.
     """
     sections = _sections(markdown)
+    # Generated introductions can be collapsed. Keep the status above the
+    # explorer even when opening a legacy report without a front notice.
+    review_notice = ''
+    if sections and any(s['level'] == 2 and s['heading'] == 'Provisional panel' for s in sections):
+        first = sections[0]
+        if PROVISIONAL_NOTICE in first['lines']:
+            first['lines'].remove(PROVISIONAL_NOTICE)
+            review_notice = PROVISIONAL_NOTICE
+        elif first['heading'] == 'Run Output Summary':
+            review_notice = PROVISIONAL_NOTICE
     from .report_orientation import build_orientation, orientation_html
     orientation_data = build_orientation(sections, context)
     visible, details, evidence, intro, downloads = [], [], [], [], []
@@ -771,7 +781,8 @@ def readable_markdown_html(markdown, report_dir=None, *, include_tools=True, hea
         evidence = [(-1, 'reader-analysis', 'Analysis and selection evidence',
                      _disclosure('reader-analysis', 'Analysis and selection evidence', analysis))] if analysis.strip() else []
     from .report_tables import page_large_tables
-    return explorer + page_large_tables(readable_prose(opening + ''.join(item[3] for item in blocks)
+    notice_html = markdown_html(review_notice, report_dir) if review_notice else ''
+    return notice_html + explorer + page_large_tables(readable_prose(opening + ''.join(item[3] for item in blocks)
             + tools
             + ''.join(item[3] for item in evidence) + ''.join(item[3] for item in downloads) + downloads_html
             + detail_html + terms))

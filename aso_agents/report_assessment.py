@@ -71,6 +71,31 @@ def prediction_note(record):
     return ' '.join(parts)
 
 
+def _empty_shortlist(shortlist, pool_count, include_rationale):
+    """Describe the saved outcome without implying there are rows to inspect."""
+    lines = ['# Recommendation outcome' if include_rationale else '## Selection checks']
+    review = shortlist.get('review') or {}
+    if include_rationale:
+        lines.extend(review[key] for key in ('summary', 'size_reason') if review.get(key))
+    if not isinstance(shortlist.get('records'), list):
+        lines.append('Shortlist records are unavailable.')
+    elif shortlist.get('status') == 'awaiting_size_preference':
+        lines.append('Choose a shortlist size to complete selection. The full assessed pool is available.')
+    else:
+        if include_rationale and type(pool_count) is int and pool_count > 0:
+            unit = 'ASO' if pool_count == 1 else 'ASOs'
+            lines.append(f'The assessed pool contained {pool_count} eligible {unit}. No ASOs were selected.')
+        elif include_rationale and pool_count == 0 and type(pool_count) is int:
+            lines.append('The assessed pool contained no eligible ASOs.')
+        else:
+            lines.append('No ASOs were selected.')
+        shortfall = shortlist.get('minimum_count_shortfall')
+        if type(shortfall) is int and shortfall > 0:
+            unit = 'ASO' if shortfall == 1 else 'ASOs'
+            lines.append(f'The requested minimum of {shortfall} {unit} was not met.')
+    return '\n\n'.join(lines) + '\n'
+
+
 def render_shortlist_markdown(shortlist, pool_molecule_count, *, include_rationale=True):
     """Render the recorded order, missing checks and chemistry-scoped flags.
 
@@ -78,6 +103,8 @@ def render_shortlist_markdown(shortlist, pool_molecule_count, *, include_rationa
     include_rationale=False. Both views retain the same evidence table.
     """
     records = shortlist.get('records') or []
+    if not records:
+        return _empty_shortlist(shortlist, pool_molecule_count, include_rationale)
     reviews = any(prediction_note(record) for record in records)
     guarded = any(record.get('safeguard_status') != 'not_requested' for record in records)
     headers = ['Order', 'ASO (5′→3′)', 'Status', 'Evidence gaps']
