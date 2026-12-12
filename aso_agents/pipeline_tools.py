@@ -56795,8 +56795,8 @@ def tool_write_markdown_report(
     panel_csv = generated_artifacts.get("design_panel_csv") if isinstance(generated_artifacts, dict) else None
     shortlist_path = generated_artifacts.get("recommended_shortlist_md") if isinstance(generated_artifacts, dict) else None
     if shortlist_path and Path(shortlist_path).is_file() and not separately_requested_panel:
-        from .report_presentation import read_markdown_fragment
-        markdown_text += "\n\n" + read_markdown_fragment(shortlist_path, run_dir, as_section=True)
+        from .report_presentation import append_shortlist_section
+        markdown_text = append_shortlist_section(markdown_text, shortlist_path, run_dir)
     if panel_csv and not separately_requested_panel:
         from .design_delivery import translation_start_panel_evidence
         start_evidence = translation_start_panel_evidence(structured_goal, panel_csv)
