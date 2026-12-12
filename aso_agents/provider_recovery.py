@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from concurrent.futures import CancelledError
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import lru_cache
@@ -75,6 +76,32 @@ def propagate_worker_interruptions(results) -> None:
         if _PAUSE_TURN.get():
             raise _PauseTurn(pending) from None
         raise pending
+
+
+@contextmanager
+def guard_provider_workers(pending):
+    """Preserve provider pauses even when another worker raises first.
+
+    The caller supplies the live futures, including the work still queued.
+    Stop queued calls on error. Running calls must settle before deciding
+    whether the parent turn, or the entire batch, needs to pause.
+    """
+    try:
+        yield
+    except (Exception, _PauseTurn) as first:
+        remaining = tuple(pending)
+        for future in remaining:
+            future.cancel()
+        failures = [first]
+        for future in remaining:
+            try:
+                error = future.exception()
+            except CancelledError:
+                continue
+            if error is not None:
+                failures.append(error)
+        propagate_worker_interruptions(failures)
+        raise
 
 
 @lru_cache(maxsize=64)

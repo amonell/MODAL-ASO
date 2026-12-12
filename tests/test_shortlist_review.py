@@ -95,6 +95,69 @@ def test_model_changes_membership_preserves_pool_and_exports_sources(tmp_path, f
     assert all('_recommendation_order' not in row for row in selected)
 
 
+def test_direct_shortlist_interruption_does_not_retry_or_mark_review_unavailable(tmp_path, monkeypatch):
+    from aso_agents.provider_recovery import ProviderInterruption, interrupt
+    calls = []
+
+    def unavailable(kind, payload, schema):
+        calls.append(kind)
+        interrupt("incomplete_response", "Provider stopped before returning a complete answer.")
+
+    monkeypatch.setattr(review, '_model_call', unavailable)
+    with pytest.raises(ProviderInterruption) as caught:
+        run(pool(), tmp_path, {'candidate_limit': 3})
+    assert caught.value.reason == "incomplete_response"
+    assert calls == ['rank']
+    assert not (tmp_path / 'recommendation_review.json').exists()
+    assert not list(tmp_path.glob('recommendation_review/components/*.json'))
+
+
+@pytest.mark.parametrize('first', ['validation', 'transport'])
+@pytest.mark.parametrize('in_turn', [False, True])
+def test_concurrent_shortlist_review_preserves_account_pause(tmp_path, monkeypatch, first, in_turn):
+    from contextlib import nullcontext
+    from threading import Barrier
+    from aso_agents.provider_recovery import ProviderInterruption, interrupt, interruptible_turn
+
+    both = Barrier(2, timeout=15)
+    calls = []
+
+    def simultaneous(kind, payload, schema):
+        calls.append(kind)
+        if kind != 'audit':
+            return model(kind, payload, schema)
+        both.wait()
+        if payload['audit_scope']['include_panel_fields']:
+            if first == 'transport':
+                interrupt("transport", "No reply.")
+            raise review.IntentReviewUnavailable("Invalid answer.")
+        interrupt("spending_limit", "No funds for the next request.")
+
+    monkeypatch.setattr(review, '_model_call', simultaneous)
+    with pytest.raises(ProviderInterruption) as caught, (interruptible_turn() if in_turn else nullcontext()):
+        run(pool(), tmp_path, {'candidate_limit': 3})
+    assert caught.value.reason == 'spending_limit' and caught.value.pause_batch
+    assert calls == ['rank', 'explain', 'audit', 'audit']
+    assert not (tmp_path / 'recommendation_review.json').exists()
+    receipts = [json.loads(f.read_text()) for f in tmp_path.glob('recommendation_review/components/*.json')]
+    assert {r['kind'] for r in receipts if r['status'] == 'accepted'} == {'rank', 'explain'}
+    timing, = tmp_path.glob('recommendation_review/timings/*.json')
+    assert json.loads(timing.read_text())['status'] == 'interrupted'
+
+    resumed = []
+
+    def available(kind, payload, schema):
+        resumed.append(kind)
+        return model(kind, payload, schema)
+
+    monkeypatch.setattr(review, '_model_call', available)
+    _, _, result = run(pool(), tmp_path, {'candidate_limit': 3})
+    assert result['status'] == 'completed'
+    assert resumed == ['audit', 'audit']
+    assert json.loads(timing.read_text())['status'] == 'interrupted'
+    assert len(list(tmp_path.glob('recommendation_review/timings/*.json'))) == 2
+
+
 def test_review_uses_saved_request_and_keeps_child_task_scope(tmp_path, fake_model):
     from aso_agents.shortlist_evidence import review_request
     request = 'Use the canonical transcript as the reference for knockdown.'

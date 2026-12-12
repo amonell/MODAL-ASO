@@ -17,6 +17,7 @@ from pathlib import Path
 import time
 
 from .artifact_io import write_json
+from .provider_recovery import ProviderInterruption, guard_provider_workers
 from .shortlist_timing import ReviewTiming, timed_component
 from .shortlist_facts import (apply_mismatch_findings, audit_reference_errors, count_edit_requirements,
     focus_repair, merge_repair, missing_count_handles,
@@ -931,7 +932,7 @@ def _call(kind, payload, schema, check, directory, configuration):
             received_response = True
             attempts.append({**record, 'validation_errors': errors, 'model_metadata': metadata,
                              'generation_token_budget': budget})
-        except IntentReviewUnavailable:
+        except (IntentReviewUnavailable, ProviderInterruption):
             raise
         except Exception as exc:
             # Exception text can contain a provider's echoed input or credentials.
@@ -1013,20 +1014,17 @@ def _page_large_evidence(catalog, context, directory, configuration, *, minimum_
                 pending[executor.submit(copy_context().run, review_large_entry,
                     entry, context, directory, configuration, _call)] = entry['id']
 
-        fill_slots()
         try:
-            while pending:
-                done, _ = wait(pending, return_when=FIRST_COMPLETED)
-                for future in done:
-                    key = pending.pop(future)
-                    result[key] = future.result()
+            with guard_provider_workers(pending):
                 fill_slots()
-        except Exception as exc:
-            for future in pending:
-                future.cancel()
-            if isinstance(exc, EvidencePagingError):
-                raise ReviewUnavailable(str(exc)) from exc
-            raise
+                while pending:
+                    done, _ = wait(pending, return_when=FIRST_COMPLETED)
+                    for future in done:
+                        key = pending.pop(future)
+                        result[key] = future.result()
+                    fill_slots()
+        except EvidencePagingError as exc:
+            raise ReviewUnavailable(str(exc)) from exc
     return result
 
 
@@ -1123,8 +1121,8 @@ def _nominate(entries, context, directory, configuration, *, include_provenance=
                         break
                     index, batch = item
                     pending[executor.submit(copy_context().run, review, batch)] = index
-            fill_slots()
-            try:
+            with guard_provider_workers(pending):
+                fill_slots()
                 while pending:
                     done, _ = wait(pending, return_when=FIRST_COMPLETED)
                     for future in done:
@@ -1135,10 +1133,6 @@ def _nominate(entries, context, directory, configuration, *, include_provenance=
                         f'({len(completed)} of {len(batches)} batches).', phase='nominating',
                         round=level + 1, reviewed=reviewed, total=len(entries))
                     fill_slots()
-            except Exception:
-                for future in pending:
-                    future.cancel()
-                raise
         results = [result for index in range(len(batches)) for result in completed[index]]
         levels.append({'level': level, 'method': 'nomination',
                        'input_ids': [entry['id'] for entry in entries], 'reviews': results})
@@ -1286,8 +1280,8 @@ def _rank_detailed(catalog, context, directory, configuration, *, total_molecule
                         break
                     index, batch = item
                     pending[executor.submit(copy_context().run, review, batch)] = index
-            fill_slots()
-            try:
+            with guard_provider_workers(pending):
+                fill_slots()
                 while pending:
                     done, _ = wait(pending, return_when=FIRST_COMPLETED)
                     # Check every finished call before scheduling more work.
@@ -1295,10 +1289,6 @@ def _rank_detailed(catalog, context, directory, configuration, *, total_molecule
                     for future in done:
                         completed[pending.pop(future)] = future.result()
                     fill_slots()
-            except Exception:
-                for future in pending:
-                    future.cancel()
-                raise
             results = [result for index in range(len(batches)) for result in completed[index]]
         levels.append({'level': level, 'input_ids': [e['id'] for e in entries], 'reviews': results})
         promoted = list(dict.fromkeys(key for result in results for key in result['preferred_ids']))
@@ -1773,8 +1763,9 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
                     field_futures = [executor.submit(copy_context().run, audit_part, index, part)
                                      for index, part in enumerate(audit_parts)]
                     source_futures = [executor.submit(copy_context().run, audit_source, key) for key in source_ids]
-                    audits = [future.result() for future in field_futures]
-                    source_results = [future.result() for future in source_futures]
+                    with guard_provider_workers(field_futures + source_futures):
+                        audits = [future.result() for future in field_futures]
+                        source_results = [future.result() for future in source_futures]
             else:
                 audits, source_results = [audit_part(0, audit_parts[0])], []
             audit = {key: list({digest(item): item for part in audits for item in part[key]}.values())
@@ -2225,8 +2216,10 @@ def recommend_panel(pool, goal, directory, *, select_panel, allow_model_calls=Fa
             row['recommendation_review'] = reasons[molecule_id(row)]
         status = 'completed'
         return selected, selection, {**result, 'status': 'completed', 'receipt_path': str(path)}
+    except ProviderInterruption:
+        raise
     except Exception as exc:
-        # Reports and complete pools remain available during provider failures.
+        # Reports and complete pools remain available during other review failures.
         details = getattr(exc, 'details', {})
         provisional_count = len({molecule_key(row) for row in fallback})
         review = {**pending, 'status': 'unavailable', 'summary':

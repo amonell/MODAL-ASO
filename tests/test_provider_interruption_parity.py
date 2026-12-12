@@ -167,6 +167,35 @@ def test_only_explicit_account_rejection_pauses_future_trials(direct, text, bloc
     assert caught.value.pause_batch is blocked
 
 
+def test_failed_worker_cancels_queued_work_and_checks_already_completed_siblings():
+    from concurrent.futures import Future
+    from aso_agents.provider_recovery import guard_provider_workers
+    queued, done, malformed, blocked = (Future() for _ in range(4))
+    done.set_result('kept')
+    malformed.set_exception(ValueError('invalid response'))
+    blocked.set_exception(ProviderInterruption('spending_limit', 'Paused'))
+    pending = {}
+    with pytest.raises(ProviderInterruption) as caught, guard_provider_workers(pending):
+        pending.update({f: n for n, f in enumerate([queued, done, malformed, blocked])})
+        pending.pop(malformed)
+        malformed.result()
+    assert caught.value is blocked.exception()
+    assert done.result() == 'kept' and queued.cancelled()
+
+
+def test_review_worker_guard_preserves_original_error_and_keyboard_interrupt():
+    from concurrent.futures import Future
+    from aso_agents.provider_recovery import guard_provider_workers
+    ordinary = ValueError('malformed reply')
+    with pytest.raises(ValueError) as caught, guard_provider_workers([]):
+        raise ordinary
+    assert caught.value is ordinary
+    cancelled = Future()
+    cancelled.set_exception(KeyboardInterrupt())
+    with pytest.raises(KeyboardInterrupt), guard_provider_workers([cancelled]):
+        raise ProviderInterruption('spending_limit', 'Paused')
+
+
 def test_account_stop_survives_concurrent_errors_and_host_serialization(tmp_path, monkeypatch):
     from aso_agents import agentic_runner
     from aso_agents.provider_recovery import interruptible_turn, propagate_worker_interruptions
