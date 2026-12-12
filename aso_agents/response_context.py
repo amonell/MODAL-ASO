@@ -11,13 +11,32 @@ import json
 
 ENCODING = "lossless_shared_json_v1"
 _MARKERS = {"$ref", "$table", "$literal"}
+# Two references cost 66 bytes, plus a key and separators in shared_values.
+_MIN_SHARED_BYTES = 80
+_TABLE_OVERHEAD = len('{"$table":{"columns":[],"rows":[]}}') - len('[]')
 
 
 def _dump(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def encode_response_context(payload, *, min_shared_bytes=192):
+def _table_columns(rows):
+    """Choose a table when repeated field names offset its wrapper."""
+    if len(rows) < 2 or not isinstance(rows[0], dict) or not rows[0]:
+        return None
+    keys = rows[0].keys()
+    # A plain list and a table have identical cell values and row delimiters.
+    # Count only the difference in column names and structural punctuation.
+    if not all(isinstance(key, str) for key in keys):
+        return None
+    if (len(rows) - 1) * sum(len(key) + 3 for key in keys) <= _TABLE_OVERHEAD:
+        return None
+    if all(isinstance(row, dict) and row.keys() == keys for row in rows):
+        return list(keys)
+    return None
+
+
+def encode_response_context(payload, *, min_shared_bytes=_MIN_SHARED_BYTES):
     """Store identical values once and encode rectangular object lists as tables.
 
     References are local JSON pointers, never filesystem or network resources.
@@ -38,17 +57,28 @@ def encode_response_context(payload, *, min_shared_bytes=192):
         return result
 
     def count(value):
-        if isinstance(value, dict):
-            for child in value.values():
-                count(child)
-        elif isinstance(value, list):
-            for child in value:
-                count(child)
-        elif not isinstance(value, str):
+        if not isinstance(value, (dict, list, str)):
             return
         key, size = fingerprint(value)
         if size >= min_shared_bytes:
             counts[key] += 1
+            # A shared parent emits its contents once. Counting them again
+            # creates references with only one use in the rendered prompt.
+            if counts[key] > 1:
+                return
+        if isinstance(value, dict):
+            for child in value.values():
+                count(child)
+        elif isinstance(value, list):
+            columns = _table_columns(value)
+            if columns:
+                # Table rows emit their cells, never a reference to a row.
+                for row in value:
+                    for column in columns:
+                        count(row[column])
+            else:
+                for child in value:
+                    count(child)
 
     count(payload)
     shared, identifiers = {}, {}
@@ -72,10 +102,8 @@ def encode_response_context(payload, *, min_shared_bytes=192):
                 return {"$literal": encoded}
             return encoded
         if isinstance(value, list):
-            if (len(value) >= 4 and isinstance(value[0], dict) and value[0]
-                    and all(isinstance(row, dict) and row.keys() == value[0].keys()
-                            for row in value)):
-                columns = list(value[0])
+            columns = _table_columns(value)
+            if columns:
                 return {"$table": {"columns": columns,
                                    "rows": [[encode(row[key]) for key in columns]
                                             for row in value]}}

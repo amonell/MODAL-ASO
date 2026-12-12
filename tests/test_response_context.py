@@ -61,6 +61,42 @@ def test_rectangular_tables_preserve_column_values_despite_dictionary_key_order(
     assert decode_response_context(encode_response_context({"rows": rows})) == {"rows": rows}
 
 
+def test_shared_parent_keeps_single_use_descendants_inline():
+    field = "x" * 100
+    parent = {"metadata": {"detail": field, "sample": "one"}, "value": None}
+    payload = {"left": parent, "right": deepcopy(parent)}
+    encoded = encode_response_context(payload)
+    assert list(encoded["shared_values"].values()) == [parent]
+    assert decode_response_context(encoded) == payload
+    payload["independent"] = field
+    encoded = encode_response_context(payload)
+    assert len(encoded["shared_values"]) == 2
+    assert field in encoded["shared_values"].values()
+    assert decode_response_context(encoded) == payload
+
+
+def test_table_cells_count_independently_of_their_row_and_shared_parent():
+    row = {"sensor reading label": "duplicate label" * 8, "reported value": 0}
+    rows = [row, dict(reversed(list(row.items())))]
+    payload = {"left": rows, "right": deepcopy(rows), "standalone": row}
+    encoded = encode_response_context(payload)
+    values = list(encoded["shared_values"].values())
+    assert len(values) == 2
+    assert any(isinstance(item, dict) and "$table" in item for item in values)
+    assert "reported value" in encoded["context"]["standalone"]
+    assert decode_response_context(encoded) == payload
+
+
+def test_short_keys_keep_tiny_rows_plain_and_broad_columns_use_a_table():
+    tiny = [{"i": i} for i in range(4)]
+    assert encode_response_context(tiny)["context"] == tiny
+    wide = [{"long field " * 5: "quoted", "µm": i} for i in range(2)]
+    encoded = encode_response_context(wide)
+    assert "$table" in encoded["context"]
+    assert decode_response_context(encoded) == wide
+    assert len(json.dumps(encoded["context"])) < len(json.dumps(wide))
+
+
 def test_small_requests_keep_plain_json_and_citations_unchanged():
     payload = {"request_text": "Evaluate this molecule", "citation": "{{R001_alignment_1}}"}
     assert json.loads(render_response_context(payload)) == payload
