@@ -310,6 +310,11 @@ def execute_analysis_program(
                          'after execution; do not import or implement a Markdown binder.',
         },
         'shared_analysis_helpers': shared_analysis_helpers()}
+    from .analysis_columns import literal_headers, validate_headers
+    declared_headers = literal_headers(str(payload.get("request_text") or ""), required_outputs)
+    if declared_headers:
+        execution_contract["requested_headers_in_order"] = {
+            str(path): list(names) for path, names in declared_headers.items()}
     request['execution_contract'] = execution_contract
     previous = [int(p.name) for p in (directory / "execution_attempts").glob("*") if p.is_dir() and p.name.isdigit()]
     offset = max(previous, default=0)
@@ -466,6 +471,7 @@ def execute_analysis_program(
                 validate_result(result)
             if computed_root is not None:
                 computed_tables = _computed_report_tables(result, directory, computed_root, source_tables)
+            validate_headers(declared_headers)
             from .tabular_reports import render_report_tables
             render_report_tables(result, required_outputs, summary_path,
                                  required=bool(payload.get('require_tabular_report_views')),

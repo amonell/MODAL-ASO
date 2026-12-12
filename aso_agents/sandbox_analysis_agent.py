@@ -62,7 +62,10 @@ ANALYSIS_RESULT_DELIVERY_RULES = (
     "separately labeled; blank detail fields do not establish zero. When the user names "
     "the full set of output fields, use exactly those headers in the requested order. "
     "Keep helper columns, row indices and unrequested totals out of that table. Check "
-    "the exported header against the original request. An explicitly open-ended list "
+    "the exported header against the original request and any requested_headers_in_order "
+    "in the execution contract. Preserve source labels in their requested fields. Put "
+    "supporting identifiers in the summary if the table has no field for them. "
+    "An explicitly open-ended list "
     "of examples or minimum fields allows additional relevant columns. When names are "
     "unspecified, accept equivalent clear labels. Do not add unrequested analyses.\n"
 )
