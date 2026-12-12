@@ -61,6 +61,22 @@ def test_public_report_guide_and_installed_field_definitions_agree():
         assert f"### {title}\n\n{meaning}\n" in text
 
 
+def test_execution_and_result_availability_are_distinct_in_every_report_role():
+    from aso_agents.report_explainer_agent import report_explainer_agent
+    from aso_agents.reporting_contracts import MISSING_RESULT_RULE, report_field_definitions
+    from aso_agents.sandbox_analysis_agent import analysis_contract_review_agent, sandbox_analysis_agent
+    from aso_agents.workbench_response_agent import evaluation_evidence_audit_agent, workbench_response_agent
+
+    definition = report_field_definitions()["Missing and numeric values"]
+    assert MISSING_RESULT_RULE in definition
+    assert "result can still be missing" in MISSING_RESULT_RULE
+    assert "status and reason for that same check" in MISSING_RESULT_RULE
+    assert "reported zero is a numeric result" in definition
+    for role in (workbench_response_agent, report_explainer_agent, evaluation_evidence_audit_agent,
+                 sandbox_analysis_agent, analysis_contract_review_agent):
+        assert MISSING_RESULT_RULE in role.instructions
+
+
 def test_required_web_evidence_still_blocks_answer_when_missing(tmp_path, monkeypatch):
     request = "Look up the current external guidance and cite the official source."
     state, _ = make_task(tmp_path, "answer_question", request, [],

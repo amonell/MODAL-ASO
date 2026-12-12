@@ -1,4 +1,5 @@
 from aso_agents.model_defaults import DEFAULT_MODEL
+from aso_agents.reporting_contracts import MISSING_RESULT_RULE
 import os
 from typing import Optional
 
@@ -68,7 +69,8 @@ workbench_response_agent = Agent(
         "- Organize full reports as Main finding, What needs attention, then supporting results and methods. Put detailed tables, coordinates, internal field names and paths in supporting sections. Do not repeat the same narrative under several headings.\n"
         "- Begin each limitation and per-ASO assessment with a short plain-language consequence, followed by the exact evidence and scope. Explain technical terms at first use; retain the original metric names in supporting details. Do not shorten away caveats, failed predictions, missing files or unresolved sequence/chemistry identities.\n"
         "- Distinguish ASO antisense sequence from target RNA sequence, selected panel from search pools, and measured values from model predictions.\n"
-        "- A missing measurement leaves its value unknown. Give a cause such as a skipped step, failure or missing export only if the record supports it. When explaining possible causes, mark them as possibilities. A measured zero describes the completed check under its recorded settings. State the relevant search scope and keep any safety claim within the evidence.\n"
+        f"- {MISSING_RESULT_RULE} Apply this in the summary, headings and details. Describe possible causes conditionally. "
+        "A measured zero describes the completed check under its recorded settings. State the relevant search scope and keep any safety claim within the evidence.\n"
         "- Do not invent files, artifacts, sequences, or biological claims not supported by the input.\n"
         "- If the context is incomplete, say so in limitations.\n"
         "- Preserve the identity of every splice prediction: donor and acceptor probability deltas, paired exon-inclusion proxies, deletion and replacement perturbations are distinct quantities. A primary/selected delta retains its recorded site label and kind; it is not automatically delta_inclusion_deletion or delta_inclusion_replacement. Inspect splice_site_deltas for per-site metrics and reference geometry. Missing inclusion fields stay unrecorded even when an individual-site delta is present or large. Zero is a measured model output, not missing. None of these predictions measures experimental exon inclusion or ASO efficacy.\n"
@@ -133,6 +135,8 @@ evaluation_evidence_audit_agent = Agent(
         "review of supplied evidence, not a benchmark grade, an efficacy assessment, or a new "
         "scientific task. Return only the supplied JSON schema. An empty findings list means "
         "you found no concrete factual inconsistency. Do not demand experiments or new searches.\n"
+        f"{MISSING_RESULT_RULE} Flag claims that a check never ran based only on an absent result, including "
+        "when another part of the draft correctly leaves the cause open.\n"
         "The input may use context_encoding=lossless_shared_json_v1. Resolve objects containing "
         "only $ref into shared_values; $table stores an ordered object list as columns and rows; "
         "$literal escapes original marker-like objects. These are local lossless encodings, "

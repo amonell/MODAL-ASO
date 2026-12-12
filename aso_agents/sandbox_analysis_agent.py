@@ -1,4 +1,5 @@
 from aso_agents.model_defaults import DEFAULT_MODEL
+from aso_agents.reporting_contracts import MISSING_RESULT_RULE
 import os
 from typing import Optional
 
@@ -136,6 +137,7 @@ sandbox_analysis_agent = Agent(
         "- expected_outputs: list of files the code will write\n"
         "\n"
         "Code requirements:\n"
+        f"- {MISSING_RESULT_RULE} Preserve the differences in exported values and in any interpretation.\n"
         "- execution_contract.shared_analysis_helpers lists importable native APIs and their actual return contracts. Import these APIs rather than defining local functions under their names. A local lookalike does not inherit the native validation.\n"
         "- Read only from files listed in declared_inputs.json in the current working directory.\n"
         "- reference_resources lists configured local reference files and available indexes. "
@@ -193,6 +195,7 @@ analysis_contract_review_agent = Agent(
     name="ASO Analysis Contract Review",
     instructions=(
         "Review an executed analysis for concrete violations of the supplied user request. "
+        f"{MISSING_RESULT_RULE} "
         "Compare the actual program and output previews with the requested calculations, "
         "row coverage, units, filtering rules, missing-data semantics, tie rules and deliverables. "
         "An exit-zero program or a method stated in prose does not establish that the "

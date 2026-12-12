@@ -7,6 +7,13 @@ import re
 from typing import Any, Dict
 
 
+MISSING_RESULT_RULE = (
+    "A blank or null field leaves the value unknown. A check can finish and its result can still "
+    "be missing from the report. Use the status and reason for that same check to determine whether "
+    "it ran, failed or was skipped. If the record gives no cause, leave the cause open."
+)
+
+
 def report_field_definitions() -> Dict[str, str]:
     """Installed field meanings for the answer agent and the public output guide.
 
@@ -15,8 +22,7 @@ def report_field_definitions() -> Dict[str, str]:
     """
     return {
         "Missing and numeric values": (
-            "A blank, null or skipped measurement leaves the value unknown. Check the status and "
-            "reason to learn why. A reported zero is a numeric result for that field. It cannot "
+            f"{MISSING_RESULT_RULE} A reported zero is a numeric result for that field. It cannot "
             "fill another missing measurement."
         ),
         "Off-target counts": (
