@@ -218,6 +218,45 @@ def test_zero_count_checks_the_requested_threshold_and_rejects_nonzero_counts():
         assert grading.check_text(reply, case["gold"])
 
 
+@pytest.mark.parametrize("label", [
+    "Samples with signal above 99 in replacement.csv: **0** (out of 3 rows).",
+    "Rows with signal > 99 from `inputs/replacement.csv` = zero",
+])
+def test_answer_may_name_its_single_verified_input(tmp_path, label):
+    cases, hashes, _ = suite.load_suite()
+    case = cases["above_threshold_zero"]
+    native = capture(tmp_path, case, text=label)
+    assert grading.grade_attempt(case, tmp_path, hashes)["status"] == "pass"
+    assert review.output_snapshot(case, tmp_path)["text"] == label
+    summary = native / "artifacts/intake/answer_question.json"
+    write_json(summary, {"answer_summary": "Samples with signal > 99 in replacement.csv: 2"})
+    assert grading.grade_attempt(case, tmp_path, hashes)["status"] == "fail"
+
+
+@pytest.mark.parametrize("reply", [
+    "Samples with signal above 99 in unknown.csv: 0",
+    "Samples with signal above 99 in replacementXcsv: 0",
+    "Samples with signal above 19 in replacement.csv: 0",
+    "Samples with signal above 99 in replacement.csv: 0.5",
+    "Samples with signal > 99 in replacement.csv: 1. Count: 0",
+    "Missing signals in replacement.csv: 0",
+])
+def test_source_label_does_not_replace_the_answer(tmp_path, reply):
+    cases, hashes, _ = suite.load_suite()
+    case = cases["above_threshold_zero"]
+    capture(tmp_path, case, text=reply)
+    assert grading.grade_attempt(case, tmp_path, hashes)["status"] == "fail"
+
+
+def test_source_label_is_literal_and_requires_a_unique_input():
+    gold = {"require": [r"total:\s*4\b"], "reject": [r"total:\s*9\b"]}
+    text = "Total in `run 2.0.csv`: 4"
+    assert grading.check_text(text, gold)
+    assert grading.check_text(text, gold, source_name="run 2.1.csv")
+    assert not grading.check_text(text, gold, source_name="run 2.0.csv")
+    assert grading.check_text(text + "\nTotal: 9", gold, source_name="run 2.0.csv")
+
+
 def test_runner_keeps_completed_attempts_and_fails_incomplete_gates(tmp_path, monkeypatch):
     cases, hashes, fingerprint = suite.load_suite()
     case = cases["resume_readings"]

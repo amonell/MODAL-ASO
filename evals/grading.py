@@ -87,13 +87,25 @@ def check_table(path, gold):
     ]
 
 
-def check_text(text, gold):
+def check_text(text, gold, *, source_name=None):
     clean = text.replace("*", "").replace("`", "").replace("\u00a0", " ")
+    variants = [clean]
+    if source_name:
+        # A label may cite its sole input just before the value. Keep the
+        # original as evidence, and check contradictions in both forms.
+        qualifier = rf"[ \t]+(?i:in|from)[ \t]+(?:inputs/)?{re.escape(source_name)}(?=[ \t]*[:=])"
+        plain = re.sub(qualifier, "", clean)
+        if plain != clean:
+            variants.append(plain)
+
+    def matches(pattern):
+        return any(re.search(pattern, variant, re.I) for variant in variants)
+
     issues = [
-        f"Missing expected answer evidence: {p}" for p in gold["require"] if not re.search(p, clean, re.I)
+        f"Missing expected answer evidence: {p}" for p in gold["require"] if not matches(p)
     ]
     return issues + [
-        f"Contradictory answer evidence: {p}" for p in gold.get("reject", []) if re.search(p, clean, re.I)
+        f"Contradictory answer evidence: {p}" for p in gold.get("reject", []) if matches(p)
     ]
 
 
@@ -353,10 +365,13 @@ def grade_attempt(case, directory, hashes):
                     text, summary = answer_parts(run, report, source)
                     # A verbatim echo of the request is not answer evidence.
                     prompt = (directory / "prompt.txt").read_text(encoding="utf-8")
-                    issues.extend(check_text(text.replace(prompt, ""), gold))
+                    names = input_names(case)
+                    source_name = names[0] if len(names) == 1 and not case.get("missing") else None
+                    issues.extend(check_text(text.replace(prompt, ""), gold, source_name=source_name))
                     if summary:
                         # A short abstract can omit detail but cannot contradict the report.
-                        issues.extend(check_text(summary.replace(prompt, ""), {**gold, "require": []}))
+                        issues.extend(check_text(summary.replace(prompt, ""), {**gold, "require": []},
+                                                 source_name=source_name))
     except (
         OSError,
         ValueError,

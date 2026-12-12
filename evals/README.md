@@ -81,6 +81,8 @@ In the first 62-request live batch, Codex promoted the answer explaining that a 
 
 The same batch exposed a grader error. The BED answer correctly mapped index 9 to position 10 and explained the excluded endpoint. After checking the arithmetic and correcting the wording check, we regraded the saved answer and Codex preferred it to the seed. Its reference records the source artifact and the revision of the corrected grader. The original batch keeps its original score. The revised suite needs a fresh live run to qualify for a push. [BED coordinate gold](gold/coordinate_convention.json)
 
+For a request with one verified input, a count may name the file immediately before its value. For example, the three signals in [replacement.csv](inputs/replacement.csv) are 0, 4 and 8. A report giving zero samples above 99 with the filename between the label and the count is correct. The text check considers both the original wording and the label without that exact filename. It checks the report and any separate summary for contradictions. Codex still receives the original wording. This correction leaves the answer key and original grade intact. A fresh batch is required to qualify the revised suite.
+
 ## What the collection covers
 
 | Cases | Requests | Source of the expected output |
