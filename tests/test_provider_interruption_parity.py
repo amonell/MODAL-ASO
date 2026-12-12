@@ -54,6 +54,19 @@ def direct(monkeypatch, tmp_path):
     sdk.close()
 
 
+@pytest.mark.parametrize(("input_effort", "prepared_effort"), [
+    ("high", "high"), ("minimal", "low"), ("xhigh", "high"), ("none", None),
+])
+def test_direct_telemetry_matches_prepared_effort(direct, input_effort, prepared_effort):
+    config, answers, calls = direct
+    answers.append((200, message()))
+    with evaluation_trace({}) as trace:
+        provider.create_response({**PAYLOAD, "reasoning": {"effort": input_effort}}, config)
+    assert trace.calls[0].get("requested_reasoning_effort") == prepared_effort
+    assert trace.summary()["requested_reasoning_efforts"] == ([prepared_effort] if prepared_effort else [])
+    assert "output_config" not in trace.calls[0]
+
+
 @pytest.mark.parametrize("reason", ["max_tokens", "model_context_window_exceeded"])
 def test_truncation_pays_once_per_attempt_without_replaying_partial_tool(direct, reason):
     config, answers, calls = direct

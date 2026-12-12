@@ -342,12 +342,21 @@ def instrument_openrouter_request(
     prepared: MutableMapping[str, Any],
     pending: PendingLLMCall | None,
 ) -> None:
-    """Opt in to OpenRouter routing metadata for one evaluation call."""
+    """Record prepared generation settings and opt in to OpenRouter routing metadata."""
 
     if pending is None:
         return
-    if pending.attribution.get("provider") == "anthropic" and type(prepared.get("max_tokens")) is int:
-        pending.attribution["requested_max_output_tokens"] = prepared["max_tokens"]
+    if pending.attribution.get("provider") == "anthropic":
+        if type(prepared.get("max_tokens")) is int:
+            pending.attribution["requested_max_output_tokens"] = prepared["max_tokens"]
+        # Direct Messages uses output_config for both format and effort.
+        # Preserve only the prepared effort, never the schema or prompt.
+        config = prepared.get("output_config")
+        if isinstance(config, Mapping):
+            effort = config.get("effort")
+            if effort in ("low", "medium", "high", "max", "xhigh", "minimal"):
+                pending.attribution["requested_reasoning_effort"] = effort
+        return
     if pending.attribution.get("provider") != "openrouter":
         return
     allowance = prepared.get("max_output_tokens")
