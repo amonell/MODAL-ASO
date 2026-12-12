@@ -90,6 +90,21 @@ Inspect a running or archived live batch offline with `python evals/usage.py "$b
 - Reported USD sums only explicit charges. `?` in the table and `null` in JSON mean no reported value. The priced-call count gives coverage. A reported subtotal can exclude additional billed calls. Use provider records to reconcile charges and a separate spending guard to control costs.
 - The JSON includes recorded token counts and the number of events with each field. Provider adapters can supply zero counts on errors. Reasoning tokens can be included in output tokens. The allowance comparison covers only calls that recorded both the requested and dispatched maximum. A difference alone cannot identify why a response ended.
 
+## Compare saved trials across providers and repeats
+
+Use the offline comparison to see whether two models met the same requirements and how their delivered panels differed. It reads completed live batches with the same versioned suite. It makes no model calls and leaves the saved grades, outputs, reviews and gold files unchanged.
+
+```sh
+python evals/compare.py /path/to/openrouter-batch /path/to/claude-batch
+python evals/compare.py /path/to/batch-with-repeats --json > agreement.json
+```
+
+Two batches pair the same case ID and repeat number. A planned slot present on only one side is unmatched. One batch compares each distinct pair of repeats within a case. Pairs sharing a repeat are dependent observations. Check the settings and revisions reported at the top before attributing differences to a model.
+
+The comparison checks each stored grade against the saved files using the current deterministic grader. A changed grade, unverified inputs or checkout, interruptions, missing attempts and software errors stay outside the assessed denominator. A successful recovery retains the earlier interruption in the history. The JSON includes both grades and the reason for each exclusion.
+
+For two passes the command compares the normalized outputs used for review. Different wording can change an answer digest even when both answers are correct. Tables use the suite's row and numeric normalization. For two completed design panels the command also compares physical molecule identities, including chemistry. It reports shared and unique membership across the two lists, whether membership and order agree, and whether the same candidate was first. These checks describe consistency. They do not establish biological activity or replace the blinded review and push gate.
+
 ## Technical interruptions
 
 DeepSeek uses the [provider recovery policy](../docs/llm-providers.md#deepseek-capacity-and-interrupted-runs) before a trial can pause. The parent process binds exit code 75 to the exact provider interruption receipt. An explicit trial timeout is recorded separately. A model's prose about token limits, a valid refusal, an invalid response format and an arbitrary process failure cannot substitute for that evidence.
