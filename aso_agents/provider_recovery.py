@@ -16,6 +16,36 @@ from openai import APIError
 BATCH_SPENDING_STOPS = frozenset({"spending_limit", "spending_plan_changed", "pricing_mismatch"})
 
 
+def unconfirmed_response(data: Mapping[str, Any]) -> bool:
+    """Detect an unfinished Responses batch before settling usage or reading a prefix.
+
+    A terminal failure or explicit length stop has its own accounting and
+    recovery path. Some compatible endpoints omit status on completed items.
+    """
+    status = str(data.get("status") or "").strip().lower()
+    if status in {"failed", "incomplete"}:
+        return False
+
+    def unfinished(item):
+        state = str(item.get("status") or "").strip().lower()
+        return state not in {"", "completed"} or bool(item.get("incomplete_details"))
+
+    if unfinished(data):
+        return True
+    body = data
+    if data.get("output") is None and isinstance(data.get("response"), Mapping):
+        body = data["response"]
+        if unfinished(body):
+            return True
+    outputs = body.get("output")
+    return isinstance(outputs, list) and any(
+        isinstance(item, Mapping)
+        and item.get("type") in {"function_call", "tool_call", "message", "output_text", "text"}
+        and unfinished(item)
+        for item in outputs
+    )
+
+
 class ProviderInterruption(RuntimeError):
     """An unanswered model turn. Never interpret this as a model decision."""
 

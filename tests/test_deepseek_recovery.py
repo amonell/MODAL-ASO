@@ -345,6 +345,129 @@ def test_never_execute_truncated_tool_or_replay_previous_tool(client):
     assert "call-2" not in json.dumps(client.posts[2])
 
 
+def _save_request(call_id, arguments="{}", **fields):
+    return {"type": "function_call", "name": "save", "call_id": call_id,
+            "arguments": arguments, **fields}
+
+
+@pytest.mark.parametrize("envelope", [
+    {"status": "queued"}, {"status": "in_progress"}, {"status": "cancelled"},
+    {"status": None, "incomplete_details": {"reason": "length"}},
+    {"status": "completed", "incomplete_details": {"reason": "length"}},
+    {"status": "completed", "output": [_save_request("a"), _save_request("b", status="incomplete")]},
+    {"status": "completed", "output": [_save_request("a"), {"type": "message", "status": "in_progress"}]},
+    {"response": {"status": "in_progress", "output": [_save_request("a")]}},
+    {"response": {"status": "completed", "output": [
+        _save_request("a"), _save_request("b", type="tool_call", status="incomplete")]}},
+])
+def test_unfinished_response_never_dispatches_a_completed_prefix(client, envelope):
+    executed = []
+
+    @function_tool
+    def save():
+        executed.append(True)
+
+    partial = {"id": "partial", **envelope}
+    if "response" not in envelope:
+        partial.setdefault("output", [_save_request("a")])
+    client.answers = [partial, DONE]
+    with evaluation_trace({}) as trace, pytest.raises(ProviderInterruption) as caught:
+        Runner._run_sync(Agent("test", "Save.", tools=[save]), input="Save once.")
+    assert caught.value.reason == "incomplete_response"
+    assert executed == [] and len(client.posts) == 1
+    assert [c["status"] for c in trace.calls] == ["interrupted"]
+    assert trace.calls[0]["parsed_output"]["tool_calls"] == []
+
+
+def test_unconfirmed_usage_cannot_release_budget(client, monkeypatch, tmp_path):
+    path = tmp_path / "budget.json"
+    path.write_text(json.dumps({"maximum_usd": 3, "rates": {
+        "openrouter/" + DEFAULT_OPENROUTER_MODEL: {
+            "maximum_input_tokens": 1048576, "maximum_output_tokens": 943718,
+            "input_per_million": 1, "output_per_million": 2}}}))
+    monkeypatch.setenv("ASO_EVAL_BUDGET_FILE", str(path))
+    client.answers = [{**DONE, "status": "in_progress",
+                       "usage": {"input_tokens": 125, "output_tokens": 2}}]
+    with pytest.raises(ProviderInterruption):
+        llm_provider.create_response(PAYLOAD)
+    with sqlite3.connect(str(path) + ".sqlite3") as db:
+        assert db.execute("SELECT settled, accounted_nusd FROM calls").fetchall() == [(0, 2936012000)]
+
+
+def test_unconfirmed_tool_and_message_are_not_answers_on_other_models(client, monkeypatch):
+    monkeypatch.setenv("OPENROUTER_MODEL", "vendor/model")
+    executed = []
+
+    @function_tool
+    def save():
+        executed.append(True)
+
+    client.answers = [{**DONE, "output": [_save_request("a"), {**DONE["output"][0], "status": "incomplete"}]}, DONE]
+    result = Runner._run_sync(Agent("test", "Save.", tools=[save]), input="Save once.")
+    assert result.final_output["error"] == "incomplete_response"
+    assert not executed and len(client.posts) == 1
+
+
+@pytest.mark.parametrize("arguments", [
+    None, False, [], 0, "", "null", '["x"]', '{"value":"private"', '{"value":1,"value":2}',
+    '{"value":{"x":1,"x":2}}', '{"value":NaN}', '{"value":1e999}', {"value": float("inf")},
+    '```json\n{}\n```',
+])
+def test_bad_tool_arguments_request_a_correction_without_default_execution(client, arguments, capsys):
+    executed, callbacks, events = [], [], []
+
+    @function_tool
+    def save(value: int = 0):
+        executed.append(value)
+        return "stored"
+
+    agent = Agent("test", "Save.", tools=[save], log_tool_calls=True,
+                  final_output_from_tool=lambda *args: callbacks.append(args))
+    client.answers = [{**DONE, "output": [_save_request("bad", arguments)]}, DONE]
+    with evaluation_trace({}) as trace:
+        result = Runner._run_sync(agent, input="Save once.", event_callback=events.append)
+    assert result.final_output == "OK"
+    assert not executed and not callbacks
+    assert not any(call.get("tool_executions") for call in trace.calls)
+    assert [e["type"] for e in events if e["type"].startswith("tool")] == ["tool_call_rejected"]
+    assert "private" not in capsys.readouterr().out + json.dumps(events)
+    receipt = client.posts[1]["input"][-1]
+    assert receipt["call_id"] == "bad"
+    assert json.loads(receipt["output"])["error"] == "invalid_tool_arguments"
+    assert "private" not in receipt["output"]
+
+
+@pytest.mark.parametrize("second", [None, "  ", [], "first"])
+def test_uncorrelatable_batch_never_executes_its_first_member(client, second):
+    executed = []
+
+    @function_tool
+    def save():
+        executed.append(True)
+
+    client.answers = [{**DONE, "output": [_save_request("first"), _save_request(second)]}, DONE]
+    with pytest.raises(RuntimeError, match="tool call id"):
+        Runner._run_sync(Agent("test", "Save.", tools=[save]), input="Save.")
+    assert executed == [] and len(client.posts) == 1
+
+
+def test_rejected_call_does_not_lose_other_results_or_repeat_them_on_correction(client):
+    executed = []
+
+    @function_tool
+    def save(value: int = 0):
+        executed.append(value)
+        return str(value)
+
+    client.answers = [{"output": [_save_request("a"), _save_request("b", "null"),
+                                  _save_request("c", {}), _save_request("d", {"value": 4})]},
+                      {**DONE, "output": [_save_request("fix", '{"value": 2}', status="completed")]}, DONE]
+    assert Runner._run_sync(Agent("test", "Save.", tools=[save]), input="Save.").final_output == "OK"
+    assert executed == [0, 0, 4, 2]
+    assert [r["call_id"] for r in client.posts[1]["input"][-4:]] == list("abcd")
+    assert json.loads(client.posts[1]["input"][-3]["output"])["error"] == "invalid_tool_arguments"
+
+
 def test_nested_validator_does_not_consume_stage_retry_on_interruption():
     async def schema_wrapper():
         try:

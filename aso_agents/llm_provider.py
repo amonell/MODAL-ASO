@@ -27,6 +27,7 @@ from aso_agents.model_defaults import (
 from aso_agents.provider_recovery import (
     LENGTH_CODES, REJECTION_CODES, TRANSIENT_CODES, endpoint_limits, fit_context, interrupt,
     provider_diagnostics, request_compact_completion, set_output_allowance, transport_interruption,
+    unconfirmed_response,
 )
 from aso_agents.structured_stream import consume_guarded_response, root_array_constraints
 from aso_agents.resource_limits import acquire_resource, defer_resource, resource_cooldown_seconds, scoped_resource_name
@@ -865,6 +866,15 @@ def _create_response_once(payload: Mapping[str, Any], config: ProviderConfig) ->
                     f"{attribution['resolved_model']!r} ({type(exc).__name__})."
                 ) from None
 
+            if unconfirmed_response(response_data):
+                # A snapshot may already show usage and complete tool calls.
+                # Keep the full reservation until the final cost is known.
+                fail_llm_call(pending_call, status="interrupted", error_type="incomplete_response",
+                              response=response_data)
+                if recover:
+                    interrupt("incomplete_response", f"{provider_label} returned an unfinished response.")
+                return {"status": "incomplete", "output": [], "id": response_data.get("id"),
+                        "incomplete_details": {"reason": "unfinished_response"}}
             if hold is not None:
                 hold.settle(response_data)
             # Responses can report a provider failure inside an HTTP 200

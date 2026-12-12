@@ -124,6 +124,19 @@ def _serialize_model_setting(value: Any) -> Any:
     return value
 
 
+def _tool_arguments(raw: Any) -> Dict[str, Any]:
+    """Only an explicit, unambiguous JSON object can authorize a tool call."""
+    from aso_agents.structured_model_output import load_model_json
+
+    if isinstance(raw, str) and raw.lstrip().startswith("{"):
+        raw = load_model_json(raw)
+    if not isinstance(raw, dict) or not all(isinstance(key, str) for key in raw):
+        raise ValueError("Expected a JSON object")
+    # Also catches numeric overflow (e.g. 1e999) and non-finite SDK values.
+    json.dumps(raw, allow_nan=False)
+    return raw
+
+
 def _response_output_items(data: Dict[str, Any]) -> List[Any]:
     outputs = data.get("output")
     if outputs is None:
@@ -455,23 +468,42 @@ class Runner:
 
             # A length stop may carry a syntactically complete *prefix* of a
             # tool batch. Never dispatch any tool from an unfinished turn.
-            if tool_calls and data.get("status") != "incomplete":
+            status = str(data.get("status") or "").strip().lower()
+            if tool_calls and status != "incomplete":
                 if step == max_steps:
                     return _RunResult(
                         final_output={"error": "Max tool-calling steps exceeded"},
                         responses=response_history[:],
                     )
+                # Preflight every ID before any side effect. If a later call
+                # cannot be matched, the batch cannot safely be continued.
+                call_ids = [tc.get("call_id") for tc in tool_calls]
+                if any(not isinstance(token, str) or not token.strip() for token in call_ids):
+                    raise RuntimeError("Missing tool call id in model response")
+                if len(set(call_ids)) != len(call_ids):
+                    raise RuntimeError("Duplicate tool call id in model response")
                 tool_outputs: List[Dict[str, Any]] = []
-                for tc in tool_calls:
-                    call_id = tc.get("call_id")
-                    if not call_id:
-                        raise RuntimeError("Missing tool call id in model response")
+                for tc, call_id in zip(tool_calls, call_ids):
                     name = tc.get("name")
-                    arg_str = tc.get("arguments", "{}")
                     try:
-                        args = json.loads(arg_str) if isinstance(arg_str, str) else (arg_str or {})
-                    except Exception:
-                        args = {}
+                        args = _tool_arguments(tc.get("arguments"))
+                    except (TypeError, ValueError, RecursionError, OverflowError):
+                        # A bad request is a model decision. Return a matching
+                        # result for correction, without executing defaults or
+                        # treating the rejection as a committed tool result.
+                        Runner._emit_event(event_callback, {
+                            "type": "tool_call_rejected", "agent": agent.name, "tool": name,
+                            "call_id": call_id, "error": "invalid_tool_arguments",
+                        })
+                        tool_outputs.append({
+                            "call_id": call_id,
+                            "output": json.dumps({
+                                "error": "invalid_tool_arguments",
+                                "details": "Send one JSON object with unique keys and finite numbers. "
+                                           "Use {} for a call without arguments. This call did not run.",
+                            }),
+                        })
+                        continue
                     Runner._emit_event(
                         event_callback,
                         {
@@ -569,7 +601,6 @@ class Runner:
                 data = request_response(followup_payload)
                 continue
 
-            status = data.get("status")
             if status == "incomplete":
                 rejection = data.get("structured_output_rejection")
                 if (

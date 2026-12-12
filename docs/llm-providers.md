@@ -113,6 +113,12 @@ The desktop interface accepts the same path under Run options. Resuming can repe
 
 For a report on a supplied set, a provider pause during the first evidence check can leave a draft in `response_history`. On resume, the report writer checks the source, all seven reviewer and writer configurations, the implementation and the draft digest. A matching draft skips the first writing step and undergoes all checks again. A draft alone never counts as an accepted report. This shortcut excludes corrections already under review. An ordinary validation failure retains its own outcome. Keep the entire history together if you move the run.
 
+## Checking tool requests
+
+The runner waits for the whole reply before executing tools. If the service marks a reply or one of its actions as unfinished, no tool from the batch runs. A pending DeepSeek or Claude turn can resume from the saved state. The evaluation ledger retains the full spending reservation when usage is still provisional.
+
+Each call needs a distinct ID so the runner can match every result. Missing or duplicate IDs stop the batch before the first action. For a completed call with invalid arguments, the runner returns an `invalid_tool_arguments` result to the model and emits `tool_call_rejected`. The model can correct that call within the existing turn allowance. Other valid calls keep their results. A no-argument call requires an explicit `{}`. Malformed JSON, repeated keys and non-finite numbers cannot trigger defaults.
+
 ## Reading output limits in evaluation traces
 
 For each attempt, `requested_max_output_tokens` records the prepared request. Claude can reduce that number after looking up the model capacity. The terminal event records the actual SDK argument as `dispatched_max_output_tokens` when an explicit allowance was set. For OpenRouter this includes any adjustment following a context rejection. Compare these fields with `usage.output_tokens` to see how much output the provider returned. A missing dispatch field leaves that limit unknown, including in older traces.

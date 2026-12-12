@@ -112,6 +112,31 @@ def test_unfinished_stream_never_delivers_a_tool_or_completed_decision(streaming
     assert "private" not in json.dumps(trace.snapshot()) + str(caught.value)
 
 
+@pytest.mark.filterwarnings("ignore:Pydantic serializer warnings:UserWarning")
+def test_claude_invalid_tool_input_never_executes_an_implicit_default(direct, monkeypatch):
+    from agents import Agent, Runner, function_tool
+
+    config, answers, calls = direct
+    monkeypatch.setattr(provider, "get_provider_config", lambda: config)
+    executed = []
+
+    @function_tool
+    def save(value: int = 7):
+        executed.append(value)
+        return "stored"
+
+    def tool(value, ident):
+        return (200, message("tool_use", [{"type": "tool_use", "name": "save", "input": value, "id": ident}]))
+
+    answers.extend([tool([], "bad"), tool({}, "corrected"), (200, message())])
+    result = Runner._run_sync(Agent("test", "Save.", tools=[save]), input="Save.")
+    assert result.final_output == "complete"
+    assert executed == [7]
+    rejection = calls[1]["messages"][-1]["content"][0]
+    assert rejection["tool_use_id"] == "bad"
+    assert json.loads(rejection["content"])["error"] == "invalid_tool_arguments"
+
+
 def test_finished_claude_stream_preserves_tool_arguments(streaming):
     config, answers, calls, payload = streaming
     answers.append((200, message_events(stop="tool_use")))
