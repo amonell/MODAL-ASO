@@ -45,7 +45,9 @@ DEFAULT_OUTPUT_TOKENS = 16384
 MAX_OUTPUT_TOKENS = 32768
 NOMINATION_OUTPUT_TOKENS = 8192
 MIN_SPLIT_NOMINATION_SIZE = 3
+_SHARED_CONTEXT_ROLES = frozenset({'select', 'explain', 'audit', 'repair'})
 _IMPLEMENTATION_FINGERPRINT = {name: digest((Path(__file__).parent / name).read_text()) for name in (
+    'response_context.py',
     'shortlist_review.py', 'shortlist_evidence.py', 'shortlist_paging.py', 'shortlist_query.py',
     'shortlist_exploration.py', 'shortlist_facts.py', 'report_attributes.py', 'candidate_presentation.py',
     'exon_nomenclature_context.py', 'exon_identity_clarification.py', 'curated_exon_nomenclature.py', 'report_exon_names.py',
@@ -554,8 +556,21 @@ Describe the expression-weighted score as recorded expression of matching RNAs.
 Use the metric's meaning in every corrected field, including short parenthetical
 values. Keep the evidence-supported observation direct and concise.
 '''}[kind]
+    if kind in _SHARED_CONTEXT_ROLES:
+        instructions += '''
+For context_encoding=lossless_shared_json_v1, read context with every $ref
+resolved from shared_values. Pair $table columns with each row in order and
+unwrap $literal as data. Use the original field names, values and evidence
+paths for citations. These storage references are local to the input.
+'''
     if kind in {'explain', 'repair', 'audit'}:
         instructions += '''
+A catalog match count alone describes recorded coverage. It cannot establish
+broad activity, specificity or a drawback. Link claims of benefit or harm from
+same-gene coverage to requested coverage or preservation. A transcript used
+for numbering supplies no such preference. For each tradeoff, identify a
+measurement tied to the requested outcome or a specific unresolved question.
+Leave unrelated counts in the supporting evidence.
 complete_panel is the entire selection in rank order. Count requirements and
 size_reason apply to that selection. explanation_scope lists the members of
 the current draft. A split draft covers only its assigned members and the host
@@ -722,8 +737,15 @@ def _model_call(kind, payload, schema):
         model=MODEL, model_settings=ModelSettings(reasoning=reasoning, max_output_tokens=RoleOutputLimit(budget),
             extra_body={'text': {'format': {'type': 'json_schema', 'name': 'shortlist_' + kind,
                 'strict': True, 'schema': portable_strict_json_schema(schema)}}}))
-    result = Runner._run_sync(agent, input=json.dumps({key: value for key, value in wire_payload.items()
-        if key != '_generation_token_budget'}, ensure_ascii=False, separators=(',', ':')), max_steps=1)
+    model_input = {key: value for key, value in wire_payload.items() if key != '_generation_token_budget'}
+    if kind in _SHARED_CONTEXT_ROLES:
+        # Preserve the raw component receipt and the schema. Only the text
+        # sent to the model shares repeated facts, using the report encoding.
+        from .response_context import render_response_context
+        prompt = render_response_context(model_input)
+    else:
+        prompt = json.dumps(model_input, ensure_ascii=False, separators=(',', ':'))
+    result = Runner._run_sync(agent, input=prompt, max_steps=1)
     if not isinstance(result.final_output, str):
         if isinstance(result.final_output, dict) and result.final_output.get('reason') == 'max_output_tokens':
             raise ReviewTokenLimit('generation_budget_exhausted')
