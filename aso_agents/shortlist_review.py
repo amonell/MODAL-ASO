@@ -738,6 +738,13 @@ def _model_call(kind, payload, schema):
             extra_body={'text': {'format': {'type': 'json_schema', 'name': 'shortlist_' + kind,
                 'strict': True, 'schema': portable_strict_json_schema(schema)}}}))
     model_input = {key: value for key, value in wire_payload.items() if key != '_generation_token_budget'}
+    if kind == 'audit':
+        # Sibling reviewers read the same evidence. Put the changing draft
+        # and each assignment last so those requests can share a prefix.
+        # Keep the original receipt, all fields and all list orders intact.
+        for field in ('draft', 'numeric_comparisons', 'selected_ids', 'cited_measurements', 'audit_scope'):
+            if field in model_input:
+                model_input[field] = model_input.pop(field)
     if kind in _SHARED_CONTEXT_ROLES:
         # Preserve the raw component receipt and the schema. Only the text
         # sent to the model shares repeated facts, using the report encoding.

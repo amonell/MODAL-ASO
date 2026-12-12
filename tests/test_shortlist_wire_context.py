@@ -61,3 +61,44 @@ def test_explanation_and_review_share_the_same_scope_for_coverage(kind):
     assert "A catalog match count alone" in text
     assert "requested coverage or preservation" in text
     assert "measurement tied to the requested outcome" in text
+
+
+@pytest.mark.parametrize("provider", ["anthropic", "openrouter"])
+@pytest.mark.parametrize("compressed", [False, True])
+def test_sibling_audits_share_identical_evidence_before_scope(provider, compressed, monkeypatch):
+    """Sibling auditors must see the complete, stable panel before their own claims."""
+    seen = []
+
+    def reply(agent, input, **kwargs):
+        seen.append((agent, input))
+        return SimpleNamespace(final_output="{}", responses=[])
+
+    monkeypatch.setattr(Runner, "_run_sync", reply)
+    monkeypatch.setenv("ASO_LLM_PROVIDER", provider)
+    monkeypatch.setenv("OPENROUTER_MODEL", "deepseek/deepseek-v4.1-flash-1017")
+    monkeypatch.setenv("ANTHROPIC_MODEL", "claude-sonnet-5-5")
+    evidence = {"ids": ["first", "second"], "facts": [
+        {"missing": None, "sequence_number": index, "record": "reference." * 30}
+        for index in range(150 if compressed else 3)]}
+    for key in evidence["ids"]:
+        data = {"goal": {"target": "source"}, "selected_ids": [key],
+                "complete_panel": {"panel_order": evidence["ids"]}, "evidence": evidence,
+                "draft": {"observations": ["first", "second"]},
+                "cited_measurements": [{"key": key, "value": 0}],
+                "numeric_comparisons": [{"rank": [1, 2]}],
+                "audit_scope": {"candidate_ids": [key], "include_panel_fields": key == "first"}}
+        original = deepcopy(data)
+        REAL_MODEL_CALL("audit", data, review.AUDIT_SCHEMA)
+        assert data == original
+        agent, transmitted = seen[-1]
+        doc = json.loads(transmitted)
+        assert ("context_encoding" in doc) is compressed
+        raw = decode_response_context(doc) if compressed else doc
+        raw.pop("output_schema")
+        assert raw == {**original, "evidence": compact_screening_rows(evidence)}
+        for variable in ("selected_ids", "cited_measurements", "audit_scope"):
+            assert transmitted.index('"evidence":') < transmitted.index('"' + variable + '":')
+    (a, left), (b, right) = seen
+    assert a.instructions == b.instructions and a.model_settings.extra_body == b.model_settings.extra_body
+    assert left != right
+    assert left[:left.index('"selected_ids":')] == right[:right.index('"selected_ids":')]
