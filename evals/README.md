@@ -63,6 +63,14 @@ and any distinct summary. A correct summary cannot rescue an incomplete or incor
 report. An omitted detail in the summary can be supplied in the report. Historical
 receipts retain the answer extraction used when they were recorded.
 
+## What the reviewer can see
+
+The gate sends a single JSON packet to a fresh Codex CLI process for each changed pair. It includes the request, any scripted reply, the contract and its source, two anonymized answers and just the supplied fixtures. Text files are shown inline. Excel files are shown as rows by sheet, including formula strings. A missing file has no contents to cite. Check that every fixture and candidate answer is appropriate to send to the reviewer.
+
+Use a signed-in Codex CLI or set its own `CODEX_API_KEY`. This path was tested with Codex CLI 0.177.3. Each comparison starts in a new temporary directory with only a verdict schema. The runner leaves worker credentials and batch paths out of the judge environment, turns off web search, shell access, apps, plugins, hooks and subagents, and ignores project and user settings. It checks the [non-interactive event stream](https://developers.openai.com/codex/noninteractive/) before accepting an answer. A tool event, an unfamiliar event, an unfinished turn or an incompatible CLI stops review and cannot produce a winning reference. Resolve the incompatibility and resume review on the saved batch. Keep the original trial.
+
+The comparison key includes the review instructions, schema and isolation code. Their versions matter when rechecking a decision. These controls constrain retrieval during the comparison. They cannot rule out information acquired during model training. Scientific comparison studies must separately control the tools and sources available to the agents that generate the answers.
+
 ## Technical interruptions
 
 The tested CLI must report a technical interruption explicitly for the runner to recognize it. The parent process binds exit code 75 to the exact provider interruption receipt. An explicit trial timeout is recorded separately. A model's prose about token limits, a valid refusal, an invalid response format and an arbitrary process failure cannot substitute for that evidence.
