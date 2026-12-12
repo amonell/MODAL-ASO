@@ -338,11 +338,15 @@ def test_judge_schema_only_allows_available_evidence(tmp_path, monkeypatch, miss
         assert schema.parent == tmp_path
         fields = json.loads(schema.read_text())["properties"]["evidence"]["items"]["properties"]
         assert set(fields["source"]["enum"]) == expected
-        assert set(p.name for p in (tmp_path / "inputs").iterdir()) == {
+        study = json.loads(kwargs["input"].split("\n\nReview packet\n", 1)[1])
+        assert set(study["fixtures"]) == {
             n.removeprefix("input:") for n in expected if n.startswith("input:")
         }
-        write_json(tmp_path / "verdict.json", {"checked": True})
-        return subprocess.CompletedProcess(command, 0)
+        assert list(tmp_path.iterdir()) == [schema]
+        events = [{"type": "thread.started"}, {"type": "turn.started"},
+                  {"type": "item.completed", "item": {"type": "agent_message", "text": '{"checked": true}'}},
+                  {"type": "turn.completed"}]
+        return subprocess.CompletedProcess(command, 0, stdout="\n".join(map(json.dumps, events)))
 
     monkeypatch.setattr(review.subprocess, "run", check)
     assert review.codex_judge(tmp_path, {}, case, "mock") == {"checked": True}
@@ -500,13 +504,19 @@ from pathlib import Path
 args=sys.argv[1:]
 assert args[0]=='exec' and args[args.index('--sandbox')+1]=='read-only'
 assert '--ephemeral' in args and '--output-schema' in args
-assert 'blinded' in sys.stdin.read()
-packet=json.loads(Path('packet.json').read_text())
+data=sys.stdin.read()
+assert 'blinded' in data
+packet=json.loads(data.split('Review packet' + chr(10), 1)[1])
+assert '--json' in args and not Path('packet.json').exists()
 assert 'labels' not in packet and 'commit' not in packet
 side=next(k for k in ('A','B') if 'minus 9' in packet[k]['text'])
-Path(args[args.index('--output-last-message')+1]).write_text(json.dumps({'winner':side,
+verdict={'winner':side,
  'reason':'The endpoint arithmetic explains the width.', 'evidence':[
- {'source':k,'detail':'Explains the interval width'} for k in ('A','B','request')]}))
+ {'source':k,'detail':'Explains the interval width'} for k in ('A','B','request')]}
+print(json.dumps({'type':'thread.started'}))
+print(json.dumps({'type':'turn.started'}))
+print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':json.dumps(verdict)}}))
+print(json.dumps({'type':'turn.completed'}))
 """
     )
     binary.chmod(0o755)

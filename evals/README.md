@@ -73,6 +73,23 @@ and any distinct summary. A correct summary cannot rescue an incomplete or incor
 report. An omitted detail in the summary can be supplied in the report. Historical
 receipts retain the answer extraction used when they were recorded.
 
+## What the reviewer can see
+
+The gate sends a single JSON packet to a fresh Codex CLI process for each changed pair. It includes the request, any scripted reply, the contract and its source, two anonymized answers and just the supplied fixtures. Text files are shown inline. Excel files are shown as rows by sheet, including formula strings. A missing file has no contents to cite. Check that every fixture and candidate answer is appropriate to send to the reviewer.
+
+Use a signed-in Codex CLI or set its own `CODEX_API_KEY`. This path was tested with Codex CLI 0.177.3. Each comparison starts in a new temporary directory with only a verdict schema. The runner leaves worker credentials and batch paths out of the judge environment, turns off web search, shell access, apps, plugins, hooks and subagents, and ignores project and user settings. It checks the [non-interactive event stream](https://developers.openai.com/codex/noninteractive/) before accepting an answer. A tool event, an unfamiliar event, an unfinished turn or an incompatible CLI stops review and cannot produce a winning reference. Resolve the incompatibility and resume review on the saved batch. Keep the original trial.
+
+The comparison key includes the review instructions, schema and isolation code. Their versions matter when rechecking a decision. These controls constrain retrieval during the comparison. They cannot rule out information acquired during model training. Scientific comparison studies must separately control the tools and sources available to the agents that generate the answers.
+
+## Time and provider usage
+
+Inspect a running or archived live batch offline with `python evals/usage.py "$batch"`. Add `--json` for totals and one record per request and repeat. The command uses only the Python standard library. It can read a batch from an earlier revision without loading its fixtures, grading answers or contacting providers.
+
+- The table sorts by the sum of recorded attempt durations, including earlier attempts. The timer for an open attempt is unavailable until its capture arrives. A capture records the end of an attempt, regardless of the answer's quality.
+- The report matches overlapping starts and finishes by call ID. It separates retries for transport errors, context limits and response length when the client records the reason. An unreturned call has no terminal event yet. Interrupted calls, incomplete responses, missing journals and partial lines remain visible. The reader can skip an unfinished last line in an open journal. Recheck after capture.
+- Reported USD sums only explicit charges. `?` in the table and `null` in JSON mean no reported value. The priced-call count gives coverage. A reported subtotal can exclude additional billed calls. Use provider records to reconcile charges and a separate spending guard to control costs.
+- The JSON includes recorded token counts and the number of events with each field. Provider adapters can supply zero counts on errors. Reasoning tokens can be included in output tokens. The allowance comparison covers only calls that recorded both the requested and dispatched maximum. A difference alone cannot identify why a response ended.
+
 ## Technical interruptions
 
 DeepSeek uses the [provider recovery policy](../docs/llm-providers.md#deepseek-capacity-and-interrupted-runs) before a trial can pause. The parent process binds exit code 75 to the exact provider interruption receipt. An explicit trial timeout is recorded separately. A model's prose about token limits, a valid refusal, an invalid response format and an arbitrary process failure cannot substitute for that evidence.
