@@ -89,6 +89,64 @@ def clarification_round_key(result, answers):
             str(kind), str(request.get("restart_stage")), scope, tuple(a["answer"] for a in answers))
 
 
+_RESERVES_CHOICE = re.compile(
+    r"\b(?:not|never|cannot|\w+n't)\s+(?:\w+\s+){0,3}"
+    r"(?:use|accept|choose|select|pick|decide|delegate|proceed|assign|pair)\b"
+    r"|\b(?:i|we)(?:'ll| will| prefer to| want to| need to) (?:pick|choose|select|decide|approve|confirm)\b"
+    r"|\b(?:wait for (?:me|us|my|our)|ask (?:me|us) first|hold off|only if|unless)\b"
+    r"|\b(?:after|until|once) (?:i|we|my|our) (?:approve|confirm|review|approval|confirmation)\b"
+    r"|\b(?:another|different|alternative|new) (?:transcript|reference|isoform|accession)\b"
+)
+_DIRECTED_CHOICE = re.compile(
+    r"(?:(?:can|could|would|will) you |you (?:(?:can|may|should) )?"
+    r"|(?:i|we)(?: want you to| ask you to| authorize you to|(?:'ll| will)? let you) )?"
+    r"(?:please )?(?:go ahead and )?(?:choose|select|pick|decide|assign|pair)\b"
+)
+_REFERENCE_OBJECT = re.compile(
+    r"(?:(?:the|a|an|this|that|these|those|which|my|our|proposed|most|best|suitable|appropriate|relevant|"
+    r"matching|supported|well-supported|canonical|preferred|primary|representative|correct|default|available) )*"
+    r"(?:transcripts?|isoforms?|pairing|reference|accession)\b"
+    r"(?!'s| (?:files?|folders?|format|names?|reports?|labels?|columns?|tables?)\b)"
+)
+
+
+def authorizes_transcript_choice(answer, quote):
+    """Require affirmative delegation as well as the interpreter's decision.
+
+    In a transcript confirmation a direct "you decide" can stand alone.
+    A request to choose something else, a conditional offer or a withdrawn
+    permission requires clarification. Never infer permission from silence.
+    """
+    def normalize(text):
+        return " ".join(text.lower().replace("’", "'").split())
+
+    if _RESERVES_CHOICE.search(normalize(answer)):
+        return False
+    sentence = normalize(quote)
+    if re.search(r"\b(?:if|whether|until|before|without|not|never)\b", sentence):
+        return False
+    if "?" in sentence and not re.match(r"(?:can|could|would|will) you ", sentence):
+        return False
+    sentence = sentence.rstrip(".!?")
+    if re.fullmatch(
+        r"(?:i|we) (?:leave|delegate) (?:it|this|that|(?:(?:this|the) )?"
+        r"(?:(?:transcript|isoform|reference) )?(?:choice|decision|selection|pairing)) to you"
+        r"|(?:i|we) defer to you(?: on the choice of (?:transcript|isoform|reference))?"
+        r"|(?:please )?use your (?:best )?judge?ment", sentence
+    ):
+        return True
+    action = _DIRECTED_CHOICE.match(sentence)
+    if not action:
+        return False
+    target = sentence[action.end():].strip()
+    if target in {"", "for me", "for us", "one", "one for me", "one for us"}:
+        return True
+    # The user may assign several choices in the same sentence. A mention
+    # in a prepositional phrase ("a file for the transcript") is insufficient.
+    target = re.sub(r"^(?:one of|between|from|on) ", "", target)
+    return any(_REFERENCE_OBJECT.match(part) for part in target.split(" and "))
+
+
 def explicit_transcript_choices(answers):
     """Return positively designated IDs and other unclassified references."""
     choices = []

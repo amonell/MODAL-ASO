@@ -13,7 +13,7 @@ from requests import HTTPError
 from urllib.parse import urlparse
 
 from agents import Agent, function_tool, Runner, ModelSettings
-from .clarification_identity import declared_product_ids
+from .clarification_identity import authorizes_transcript_choice, declared_product_ids
 from .llm_provider import (
     build_hosted_web_search_tool,
     create_response,
@@ -1768,8 +1768,7 @@ def delegated_transcript_candidate(
         return None
     if after.strip() and quote[-1] not in ".!?" and after.lstrip(" \t")[:1] not in ".!?\n":
         return None
-    if re.search(r"\b(?:do\s+not|don't|never|cannot|can't|must\s+not)\s+(?:\w+\s+){0,3}"
-                 r"(?:use|accept|choose|select|pick|decide|delegate|proceed)\b", answer, re.I):
+    if not authorizes_transcript_choice(answer, quote):
         return None
     matches = [item for item in candidates if isinstance(item, dict) and item.get("id")
                and _source_identifier_matches(item, suggested)]

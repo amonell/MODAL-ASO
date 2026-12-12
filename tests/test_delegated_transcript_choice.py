@@ -44,6 +44,66 @@ def test_proposal_must_come_from_the_catalog_and_the_authority_from_the_user(mon
     assert choice["transcript_id"] == REFERENCE
 
 
+@pytest.mark.parametrize("answer", [
+    "I am unsure.",
+    "Please choose a folder for the transcript files.",
+    "I will pick a transcript after the meeting.",
+    "Which transcript should I choose?",
+    "Please explain which transcript you would choose.",
+    "Please select the report format.",
+    "Please select a site.",
+    "Choose another transcript.",
+    "Please choose a different reference.",
+    "Choose the column containing the transcript.",
+    "Please pick the transcript's label.",
+    "You may choose a transcript after I approve the analysis.",
+    "My colleague asked you to choose a transcript.",
+    "I do not delegate the choice to you.",
+    "Would you choose this transcript if it were available?",
+    "Choose a transcript only if the other reviewer approves.",
+    "Please don’t pick a transcript.",
+    "Please wait for me to decide.",
+    "I am not asking you to choose a transcript.",
+])
+def test_literal_but_unauthorized_quotes_leave_the_choice_open(monkeypatch, answer):
+    stub(monkeypatch, delegation_quote=answer)
+    assert interpret(answer)["decision"] == "clarify"
+
+
+@pytest.mark.parametrize("quote", [
+    "Pick a transcript for me.",
+    "Please choose the most suitable isoform and explain why.",
+    "Could you select a reference transcript?",
+    "Please choose the best site and transcript pairing.",
+    "I leave this choice to you.",
+    "You can decide.",
+    "Use your best judgement.",
+    "I want you to choose the transcript.",
+    "I'll let you decide which transcript to use.",
+    "Choose for me.",
+    "Please select the relevant transcript for the comparison.",
+    "Please choose one of the proposed transcripts.",
+    "You can decide on the best available transcript.",
+    "I defer to you on the choice of transcript.",
+])
+def test_direct_permission_supports_a_provisional_choice(monkeypatch, quote):
+    stub(monkeypatch, delegation_quote=quote)
+    assert interpret("I have no preference. " + quote)["decision"] == "delegate"
+
+
+@pytest.mark.parametrize("conflict", [
+    "Actually, don't decide for me.",
+    "Please don’t select anything yet.",
+    "Wait for my approval.",
+    "I will choose the transcript myself.",
+    "I need to approve the selection first.",
+    "Use a different transcript.",
+])
+def test_follow_up_withdrawal_overrides_a_grant(monkeypatch, conflict):
+    stub(monkeypatch)
+    assert interpret(QUOTE + " " + conflict)["decision"] == "clarify"
+
+
 @pytest.mark.parametrize("response,answer,catalog", [
     ({"delegation_quote": None}, ANSWER, CATALOG),
     ({"delegation_quote": "Use this reference?"}, ANSWER, CATALOG),
