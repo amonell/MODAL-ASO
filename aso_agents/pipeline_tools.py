@@ -67,6 +67,7 @@ from aso_agents.llm_provider import (
 )
 from aso_agents.off_target_expression_agent import annotate_off_target_expression
 from aso_agents.task_capabilities import EXPERIMENTAL_DATA_SCOPE
+from aso_agents.file_clarification import compact_validation, deferred_source_questions
 from aso_agents.request_workbench_agent import (
     REGION_CONSTRAINT_AUDIT_INSTRUCTIONS,
     design_goal_synthesis_agent,
@@ -219,6 +220,9 @@ request_clarification_review_agent = Agent(
         "request, scoped clarification answers, an explicitly supplied target reference, or an "
         "authoritative lookup of a user-supplied accession. Ask for all unsupported required choices "
         "together, without embedding an unsupported species/context assumption in the questions. "
+        "For a task with unavailable_input_paths, first ask for the missing required inputs. "
+        "Defer questions about facts those files may supply until the files can be inspected. "
+        "Keep independent user choices and questions for other tasks. Never infer a missing fact. "
         "A standard gene, transcript, numeric exon, or annotated splice site is source-resolvable unless "
         "the evidence explicitly requires a nonstandard identity or a user-controlled mapping. A requested "
         "candidate count per site does not require the user to enumerate sites when the requested gene, "
@@ -16969,35 +16973,8 @@ def _goal_unresolved_adjudication_contract_errors(
 def _compact_request_execution_validation(
     request_envelope: Dict[str, Any],
 ) -> Dict[str, Any]:
-    execution_validation = _request_validation_summary(request_envelope)
-    validation_tasks = execution_validation.get("tasks")
-    return {
-        "blocked_task_ids": deepcopy(
-            execution_validation.get("blocked_task_ids") or []
-        ),
-        "orphan_blocked_task_ids": deepcopy(
-            execution_validation.get("orphan_blocked_task_ids") or []
-        ),
-        "tasks": {
-            str(task_id): {
-                key: deepcopy(entry.get(key))
-                for key in (
-                    "task_type",
-                    "status",
-                    "issues",
-                    "repairable_issues",
-                    "questions",
-                    "reason",
-                )
-            }
-            for task_id, entry in (
-                validation_tasks.items()
-                if isinstance(validation_tasks, dict)
-                else []
-            )
-            if isinstance(entry, dict)
-        },
-    }
+    return compact_validation(_request_validation_summary(request_envelope))
+
 
 
 async def _review_request_clarifications_if_needed(
@@ -17080,23 +17057,21 @@ async def _review_request_clarifications_if_needed(
         and str(item.get("question") or "").strip()
         and str(item.get("reason") or "").strip()
     ]
-    additional_questions = [
-        item["question"] for item in clarification_requirements
-    ]
+    retained = [question for index, question in enumerate(questions) if index in retained_indexes]
+    deferred = deferred_source_questions(
+        compact_execution_validation, str(request_evidence or ""), retained, clarification_requirements
+    )
+    clarification_requirements = [item for i, item in enumerate(clarification_requirements) if i not in deferred]
     filtered = deepcopy(planned)
     filtered_questions = _normalize_questions_input(
-        [
-            question
-            for index, question in enumerate(questions)
-            if index in retained_indexes
-        ]
-        + additional_questions
+        retained + [item["question"] for item in clarification_requirements]
     )
     if filtered_questions:
         filtered["status"] = "need_clarification"
         filtered["questions"] = filtered_questions
         filtered["clarification_requirements"] = clarification_requirements
-        review_reason = str(review.get("reason") or "").strip()
+        review_reason = ("The required input must be available before its contents can be checked."
+                         if deferred else str(review.get("reason") or "").strip())
         if review_reason:
             filtered["reason"] = review_reason
     elif not isinstance(filtered.get("request_envelope"), dict):
