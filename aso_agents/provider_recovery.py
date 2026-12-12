@@ -12,11 +12,15 @@ from urllib.parse import quote
 from openai import APIError
 
 
+BATCH_SPENDING_STOPS = frozenset({"spending_limit", "spending_plan_changed", "pricing_mismatch"})
+
+
 class ProviderInterruption(RuntimeError):
     """An unanswered model turn. Never interpret this as a model decision."""
 
-    def __init__(self, reason: str, message: str):
+    def __init__(self, reason: str, message: str, *, pause_batch: bool = False):
         self.reason = reason
+        self.pause_batch = pause_batch or reason in BATCH_SPENDING_STOPS
         super().__init__(message)
 
 
@@ -39,8 +43,8 @@ def interruptible_turn():
         _PAUSE_TURN.reset(token)
 
 
-def interrupt(reason: str, message: str) -> NoReturn:
-    interruption = ProviderInterruption(reason, message)
+def interrupt(reason: str, message: str, *, pause_batch: bool = False) -> NoReturn:
+    interruption = ProviderInterruption(reason, message, pause_batch=pause_batch)
     if _PAUSE_TURN.get():
         raise _PauseTurn(interruption) from None
     raise interruption from None
@@ -54,10 +58,15 @@ def propagate_worker_interruptions(results) -> None:
     ordinary validation errors are combined or logged as a failed report.
     """
     pending = None
+    blocked = False
     for result in results:
         if isinstance(result, (_PauseTurn, ProviderInterruption)):
-            if pending is None:
+            # If a concurrent call hit an account block, the next case
+            # cannot run either. Keep that signal ahead of per-call errors.
+            cause = result.args[0] if isinstance(result, _PauseTurn) else result
+            if pending is None or (cause.pause_batch and not blocked):
                 pending = result
+                blocked = cause.pause_batch
         elif isinstance(result, BaseException) and not isinstance(result, Exception):
             raise result
     if isinstance(pending, _PauseTurn):

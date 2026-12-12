@@ -215,10 +215,14 @@ def run_attempt(trial, case, repeat, data_dir, timeout, hashes, expected_checkou
             **receipt,
         },
     )
+    if receipt:
+        return grade_attempt(case, directory, hashes).get("pause_batch", False)
+    return False
 
 
 def evaluate(batch, manifest, cases, hashes, fingerprint):
     trials = []
+    paused_after = None
     for name, repeat in read_plan(manifest, cases, fingerprint):
         trial = response_path(batch, name, repeat)
         if not trial.resolve().is_relative_to(batch.resolve()):
@@ -256,6 +260,11 @@ def evaluate(batch, manifest, cases, hashes, fingerprint):
                         continue
                 result["status"] = "fail"
                 result["issues"].append("Earlier attempt was not a verified interruption")
+            if (result["status"] == "interrupted" and result.get("pause_batch")
+                    and result.get("checkout_matches")):
+                paused_after = f"{name} repeat {repeat} ({result['reason']})"
+        elif paused_after:
+            result = {"status": "deferred", "issues": ["Batch paused after " + paused_after], "evidence": []}
         else:
             result = {"status": "missing", "issues": ["Trial has not run"], "evidence": []}
         trials.append(
@@ -300,7 +309,7 @@ def display(report):
 def report_exit_code(report):
     if report["passed"]:
         return 0
-    if report["counts"].get("interrupted") and set(report["counts"]) <= {"pass", "interrupted"}:
+    if report["counts"].get("interrupted") and set(report["counts"]) <= {"pass", "interrupted", "deferred"}:
         return 75
     return 1
 
@@ -397,8 +406,8 @@ def review_batch(args, batch, manifest, report, cases, hashes, fingerprint):
         ok = True
         for name in sorted(selected):
             trials = [r for r in report["trials"] if r["case"] == name]
-            if any(t["status"] == "interrupted" for t in trials):
-                status = "interrupted, pending a completed observation"
+            if any(t["status"] in {"interrupted", "deferred"} for t in trials):
+                status = "pending a completed observation"
                 pending = True
                 print(f"{name}: {status}", flush=True)
                 continue
@@ -500,7 +509,7 @@ def run_batch(args, cases, hashes, fingerprint):
             read_plan(manifest, cases, fingerprint)
             write_json(manifest_path, manifest)
         for name, repeat in read_plan(manifest, cases, fingerprint):
-            run_attempt(
+            pause = run_attempt(
                 response_path(batch, name, repeat),
                 cases[name],
                 repeat,
@@ -509,6 +518,9 @@ def run_batch(args, cases, hashes, fingerprint):
                 hashes,
                 manifest["checkout"],
             )
+            if pause:
+                print("Batch paused. Check provider credits and the spending plan before resuming.")
+                break
         # Preserve the original completion provenance on a later inspection/resume.
         if "finished_checkout" not in manifest:
             manifest.update(finished_at=now(), finished_checkout=checkout())

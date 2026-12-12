@@ -134,3 +134,74 @@ def test_completed_failure_cannot_be_replaced(monkeypatch, batch):
     completed(replacement)
     assert resume(batch) == 1
     assert "Earlier attempt was not a verified interruption" in result(batch)["trials"][0]["issues"]
+
+
+@pytest.mark.parametrize("reason", ["spending_limit", "spending_plan_changed", "pricing_mismatch", "provider_rejection"])
+def test_confirmed_account_or_plan_stop_defers_unstarted_cases(monkeypatch, batch, reason):
+    dispatched = []
+
+    def process(cmd, directory, timeout):
+        dispatched.append(directory)
+        if len(dispatched) == 1:
+            detail = {"kind": "provider_interruption", "reason": reason, "message": "No answer"}
+            if reason == "provider_rejection":
+                detail["pause_batch"] = True
+            write_json(directory / "result.json", {"status": "interrupted", "interruption": detail})
+            return 75, False
+        return completed(directory)
+
+    monkeypatch.setattr(run, "run_process", process)
+    assert start(batch, "--repeats", "3") == 75
+    assert len(dispatched) == 1
+    first = (dispatched[0] / "capture.json").read_bytes()
+    saved = result(batch)
+    assert saved["planned"] == 3 and saved["assessed"] == 0
+    assert saved["interrupted_attempts"] == 1 and saved["counts"] == {"interrupted": 1, "deferred": 2}
+    assert all(x["attempt"] is None for x in saved["trials"][1:])
+    assert run.main(["grade", str(batch)]) == 75
+    assert run.main(["review", str(batch), "--model", "no-judge"]) == 75
+    assert resume(batch) == 0
+    assert len(dispatched) == 4
+    assert [x.name for x in dispatched] == ["attempt_01", "attempt_02", "attempt_01", "attempt_01"]
+    assert (dispatched[0] / "capture.json").read_bytes() == first
+    assert result(batch)["counts"] == {"pass": 3}
+    assert result(batch)["interrupted_attempts"] == 1
+
+
+def test_unverified_stop_marker_does_not_hide_missing_work(monkeypatch, batch):
+    def process(cmd, directory, timeout):
+        return paused(directory, "spending_limit")
+
+    monkeypatch.setattr(run, "run_process", process)
+    assert start(batch, "--repeats", "2") == 75
+    first = batch / "missing_readings/repeat_01/attempt_01"
+    paused(first, "server_error")
+    assert run.main(["grade", str(batch)]) == 1
+    # Grade inspects the current evidence without overwriting the run receipt.
+    report = run.evaluate(batch, run.read_object(batch / "batch.json"), *suite.load_suite())
+    assert report["counts"] == {"fail": 1, "missing": 1}
+    assert "Unverified provider interruption receipt" in report["trials"][0]["issues"]
+    assert result(batch)["counts"] == {"interrupted": 1, "deferred": 1}
+
+
+def test_repeated_account_pause_keeps_assessed_slots_and_attempts(monkeypatch, batch):
+    dispatched = []
+
+    def process(cmd, directory, timeout):
+        dispatched.append(directory)
+        if len(dispatched) in {2, 3}:
+            return paused(directory, "spending_limit")
+        return completed(directory)
+
+    monkeypatch.setattr(run, "run_process", process)
+    assert start(batch, "--repeats", "3") == 75
+    previous = {d: (d / "capture.json").read_bytes() for d in dispatched}
+    assert resume(batch) == 75
+    assert result(batch)["counts"] == {"interrupted": 1, "deferred": 1, "pass": 1}
+    assert result(batch)["interrupted_attempts"] == 2
+    assert resume(batch) == 0
+    assert [x["attempt_number"] for x in result(batch)["trials"]] == [1, 3, 1]
+    assert result(batch)["interrupted_attempts"] == 2
+    assert result(batch)["counts"] == {"pass": 3}
+    assert len(dispatched) == 5
+    assert all((d / "capture.json").read_bytes() == receipt for d, receipt in previous.items())

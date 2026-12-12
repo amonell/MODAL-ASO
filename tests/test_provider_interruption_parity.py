@@ -152,3 +152,35 @@ def test_gui_uses_provider_specific_settings_and_preserves_other_provider_defaul
     assert view["Provider"] == "anthropic" and view["SDK retries"] == 0
     assert view["Network timeout (seconds)"] == 120 and view["Transport retries"] == "2"
     assert "direct-key" not in json.dumps(view) and "unused-key" not in json.dumps(view)
+
+
+@pytest.mark.parametrize("text, blocked", [
+    ("Your credit balance is too low to access the Anthropic API. private", True),
+    ("Bad content field. private", False),
+])
+def test_only_explicit_account_rejection_pauses_future_trials(direct, text, blocked):
+    config, answers, calls = direct
+    answers.append((400, {"type": "error", "error": {"type": "invalid_request_error", "message": text}}))
+    with pytest.raises(ProviderInterruption) as caught:
+        provider.create_response(PAYLOAD, config)
+    assert len(calls) == 1 and "private" not in str(caught.value)
+    assert caught.value.pause_batch is blocked
+
+
+def test_account_stop_survives_concurrent_errors_and_host_serialization(tmp_path, monkeypatch):
+    from aso_agents import agentic_runner
+    from aso_agents.provider_recovery import interruptible_turn, propagate_worker_interruptions
+
+    blocked = ProviderInterruption("provider_rejection", "Check credits", pause_batch=True)
+    interrupted = ProviderInterruption("transport", "Unavailable")
+    monkeypatch.setattr(agentic_runner, "_infer_status_from_state", lambda path: {"status": "in_progress"})
+    second_block = ProviderInterruption("spending_limit", "Budget")
+    for errors in ([blocked, interrupted], [interrupted, blocked], [interrupted, blocked, second_block]):
+        with pytest.raises(ProviderInterruption) as caught, interruptible_turn():
+            propagate_worker_interruptions(errors)
+        payload = agentic_runner._provider_pause(tmp_path / "run_state.json", caught.value)
+        assert payload["status"] == "interrupted"
+        assert payload["interruption"]["pause_batch"] is True
+        assert payload["interruption"]["reason"] == "provider_rejection"
+    with pytest.raises(KeyboardInterrupt):
+        propagate_worker_interruptions([blocked, KeyboardInterrupt()])

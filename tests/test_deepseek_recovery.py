@@ -430,3 +430,17 @@ def test_incomplete_tool_batch_is_never_dispatched_on_other_models(client, monke
                                              "arguments": "{}", "call_id": "partial"}]}]
     result = Runner._run_sync(Agent("test", "Save.", tools=[save]), input="Save once.")
     assert result.final_output["reason"] == "max_output_tokens" and not invoked
+
+
+@pytest.mark.parametrize("source, blocked", [
+    ("openrouter_key_limit", True), ("openrouter_credits", True),
+    ("openrouter_in_flight_budget", False), ("unknown", False)
+])
+def test_batch_stop_requires_confirmed_account_exhaustion(client, source, blocked):
+    client.answers = [http_error(402, {"code": 402, "error_type": "payment_required",
+                                     "metadata": {"limit_source": source}})]
+    with pytest.raises(ProviderInterruption) as caught:
+        llm_provider.create_response(PAYLOAD)
+    assert len(client.posts) == 1
+    assert caught.value.reason == "payment_required"
+    assert caught.value.pause_batch is blocked

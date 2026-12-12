@@ -810,12 +810,19 @@ def _create_response_once(payload: Mapping[str, Any], config: ProviderConfig) ->
                     retry_wait += delay
                     continue
                 hint = openrouter_credit_error_hint(details) if resolved_config.name == "openrouter" else ""
+                # A generic rejection or an in-flight reservation is specific
+                # to this call. Only an identified account block stops a suite.
+                pause_batch = (resolved_config.name == "openrouter" and details.get("status_code") == 402
+                               and (details.get("provider_error") or {}).get("limit_source")
+                               in {"openrouter_key_limit", "openrouter_credits"})
                 if claude and (diagnostic := anthropic_request_diagnostic(exc)):
-                    _, hint = diagnostic
+                    category, hint = diagnostic
+                    pause_batch = category == "Billing"
                 if interruption:
                     code = details.get("status_code")
                     prefix = f"HTTP {code}. " if code else ""
-                    interrupt(interruption, prefix + (hint or f"{provider_label} request interrupted ({interruption})."))
+                    interrupt(interruption, prefix + (hint or f"{provider_label} request interrupted ({interruption})."),
+                              pause_batch=pause_batch)
                 raise RuntimeError(
                     "LLM API transport failed for provider "
                     f"'{attribution['provider']}', logical model "

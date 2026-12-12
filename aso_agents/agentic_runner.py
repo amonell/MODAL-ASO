@@ -489,6 +489,8 @@ def _provider_pause(state_path: Path, exc: ProviderInterruption, tool: str = "")
         _mark_deterministic_tool_finished(live_path, tool, "interrupted")
     result = _infer_status_from_state(live_path)
     interruption = {"kind": "provider_interruption", "reason": exc.reason, "message": str(exc)}
+    if exc.pause_batch:
+        interruption["pause_batch"] = True
     if tool:
         interruption["tool"] = tool
     result.update(status="interrupted", state_path=str(live_path), interruption=interruption)
