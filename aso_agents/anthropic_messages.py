@@ -146,6 +146,9 @@ def normalize_message(message, *, model_output_limit=None):
     elif reason not in {"end_turn", "stop_sequence", "tool_use"}:
         data.update(status="incomplete", output=[], incomplete_details={
             "reason": "max_output_tokens" if reason == "max_tokens" else str(reason)})
+    elif (reason == "tool_use") != any(item["type"] == "function_call" for item in output):
+        # A server-side tool is not a request for a client action.
+        data.update(status="incomplete", output=[], incomplete_details={"reason": "inconsistent_tool_use"})
     return MessageResponse(data, blocks)
 
 

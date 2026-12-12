@@ -25,6 +25,10 @@ def unconfirmed_response(data: Mapping[str, Any]) -> bool:
     status = str(data.get("status") or "").strip().lower()
     if status in {"failed", "incomplete"}:
         return False
+    if data.get("error"):
+        # A missing or successful status cannot authorize output alongside
+        # an error. Explicit failures take their normal recovery path above.
+        return True
 
     def unfinished(item):
         state = str(item.get("status") or "").strip().lower()
@@ -35,7 +39,7 @@ def unconfirmed_response(data: Mapping[str, Any]) -> bool:
     body = data
     if data.get("output") is None and isinstance(data.get("response"), Mapping):
         body = data["response"]
-        if unfinished(body):
+        if unfinished(body) or body.get("error"):
             return True
     outputs = body.get("output")
     return isinstance(outputs, list) and any(

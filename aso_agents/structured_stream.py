@@ -144,7 +144,7 @@ def _as_dict(value: Any) -> dict[str, Any]:
 
 
 class StreamInterrupted(ValueError):
-    """The connection closed before a terminal event."""
+    """The stream ended without a trustworthy terminal event."""
 
 
 def consume_guarded_response(stream: Any, constraints: dict[str, dict[str, Any]]) -> dict[str, Any]:
@@ -164,18 +164,27 @@ def consume_guarded_response(stream: Any, constraints: dict[str, dict[str, Any]]
             event_type = event.get("type")
             response = event.get("response")
             if isinstance(response, Mapping):
-                response_identity.update({key: response[key] for key in ("id", "model", "created_at") if key in response})
+                if (response_identity.get("id") and response.get("id")
+                        and response["id"] != response_identity["id"]):
+                    raise StreamInterrupted("Responses stream changed response identity")
+                response_identity.update({key: response[key] for key in ("id", "model", "created_at")
+                                          if response.get(key)})
             if event_type in terminal_types:
                 if not isinstance(response, Mapping):
-                    raise ValueError("Terminal Responses event has no response object")
-                return dict(response)
+                    raise StreamInterrupted("Terminal Responses event has no response object")
+                status = event_type.removeprefix("response.")
+                if response.get("status") not in (None, "", status):
+                    raise StreamInterrupted("Responses terminal event disagrees with its body")
+                # Compatible gateways may omit the nested status. Keep the
+                # terminal signal so a failed stream cannot look successful.
+                return {**response, "status": status}
             if event_type == "error":
                 return {**response_identity, "status": "failed", "output": [], "error": event}
             if event_type != "response.output_text.delta":
                 continue
             delta = event.get("delta")
             if not isinstance(delta, str):
-                raise ValueError("Responses text delta is not a string")
+                raise StreamInterrupted("Responses text delta is not a string")
             digest.update(delta.encode("utf-8"))
             characters += len(delta)
             key = (event.get("output_index", 0), event.get("content_index", 0))

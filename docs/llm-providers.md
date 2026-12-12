@@ -119,6 +119,10 @@ During library exploration and its independent challenge, the last reply can sup
 
 The runner waits for the whole reply before executing tools. If the service marks a reply or one of its actions as unfinished, no tool from the batch runs. A pending DeepSeek or Claude turn can resume from the saved state. The evaluation ledger retains the full spending reservation when usage is still provisional.
 
+For a streamed [OpenRouter response](https://openrouter.ai/docs/api/reference/errors-and-debugging), the terminal event must agree with the response status when both are present. A response ID cannot change midstream. DeepSeek replies containing only a provider error follow the same retry rules as explicit failures. A reply carrying both an error and a proposed action cannot authorize the action.
+
+On the direct Claude client, a [tool-use stop](https://platform.claude.com/docs/en/api/handling-stop-reasons) must accompany a client tool request. The runner pauses if either signal is missing. Server tools remain in the conversation history and do not run on the client.
+
 Each call needs a distinct ID so the runner can match every result. Missing or duplicate IDs stop the batch before the first action. For a completed call with invalid arguments, the runner returns an `invalid_tool_arguments` result to the model and emits `tool_call_rejected`. The model can correct that call within the existing turn allowance. Other valid calls keep their results. A no-argument call requires an explicit `{}`. Malformed JSON, repeated keys and non-finite numbers cannot trigger defaults.
 
 ## Reading output limits in evaluation traces

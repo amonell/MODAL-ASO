@@ -866,6 +866,11 @@ def _create_response_once(payload: Mapping[str, Any], config: ProviderConfig) ->
                     f"{attribution['resolved_model']!r} ({type(exc).__name__})."
                 ) from None
 
+            if (deepseek and not response_data.get("status") and response_data.get("error")
+                    and not response_data.get("output") and not response_data.get("response")):
+                # An error-only envelope is a failure even if the gateway omitted
+                # status. Keep its canonical error type for the retry decision.
+                response_data["status"] = "failed"
             if unconfirmed_response(response_data):
                 # A snapshot may already show usage and complete tool calls.
                 # Keep the full reservation until the final cost is known.
