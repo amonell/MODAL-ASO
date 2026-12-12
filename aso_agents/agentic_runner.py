@@ -20,6 +20,7 @@ from .pipeline_tools import (
     _event,
     _load_state,
     _state_path_to_obj,
+    read_run_state,
     submit_clarification_answers,
 )
 
@@ -270,6 +271,20 @@ class _RunController:
         self.agent.tools = [self._bind(tool) for tool in pipeline_controller_agent.tools]
         self.agent.final_output_from_tool = self._verified_completion
 
+    def planning_context(self) -> Dict[str, Any]:
+        """Use the public controller view of the current state, never the raw run file."""
+        try:
+            view = read_run_state(str(_live_state_path(self.path)))
+        except ProviderInterruption:
+            raise
+        except (OSError, ValueError, KeyError, TypeError):
+            # Keep a successful operation intact if the supplementary read
+            # fails. The controller still has its explicit state tool.
+            return {}
+        if view.get("status") != "ok" or not isinstance(view.get("planning"), dict):
+            return {}
+        return {"planning": view["planning"], "controller_state": view.get("state")}
+
     def _verified_completion(self, name: str, result: Any) -> Optional[str]:
         """End only after this controller's finalizer and saved checks agree."""
         if (name != "finalize_run_state" or not isinstance(result, dict)
@@ -307,6 +322,10 @@ class _RunController:
             # A host tool may move a legacy state into its managed run folder.
             if not current.exists() and isinstance(result, dict) and result.get("state_path"):
                 self.path = _live_state_path(result["state_path"])
+            if (isinstance(result, dict) and result.get("status") == "ok"
+                    and "planning" not in result and "controller_state" not in result
+                    and tool.__name__ not in {"read_run_state", "finalize_run_state"}):
+                result = {**result, **self.planning_context()}
             return result
 
         invoke.__signature__ = signature.replace(parameters=[
@@ -777,6 +796,7 @@ def run_agentic_pipeline(
     controller = _RunController(existing_state_path_resolved)
     try:
         with interruptible_turn():
+            controller_input.update(controller.planning_context())
             run_result = Runner._run_sync(
                 controller.agent,
                 input=json.dumps(controller_input, ensure_ascii=False),
