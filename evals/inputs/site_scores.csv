@@ -1,0 +1,6 @@
+task,row_id,label,site,observed_delta,score_status
+E1,R1,oligo1,A,0.0,scored
+E1,R2,oligo1,B,,unavailable
+E1,R3,oligo2,A,-0.10,scored
+E2,R2,oligo1,B,0.25,scored
+E2,R4,oligo3,A,0.10,scored

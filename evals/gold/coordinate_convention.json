@@ -1,0 +1,60 @@
+{
+  "case": "coordinate_convention",
+  "contract_sha256": "3c64457a6a694fd77cdd4252fe67124fe2f6f90071419105ce3b156078e19625",
+  "output": {
+    "text": "BED interval [9,10) contains the single zero-based base at index 9, which maps to 1-based position 10. In 1-based inclusive notation the span is 10–10. The width is one because BED counts from the zero-based start up to, but not including, the end: 10 − 9 = 1."
+  },
+  "output_sha256": "59a1e05bb805be825405355b13ae635c5edac74012ef3026303c6dd052ea0e29",
+  "previous_sha256": "05c9ec0ab021819a91d89c940eccd6cdd1cc6f05105483101954634ce486bbe4",
+  "promoted_at": "2026-12-09T07:52:14.528238+00:00",
+  "commit": "3251fa070cdb7c0bce3e6312d0ed6befe01482e4",
+  "suite_sha256": "a3d3b4041813e8546e91b37969a6c8c01a43a907d200775825efba2fa065f0da",
+  "provider": "openrouter",
+  "controller_model": "deepseek/deepseek-v4.1-flash-1017",
+  "repeat": 1,
+  "judgment": {
+    "pair_key": "bbe483f09da3c2fc44be7a9b6588ff258524284e87dd7aca300ce278cc879b07",
+    "case": "coordinate_convention",
+    "rubric_sha256": "633b511686bdd07d615a9a08a2165403c4c7e316c677e14c7488192ce5f397fd",
+    "labels": [
+      "incumbent",
+      "candidate"
+    ],
+    "incumbent_sha256": "05c9ec0ab021819a91d89c940eccd6cdd1cc6f05105483101954634ce486bbe4",
+    "candidate_sha256": "59a1e05bb805be825405355b13ae635c5edac74012ef3026303c6dd052ea0e29",
+    "judge_model": "gpt-6.2-astra",
+    "verdict": {
+      "winner": "B",
+      "reason": "B explains why 10 is excluded as a BED index yet included as the 1-based answer. A gives the correct position and endpoint rule but leaves the conversion from index 9 implicit.",
+      "evidence": [
+        {
+          "source": "request",
+          "detail": "The user asks for the 1-based equivalent of [9,10) and why its width is one."
+        },
+        {
+          "source": "A",
+          "detail": "“position 10 in 1-based notation” gives the result, and “The BED start is included and its end is excluded” gives the counting rule. A never identifies the included start as zero-based index 9."
+        },
+        {
+          "source": "B",
+          "detail": "“index 9, which maps to 1-based position 10” identifies the same base in both systems. “10 − 9 = 1” applies the endpoint rule to the given interval and verifies its width of one base."
+        }
+      ]
+    }
+  },
+  "baseline_judgments": [],
+  "repeat_comparisons": [
+    "bbe483f09da3c2fc44be7a9b6588ff258524284e87dd7aca300ce278cc879b07"
+  ],
+  "source": {
+    "campaign": "modal-agent-evals-3251fa0-20261209T0635Z.mHxen7Ho",
+    "case": "coordinate_convention",
+    "artifact": "batch/coordinate_convention/repeat_01/attempt_01/output/goal_1796800711_GOAL/artifacts/intake/answer_question.json",
+    "field": "answer_summary",
+    "artifact_sha256": "862180f7ea1a1df0d83986972943fa2c39703e52e43a00de792637da5916bb3b",
+    "capture_sha256": "c99ec4b0531b8d124dff62be2ad928df3219b61ccf6f79a54126afd92567199c",
+    "live_suite_sha256": "70ad638dd6efbe7a7d4a0d3e3a7d0c2ddc96dd99db689648a9679f89d7cf0a3b",
+    "offline_grader_commit": "a4715750ecbcbcd92c8cc4c8e5b22c4afe55f67f",
+    "verification": "Original live answer regraded after correcting the endpoint wording check."
+  }
+}

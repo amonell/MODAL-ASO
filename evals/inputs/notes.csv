@@ -1,0 +1,7 @@
+record,evidence_type,biosample,conclusion,reference
+N1,binding,K562,peak_called,study_1
+N2,binding,HepG2,no_peak_called,study_2
+N3,binding,GM12878,file_unavailable,study_3
+N4,RNA_abundance,K562,decrease,study_4
+N5,splice_assay,HepG2,no_change,study_5
+N6,computational,HepG2,predicted_increase,model_1

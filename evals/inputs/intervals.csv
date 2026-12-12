@@ -1,0 +1,7 @@
+feature,assembly,contig,strand,start0,end0,transcript,exon
+F1,buildA,ctg1,+,100,110,TXA.1,1
+F2,buildA,ctg1,+,150,165,TXA.1,2
+F3,buildA,ctg1,+,150,165,TXB.2,1
+F4,buildA,ctg2,-,300,315,TXC.1,2
+F5,buildA,ctg2,-,350,362,TXC.1,1
+F6,buildB,ctg1,+,100,113,TXA.2,1

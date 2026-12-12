@@ -1,0 +1,102 @@
+# Real-run regression suite
+
+Run a candidate MODAL-ASO checkout against 62 requests. Each request has a versioned expected output. The live runner calls the production CLI controller in a fresh process, using the selected provider, configured tools and installed references. The offline grader reads the terminal state and delivered files. A separate Codex review compares changed outputs and updates the gold when the candidate is materially better.
+
+## Before pushing a change
+
+Commit the candidate locally and activate the existing MODAL-ASO environment. Use the same installed data and pinned provider/model for comparisons. Set `CODEX_REVIEW_MODEL` to the installed Codex model ID you use for judging. The runner writes under the ignored `runs/` directory in these examples.
+
+Load your API keys from a trusted private file outside the checkout. Select the provider explicitly. The CLI checks for required local commands before the batch starts.
+
+```bash
+set -a
+source "$HOME/.config/modal-aso/llm-credentials.env"
+set +a
+export ASO_LLM_PROVIDER=openrouter
+```
+
+Use distinct batch directories for different providers. For comparable trials, fix the available tools, references, provider, model and reasoning settings in advance. The batch records the effective provider configuration. A changed output limit, provider or request requires a new batch. The worker uses the providers available in the tested CLI. Live evaluations incur provider charges. On a checkout without a spending guard, set a provider-side budget before starting. The runner refuses to start if a spending file or local exon manifest was requested but the checkout lacks support for it.
+
+On installations with reference and model paths in `~/.config/modal-aso/runtime.env`, source that file in the same shell as well.
+
+The suite includes checks for behavior that older builds lack. For example, an agent that never asks the scripted exon question cannot qualify on the assisted design case. Keep that result as a baseline observation. The suite never supplies the answer in advance or marks a missing report as a passing design. Where public exon names and transcript order differ, the requested interpretation must survive clarification, planning, splice review and the delivered report.
+
+```bash
+python evals/run.py list
+batch="runs/evals/$(git rev-parse --short HEAD)-$(date -u +%Y%m%dT%H%M%SZ)"
+python evals/run.py run --out "$batch"
+python evals/run.py review "$batch" --model "$CODEX_REVIEW_MODEL"
+git status --short
+```
+
+Codex writes a winning reference directly to `evals/gold/CASE.json`. Inspect the diff and commit any promotions on the same branch. When there are no changed gold files, go directly to the gate. The gate reads the live evidence again and checks the current gold.
+
+```bash
+python evals/run.py gate "$batch" --revision HEAD && git push origin HEAD
+```
+
+A push qualifies when every planned trial passes, every request is present, and each delivered output equals the current gold or has an evidence-backed tie with it. A missing observation, regression, inconclusive comparison or unreviewed difference blocks the gate. The tested product, evaluator, fixtures and requests must match the push commit. A descendant commit containing only reviewed reference updates under `evals/gold/` can reuse the original live batch. A change to product code, a grader, a request or an input requires a fresh batch. This command runs locally and leaves the repository's existing Git hooks in place.
+
+## Working with a batch
+
+- List all cases and validate their answer keys with `python evals/run.py list`. This works offline.
+- For a focused run, append `--case psi_change --case missing_readings --repeats 3` to the run command. The default is one trial per request. For consequential or flaky behavior, use repeats to see whether the improvement holds. A subset is useful during development. The push gate requires the full collection.
+- To measure the change against the previous agent, run the same suite on the incumbent revision and pass `--baseline /path/to/incumbent-batch` to `review`. The evaluator pairs case IDs and repeat numbers with the same suite, provider and runtime settings. It records that baseline for subsequent reviews and the gate. A verifier can inspect the old output and its failure when a prior case missed its contract.
+- Set `--data-dir /path/to/prepared/runtime` to choose the data installation. DeepSeek through OpenRouter has no default trial deadline. Other models default to one hour. Use `--timeout SECONDS` for an explicit trial deadline. Live runs use provider credentials and incur that provider's normal charges. Codex reviews use the configured Codex account. Listing, deterministic grading and running the gate are offline operations.
+- Resume an incomplete batch with `python evals/run.py run --resume --out "$batch"`. This can incur new charges. The runner preserves previous attempts and starts a fresh, isolated attempt only for a missing or verified interrupted observation. It skips completed answers, including poor ones. Use a new batch to evaluate a code change.
+- `python evals/run.py grade "$batch" --json` gives deterministic results, per-case evidence and failure reasons. `report.json` is the last deterministic report produced by a live batch. `gate --json` adds the current semantic and commit checks.
+- Batches contain machine-specific paths and generated reports. Keep them out of Git. Version the small gold records and the evidence for promoting them.
+
+## How Codex updates gold
+
+1. Grade the newly delivered output against the case contract. Wrong arithmetic, missing files, an unexpected pause or a provisional shortlist cannot become a winning output. The input fixtures and the answer key remain outside the agent's request. For table requests the grader reads the actual CSV or Excel file, compares every requested cell and preserves duplicate rows. Blank and zero are distinct.
+2. Compare the substantive output to the current versioned reference. Row order is equivalent unless the request encodes order as a column. Numeric formatting and run-local paths are normalized. The answer text, a clarification question or the native report and reviewed panel remain available for semantic comparison. An identical result costs no judge call.
+3. For each changed output, invoke Codex with the request, independent source fixtures, output contract and two anonymously ordered responses. The reviewed instructions and verdict schema are checked into this directory. Codex cites both outputs and the evidence supporting its decision. A material gain in correctness, completeness, scope or usability can win. A different valid ranking or smoother prose alone earns a tie. Unsupported scientific claims are inconclusive.
+4. A better candidate becomes the reference automatically once the case's trials pass. If a prior live baseline is supplied, the candidate must also hold up against it. Repeated trials must remain equivalent to the selected winner. Promotion stores the actual canonical output, its digest, previous digest, tested commit, provider model, judge model, rationale and evidence. The previous reference remains in Git history. The new record participates in the very next review and gate.
+5. A tie keeps the incumbent and records an accepted comparison. A worse or inconclusive result keeps the incumbent and blocks the push. Stale receipts cannot qualify a different case, output, incumbent, contract or rubric. After fixing the agent, run a fresh batch. If an original numerical key or scientific requirement is itself wrong, Codex must verify the correction against an independent source, update the case and its regression evidence, and rerun the changed suite. A winning narrative cannot silently edit a measured fact.
+
+A maintainer or Codex can start the same workflow with `review --case CASE_ID` to inspect one case. Completed pairwise judgments live in the candidate batch under `reviews/CASE_ID/`. The gate only accepts comparisons for the actual delivered output and current reference.
+
+For question answers the required evidence must appear in the delivered Markdown report.
+The gate also applies the case's contradiction checks to a separate short summary. Codex sees the report
+and any distinct summary. A correct summary cannot rescue an incomplete or incorrect
+report. An omitted detail in the summary can be supplied in the report. Historical
+receipts retain the answer extraction used when they were recorded.
+
+## Technical interruptions
+
+The tested CLI must report a technical interruption explicitly for the runner to recognize it. The parent process binds exit code 75 to the exact provider interruption receipt. An explicit trial timeout is recorded separately. A model's prose about token limits, a valid refusal, an invalid response format and an arbitrary process failure cannot substitute for that evidence.
+
+The deterministic report keeps every planned slot. Only assessable outputs enter the pass and fail counts. A batch pending only technical interruptions returns exit code 75. The gate stays closed until every planned slot has a verified result. A case awaiting a response never goes to Codex for comparison or gold promotion. Pairwise comparisons also require an eligible baseline. Do not infer a win or a loss from a missing response.
+
+Each attempt keeps its prompt, inputs, allowed clarification, console log, model event log, elapsed time, terminal receipt and saved output. The report lists earlier attempts for each slot. Review `provider-events.jsonl` for response identifiers and reported usage when available. An absent usage value is unknown. Inspect an interrupted run's saved files before resuming. For ordinary interactive work the CLI can resume a saved state. In this regression suite each replacement attempt starts with the original request and clean inputs to avoid carrying partial answers forward.
+
+Keep prospective experiments with fixed first-attempt schedules separate. Preserve their original delivery counts and interrupted records, evaluate any eligible files saved before interruption, and report the number of matched observations used for scientific comparisons. A new recovery policy requires a new comparison under the same conditions in both arms.
+
+## Examples of gold changes
+
+The November 19 missing-file run marked the request completed with no pending question. Its report acknowledged that the CSV was absent, then described counting its rows and computing a mean. The repaired run paused and asked for the file or an accessible path. Codex compared the archived controller state, report and repaired receipt and selected the repaired question as the initial gold. Its record includes both source hashes and the reason for the decision. [Missing-file gold](gold/missing_readings.json)
+
+In the first 62-request live batch, Codex promoted the answer explaining that a blank screen count leaves the result unknown. The previous answer assigned a cause to the blank that the request did not establish. The winning reference includes both outputs’ digests and the blind verdict. [Screen-scope gold](gold/screen_scope.json)
+
+The same batch exposed a grader error. The BED answer correctly mapped index 9 to position 10 and explained the excluded endpoint. After checking the arithmetic and correcting the wording check, we regraded the saved answer and Codex preferred it to the seed. Its reference records the source artifact and the revision of the corrected grader. The original batch keeps its original score. The revised suite needs a fresh live run to qualify for a push. [BED coordinate gold](gold/coordinate_convention.json)
+
+## What the collection covers
+
+| Cases | Requests | Source of the expected output |
+| --- | ---: | --- |
+| Historical question and file regressions | 11 | November 19 independently checked CSV, workbook, PSI, QC, missing-file and saved-rank results |
+| Intake and native design | 7 | Two November 5 restoration requests, recorded intake requirements and scoped reporting questions |
+| Reviewed panels and evidence | 12 | Fixed row identities, ranks, binding observations and task-local scores |
+| Reference and coordinate handling | 9 | Explicit interval maps and two metadata audits derived from the archived MEF2C and ANGPT2 requests |
+| Assays and statistics | 9 | Fixed read counts, technical and biological replicates, missing values and declared units |
+| Submitted probes and reference mapping | 6 | Artificial reporter sequences and strand-specific coordinate maps with enumerable exact matches |
+| Workflow and repeat regressions | 8 | Fixed trial receipts, denominators, continuation states and reviewed panel membership |
+
+The files in `cases/` contain each request, its source and its gold table, example answer, expected clarification or native output contract. The two native design cases grade the requested scope, chemistry, length, count and completed review. A passing result establishes those software properties. Assessing experimental performance requires independent biological evidence.
+
+The restoration case involving two possible exon identities includes one scripted clarification. The simulated user confirms a transcript position only when the question gives the matching transcript version, assembly, both intervals and both ordinals. The script stays outside the first prompt. The grade requires the exchange and the same physical feature in the saved design, splice review and delivered report. The original panel and chemistry checks still apply. Earlier runs without this reply retain their original incomplete delivery. A new run with the reply evaluates the assisted workflow.
+
+Four inputs were copied byte-for-byte from `modal-questions-artifacts-20261119/inputs` and matched that campaign's `expected.json`: measurements.csv, plate readout.xlsx, readout_series.csv and oligo_qc.csv. The saved MAPT extract contains the original six recommendation orders and native ranks projected from recommended_shortlist.csv. Its source SHA-256 is `0e9a5dd6bb7eee61c7da7e3dae3bcca3736fe846499834788c4aca9a4e795af5`. The 619-row readout fixture exercises an answer beyond the preview. Original terminal receipts, scores and scientific outputs remain in their source campaigns. The initial PSI and screen-scope text references retain the verified answer summaries and source hashes from the November 19 repaired runs.
+
+To add a request, supply the smallest sufficient input under `inputs/` and an independently computed answer or explicit output contract in the appropriate case group. Use `{input:FILENAME}` and `{output}` for run-local paths. Add a targeted grader regression for a previously accepted wrong output. Run `list`, exercise the case through the public controller, and keep its provenance with the request.

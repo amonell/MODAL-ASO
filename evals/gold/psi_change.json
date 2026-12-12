@@ -1,0 +1,15 @@
+{
+  "case": "psi_change",
+  "contract_sha256": "b90bfb182f95cf916aaa06208fee2a37ae68140abb4227a46f40d1e59e75560e",
+  "output": {
+    "text": "PSI stands for percent spliced in, the proportion of transcripts or reads that include a given exon relative to inclusion plus exclusion. Inclusion rose from 0.25 to 0.40, a 15-percentage-point increase and a 60% relative increase. These are computed from the supplied fractions; they do not establish statistical significance or assay reproducibility."
+  },
+  "output_sha256": "066e5cee1463955e6c034cc34eb144e0bdf05327ec519625007f6277c0dc2061",
+  "source": {
+    "campaign": "modal-file-question-repair-20261119/validation/final",
+    "case": "psi_question",
+    "artifact": "artifacts/intake/answer_question.json",
+    "field": "answer_summary",
+    "artifact_sha256": "6ad49f571ba2bf4b8d2f59414f071f8acd2e59a6ac2230f192958fad1ea896d9"
+  }
+}

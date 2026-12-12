@@ -1,0 +1,10 @@
+sample_id,condition,signal
+v1,vehicle,0
+t1,treated,6
+v1,vehicle,4
+t2,treated,12
+v2,vehicle,8
+t3,treated,0
+v3,vehicle,
+t2,treated,10
+t4,treated,
