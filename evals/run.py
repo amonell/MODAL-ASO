@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter
+from contextlib import suppress
 from datetime import datetime, timezone
 import json
 import os
@@ -11,6 +12,7 @@ import shutil
 import signal
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import time
 
 REPO = Path(__file__).resolve().parents[1]
@@ -412,6 +414,43 @@ def review_batch(args, batch, manifest, report, cases, hashes, fingerprint):
     return 1 if not ok else 75 if pending else 0
 
 
+def check_analysis_launcher(batch, config):
+    """Exercise the configured launcher with this checkout before paying for model calls."""
+    if not config.get("analysis_launcher_sha256"):
+        return
+    from aso_agents.analysis_process import analysis_launcher, analysis_timeout_seconds, run_program
+
+    launcher = analysis_launcher()
+    if launcher is None or file_sha256(launcher) != config["analysis_launcher_sha256"]:
+        raise ValueError("Analysis launcher changed before the runtime check")
+    with TemporaryDirectory(dir=batch, prefix=".launcher-") as tmp:
+        trial = Path(tmp) / "repeat_01" / "attempt_01"
+        work = trial / "work"
+        folder = trial / "output" / "analysis"
+        for path in (work / "inputs", work / "delivery", folder, trial / "tmp"):
+            path.mkdir(parents=True)
+        source = work / "inputs" / "probe.txt"
+        answer = work / "delivery" / "probe.txt"
+        source.write_bytes(b"launcher check\n")
+        code = folder / "generated_code.py"
+        code.write_text(
+            "from pathlib import Path\n"
+            f"Path({str(answer)!r}).write_bytes(Path({str(source)!r}).read_bytes())\n",
+            encoding="utf-8",
+        )
+        process = run_program(
+            [sys.executable, str(REPO / "aso_agents" / "analysis_runtime.py"), str(code),
+             str(folder / "runtime_error.json")],
+            directory=folder, timeout=analysis_timeout_seconds(),
+            stdout_path=trial / "stdout.log", stderr_path=trial / "stderr.log",
+        )
+        if process.returncode or not answer.is_file() or answer.is_symlink() or answer.read_bytes() != b"launcher check\n":
+            raise ValueError(
+                f"Analysis launcher check failed (exit {process.returncode}). "
+                "Check the interpreter, runtime path and workspace mounts before starting the suite."
+            )
+
+
 def run_batch(args, cases, hashes, fingerprint):
     from aso_agents.asset_store import file_lock
 
@@ -424,6 +463,13 @@ def run_batch(args, cases, hashes, fingerprint):
     else:
         config = configuration(args.data_dir)
         batch.mkdir(parents=True, exist_ok=False)
+        try:
+            check_analysis_launcher(batch, config)
+        except BaseException:
+            # Allow the operator to fix the setup and reuse the same output path.
+            with suppress(OSError):
+                batch.rmdir()
+            raise
     with file_lock(batch / ".batch.lock"):
         manifest_path = batch / "batch.json"
         if args.resume:
@@ -434,6 +480,7 @@ def run_batch(args, cases, hashes, fingerprint):
                 raise ValueError("Resume uses the case selection, repeats and timeout recorded in batch.json")
             if config != manifest["config"] or checkout() != manifest["checkout"]:
                 raise ValueError("Provider, runtime or checkout differs from the original batch")
+            check_analysis_launcher(batch, config)
         else:
             selection = list(dict.fromkeys(args.case or cases))
             manifest = {

@@ -55,6 +55,8 @@ A push qualifies when every planned trial passes, every request is present, and 
 - `python evals/run.py grade "$batch" --json` gives deterministic results, per-case evidence and failure reasons. `report.json` is the last deterministic report produced by a live batch. `gate --json` adds the current semantic and commit checks.
 - Batches contain machine-specific paths and generated reports. Keep them out of Git. Version the small gold records and the evidence for promoting them.
 
+If you set `ASO_ANALYSIS_LAUNCHER`, the runner tests that executable before starting or resuming a live batch. It uses the current interpreter and checkout to copy a disposable input to a delivery file through the configured launcher. This smoke test does not use model credentials. A failed check stops the batch before a paid trial. Check the runtime path and workspace mounts. A saved batch still requires the same launcher digest on resume.
+
 ## How Codex updates gold
 
 1. Grade the newly delivered output against the case contract. Wrong arithmetic, missing files, an unexpected pause or a provisional shortlist cannot become a winning output. The input fixtures and the answer key remain outside the agent's request. For table requests the grader reads the actual CSV or Excel file, compares every requested cell and preserves duplicate rows. Blank and zero are distinct.
