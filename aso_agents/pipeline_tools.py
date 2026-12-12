@@ -19437,6 +19437,7 @@ async def _run_goal_contract_repair_agent_once(prompt: str) -> Dict[str, Any]:
 
 
 async def _run_workbench_response_agent_once(payload: Dict[str, Any], *, artifact_dir=None, initial_drafts=None, initial_findings=None) -> Dict[str, Any]:
+    from .provider_recovery import propagate_worker_interruptions
     from .response_context import evaluation_response_batches, merge_evaluation_responses
     if artifact_dir is not None:
         from .response_artifacts import write_json, digest
@@ -19454,7 +19455,8 @@ async def _run_workbench_response_agent_once(payload: Dict[str, Any], *, artifac
     results = await asyncio.gather(
         *[asyncio.to_thread(compose, batch) for batch in batches], return_exceptions=True,
     )
-    errors = [result for result in results if isinstance(result, BaseException)]
+    propagate_worker_interruptions(results)
+    errors = [result for result in results if isinstance(result, Exception)]
     if errors:
         raise RuntimeError('workbench_response_component_failed: ' + '; '.join(str(error) for error in errors))
     from .response_assembly import review_assembled_response
@@ -19463,6 +19465,7 @@ async def _run_workbench_response_agent_once(payload: Dict[str, Any], *, artifac
 
 
 async def _run_workbench_response_batch_once(payload: Dict[str, Any], *, artifact_dir=None, initial_response=None, initial_findings=None) -> Dict[str, Any]:
+    from .provider_recovery import ProviderInterruption
     from .response_artifacts import ResponseArtifacts, report_configuration
     from .workbench_response_agent import (evaluation_evidence_audit_agent,
                                            orientation_evidence_audit_agent,
@@ -19484,6 +19487,8 @@ async def _run_workbench_response_batch_once(payload: Dict[str, Any], *, artifac
         if archive:
             archive.accept(response)
         return response
+    except ProviderInterruption:
+        raise
     except Exception as exc:
         if archive:
             archive.record('failure', {'exception_type': type(exc).__name__, 'message': str(exc)})

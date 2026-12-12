@@ -46,6 +46,28 @@ def interrupt(reason: str, message: str) -> NoReturn:
     raise interruption from None
 
 
+def propagate_worker_interruptions(results) -> None:
+    """Preserve control flow after gathering all independent report workers.
+
+    Wait for accepted siblings to reach disk. Cancellation takes precedence
+    over a pending turn, and a pending turn must reach the controller before
+    ordinary validation errors are combined or logged as a failed report.
+    """
+    pending = None
+    for result in results:
+        if isinstance(result, (_PauseTurn, ProviderInterruption)):
+            if pending is None:
+                pending = result
+        elif isinstance(result, BaseException) and not isinstance(result, Exception):
+            raise result
+    if isinstance(pending, _PauseTurn):
+        raise pending
+    if isinstance(pending, ProviderInterruption):
+        if _PAUSE_TURN.get():
+            raise _PauseTurn(pending) from None
+        raise pending
+
+
 @lru_cache(maxsize=64)
 def endpoint_limits(client, model):
     """Cache advertised limits rather than assuming one snapshot fits every endpoint."""

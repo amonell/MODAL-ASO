@@ -90,6 +90,50 @@ def test_ordinary_small_evaluation_and_other_task_types_keep_one_request():
         assert evaluation_response_batches(payload) == [payload]
 
 
+@pytest.mark.parametrize("reason", ["max_output_tokens", "server_error", "spending_limit"])
+def test_report_components_keep_provider_pauses_pending(monkeypatch, reason):
+    from aso_agents import pipeline_tools
+    from aso_agents.provider_recovery import ProviderInterruption, interrupt, interruptible_turn
+
+    finished = set()
+
+    async def compose(batch, **kwargs):
+        row = batch["evaluation_summary"]["provided_asos"][0]["input_row_id"]
+        if row == "row_1":
+            interrupt(reason, "No complete provider response")
+        finished.add(row)
+        return {"finished": row}
+
+    monkeypatch.setattr(pipeline_tools, "_run_workbench_response_batch_once", compose)
+    with pytest.raises(ProviderInterruption) as paused, interruptible_turn():
+        asyncio.run(pipeline_tools._run_workbench_response_agent_once(panel()))
+    assert paused.value.reason == reason
+    assert finished == {"row_0", "row_2"}
+
+
+def test_parallel_report_distinguishes_cancellation_pause_and_invalid_response(monkeypatch):
+    from aso_agents import pipeline_tools
+    from aso_agents.provider_recovery import ProviderInterruption
+
+    outcomes = {"row_0": ValueError("Invalid response"), "row_1": ProviderInterruption("length", "No answer")}
+
+    async def compose(batch, **kwargs):
+        row = batch["evaluation_summary"]["provided_asos"][0]["input_row_id"]
+        if row in outcomes:
+            raise outcomes[row]
+        return {}
+
+    monkeypatch.setattr(pipeline_tools, "_run_workbench_response_batch_once", compose)
+    with pytest.raises(ProviderInterruption, match="No answer"):
+        asyncio.run(pipeline_tools._run_workbench_response_agent_once(panel()))
+    outcomes["row_1"] = asyncio.CancelledError()
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(pipeline_tools._run_workbench_response_agent_once(panel()))
+    del outcomes["row_1"]
+    with pytest.raises(RuntimeError, match="workbench_response_component_failed: Invalid response"):
+        asyncio.run(pipeline_tools._run_workbench_response_agent_once(panel()))
+
+
 def test_native_synchronous_model_io_runs_concurrently_and_merges_every_original_answer(monkeypatch):
     from aso_agents import pipeline_tools
     payload = panel()

@@ -159,7 +159,9 @@ def test_resolved_membership_geometry_remains_available_without_site_register():
     assert feature['identity_resolution']['biological_label_verified'] is False
 
 
-def test_one_failed_component_does_not_discard_accepted_neighbors(monkeypatch, tmp_path):
+@pytest.mark.parametrize("pause", [False, True])
+def test_one_failed_component_does_not_discard_accepted_neighbors(monkeypatch, tmp_path, pause):
+    from aso_agents.provider_recovery import interrupt, interruptible_turn, ProviderInterruption
     from aso_agents import response_artifacts, response_context
     from aso_agents.response_assembly import assembly_audit_agent
     from test_evaluation_response_batches import panel, answer
@@ -177,17 +179,21 @@ def test_one_failed_component_does_not_discard_accepted_neighbors(monkeypatch, t
             source = decoded.get('source', decoded)
             row = source['evaluation_summary']['provided_asos'][0]
             counts[row['input_row_id']] += 1
+            if pause and failing[0] and row['input_row_id'] == 'row_1':
+                interrupt("server_error", "Provider unavailable")
             value = {'error': 'simulated_component_failure'} if failing[0] and row['input_row_id'] == 'row_1' else answer(row)
         return SimpleNamespace(final_output=json.dumps(value))
     monkeypatch.setattr(p.Runner, 'run', run)
-    with pytest.raises(RuntimeError, match='component_failed'):
+    expected = (pytest.raises(ProviderInterruption, match="Provider unavailable") if pause
+                else pytest.raises(RuntimeError, match='component_failed'))
+    with expected, interruptible_turn():
         asyncio.run(p._run_workbench_response_agent_once(payload, artifact_dir=tmp_path))
-    assert counts == {'row_0': 1, 'row_1': 3}
+    assert counts == {'row_0': 1, 'row_1': 1 if pause else 3}
     assert len(list(tmp_path.rglob('accepted.json'))) == 1
-    assert len(list(tmp_path.rglob('failure.json'))) == 1
+    assert len(list(tmp_path.rglob('failure.json'))) == (0 if pause else 1)
     failing[0] = False
     result = asyncio.run(p._run_workbench_response_agent_once(payload, artifact_dir=tmp_path))
-    assert counts == {'row_0': 1, 'row_1': 4}
+    assert counts == {'row_0': 1, 'row_1': 2 if pause else 4}
     assert [row['input_row_id'] for row in result['evaluation_assessments']] == ['row_0', 'row_1']
 
 
