@@ -7,7 +7,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 
-from .response_artifacts import digest, report_configuration, write_json
+from .response_artifacts import digest, evaluation_report_configuration, write_json
 from .response_context import evaluation_response_batches
 
 
@@ -152,8 +152,6 @@ async def recover_existing_aso_report(*, response_input_path, computed_evaluatio
     """Native report continuation; previous artifacts remain untouched."""
     from . import pipeline_tools as p
     from .evaluation_evidence import bind_assessment_measurements
-    from .workbench_response_agent import (
-        workbench_response_agent, evaluation_evidence_audit_agent, evaluation_evidence_repair_agent)
     if assembly_only and not retain_drafts:
         raise ValueError('Assembly-only recovery requires retained accepted components.')
     source = json.loads(Path(response_input_path).read_text())
@@ -169,8 +167,7 @@ async def recover_existing_aso_report(*, response_input_path, computed_evaluatio
         raise ValueError('Report recovery requires a separate output directory.')
     if output.exists():
         raise ValueError('Report recovery requires a new output directory.')
-    configuration = report_configuration((workbench_response_agent, evaluation_evidence_audit_agent,
-                                          evaluation_evidence_repair_agent))
+    configuration = evaluation_report_configuration()
     retained = (retained_accepted_components(source, previous_history, configuration) if assembly_only
                 else retained_report_drafts(source, previous_history, configuration) if retain_drafts
                 else {})

@@ -19447,19 +19447,10 @@ async def _run_workbench_response_agent_once(payload: Dict[str, Any], *, artifac
 
 async def _run_workbench_response_batch_once(payload: Dict[str, Any], *, artifact_dir=None, initial_response=None, initial_findings=None) -> Dict[str, Any]:
     from .provider_recovery import ProviderInterruption
-    from .response_artifacts import ResponseArtifacts, report_configuration
-    from .workbench_response_agent import (evaluation_evidence_audit_agent,
-                                           orientation_evidence_audit_agent,
-                                           panel_comparison_audit_agent,
-                                           splice_metric_audit_agent,
-                                           evaluation_evidence_repair_agent)
+    from .response_artifacts import ResponseArtifacts, evaluation_report_configuration
     archive = None
     if artifact_dir is not None:
-        configuration = report_configuration((workbench_response_agent, evaluation_evidence_audit_agent,
-                                               orientation_evidence_audit_agent, panel_comparison_audit_agent,
-                                               splice_metric_audit_agent,
-                                               evaluation_evidence_repair_agent))
-        archive = ResponseArtifacts(artifact_dir, payload, configuration)
+        archive = ResponseArtifacts(artifact_dir, payload, evaluation_report_configuration())
     try:
         accepted = archive.accepted() if archive else None
         if accepted is not None:

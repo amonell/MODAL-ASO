@@ -49,6 +49,20 @@ def report_configuration(agents):
     return {'provider': provider, 'agents': configurations, 'implementation': implementation_identity()}
 
 
+def evaluation_report_configuration():
+    """Use one ordered identity for report generation, draft review and assembly recovery."""
+    from .workbench_response_agent import (
+        workbench_response_agent, evaluation_evidence_audit_agent, orientation_evidence_audit_agent,
+        panel_comparison_audit_agent, splice_metric_audit_agent, evaluation_evidence_repair_agent,
+        chemical_position_audit_agent,
+    )
+    return report_configuration((
+        workbench_response_agent, evaluation_evidence_audit_agent, orientation_evidence_audit_agent,
+        panel_comparison_audit_agent, splice_metric_audit_agent, evaluation_evidence_repair_agent,
+        chemical_position_audit_agent,
+    ))
+
+
 class ResponseArtifacts:
     def __init__(self, root, payload, configuration):
         self.key = digest({'payload': payload, 'configuration': configuration})
