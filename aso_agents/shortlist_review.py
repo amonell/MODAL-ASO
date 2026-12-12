@@ -21,7 +21,7 @@ from .provider_recovery import ProviderInterruption, guard_provider_workers
 from .shortlist_timing import ReviewTiming, timed_component
 from .shortlist_facts import (apply_mismatch_findings, audit_reference_errors, count_edit_requirements,
     focus_repair, merge_repair, missing_count_handles,
-    mismatch_citation_findings, render_phrases, resolve_citations, sourced_audit_edit, verified_phrases)
+    mismatch_citation_findings, render_phrases, repair_scope, resolve_citations, sourced_audit_edit, verified_phrases)
 from .candidate_presentation import molecule_key
 from .splice_recommendations import finite_number
 from .shortlist_evidence import (citation, clean, compact_packet, compact_screening_rows, digest,
@@ -1544,15 +1544,10 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
                                  lambda value: explain_check(deepcopy(value), check_prose=False), directory, configuration)
                 explain_check(response, check_prose=False)
             elif corrections:
-                repair_ids = {issue['candidate_id'] for issue in corrections if issue['candidate_id'] != 'panel'}
-                repair_panel = any(issue['candidate_id'] == 'panel' for issue in corrections)
+                repair_fields = repair_scope(corrections, audit['field_reviews'])
+                repair_ids = set(repair_fields) - {'panel'}
+                repair_panel = 'panel' in repair_fields
                 required_counts = count_edit_requirements(response, corrections, phrases, expand_reference)
-                repair_fields = {}
-                for key in repair_ids | ({'panel'} if repair_panel else set()):
-                    fields = [item['field'] for item in audit['field_reviews']
-                              if item['candidate_id'] == key and not item['supported']]
-                    repair_fields[key] = fields or (['summary', 'size_reason'] if key == 'panel'
-                                                   else ['why_chosen', 'tradeoff', 'panel_role'])
                 def merge(patch):
                     updates = {r['candidate_id']: r for r in patch['recommendations']}
                     merged = []

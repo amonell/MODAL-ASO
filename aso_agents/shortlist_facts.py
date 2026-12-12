@@ -148,6 +148,24 @@ def render_phrases(item, phrases):
     return errors
 
 
+def repair_scope(issues, field_reviews):
+    """Keep both explicit findings and rejected fields, including across audit parts."""
+    targets = {}
+    for issue in issues:
+        targets.setdefault(issue['candidate_id'], set()).add(issue.get('field'))
+    for row in field_reviews:
+        if not row['supported'] and row['candidate_id'] in targets:
+            targets[row['candidate_id']].add(row['field'])
+
+    result = {}
+    for key, flagged in sorted(targets.items()):
+        allowed = ['summary', 'size_reason'] if key == 'panel' else ['why_chosen', 'tradeoff', 'panel_role']
+        # An older issue may name only its owner. Fall back to that owner's
+        # editable prose if neither the issue nor the checklist names a field.
+        result[key] = [field for field in allowed if field in flagged] or allowed
+    return result
+
+
 def focus_repair(request):
     """Narrow a retry only if all reported problems belong to specific requested entries."""
     errors = request.get('corrections_needed')
