@@ -707,6 +707,30 @@ def _replace_identifiers(text, mapping):
     return ''.join(result)
 
 
+class _UnreadableReply(Exception):
+    """Carry the returned call IDs across a decoding failure without retaining the reply."""
+
+    def __init__(self, metadata):
+        super().__init__('unreadable_review_reply')
+        self.metadata = metadata
+
+
+def _decode_reply(result):
+    metadata = []
+    for item in result.responses:
+        if isinstance(item, dict):
+            envelope = item.get('response') if isinstance(item.get('response'), dict) else item
+            metadata.append({key: envelope[key] for key in ('id', 'model', 'usage', 'usage_summary', 'status') if key in envelope})
+    try:
+        if not isinstance(result.final_output, str):
+            if isinstance(result.final_output, dict) and result.final_output.get('reason') == 'max_output_tokens':
+                raise ReviewTokenLimit('generation_budget_exhausted')
+            raise ReviewUnavailable('non_text_model_response')
+        return load_model_json(result.final_output), metadata
+    except (ReviewUnavailable, ValueError, RecursionError) as exc:
+        raise _UnreadableReply(metadata) from exc
+
+
 def _model_call(kind, payload, schema):
     from agents import Agent, ModelSettings, Runner
     from .structured_outputs import portable_strict_json_schema
@@ -753,11 +777,7 @@ def _model_call(kind, payload, schema):
     else:
         prompt = json.dumps(model_input, ensure_ascii=False, separators=(',', ':'))
     result = Runner._run_sync(agent, input=prompt, max_steps=1)
-    if not isinstance(result.final_output, str):
-        if isinstance(result.final_output, dict) and result.final_output.get('reason') == 'max_output_tokens':
-            raise ReviewTokenLimit('generation_budget_exhausted')
-        raise ReviewUnavailable('non_text_model_response')
-    response = load_model_json(result.final_output)
+    response, metadata = _decode_reply(result)
     if kind == 'rank' and isinstance(response, dict):
         original_ids = {value: key for key, value in aliases.items()}
         for field in ('ordered_ids', 'preferred_ids'):
@@ -765,11 +785,6 @@ def _model_call(kind, payload, schema):
                 response[field] = [original_ids.get(key, key) if isinstance(key, str) else key for key in response[field]]
         if isinstance(response.get('summary'), str):
             response['summary'] = _replace_identifiers(response['summary'], original_ids)
-    metadata = []
-    for item in result.responses:
-        if isinstance(item, dict):
-            envelope = item.get('response') if isinstance(item.get('response'), dict) else item
-            metadata.append({key: envelope[key] for key in ('id', 'model', 'usage', 'usage_summary', 'status') if key in envelope})
     return response, metadata
 
 
@@ -865,6 +880,7 @@ def _call(kind, payload, schema, check, directory, configuration):
     for _ in range(ATTEMPTS):
         started = time.monotonic()
         split_batch = False
+        metadata = []
         revising = fixed_rank is not None
         request = {**payload, 'output_schema': schema, '_generation_token_budget': budget}
         if errors:
@@ -911,7 +927,15 @@ def _call(kind, payload, schema, check, directory, configuration):
             raise
         except Exception as exc:
             # Exception text can contain a provider's echoed input or credentials.
+            if isinstance(exc, _UnreadableReply):
+                metadata, exc = exc.metadata, exc.__cause__
             attempts.append({'error_type': type(exc).__name__, 'generation_token_budget': budget})
+            # No response ID is available for a failure before a reply arrived.
+            # Never copy raw provider output or exception messages into receipts.
+            returned = [{k: m[k] for k in ('id', 'model', 'status') if isinstance(m.get(k), str)}
+                        for m in metadata if isinstance(m, dict) and isinstance(m.get('id'), str) and m['id']]
+            if returned:
+                attempts[-1]['model_metadata'] = returned
             errors = ['The preceding response was unavailable or malformed. Return the required JSON.']
             if isinstance(exc, ReviewTokenLimit):
                 split_batch = can_split

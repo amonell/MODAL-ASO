@@ -86,6 +86,13 @@ An explicit retry resumes the last audited draft with another bounded correction
 pass. Each resumed draft is checked against the complete evidence again. A repair
 must change the flagged text or its supporting citations before it can advance.
 
+For a failed component attempt, check `model_metadata` in its receipt under
+`recommendation_review/components/`. When a provider returned an ID, you can
+match it to the call trace even if the reply was unreadable or incomplete.
+The receipt keeps the error type and returned IDs without storing the rejected
+raw reply or provider error message. A missing ID leaves the charge unknown.
+An ID alone cannot establish that an answer passed review.
+
 Batch requests respect the provider's existing admission limits. With transport
 retries enabled, the default OpenRouter admission resource has one slot. Operators
 can set `ASO_RESOURCE_LIMIT_LLM_TRANSPORT_OPENROUTER` to a bounded concurrency suited
