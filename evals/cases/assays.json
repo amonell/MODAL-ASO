@@ -43,7 +43,7 @@
     },
     {
       "id": "effect_direction",
-      "request": "Use only scored E1 results in {input:site_scores.csv}. Count positive, negative and exactly zero deltas; count unavailable deltas separately, in one row in {output} with columns positive, negative, zero, unavailable.",
+      "request": "Account for every E1 row in {input:site_scores.csv} exactly once. Count positive, negative and exactly zero deltas among scored rows. Count E1 rows marked unavailable in a separate column. Write one row to {output} with columns positive, negative, zero, unavailable.",
       "gold": {"type":"table","columns":["positive","negative","zero","unavailable"],"rows":[[0,1,1,1]]}
     }
   ]
