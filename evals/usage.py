@@ -32,6 +32,7 @@ def number(value, *, integer=False):
 
 
 TOKEN_FIELDS = ("input_tokens", "output_tokens", "reasoning_tokens")
+STATUSES = ("completed", "incomplete", "interrupted", "transport_retry", "context_retry", "length_retry")
 
 
 def read_events(path, provider, *, closed, seen):
@@ -69,9 +70,7 @@ def read_events(path, provider, *, closed, seen):
             if key not in pending:
                 raise ValueError("Unmatched terminal event")
             pending.remove(key)
-            bucket = (
-                status if status in {"completed", "incomplete", "interrupted", "transport_retry"} else "other"
-            )
+            bucket = status if status in STATUSES else "other"
             counts[bucket] += 1
             usage = event.get("usage", {})
             if not isinstance(usage, dict):
@@ -105,10 +104,7 @@ def summarize(counts):
             "empty_journals",
             "partial_lines",
             "calls",
-            "completed",
-            "incomplete",
-            "interrupted",
-            "transport_retry",
+            *STATUSES,
             "other",
             "unreturned",
             "priced_calls",
@@ -207,7 +203,9 @@ def display(data):
     )
     print(
         f"Incomplete {total['incomplete']}, interrupted {total['interrupted']}, "
-        f"retries {total['transport_retry']}, other {total['other']}, unreturned {total['unreturned']}. "
+        f"other {total['other']}, unreturned {total['unreturned']}. "
+        f"Retries for transport {total['transport_retry']}, context {total['context_retry']}, "
+        f"length {total['length_retry']}. "
         f"Output allowances changed on {total['changed_allowances']}/{total['known_allowances']} known pairs."
     )
     print("  seconds   calls   priced    reported USD   request (repeat)")

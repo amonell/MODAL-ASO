@@ -97,6 +97,22 @@ def test_interleaving_recovery_and_partial_costs(batch):
     assert all(total[k] == 1 for k in ("completed", "incomplete", "interrupted", "transport_retry", "other"))
 
 
+@pytest.mark.parametrize("provider", ["openrouter", "anthropic"])
+def test_retry_causes_do_not_overwrite_terminal_calls(batch, provider, capsys):
+    plan = batch / "batch.json"
+    plan.write_text(json.dumps(json.loads(plan.read_text()) | {"config": {"provider": provider}}))
+    states = ("transport_retry", "context_retry", "length_retry", "completed")
+    events = [e | {"provider": provider} for key in states for e in (event(key), event(key, key))]
+    write_attempt(batch, events)
+    data = usage.report(batch)
+    assert data["total"]["calls"] == 4
+    assert data["total"]["other"] == 0
+    assert all(data["total"][status] == 1 for status in states)
+    assert data["total"]["reported_cost_usd"] is None
+    usage.display(data)
+    assert "Retries for transport 1, context 1, length 1" in capsys.readouterr().out
+
+
 def test_open_attempt_and_closed_missing_receipt(batch):
     root = write_attempt(batch, [event("pending")], closed=False)
     log = root / "provider-events.jsonl"
