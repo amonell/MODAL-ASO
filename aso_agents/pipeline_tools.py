@@ -2,6 +2,7 @@ from aso_agents.report_inventories import EXPRESSION_FIELDS, collect_stage_inven
 from aso_agents.delimited_tables import csv_field_capacity, open_table
 from aso_agents.structured_model_output import load_model_json
 from aso_agents.model_defaults import DEFAULT_MODEL, RoleOutputLimit
+from aso_agents.provider_recovery import ProviderInterruption
 from aso_agents.route_outcomes import primary_viability
 from aso_agents.paths import runs_root as managed_runs_root
 import csv
@@ -19446,7 +19447,6 @@ async def _run_workbench_response_agent_once(payload: Dict[str, Any], *, artifac
 
 
 async def _run_workbench_response_batch_once(payload: Dict[str, Any], *, artifact_dir=None, initial_response=None, initial_findings=None) -> Dict[str, Any]:
-    from .provider_recovery import ProviderInterruption
     from .response_artifacts import ResponseArtifacts, evaluation_report_configuration
     archive = None
     if artifact_dir is not None:
@@ -19455,6 +19455,8 @@ async def _run_workbench_response_batch_once(payload: Dict[str, Any], *, artifac
         accepted = archive.accepted() if archive else None
         if accepted is not None:
             return accepted
+        if archive and initial_response is None and not initial_findings:
+            initial_response = archive.interrupted_draft()
         response = await _compose_workbench_response_batch(payload, archive=archive, initial_response=initial_response, initial_findings=initial_findings)
         if archive:
             archive.accept(response)
@@ -19468,6 +19470,7 @@ async def _run_workbench_response_batch_once(payload: Dict[str, Any], *, artifac
 
 
 async def _compose_workbench_response_batch(payload: Dict[str, Any], *, archive=None, initial_response=None, initial_findings=None) -> Dict[str, Any]:
+    from .response_artifacts import preserve_interrupted_review
     from .response_contracts import response_contract_errors
     from .response_context import render_response_context
     from .response_delivery import (evaluation_delivery_schema, normalize_evaluation_delivery,
@@ -19622,13 +19625,15 @@ async def _compose_workbench_response_batch(payload: Dict[str, Any], *, archive=
             if archive:
                 archive.record(f'round-{attempt + 1}-audited-draft', response)
                 archive.record(f'round-{attempt + 1}-audit-request', {'prompt': audit_prompt})
-            audit = await _run_schema_validated_agent_once(
-                agent=audit_agent, prompt=audit_prompt, schema=audit_schema,
-                error_prefix='evaluation_evidence_consistency_review',
-                contract_validator=lambda result: _json_schema_validation_errors(result, audit_schema)
-                    or response_audit_contract_errors(result, response, payload),
-                attempt_observer=(lambda number, data: archive.record(f'round-{attempt + 1}-audit-call-{number}', data)) if archive else None,
-            )
+            with preserve_interrupted_review(archive, response,
+                    first_pass=attempt == 0 and not scoped and not initial_findings):
+                audit = await _run_schema_validated_agent_once(
+                    agent=audit_agent, prompt=audit_prompt, schema=audit_schema,
+                    error_prefix='evaluation_evidence_consistency_review',
+                    contract_validator=lambda result: _json_schema_validation_errors(result, audit_schema)
+                        or response_audit_contract_errors(result, response, payload),
+                    attempt_observer=(lambda number, data: archive.record(f'round-{attempt + 1}-audit-call-{number}', data)) if archive else None,
+                )
             if archive:
                 archive.record(f'round-{attempt + 1}-audit', audit)
             if audit.get('error'):
@@ -29385,6 +29390,8 @@ def _build_compare_aso_sets_response(
     }
     try:
         response = _run_workbench_response_sync(response_input)
+    except ProviderInterruption:
+        raise
     except Exception as exc:
         response = {
             "answer_summary": "ASO comparison completed, but LLM response synthesis failed.",
@@ -45350,6 +45357,8 @@ def tool_evaluate_existing_aso_set(state_path: str) -> Dict[str, Any]:
                 message="Existing-ASO evaluation completed.",
                 artifacts=final_artifacts,
             )
+        except ProviderInterruption:
+            raise
         except Exception as exc:
             details = {'run_dir': run_dir, 'task_id': task_id, 'response_history': str(report_history),
                        'computed_evaluation_json': str(report_history / 'computed_evaluation.json')}

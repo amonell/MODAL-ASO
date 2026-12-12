@@ -1,4 +1,5 @@
 """Run-local, complete report provenance and reuse of accepted components."""
+from contextlib import contextmanager
 from dataclasses import asdict, is_dataclass
 from functools import lru_cache
 import hashlib
@@ -63,6 +64,23 @@ def evaluation_report_configuration():
     ))
 
 
+@contextmanager
+def preserve_interrupted_review(archive, draft, *, first_pass):
+    """Never carry a partial correction or an accepted review into a fresh audit."""
+    from .provider_recovery import INTERRUPTION_SIGNALS, ProviderInterruption
+
+    try:
+        yield
+    except INTERRUPTION_SIGNALS as pause:
+        if archive is not None and first_pass:
+            try:
+                archive.pause_first_review(draft)
+            except OSError as exc:
+                cause = pause if isinstance(pause, ProviderInterruption) else pause.args[0]
+                cause.add_note(f'Could not preserve the draft for review: {exc}')
+        raise
+
+
 class ResponseArtifacts:
     def __init__(self, root, payload, configuration):
         self.key = digest({'payload': payload, 'configuration': configuration})
@@ -74,6 +92,28 @@ class ResponseArtifacts:
 
     def record(self, name, value):
         write_json(self.attempt / (name + '.json'), value)
+
+    def pause_first_review(self, draft):
+        """A first audit stopped. The draft still needs all validation and review."""
+        self.record('pending-review', {'component_key': self.key, 'draft_sha256': digest(draft)})
+
+    def interrupted_draft(self):
+        """Use only the immediately preceding interrupted attempt for this exact component."""
+        previous = max((p for p in self.root.glob('attempt-*') if p.name < self.attempt.name),
+                       default=None)
+        if previous is None or not (previous / 'pending-review.json').is_file():
+            return None
+        receipt = json.loads((previous / 'pending-review.json').read_text())
+        draft = json.loads((previous / 'round-1-audited-draft.json').read_text())
+        prior_key = digest({'payload': json.loads((previous / 'source.json').read_text()),
+                            'configuration': json.loads((previous / 'configuration.json').read_text())})
+        if (prior_key != self.key or not isinstance(draft, dict)
+                or receipt != {'component_key': self.key, 'draft_sha256': digest(draft)}
+                or any((previous / name).exists() for name in
+                       ('accepted-response.json', 'failure.json', 'round-1-audit.json', 'round-1-validation.json'))):
+            raise ValueError('Interrupted report draft has invalid provenance: ' + str(previous))
+        self.record('resumed-review', {**receipt, 'attempt': previous.name})
+        return draft
 
     def accepted(self):
         path = self.root / 'accepted.json'

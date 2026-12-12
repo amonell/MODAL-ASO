@@ -29,6 +29,7 @@ class _PauseTurn(BaseException):
     """Scoped control signal so a stage's catch-all cannot turn a pause into a tool failure."""
 
 
+INTERRUPTION_SIGNALS = (ProviderInterruption, _PauseTurn)
 _PAUSE_TURN = ContextVar("pause_provider_turn", default=False)
 
 
@@ -61,7 +62,7 @@ def propagate_worker_interruptions(results) -> None:
     pending = None
     blocked = False
     for result in results:
-        if isinstance(result, (_PauseTurn, ProviderInterruption)):
+        if isinstance(result, INTERRUPTION_SIGNALS):
             # If a concurrent call hit an account block, the next case
             # cannot run either. Keep that signal ahead of per-call errors.
             cause = result.args[0] if isinstance(result, _PauseTurn) else result

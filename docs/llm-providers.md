@@ -109,6 +109,8 @@ modal-aso run --agentic-state-path "/path/to/run_state.json"
 
 The desktop interface accepts the same path under Run options. Resuming can repeat unfinished work since the last save. Keep the original run directory and its files. Evaluation traces retain the requested allowance and any reported usage for each attempt, including interruptions.
 
+For a report on a supplied set, a provider pause during the first evidence check can leave a draft in `response_history`. On resume, the report writer checks the source, all seven reviewer and writer configurations, the implementation and the draft digest. A matching draft skips the first writing step and undergoes all checks again. A draft alone never counts as an accepted report. This shortcut excludes corrections already under review. An ordinary validation failure retains its own outcome. Keep the entire history together if you move the run.
+
 ## Reading output limits in evaluation traces
 
 For each attempt, `requested_max_output_tokens` records the prepared request. Claude can reduce that number after looking up the model capacity. The terminal event records the actual SDK argument as `dispatched_max_output_tokens` when an explicit allowance was set. For OpenRouter this includes any adjustment following a context rejection. Compare these fields with `usage.output_tokens` to see how much output the provider returned. A missing dispatch field leaves that limit unknown, including in older traces.
