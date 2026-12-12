@@ -24488,11 +24488,7 @@ def _goal_audit_prompt(
         "one internally consistent direction, remove unsupported optional causal fields, and "
         "do not repeat a repair that the history shows was subsequently reversed. Complete one finite evidence comparison and emit JSON "
         "immediately.\n\n"
-        + json.dumps(
-            audit_input,
-            ensure_ascii=False,
-            indent=2,
-        )
+        + json.dumps(audit_input, ensure_ascii=False)
     )
 
 

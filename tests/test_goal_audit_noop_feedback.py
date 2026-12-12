@@ -43,6 +43,23 @@ def audit_fixture(*, open_issue=True):
     return prompt, response, envelope
 
 
+@pytest.mark.parametrize("open_issue", [False, True])
+def test_compact_audit_preserves_the_protocol_and_evidence(open_issue):
+    prompt, response, envelope = audit_fixture(open_issue=open_issue)
+    instructions, body = prompt.split("\n\n", 1)
+    protocol = json.loads(body)
+    assert protocol["current_request_envelope"] == envelope
+    assert body == json.dumps(protocol, ensure_ascii=False)
+    old = instructions + "\n\n" + json.dumps(protocol, ensure_ascii=False, indent=2)
+    assert len(prompt.encode()) < len(old.encode())
+    assert pipeline_tools._goal_contract_audit_schema_for_prompt(prompt) == (
+        pipeline_tools._goal_contract_audit_schema_for_prompt(old)
+    )
+    sources = pipeline_tools._declared_evidence_sources_from_prompt(prompt)
+    assert sources == pipeline_tools._declared_evidence_sources_from_prompt(old)
+    assert response["patches"][0]["evidence_span_id"] in pipeline_tools._evidence_span_map(sources)
+
+
 @pytest.mark.parametrize("operation", ["replace", "remove"])
 def test_ineffective_audit_repair_receives_path_specific_feedback(monkeypatch, operation):
     prompt, first, envelope = audit_fixture()
