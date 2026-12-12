@@ -640,6 +640,10 @@ def project_run(run_dir, *, goal=None, kind='design', request=None):
               'panel_label':'Recommended panel' if selected.get('records') else 'Selected panel',
               'scope':'Saved scored and assessed candidates; each binding record retains its design group.'}
     review = selected.get('review') or generated.get('recommendation_review') or {}
+    if review and panel:
+        from .report_exon_names import shortlist_exon_notes
+        if notes := shortlist_exon_notes(goal):
+            result['shortlist_exon_notes'] = notes
     result['recommendation_review'] = {key: review[key] for key in (
         'status', 'summary', 'size_reason', 'reviewer', 'eligible_molecule_count',
         'reviewed_molecule_count', 'reviewed_binding_record_count', 'draft_molecule_count',

@@ -406,7 +406,7 @@ def write_assessment_artifacts(pool, selected, goal, directory, *, review=None):
     write_json(shortlist_path, shortlist)
     _write_shortlist_csv(csv_path, records, shortlisted)
     from .report_assessment import render_shortlist_markdown
-    md_path.write_text(render_shortlist_markdown(shortlist, payload['pool_molecule_count']))
+    md_path.write_text(render_shortlist_markdown(shortlist, payload['pool_molecule_count'], goal=goal))
     return {**({"recommendation_review_json": review["receipt_path"]} if review.get("receipt_path") else {}),
             "candidate_assessments_json":str(pool_path),"recommended_shortlist_json":str(shortlist_path),
             "recommended_shortlist_csv":str(csv_path),"recommended_shortlist_md":str(md_path)}

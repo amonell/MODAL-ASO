@@ -96,7 +96,7 @@ def _empty_shortlist(shortlist, pool_count, include_rationale):
     return '\n\n'.join(lines) + '\n'
 
 
-def render_shortlist_markdown(shortlist, pool_molecule_count, *, include_rationale=True):
+def render_shortlist_markdown(shortlist, pool_molecule_count, *, include_rationale=True, goal=None):
     """Render the recorded order, missing checks and chemistry-scoped flags.
 
     Reports with recommendation cards can render checks alone by setting
@@ -115,7 +115,8 @@ def render_shortlist_markdown(shortlist, pool_molecule_count, *, include_rationa
     headers += ['Off-target screen', 'Motif flags', 'Reference Tm (°C)', 'Reference ΔG (kcal/mol)']
     review = shortlist.get('review') or {}
     reviewed = review.get('status') in {None, 'completed'}
-    introduction = []
+    from .report_exon_names import shortlist_exon_notes
+    introduction = [line for note in shortlist_exon_notes(goal) for line in (note, '')]
     if include_rationale and review.get('summary'):
         introduction += [review['summary'], '', review.get('size_reason') or '', '']
     for record in records:

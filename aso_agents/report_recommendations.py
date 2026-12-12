@@ -19,7 +19,10 @@ def recommendations_html(data):
         title = 'Recommendation outcome'
     parts = ['<section class="report-recommendations" aria-label="ASO recommendations" data-role="recommendations" '
         'id="report-' + esc(data['id']) + '-recommendations" tabindex="-1">',
-        '<h2>' + title + '</h2><p>' + esc(review.get('summary')) + '</p>']
+        '<h2>' + title + '</h2>']
+    if panel:
+        parts.extend('<p>' + esc(note) + '</p>' for note in data.get('shortlist_exon_notes', []))
+    parts.append('<p>' + esc(review.get('summary')) + '</p>')
     if completed and panel:
         coverage = review.get('review_coverage') or {}
         if coverage:
