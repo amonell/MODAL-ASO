@@ -115,6 +115,8 @@ For a report on a supplied set, a provider pause during the first evidence check
 
 ## Checking tool requests
 
+During library exploration and its independent challenge, the last reply can supply a decision but has no further queries available. The runner keeps the full conversation and all results. On this reply it requests a message using [OpenRouter tool choice](https://openrouter.ai/docs/api/reference/parameters#tool-choice) or [Claude tool choice](https://platform.claude.com/docs/en/api/messages) set to `none`. If a model still requests an action or returns prose, the existing separate decision step can use the saved observations. The number of allowed query rounds and the subsequent evidence checks stay the same.
+
 The runner waits for the whole reply before executing tools. If the service marks a reply or one of its actions as unfinished, no tool from the batch runs. A pending DeepSeek or Claude turn can resume from the saved state. The evaluation ledger retains the full spending reservation when usage is still provisional.
 
 Each call needs a distinct ID so the runner can match every result. Missing or duplicate IDs stop the batch before the first action. For a completed call with invalid arguments, the runner returns an `invalid_tool_arguments` result to the model and emits `tool_call_rejected`. The model can correct that call within the existing turn allowance. Other valid calls keep their results. A no-argument call requires an explicit `{}`. Malformed JSON, repeated keys and non-finite numbers cannot trigger defaults.

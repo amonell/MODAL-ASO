@@ -263,6 +263,7 @@ def _run_model(phase, payload, index, records, save, configuration):
             'strict': True, 'schema': portable_strict_json_schema(schema)}}})
     agent = Agent(name='ASO Library ' + phase.title(), instructions=instructions,
         tools=_tools(index, records, save), model=DEFAULT_MODEL, retry_failed_generation=True,
+        final_message_only=True,
         # The provider's JSON compatibility adapter adds a system instruction
         # demanding an immediate JSON value. Keep that contract on the final
         # decision boundary; native function arguments have their own schemas.
