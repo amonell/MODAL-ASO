@@ -290,6 +290,45 @@ def rank_candidates(rows):
     return sorted(ranked, key=evidence_sort_key)
 
 
+def _shortlist_chemistry(row, record):
+    """Use only the physical record for this selected row, even for identical base sequences."""
+    from aso_molecule import validate_candidate_molecule
+    from .design_delivery import molecule_chemistry_summary
+
+    blank = {"chemistry_description": "", "molecule_specification": ""}
+    if not record.get("molecule_specification"):
+        return {**blank, "chemistry_export_status": "unavailable"}
+    try:
+        molecule = validate_candidate_molecule(row)
+    except (ValueError, TypeError):
+        return {**blank, "chemistry_export_status": "inconsistent"}
+    if (molecule["antisense_5to3"] != record.get("antisense_5to3")
+            or molecule != record["molecule_specification"]):
+        return {**blank, "chemistry_export_status": "inconsistent"}
+    status = molecule["ordering_status"]
+    if status == "chemistry_unspecified":
+        return {**blank, "chemistry_export_status": status}
+    return {"chemistry_description": " ".join(molecule_chemistry_summary(molecule).split()),
+            "chemistry_export_status": status, "molecule_specification": molecule}
+
+
+def _write_shortlist_csv(csv_path, records, shortlisted):
+    """Append chemistry to the existing columns without changing the saved JSON or rank."""
+    fields = ["recommendation_order","antisense_5to3","native_rank","native_rank_basis","native_rank_scope",
+              "recommendation_rank_components","chrom","start","end","strand","coordinate_system","binding_intervals_1based",
+              "program_id","job_id","route_label","primary_objective_site","primary_objective_direction",
+              "primary_objective_delta_deletion","primary_objective_delta_replacement","primary_objective_directional_mean",
+              "binding_contexts","recommendation_status","off_target_status",
+              "off_target_counts","motif_flags","cryptic_splice_evidence","safeguard_status","safeguard_report","reference_tm_c","reference_delta_g_kcal_mol","thermodynamic_status","reason","panel_role","tradeoff","recommendation_review"]
+    fields.extend(["chemistry_description", "chemistry_export_status", "molecule_specification"])
+    with csv_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle,fieldnames=fields,extrasaction="ignore")
+        writer.writeheader()
+        for record, row in zip(records, shortlisted, strict=True):
+            exported = {**record, **_shortlist_chemistry(row, record)}
+            writer.writerow({k:json.dumps(v) if isinstance(v,(list,dict)) else v for k,v in exported.items()})
+
+
 def write_assessment_artifacts(pool, selected, goal, directory, *, review=None):
     """Retain full pre-selection evidence and a distinct, explained shortlist."""
     directory = Path(directory)
@@ -365,17 +404,7 @@ def write_assessment_artifacts(pool, selected, goal, directory, *, review=None):
         "pool_artifact":str(pool_path),"pool_sha256":file_sha256(pool_path),
         "count":len(records),"requested_count":goal.get("candidate_limit"),"minimum_count_shortfall":shortfall,"records":records}
     write_json(shortlist_path, shortlist)
-    fields = ["recommendation_order","antisense_5to3","native_rank","native_rank_basis","native_rank_scope",
-              "recommendation_rank_components","chrom","start","end","strand","coordinate_system","binding_intervals_1based",
-              "program_id","job_id","route_label","primary_objective_site","primary_objective_direction",
-              "primary_objective_delta_deletion","primary_objective_delta_replacement","primary_objective_directional_mean",
-              "binding_contexts","recommendation_status","off_target_status",
-              "off_target_counts","motif_flags","cryptic_splice_evidence","safeguard_status","safeguard_report","reference_tm_c","reference_delta_g_kcal_mol","thermodynamic_status","reason","panel_role","tradeoff","recommendation_review"]
-    with csv_path.open("w", newline="") as handle:
-        writer = csv.DictWriter(handle,fieldnames=fields,extrasaction="ignore")
-        writer.writeheader()
-        for record in records:
-            writer.writerow({k:json.dumps(v) if isinstance(v,(list,dict)) else v for k,v in record.items()})
+    _write_shortlist_csv(csv_path, records, shortlisted)
     from .report_assessment import render_shortlist_markdown
     md_path.write_text(render_shortlist_markdown(shortlist, payload['pool_molecule_count']))
     return {**({"recommendation_review_json": review["receipt_path"]} if review.get("receipt_path") else {}),
