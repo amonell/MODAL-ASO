@@ -56759,7 +56759,10 @@ def tool_write_markdown_report(
             details={"run_dir": run_dir, "report_explainer": str(report_explainer_path)},
         )
 
-    markdown_text = render_report_markdown(explainer_payload, report_payload).strip()
+    from .expression_report import with_expression_coverage
+    markdown_text = with_expression_coverage(
+        render_report_markdown(explainer_payload, report_payload).strip(), structured_goal, final_payload
+    )
     request_envelope = payload.get("request_envelope") if isinstance(payload, dict) else None
     final_outputs = request_envelope.get("final_outputs") if isinstance(request_envelope, dict) else None
     # A separately requested output may select, filter or reorder the native

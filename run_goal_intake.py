@@ -7840,23 +7840,10 @@ def _build_pipeline_decisions(
         if rbp_items:
             add_stage("RBP dataset selection", "ENCODE peak dataset used for RBP tiling.", rbp_items)
 
-    def _find_off_target_summary(container: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        for key in ("tiling_results", "gapmer_tiling_results"):
-            results = container.get(key)
-            if not isinstance(results, dict):
-                continue
-            initial = results.get("initial_filtering")
-            if isinstance(initial, dict) and isinstance(initial.get("off_target_expression"), dict):
-                return initial.get("off_target_expression")
-        return None
-
-    off_target_summary = None
-    if isinstance(payload, dict):
-        off_target_summary = _find_off_target_summary(payload)
-    if off_target_summary is None and isinstance(goal, dict):
-        off_target_summary = _find_off_target_summary(goal)
-    if isinstance(off_target_summary, dict):
+    from aso_agents.expression_report import expression_records, expression_warning
+    for scope, off_target_summary in expression_records(goal, payload):
         off_items: List[Dict[str, str]] = []
+        add_item(off_items, "Status", off_target_summary.get("status"))
         add_item(off_items, "Rows processed", off_target_summary.get("rows_processed"))
         add_item(off_items, "Rows with expression", off_target_summary.get("rows_with_expression"))
         add_item(off_items, "Cells total", off_target_summary.get("cells_total"))
@@ -7867,9 +7854,9 @@ def _build_pipeline_decisions(
             add_item(off_items, "Dataset", selected_dataset.get("dataset_title") or selected_dataset.get("dataset_id"))
             add_item(off_items, "Tissue", selected_dataset.get("tissue"))
             add_item(off_items, "Cell types", selected_dataset.get("cell_types"))
-        add_item(off_items, "Error", off_target_summary.get("error"))
-        if off_items:
-            add_stage("Cellxgene dataset selection", "Off-target expression dataset used for filtering.", off_items)
+        warning = expression_warning(scope, off_target_summary)
+        if warning or off_items:
+            add_stage(f"{scope} off-target expression", warning or "Recorded expression annotation.", off_items)
 
     routing = goal.get("strategy_routing") if isinstance(goal, dict) else None
     if isinstance(routing, dict):
