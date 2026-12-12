@@ -10,6 +10,8 @@ from pathlib import Path
 import sqlite3
 import zipfile
 
+from aso_agents.delimited_tables import csv_field_capacity
+
 
 def _rows(path):
     if path.suffix == '.zip':
@@ -42,10 +44,9 @@ def source_utr_record(path, taxon, transcript_id):
                 db = sqlite3.connect(temp)
                 try:
                     db.execute('CREATE TABLE records (transcript TEXT PRIMARY KEY, body TEXT NOT NULL)')
-                    csv.field_size_limit(max(csv.field_size_limit(), 64*1024*1024))
                     with path.open('rb') as handle:
                         source_hash = hashlib.file_digest(handle, 'sha256').hexdigest()
-                    for row in _rows(path):
+                    for row in _reference_rows(path):
                         if str(row.get('Species ID') or '').strip() != str(taxon):
                             continue
                         tid = str(row.get('Transcript ID') or row.get('Refseq ID') or '').strip()
@@ -64,6 +65,12 @@ def source_utr_record(path, taxon, transcript_id):
     with sqlite3.connect(f'file:{index}?mode=ro', uri=True) as db:
         row = db.execute('SELECT body FROM records WHERE transcript=?', (transcript_id,)).fetchone()
     return json.loads(row[0]) if row else None
+
+
+def _reference_rows(path):
+    # A compressed file's byte count cannot bound an uncompressed field.
+    with csv_field_capacity(64 * 1024 * 1024):
+        yield from _rows(path)
 
 
 def project_source_utr_site(source, cdna, utr_start, start, end, flank=50):

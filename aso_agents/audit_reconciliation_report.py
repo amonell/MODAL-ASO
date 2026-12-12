@@ -2,6 +2,8 @@
 import csv
 from pathlib import Path
 
+from aso_agents.delimited_tables import open_table
+
 
 def canonical_audit_texts(result, texts, export_tables, views):
     payload = result.get("sandbox_result") if isinstance(result.get("sandbox_result"), dict) else result
@@ -17,7 +19,7 @@ def canonical_audit_texts(result, texts, export_tables, views):
             continue
         if str(source.resolve()) not in export_tables:
             continue
-        with source.open(newline="", encoding="utf-8-sig") as stream:
+        with open_table(source) as stream:
             reader = csv.DictReader(stream, delimiter="\t" if source.suffix == ".tsv" else ",")
             if required.issubset(reader.fieldnames or []):
                 candidates.append((view, list(reader)))

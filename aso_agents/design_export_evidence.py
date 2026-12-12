@@ -4,6 +4,8 @@ import hashlib
 import json
 from pathlib import Path
 
+from aso_agents.delimited_tables import open_table
+
 
 def design_export_evidence(task_id, producer, artifact_path):
     """Inventory recorded stage sources without filtering or rewriting rows.
@@ -45,7 +47,7 @@ def design_export_evidence(task_id, producer, artifact_path):
                     entry.update(row_count=len(rows), row_collection=collection,
                                  columns=sorted({key for row in rows if isinstance(row, dict) for key in row}))
             elif candidate.suffix.lower() in {".csv", ".tsv"}:
-                with candidate.open(newline="", encoding="utf-8-sig") as stream:
+                with open_table(candidate) as stream:
                     reader = csv.DictReader(stream, delimiter="\t" if candidate.suffix.lower() == ".tsv" else ",")
                     entry.update(columns=reader.fieldnames or [], row_count=sum(1 for _ in reader), row_collection="table")
         except (ValueError, UnicodeError, csv.Error) as exc:

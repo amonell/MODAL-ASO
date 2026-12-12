@@ -4,6 +4,8 @@ from __future__ import annotations
 import csv
 import json
 from pathlib import Path
+
+from aso_agents.delimited_tables import open_table
 from .candidate_presentation import molecule_key, ordered_rows, distinct_ranked_rows
 
 
@@ -355,7 +357,7 @@ def translation_start_panel_evidence(goal, panel_csv):
     panel_csv = Path(panel_csv) if panel_csv else None
     if not panel_csv or not panel_csv.is_file():
         return ""
-    with panel_csv.open(newline="", encoding="utf-8") as handle:
+    with open_table(panel_csv) as handle:
         rows = list(csv.DictReader(handle))
     if not rows:
         return ""

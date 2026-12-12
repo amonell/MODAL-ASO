@@ -13,6 +13,8 @@ import subprocess
 import sys
 from typing import Callable
 
+from aso_agents.delimited_tables import open_table
+
 
 def _inexact_decimal_boundary_lines(code: str) -> list[int]:
     """Find strict numeric gates built from binary floats and decimal literals.
@@ -186,7 +188,7 @@ def _validate_completed_evaluation_export_rows(payload: dict, required_outputs: 
         return
     exported_rows = []
     for path in tables:
-        with path.open(newline="", encoding="utf-8-sig") as handle:
+        with open_table(path) as handle:
             reader = csv.reader(handle, delimiter="\t" if path.suffix.lower() == ".tsv" else ",")
             next(reader, None)
             exported_rows.append(sum(1 for row in reader if any(value.strip() for value in row)))

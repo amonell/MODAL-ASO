@@ -5,6 +5,8 @@ import csv
 from pathlib import Path
 import re
 
+from aso_agents.delimited_tables import open_table
+
 
 # This is deliberately a small declaration grammar. Free prose, input fields,
 # shorthand filenames and lists of examples remain with the normal reviewer.
@@ -50,7 +52,7 @@ def validate_headers(declarations: dict[Path, list[str]]) -> None:
     for path, expected in declarations.items():
         delimiter = "\t" if path.suffix.lower() == ".tsv" else ","
         try:
-            with path.open(encoding="utf-8-sig", newline="") as handle:
+            with open_table(path) as handle:
                 actual = next(csv.reader(handle, delimiter=delimiter, strict=True), [])
         except csv.Error as exc:
             raise ValueError(f"Cannot read requested header in {path.name}: {exc}") from exc

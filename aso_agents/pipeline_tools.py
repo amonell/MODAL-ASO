@@ -1,4 +1,5 @@
 from aso_agents.report_inventories import EXPRESSION_FIELDS, collect_stage_inventories, comparison_rows
+from aso_agents.delimited_tables import csv_field_capacity, open_table
 from aso_agents.structured_model_output import load_model_json
 from aso_agents.model_defaults import DEFAULT_MODEL, RoleOutputLimit
 from aso_agents.route_outcomes import primary_viability
@@ -20370,11 +20371,7 @@ def _artifact_delimited_table_summary(path: Path) -> Dict[str, Any]:
     sample_rows: List[Dict[str, Any]] = []
     headers: List[str] = []
     try:
-        # Exported evidence cells can contain complete alignment records.  The
-        # csv module's 128 KiB default is smaller than a legitimate cell and
-        # must not turn a completed analysis into a terminal report failure.
-        csv.field_size_limit(max(csv.field_size_limit(), min(path.stat().st_size, 2**31 - 1)))
-        with path.open("r", encoding="utf-8", errors="replace", newline="") as handle:
+        with open_table(path, errors="replace") as handle:
             sample_text = handle.read(8192)
             handle.seek(0)
             if path.suffix.lower() not in {".tsv", ".tab"}:
@@ -21234,17 +21231,10 @@ def _load_generated_aso_rows_from_artifact(path: Path) -> List[Dict[str, Any]]:
                         enriched.setdefault("_artifact_source_path", str(path))
                         rows.append(enriched)
             return rows
-        if path.is_dir():
-            return rows
-        if path.suffix.lower() == ".csv" and path.name.endswith(".route.csv"):
-            with path.open(newline="", encoding="utf-8", errors="replace") as handle:
-                for row in csv.DictReader(handle):
-                    enriched = dict(row)
-                    enriched.setdefault("_artifact_source_path", str(path))
-                    rows.append(enriched)
-            return rows
-        if path.is_dir() or path.name != "strategy_routes":
-            return rows
+        if path.name.endswith(".route.csv"):
+            for row in comparison_rows(path):
+                row.setdefault("_artifact_source_path", str(path))
+                rows.append(row)
     except Exception:
         return rows
     return rows
@@ -22013,7 +22003,8 @@ def _read_provided_aso_delimited_file(path: Path) -> List[Dict[str, Any]]:
     except Exception:
         delimiter = "\t" if any("\t" in line for line in lines[:10]) else "," if any("," in line for line in lines[:10]) else None
     if delimiter:
-        reader_rows = [row for row in csv.reader(lines, delimiter=delimiter)]
+        with csv_field_capacity(len(text)):
+            reader_rows = list(csv.reader(lines, delimiter=delimiter))
     else:
         reader_rows = [line.split() for line in lines]
     reader_rows = [[str(field or "").strip() for field in row] for row in reader_rows if any(str(field or "").strip() for field in row)]

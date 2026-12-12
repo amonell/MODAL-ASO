@@ -6,6 +6,8 @@ import shutil
 import re
 from pathlib import Path
 
+from aso_agents.delimited_tables import open_table
+
 
 NATIVE_EXPORT_FORMATS = {
     "report_md": {".md", ".markdown"},
@@ -90,7 +92,7 @@ def copy_native_export(source: Path, destination: Path, *, scope: dict | None = 
         if filters:
             if source.resolve() == destination.resolve():
                 raise ValueError('requested_output_scope_would_replace_source:' + str(source))
-            with source.open(newline='', encoding='utf-8') as handle:
+            with open_table(source) as handle:
                 reader = csv.DictReader(handle)
                 fields = reader.fieldnames or []
                 for key in filters:

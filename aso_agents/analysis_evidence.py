@@ -8,6 +8,8 @@ import csv
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+from aso_agents.delimited_tables import open_table
+
 
 def _facts(row):
     values = {}
@@ -75,7 +77,7 @@ def validate_recorded_export_facts(payload: dict, paths: list[Path]) -> None:
     for path in paths:
         if path.suffix.lower() not in {".csv", ".tsv"}:
             continue
-        with path.open(newline="", encoding="utf-8-sig") as stream:
+        with open_table(path) as stream:
             for line, row in enumerate(csv.DictReader(stream, delimiter="\t" if path.suffix.lower() == ".tsv" else ","), 2):
                 identifiers, sequence = _identifiers(row), _sequence(row)
                 if not identifiers and not sequence:

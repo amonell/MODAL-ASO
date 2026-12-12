@@ -7,6 +7,8 @@ from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from aso_agents.delimited_tables import open_table
+
 EXPRESSION_FIELDS = {
     "Off_target_expression_details",
     "off_target_expression_details",
@@ -44,19 +46,20 @@ def _records(path: Path, require_sequence: bool) -> Iterable[dict[str, Any]]:
     if not path.is_file():
         raise ValueError("Missing inventory")
     suffix = path.suffix.lower()
-    with path.open(encoding="utf-8-sig", newline="") as handle:
-        if suffix == ".json":
+    if suffix == ".json":
+        with path.open(encoding="utf-8-sig", newline="") as handle:
             document = json.load(handle)
-            if not isinstance(document, dict) or not isinstance(document.get("rows"), list):
-                raise ValueError("Expected a rows array")
-            yield from (row for row in document["rows"] if isinstance(row, dict))
-        elif suffix in {".csv", ".tsv"}:
+        if not isinstance(document, dict) or not isinstance(document.get("rows"), list):
+            raise ValueError("Expected a rows array")
+        yield from (row for row in document["rows"] if isinstance(row, dict))
+    elif suffix in {".csv", ".tsv"}:
+        with open_table(path) as handle:
             reader = csv.DictReader(handle, delimiter="\t" if suffix == ".tsv" else ",", strict=True)
             if require_sequence and not set(reader.fieldnames or ()).intersection(SEQUENCE_FIELDS):
                 raise ValueError("Missing sequence column")
             yield from reader
-        else:
-            raise ValueError("Unsupported inventory type")
+    else:
+        raise ValueError("Unsupported inventory type")
 
 
 def _rows(path: Path, *, require_sequence: bool = True) -> Iterable[dict[str, Any]]:

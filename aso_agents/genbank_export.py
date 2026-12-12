@@ -6,12 +6,11 @@ Export selected ASO features and transcript exons into a GenBank file for SnapGe
 import argparse
 import csv
 import json
-import os
 import sys
-import threading
 from collections import defaultdict
 from pathlib import Path
 from aso_agents.reporting_contracts import sequence_notes
+from aso_agents.delimited_tables import open_table
 
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -31,7 +30,6 @@ from aso_agents.run_layout import canonical_run_path, resolve_run_path
 RUN_DEFAULT = Path("runs")
 DEFAULT_SPECIES = "human"
 GENOME_FASTA = get_species_config(DEFAULT_SPECIES).genome_fasta
-_ROUTE_CSV_LOCK = threading.RLock()
 
 ISOFORM_COLORS = [
     "#1f77b4",
@@ -196,18 +194,8 @@ def color_for_strategy(prefix: str) -> str:
 
 
 def read_route_csv(csv_path: Path) -> List[Dict[str, str]]:
-    # A single quoted evidence field can exceed csv's default even if the
-    # exporter only uses columns after it. The parser limit is process-wide.
-    with csv_path.open("r", encoding="utf-8-sig", newline="") as handle, _ROUTE_CSV_LOCK:
-        previous = csv.field_size_limit()
-        required = min(os.fstat(handle.fileno()).st_size, 2**31 - 1)
-        if required > previous:
-            csv.field_size_limit(required)
-        try:
-            return list(csv.DictReader(handle))
-        finally:
-            if required > previous and csv.field_size_limit() == required:
-                csv.field_size_limit(previous)
+    with open_table(csv_path) as handle:
+        return list(csv.DictReader(handle))
 
 
 def build_aso_features(

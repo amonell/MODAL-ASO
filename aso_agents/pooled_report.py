@@ -13,6 +13,8 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Sequence, Tuple
 
+from aso_agents.delimited_tables import open_table
+
 
 class ReportContractError(ValueError):
     """The requested report cannot be supported by the supplied evidence."""
@@ -73,7 +75,7 @@ def _reference_exon(design_result: Mapping[str, Any], contract: Mapping[str, Any
 
 
 def _read_csv(path: Path) -> List[Dict[str, str]]:
-    with path.open(newline="", encoding="utf-8") as stream:
+    with open_table(path) as stream:
         rows = list(csv.DictReader(stream))
     if not rows:
         raise ReportContractError(f"saved source table is empty: {path.name}")

@@ -7,9 +7,11 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP, localcontext
 from fractions import Fraction
 from pathlib import Path
 
+from aso_agents.delimited_tables import open_table
+
 
 def _source_rows(path: Path):
-    with path.open(newline="", encoding="utf-8-sig") as handle:
+    with open_table(path) as handle:
         reader = csv.DictReader(handle, delimiter="\t" if path.suffix.lower() == ".tsv" else ",")
         fields = set(reader.fieldnames or [])
         if not {"id", "sequence", "reported_gc_fraction", "computed_gc_fraction"} <= fields:
