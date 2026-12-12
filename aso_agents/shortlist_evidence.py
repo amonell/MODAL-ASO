@@ -31,6 +31,51 @@ def clean(value):
     return value
 
 
+def review_digests(pool, **metadata):
+    """Hash both the review input and its cleaned pool in one pass.
+
+    Use the same canonical JSON as digest(), encoding one complete row at
+    a time. Only the pool's array bytes contribute to the second hash.
+    """
+    encode = json.JSONEncoder(sort_keys=True, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode
+    review, library = hashlib.sha256(b'{'), hashlib.sha256()
+
+    def both(block):
+        review.update(block)
+        library.update(block)
+
+    for i, name in enumerate(sorted([*metadata, 'pool'])):
+        if i:
+            review.update(b',')
+        review.update(encode(name).encode())
+        review.update(b':')
+        if name == 'pool':
+            both(b'[')
+            for index, row in enumerate(pool):
+                if index:
+                    both(b',')
+                both(encode(clean(row)).encode())
+            both(b']')
+        else:
+            review.update(encode(metadata[name]).encode())
+    review.update(b'}')
+    return review.hexdigest(), library.hexdigest()
+
+
+def catalog_digest(catalog):
+    """Hash the canonical map of string molecule IDs to their complete facts."""
+    encode = json.JSONEncoder(sort_keys=True, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode
+    result = hashlib.sha256(b'{')
+    for i, key in enumerate(sorted(catalog)):
+        if i:
+            result.update(b',')
+        result.update(encode(key).encode())
+        result.update(b':')
+        result.update(encode(catalog[key]['facts']).encode())
+    result.update(b'}')
+    return result.hexdigest()
+
+
 def molecule_id(row):
     return 'aso_' + digest(molecule_key(row))[:16]
 

@@ -36,10 +36,19 @@ def attribute_id(path):
     return 'a_' + digest(path)[:16]
 
 
+@lru_cache(maxsize=32768)
+def _source_parts(pointer):
+    """Remember only path structure. Eligibility and values belong to each row."""
+    parts = tuple(pointer.split('/'))
+    eligibility = '/'.join(parts[:3]) + '/candidate_assessment/selection_eligible'
+    return parts, parts[-1].isdecimal(), eligibility
+
+
 def atoms(facts):
     for pointer, value in facts.items():
         if isinstance(value, (list, tuple)):
-            converted = [scalar_value(item, tuple(pointer.split('/'))) for item in value]
+            parts = _source_parts(pointer)[0]
+            converted = [scalar_value(item, parts) for item in value]
             numeric_array = all(item is None or number(item) for item in converted)
             for index, item in enumerate(converted):
                 if item is None or isinstance(item, (str, bool)) or number(item):
@@ -47,7 +56,8 @@ def atoms(facts):
         elif value is None or isinstance(value, (str, bool)) or number(value):
             # A terminal numeric key in flattened object facts is a named bin.
             # Scalar arrays are handled above with their known container type.
-            yield pointer, scalar_value(value, tuple(pointer.split('/'))), pointer.rsplit('/', 1)[-1].isdecimal()
+            parts, literal, _ = _source_parts(pointer)
+            yield pointer, scalar_value(value, parts), literal
 
 
 def kind(value):
@@ -110,13 +120,14 @@ class CandidateIndex:
         for key, entry in self.catalog.items():
             seen = set()
             for pointer, value, literal in atoms(entry['facts']):
-                root = '/'.join(pointer.split('/')[:3])
-                if entry['facts'].get(root + '/candidate_assessment/selection_eligible') is not True:
+                if entry['facts'].get(_source_parts(pointer)[2]) is not True:
                     continue
                 path = normalized_path(pointer, literal)
                 field_id = attribute_id(path)
-                field = self.fields.setdefault(field_id, {'id': field_id, 'path': path,
-                    'sources': set(), 'kinds': set(), 'available_molecule_count': 0})
+                field = self.fields.get(field_id)
+                if field is None:
+                    field = self.fields[field_id] = {'id': field_id, 'path': path,
+                        'sources': set(), 'kinds': set(), 'available_molecule_count': 0}
                 field['sources'].add(pointer)
                 if value is not None:
                     field['kinds'].add(kind(value))
