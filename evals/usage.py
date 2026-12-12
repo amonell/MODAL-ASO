@@ -1,0 +1,238 @@
+"""Read live regression journals offline, independent of the current suite and grades."""
+
+import argparse
+from collections import Counter
+from decimal import Decimal
+import json
+import math
+from pathlib import Path
+import re
+
+
+def child(parent, name):
+    path = parent / name
+    if path.is_symlink():
+        raise ValueError("Refusing a link inside the recorded batch")
+    return path
+
+
+def decode(data):
+    value = json.loads(data, parse_float=Decimal)
+    if not isinstance(value, dict):
+        raise ValueError("Expected a JSON object")
+    return value
+
+
+def number(value, *, integer=False):
+    if type(value) is not int and (integer or not isinstance(value, Decimal) or not value.is_finite()):
+        raise ValueError("Invalid usage number")
+    if value < 0:
+        raise ValueError("Negative usage number")
+    return value
+
+
+TOKEN_FIELDS = ("input_tokens", "output_tokens", "reasoning_tokens")
+STATUSES = ("completed", "incomplete", "interrupted", "transport_retry", "context_retry", "length_retry")
+
+
+def read_events(path, provider, *, closed, seen):
+    """Pair concurrent calls by ID. A retry starts a new observation."""
+    counts = Counter()
+    if not path.exists():
+        counts["missing_journals"] = 1
+        return counts
+    if not path.is_file():
+        raise ValueError("Invalid event journal")
+    pending = set()
+    with path.open("rb") as journal:
+        for line in journal:
+            if not closed and not line.endswith(b"\n"):
+                counts["partial_lines"] += 1
+                break
+            event = decode(line)
+            key, status = event.get("call_id"), event.get("status")
+            if (
+                event.get("type") != "llm_call"
+                or event.get("provider") != provider
+                or not isinstance(key, str)
+                or not key
+                or not isinstance(status, str)
+                or not status
+            ):
+                raise ValueError("Invalid event or unexpected provider")
+            if status == "started":
+                if key in seen:
+                    raise ValueError("Duplicate call ID")
+                seen.add(key)
+                pending.add(key)
+                counts["calls"] += 1
+                continue
+            if key not in pending:
+                raise ValueError("Unmatched terminal event")
+            pending.remove(key)
+            bucket = status if status in STATUSES else "other"
+            counts[bucket] += 1
+            usage = event.get("usage", {})
+            if not isinstance(usage, dict):
+                raise ValueError("Invalid usage record")
+            if usage.get("cost") is not None:
+                counts["reported_cost_usd"] += number(usage["cost"])
+                counts["priced_calls"] += 1
+            for field in TOKEN_FIELDS:
+                if usage.get(field) is not None:
+                    counts[field] += number(usage[field], integer=True)
+                    counts[field + "_calls"] += 1
+            requested = event.get("requested_max_output_tokens")
+            dispatched = event.get("dispatched_max_output_tokens")
+            if requested is not None and dispatched is not None:
+                counts["known_allowances"] += 1
+                if number(requested, integer=True) != number(dispatched, integer=True):
+                    counts["changed_allowances"] += 1
+    counts["unreturned"] = len(pending)
+    if not counts["calls"]:
+        counts["empty_journals"] = 1
+    return counts
+
+
+def summarize(counts):
+    result = {
+        k: counts[k]
+        for k in (
+            "attempts",
+            "captures",
+            "missing_journals",
+            "empty_journals",
+            "partial_lines",
+            "calls",
+            *STATUSES,
+            "other",
+            "unreturned",
+            "priced_calls",
+            "known_allowances",
+            "changed_allowances",
+        )
+    }
+    for field in TOKEN_FIELDS:
+        result[field + "_calls"] = counts[field + "_calls"]
+        result[field] = counts[field] if counts[field + "_calls"] else None
+    result["reported_cost_usd"] = str(counts["reported_cost_usd"]) if counts["priced_calls"] else None
+    result["elapsed_seconds"] = float(counts["elapsed_seconds"]) if counts["captures"] else None
+    if not math.isfinite(result["elapsed_seconds"] or 0):
+        raise ValueError("Invalid elapsed time")
+    return result
+
+
+def report(batch):
+    plan = decode(child(batch, "batch.json").read_bytes())
+    names, repeats, config = plan.get("cases"), plan.get("repeats"), plan.get("config")
+    if (
+        type(plan.get("version")) is not int
+        or plan["version"] != 1
+        or plan.get("mode") != "live"
+        or not isinstance(config, dict)
+        or config.get("provider") not in ("openrouter", "anthropic", "openai")
+        or not isinstance(names, list)
+        or not names
+        or type(repeats) is not int
+        or repeats < 1
+        or any(not isinstance(n, str) or not re.fullmatch("[a-z][a-z0-9_]*", n) for n in names)
+        or len(set(names)) != len(names)
+    ):
+        raise ValueError("Invalid live batch plan")
+    provider = config["provider"]
+    rows, seen, total = [], set(), Counter()
+    for repeat in range(1, repeats + 1):
+        for case in names:
+            parent = child(batch, case)
+            slot = child(parent, f"repeat_{repeat:02d}")
+            if any(path.exists() and not path.is_dir() for path in (parent, slot)):
+                raise ValueError("Invalid request directory")
+            counts = Counter()
+            latest_closed = False
+            for directory in sorted(slot.glob("attempt_*"), key=lambda p: int(p.name[8:])):
+                counts["attempts"] += 1
+                if (
+                    directory.is_symlink()
+                    or not directory.is_dir()
+                    or directory.name != f"attempt_{counts['attempts']:02d}"
+                ):
+                    raise ValueError("Invalid or missing attempt directory")
+                capture = child(directory, "capture.json")
+                latest_closed = capture.exists()
+                if latest_closed:
+                    if not capture.is_file():
+                        raise ValueError("Invalid capture file")
+                    receipt = decode(capture.read_bytes())
+                    if (
+                        receipt.get("case") != case
+                        or type(receipt.get("repeat")) is not int
+                        or receipt["repeat"] != repeat
+                        or receipt.get("mode") != "live"
+                    ):
+                        raise ValueError("Mismatched capture")
+                    counts["captures"] += 1
+                    counts["elapsed_seconds"] += number(receipt.get("elapsed_seconds"))
+                counts.update(
+                    read_events(
+                        child(directory, "provider-events.jsonl"), provider, closed=latest_closed, seen=seen
+                    )
+                )
+            total.update(counts)
+            rows.append(
+                {"case": case, "repeat": repeat, "latest_captured": latest_closed, **summarize(counts)}
+            )
+    return {
+        "provider": provider,
+        "slots": len(rows),
+        "captured_slots": sum(r["latest_captured"] for r in rows),
+        "total": summarize(total),
+        "requests": rows,
+    }
+
+
+def display(data):
+    total = data["total"]
+    print(
+        f"{data['provider']} | {data['captured_slots']}/{data['slots']} slots captured | "
+        f"{total['captures']}/{total['attempts']} attempts captured"
+    )
+    print(
+        f"Reported USD {total['reported_cost_usd'] or '?'} from {total['priced_calls']}/{total['calls']} calls. "
+        f"Missing journals {total['missing_journals']}, empty {total['empty_journals']}, "
+        f"partial lines {total['partial_lines']}."
+    )
+    print(
+        f"Incomplete {total['incomplete']}, interrupted {total['interrupted']}, "
+        f"other {total['other']}, unreturned {total['unreturned']}. "
+        f"Retries for transport {total['transport_retry']}, context {total['context_retry']}, "
+        f"length {total['length_retry']}. "
+        f"Output allowances changed on {total['changed_allowances']}/{total['known_allowances']} known pairs."
+    )
+    print("  seconds   calls   priced    reported USD   request (repeat)")
+    for row in sorted(data["requests"], key=lambda r: r["elapsed_seconds"] or 0, reverse=True):
+        elapsed = row["elapsed_seconds"]
+        seconds = "?" if elapsed is None else f"{elapsed:.1f}"
+        pending = "" if row["latest_captured"] else " [uncaptured]"
+        print(
+            f"{seconds:>9} {row['calls']:7} {row['priced_calls']:8} {row['reported_cost_usd'] or '?':>15}   "
+            f"{row['case']} ({row['repeat']}){pending}"
+        )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("batch", type=Path)
+    parser.add_argument("--json", action="store_true")
+    args = parser.parse_args()
+    try:
+        data = report(args.batch)
+    except (ValueError, OSError, ArithmeticError):
+        parser.error("Cannot read the batch. Check its plan, captures and event journals.")
+    if args.json:
+        print(json.dumps(data, indent=2))
+    else:
+        display(data)
+
+
+if __name__ == "__main__":
+    main()

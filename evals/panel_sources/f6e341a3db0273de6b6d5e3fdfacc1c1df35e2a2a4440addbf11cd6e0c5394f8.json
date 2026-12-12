@@ -1,0 +1,149 @@
+{
+  "output_sha256": "f6e341a3db0273de6b6d5e3fdfacc1c1df35e2a2a4440addbf11cd6e0c5394f8",
+  "pool_sha256": "d89109976ccd6132d5ce2d4434a8106e447ac20781ac3182ea56b6f94d99da56",
+  "shortlist_sha256": "9a60845e5b325a50de171b32fff55190869030b02cc4bcecb0a0c627429613d1",
+  "cited_evidence": [
+    {
+      "order": 1,
+      "member_sha256": "8cb4570e73e69078f59f1418dac8e08ef33196cb941e2eec9275e41073497202",
+      "own": {
+        "/rows/96/site_label": "donor@31773960",
+        "/rows/96/selected_effect_evidence/0/prediction/mean_delta": -0.9959267160341483,
+        "/rows/96/requested_exon_overlap_bp": 19,
+        "/rows/96/candidate_assessment/motifs/flags/0/positions_1based": [
+          11
+        ],
+        "/rows/96/candidate_assessment/unavailable_evidence": [
+          "target_RNA_accessibility"
+        ],
+        "/rows/96/candidate_assessment/off_target/counts_by_mismatch/0": 0.0,
+        "/rows/96/candidate_assessment/off_target/mismatch_budget": 2,
+        "/rows/96/candidate_assessment/off_target/unit": "loci",
+        "/rows/96/candidate_assessment/off_target/status": "complete_within_declared_scope",
+        "/rows/96/candidate_assessment/off_target/counts_by_mismatch/1": 0.0,
+        "/rows/96/candidate_assessment/off_target/counts_by_mismatch/2": 0.0,
+        "/rows/96/source_annotations/End": "31773978",
+        "/rows/96/source_annotations/Start": "31773953"
+      },
+      "compared_by_member_sha256": {
+        "7ea0b327d42a4ac275c1d0724e8bf86775cce706fdb9ddfe142abb7a67163e7a": {
+          "/rows/18/selected_effect_evidence/0/prediction/mean_delta": -0.5690353494696865
+        },
+        "708345c81f94a6df71f09403da67e77147456120c23b926c20d1b706bb5b6eff": {
+          "/rows/99/source_annotations/End": "31773977",
+          "/rows/99/source_annotations/Start": "31773952"
+        }
+      }
+    },
+    {
+      "order": 2,
+      "member_sha256": "7ea0b327d42a4ac275c1d0724e8bf86775cce706fdb9ddfe142abb7a67163e7a",
+      "own": {
+        "/rows/18/site_label": "acceptor@31774192",
+        "/rows/18/selected_effect_evidence/0/prediction/values": [
+          -0.9931176864729423,
+          -0.14495301246643066
+        ],
+        "/rows/18/selected_effect_evidence/0/prediction/mean_delta": -0.5690353494696865,
+        "/rows/18/selected_effect_evidence/0/prediction/state": "direction_supported",
+        "/rows/18/requested_exon_overlap_bp": 25,
+        "/rows/18/candidate_assessment/off_target/counts_by_mismatch/0": 0.0,
+        "/rows/18/candidate_assessment/off_target/mismatch_budget": 2,
+        "/rows/18/candidate_assessment/off_target/unit": "loci",
+        "/rows/18/candidate_assessment/off_target/status": "complete_within_declared_scope",
+        "/rows/18/candidate_assessment/off_target/counts_by_mismatch/1": 0.0,
+        "/rows/18/candidate_assessment/off_target/counts_by_mismatch/2": 0.0,
+        "/rows/18/strand": "-",
+        "/rows/18/source_annotations/Chrom": "chrX",
+        "/rows/18/source_annotations/Start": "31774167",
+        "/rows/18/source_annotations/End": "31774192"
+      },
+      "compared_by_member_sha256": {
+        "8cb4570e73e69078f59f1418dac8e08ef33196cb941e2eec9275e41073497202": {
+          "/rows/96/selected_effect_evidence/0/prediction/mean_delta": -0.9959267160341483,
+          "/rows/96/strand": "-",
+          "/rows/96/source_annotations/Chrom": "chrX",
+          "/rows/96/source_annotations/Start": "31773953",
+          "/rows/96/source_annotations/End": "31773978"
+        },
+        "708345c81f94a6df71f09403da67e77147456120c23b926c20d1b706bb5b6eff": {
+          "/rows/99/selected_effect_evidence/0/prediction/mean_delta": -0.995972372218489
+        },
+        "b5541b30a01dbd7ef21abf702eaff0c76fbfa9fbbfc002232bd2e48144d00ca8": {
+          "/rows/24/selected_effect_evidence/0/prediction/mean_delta": -0.48642867524176836
+        }
+      }
+    },
+    {
+      "order": 3,
+      "member_sha256": "708345c81f94a6df71f09403da67e77147456120c23b926c20d1b706bb5b6eff",
+      "own": {
+        "/rows/99/site_label": "donor@31773960",
+        "/rows/99/selected_effect_evidence/0/prediction/mean_delta": -0.995972372218489,
+        "/rows/99/requested_exon_overlap_bp": 18,
+        "/rows/99/candidate_assessment/motifs/flags/0/positions_1based": [
+          12
+        ],
+        "/rows/99/candidate_assessment/unavailable_evidence": [
+          "target_RNA_accessibility"
+        ],
+        "/rows/99/candidate_assessment/off_target/counts_by_mismatch/0": 0.0,
+        "/rows/99/candidate_assessment/off_target/mismatch_budget": 2,
+        "/rows/99/candidate_assessment/off_target/unit": "loci",
+        "/rows/99/candidate_assessment/off_target/status": "complete_within_declared_scope",
+        "/rows/99/candidate_assessment/off_target/counts_by_mismatch/1": 0.0,
+        "/rows/99/candidate_assessment/off_target/counts_by_mismatch/2": 0.0,
+        "/rows/99/strand": "-",
+        "/rows/99/source_annotations/Chrom": "chrX",
+        "/rows/99/source_annotations/Start": "31773952",
+        "/rows/99/source_annotations/End": "31773977"
+      },
+      "compared_by_member_sha256": {
+        "8cb4570e73e69078f59f1418dac8e08ef33196cb941e2eec9275e41073497202": {
+          "/rows/96/selected_effect_evidence/0/prediction/mean_delta": -0.9959267160341483,
+          "/rows/96/strand": "-",
+          "/rows/96/source_annotations/Chrom": "chrX",
+          "/rows/96/source_annotations/Start": "31773953",
+          "/rows/96/source_annotations/End": "31773978"
+        }
+      }
+    },
+    {
+      "order": 4,
+      "member_sha256": "b5541b30a01dbd7ef21abf702eaff0c76fbfa9fbbfc002232bd2e48144d00ca8",
+      "own": {
+        "/rows/24/site_label": "acceptor@31774192",
+        "/rows/24/selected_effect_evidence/0/prediction/values": [
+          -0.0003103017807006836,
+          -0.972547048702836
+        ],
+        "/rows/24/selected_effect_evidence/0/prediction/mean_delta": -0.48642867524176836,
+        "/rows/24/selected_effect_evidence/0/prediction/state": "direction_supported",
+        "/rows/24/requested_anchor_distance_bp": 54,
+        "/rows/24/candidate_assessment/off_target/counts_by_mismatch/0": 0.0,
+        "/rows/24/candidate_assessment/off_target/mismatch_budget": 2,
+        "/rows/24/candidate_assessment/off_target/unit": "loci",
+        "/rows/24/candidate_assessment/off_target/status": "complete_within_declared_scope",
+        "/rows/24/candidate_assessment/off_target/counts_by_mismatch/1": 0.0,
+        "/rows/24/candidate_assessment/off_target/counts_by_mismatch/2": 0.0,
+        "/rows/24/strand": "-",
+        "/rows/24/source_annotations/Chrom": "chrX",
+        "/rows/24/source_annotations/Start": "31774113",
+        "/rows/24/source_annotations/End": "31774138",
+        "/rows/24/requested_exon_overlap_bp": 25
+      },
+      "compared_by_member_sha256": {
+        "7ea0b327d42a4ac275c1d0724e8bf86775cce706fdb9ddfe142abb7a67163e7a": {
+          "/rows/18/selected_effect_evidence/0/prediction/mean_delta": -0.5690353494696865
+        },
+        "8cb4570e73e69078f59f1418dac8e08ef33196cb941e2eec9275e41073497202": {
+          "/rows/96/strand": "-",
+          "/rows/96/source_annotations/Chrom": "chrX",
+          "/rows/96/source_annotations/Start": "31773953",
+          "/rows/96/source_annotations/End": "31773978"
+        }
+      }
+    }
+  ],
+  "evidence_sha256": "7eb032985ec42faa94106ae045690841d2a38bc42928a6dcabef9d73413c70bd"
+}

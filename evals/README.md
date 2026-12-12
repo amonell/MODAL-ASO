@@ -73,6 +73,44 @@ and any distinct summary. A correct summary cannot rescue an incomplete or incor
 report. An omitted detail in the summary can be supplied in the report. Historical
 receipts retain the answer extraction used when they were recorded.
 
+## What the reviewer can see
+
+The gate sends a single JSON packet to a fresh Codex CLI process for each changed pair. It includes the request, any scripted reply, the contract and its source, two anonymized answers and just the supplied fixtures. Text files are shown inline. Excel files are shown as rows by sheet, including formula strings. A missing file has no contents to cite. Check that every fixture and candidate answer is appropriate to send to the reviewer.
+
+Use a signed-in Codex CLI or set its own `CODEX_API_KEY`. This path was tested with Codex CLI 0.177.3. Each comparison starts in a new temporary directory with only a verdict schema. The runner leaves worker credentials and batch paths out of the judge environment, turns off web search, shell access, apps, plugins, hooks and subagents, and ignores project and user settings. It checks the [non-interactive event stream](https://developers.openai.com/codex/noninteractive/) before accepting an answer. A tool event, an unfamiliar event, an unfinished turn or an incompatible CLI stops review and cannot produce a winning reference. Resolve the incompatibility and resume review on the saved batch. Keep the original trial.
+
+The comparison key includes the review instructions, schema and isolation code. Their versions matter when rechecking a decision. These controls constrain retrieval during the comparison. They cannot rule out information acquired during model training. Scientific comparison studies must separately control the tools and sources available to the agents that generate the answers.
+
+### Checking support for a panel
+
+The panel review includes the displayed answer and the evidence cited for each recommendation. The evaluator checks the assessed pool digest, molecule identity, explanation and citation paths. It then resolves every cited field from the saved rows, including separate records for comparison molecules. The review distinguishes a claim supported by the underlying screen from one the reader can verify in the report itself. Neither establishes a measured effect.
+
+New winning snapshots keep these fields with the output. An older winning panel retains its original text, digest and verdict. Its companion under `panel_sources/` uses that digest as the filename. To prepare one, recover the exact winning attempt, call `output_snapshot(case, attempt)` and remove `cited_evidence` from a copy. Require the remainder to match the entire stored output and its digest. Keep the verified citations, their digest, the winning output digest and the two input file digests in the companion. A missing or inconsistent companion blocks comparison. The original pairwise verdict cannot certify a new comparison with additional evidence.
+
+## Time and provider usage
+
+Inspect a running or archived live batch offline with `python evals/usage.py "$batch"`. Add `--json` for totals and one record per request and repeat. The command uses only the Python standard library. It can read a batch from an earlier revision without loading its fixtures, grading answers or contacting providers.
+
+- The table sorts by the sum of recorded attempt durations, including earlier attempts. The timer for an open attempt is unavailable until its capture arrives. A capture records the end of an attempt, regardless of the answer's quality.
+- The report matches overlapping starts and finishes by call ID. It separates retries for transport errors, context limits and response length when the client records the reason. An unreturned call has no terminal event yet. Interrupted calls, incomplete responses, missing journals and partial lines remain visible. The reader can skip an unfinished last line in an open journal. Recheck after capture.
+- Reported USD sums only explicit charges. `?` in the table and `null` in JSON mean no reported value. The priced-call count gives coverage. A reported subtotal can exclude additional billed calls. Use provider records to reconcile charges and a separate spending guard to control costs.
+- The JSON includes recorded token counts and the number of events with each field. Provider adapters can supply zero counts on errors. Reasoning tokens can be included in output tokens. The allowance comparison covers only calls that recorded both the requested and dispatched maximum. A difference alone cannot identify why a response ended.
+
+## Compare saved trials across providers and repeats
+
+Use the offline comparison to see whether two models met the same requirements and how their delivered panels differed. It reads completed live batches with the same versioned suite. It makes no model calls and leaves the saved grades, outputs, reviews and gold files unchanged.
+
+```sh
+python evals/compare.py /path/to/openrouter-batch /path/to/claude-batch
+python evals/compare.py /path/to/batch-with-repeats --json > agreement.json
+```
+
+Two batches pair the same case ID and repeat number. A planned slot present on only one side is unmatched. One batch compares each distinct pair of repeats within a case. Pairs sharing a repeat are dependent observations. Check the settings and revisions reported at the top before attributing differences to a model.
+
+The comparison checks each stored grade against the saved files using the current deterministic grader. A changed grade, unverified inputs or checkout, interruptions, missing attempts and software errors stay outside the assessed denominator. A successful recovery retains the earlier interruption in the history. The JSON includes both grades and the reason for each exclusion.
+
+For two passes the command compares the normalized outputs used for review. Different wording can change an answer digest even when both answers are correct. Tables use the suite's row and numeric normalization. For two completed design panels the command also compares physical molecule identities, including chemistry. It reports shared and unique membership across the two lists, whether membership and order agree, and whether the same candidate was first. These checks describe consistency. They do not establish biological activity or replace the blinded review and push gate.
+
 ## Technical interruptions
 
 DeepSeek uses the [provider recovery policy](../docs/llm-providers.md#deepseek-capacity-and-interrupted-runs) before a trial can pause. The parent process binds exit code 75 to the exact provider interruption receipt. An explicit trial timeout is recorded separately. A model's prose about token limits, a valid refusal, an invalid response format and an arbitrary process failure cannot substitute for that evidence.

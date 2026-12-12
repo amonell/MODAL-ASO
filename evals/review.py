@@ -4,7 +4,6 @@ from decimal import Decimal
 import json
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import tempfile
 
@@ -12,7 +11,9 @@ from aso_agents.artifact_io import file_sha256, json_sha256, write_json
 from aso_agents.asset_store import file_lock
 from aso_agents.run_layout import resolve_run_file
 from consistency_sandbox.compare_runs import local_output, read_object
-from .grading import answer_text, delivered_rows, normalized_row, numeric_columns, under
+from . import blind
+from .grading import answer_text, delivered_rows, native_sources, normalized_row, numeric_columns, under
+from .panel_evidence import with_reference_sources
 from .suite import ROOT, delivery, input_names
 
 
@@ -51,6 +52,8 @@ def incumbent(case):
                 raise ValueError(f"{path}: the stored output did not win its review")
         elif not (record.get("source") or {}).get("artifact_sha256"):
             raise ValueError(f"{path}: missing initial source or winning review")
+        if case["gold"]["type"] == "native":
+            return with_reference_sources(ROOT, record["output"])
         return record["output"]
     gold = case["gold"]
     if gold["type"] == "table":
@@ -120,11 +123,13 @@ def output_snapshot(case, attempt):
     snapshot = {"text": clean(text)}
     if gold["type"] == "native":
         snapshot["reviewed_panel"] = [{key: clean(v) for key, v in row.items()} for row in rows]
+        snapshot["cited_evidence"] = native_sources(run, panel)
     return snapshot
 
 
 def rubric_hash():
-    return json_sha256([file_sha256(ROOT / name) for name in ("JUDGING.md", "verdict.schema.json")])
+    files = (ROOT / "JUDGING.md", ROOT / "verdict.schema.json", Path(blind.__file__))
+    return json_sha256([file_sha256(path) for path in files])
 
 
 def pair_key(case, fingerprint, left, right):
@@ -158,13 +163,6 @@ def evidence_sources(case):
 
 
 def codex_judge(directory, packet, case, model):
-    (directory / "packet.json").write_text(json.dumps(packet, indent=2), encoding="utf-8")
-    inputs = directory / "inputs"
-    inputs.mkdir()
-    for name in input_names(case):
-        if name not in case.get("missing", []):
-            shutil.copyfile(ROOT / "inputs" / name, inputs / name)
-    verdict = directory / "verdict.json"
     # A request can name a missing file. Only fixtures actually supplied to
     # the judge can be cited as sources. Use the same allowlist as the gate.
     schema = read_object(ROOT / "verdict.schema.json")
@@ -172,36 +170,19 @@ def codex_judge(directory, packet, case, model):
     source["enum"] = sorted(evidence_sources(case))
     schema_path = directory / "verdict.schema.json"
     write_json(schema_path, schema)
-    command = [
-        "codex",
-        "exec",
-        "--ephemeral",
-        "--sandbox",
-        "read-only",
-        "--skip-git-repo-check",
-        "--cd",
-        str(directory),
-        "--model",
-        model,
-        "--output-schema",
-        str(schema_path),
-        "--output-last-message",
-        str(verdict),
-        "-",
-    ]
-    with (directory / "codex.log").open("w") as log:
-        result = subprocess.run(
-            command,
-            input=(ROOT / "JUDGING.md").read_text(encoding="utf-8"),
-            text=True,
-            cwd=directory,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            timeout=900,
-        )
+    result = subprocess.run(
+        blind.command(directory, schema_path, model),
+        input=blind.prompt(ROOT, packet, case),
+        cwd=directory,
+        env=blind.environment(),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        encoding="utf-8",
+        timeout=900,
+    )
     if result.returncode:
-        raise ValueError(f"Codex exited {result.returncode}; no verdict recorded")
-    return read_object(verdict)
+        raise ValueError(f"Codex exited {result.returncode}. Check the CLI version and login. No verdict recorded.")
+    return blind.verdict(result.stdout)
 
 
 def receipt_outcome(receipt, key, left, right, case):
@@ -252,7 +233,7 @@ def compare_outputs(batch, case, fingerprint, left, right, model=None):
         "A": outputs[labels[0]],
         "B": outputs[labels[1]],
     }
-    with tempfile.TemporaryDirectory(dir=folder, prefix="judge-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="modal-review-") as temporary:
         verdict = codex_judge(Path(temporary).resolve(), packet, case, model)
     receipt = {
         "pair_key": key,

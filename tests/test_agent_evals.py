@@ -338,11 +338,15 @@ def test_judge_schema_only_allows_available_evidence(tmp_path, monkeypatch, miss
         assert schema.parent == tmp_path
         fields = json.loads(schema.read_text())["properties"]["evidence"]["items"]["properties"]
         assert set(fields["source"]["enum"]) == expected
-        assert set(p.name for p in (tmp_path / "inputs").iterdir()) == {
+        study = json.loads(kwargs["input"].split("\n\nReview packet\n", 1)[1])
+        assert set(study["fixtures"]) == {
             n.removeprefix("input:") for n in expected if n.startswith("input:")
         }
-        write_json(tmp_path / "verdict.json", {"checked": True})
-        return subprocess.CompletedProcess(command, 0)
+        assert list(tmp_path.iterdir()) == [schema]
+        events = [{"type": "thread.started"}, {"type": "turn.started"},
+                  {"type": "item.completed", "item": {"type": "agent_message", "text": '{"checked": true}'}},
+                  {"type": "turn.completed"}]
+        return subprocess.CompletedProcess(command, 0, stdout="\n".join(map(json.dumps, events)))
 
     monkeypatch.setattr(review.subprocess, "run", check)
     assert review.codex_judge(tmp_path, {}, case, "mock") == {"checked": True}
@@ -500,13 +504,19 @@ from pathlib import Path
 args=sys.argv[1:]
 assert args[0]=='exec' and args[args.index('--sandbox')+1]=='read-only'
 assert '--ephemeral' in args and '--output-schema' in args
-assert 'blinded' in sys.stdin.read()
-packet=json.loads(Path('packet.json').read_text())
+data=sys.stdin.read()
+assert 'blinded' in data
+packet=json.loads(data.split('Review packet' + chr(10), 1)[1])
+assert '--json' in args and not Path('packet.json').exists()
 assert 'labels' not in packet and 'commit' not in packet
 side=next(k for k in ('A','B') if 'minus 9' in packet[k]['text'])
-Path(args[args.index('--output-last-message')+1]).write_text(json.dumps({'winner':side,
+verdict={'winner':side,
  'reason':'The endpoint arithmetic explains the width.', 'evidence':[
- {'source':k,'detail':'Explains the interval width'} for k in ('A','B','request')]}))
+ {'source':k,'detail':'Explains the interval width'} for k in ('A','B','request')]}
+print(json.dumps({'type':'thread.started'}))
+print(json.dumps({'type':'turn.started'}))
+print(json.dumps({'type':'item.completed','item':{'type':'agent_message','text':json.dumps(verdict)}}))
+print(json.dumps({'type':'turn.completed'}))
 """
     )
     binary.chmod(0o755)
@@ -565,6 +575,8 @@ def test_inconsistent_repeats_do_not_promote(tmp_path, monkeypatch):
 
 def test_native_grade_requires_an_attested_complete_panel(tmp_path):
     from aso_molecule import molecule_record
+    from aso_agents.artifact_io import file_sha256
+    from aso_agents.shortlist_evidence import citation, evidence_catalog
 
     cases, hashes, _ = suite.load_suite()
     case = cases["dmd_restoration"]
@@ -586,10 +598,28 @@ def test_native_grade_requires_an_attested_complete_panel(tmp_path):
             }
         )
     path = native / "artifacts/candidates/recommended_shortlist.json"
-    panel = {"count": 4, "review": {"status": "completed"}, "records": records}
+    pool = path.with_name("candidate_assessments.json")
+    rows = [{"molecule_specification": r["molecule_specification"], "observation": i}
+            for i, r in enumerate(records)]
+    write_json(pool, {"rows": rows})
+    for record, entry in zip(records, evidence_catalog(rows).values(), strict=True):
+        pointer = "/contexts/0/observation"
+        record.update(molecule_identity=entry["identity"], reason="Selected", tradeoff="Unknown",
+                      recommendation_review={"candidate_id": entry["id"], "why_chosen": "Selected",
+                                             "tradeoff": "Unknown", "evidence_paths": [pointer],
+                                             "evidence": [citation(entry, pointer)], "comparison_evidence": []})
+    panel = {"count": 4, "review": {"status": "completed"}, "records": records,
+             "pool_sha256": file_sha256(pool)}
     write_json(path, panel)
     assert grading.grade_attempt(case, tmp_path, hashes)["status"] == "pass"
     assert len(review.output_snapshot(case, tmp_path)["reviewed_panel"]) == 4
+    assert review.output_snapshot(case, tmp_path)["cited_evidence"][0]["own"] == {"/rows/0/observation": 0}
+    records[0]["recommendation_review"]["evidence"][0]["value"] = False
+    write_json(path, panel)
+    assert grading.grade_attempt(case, tmp_path, hashes)["status"] == "fail"
+    with pytest.raises(ValueError, match="citation disagrees"):
+        review.output_snapshot(case, tmp_path)
+    records[0]["recommendation_review"]["evidence"][0]["value"] = 0
     panel["review"]["status"] = "pending"
     write_json(path, panel)
     assert grading.grade_attempt(case, tmp_path, hashes)["status"] == "fail"
