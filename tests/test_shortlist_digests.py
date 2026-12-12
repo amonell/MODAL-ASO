@@ -78,3 +78,62 @@ def test_only_facts_in_sorted_key_order_contribute_to_exploration_hash(catalog):
     expected = reference({k: v["facts"] for k, v in catalog.items()})
     assert evidence.catalog_digest(catalog) == expected
     assert evidence.catalog_digest(dict(reversed(list(catalog.items())))) == expected
+
+
+@pytest.mark.parametrize("pointer", [
+    "", "/facts/0/β😀", '/~1/\\/"\n\t', "/\u0000\u001f\u007f", "/record" * 500,
+])
+def test_fact_citations_keep_the_original_json_hash(pointer):
+    assert evidence.fact_id(pointer) == "f_" + reference(pointer)[:12]
+
+
+@pytest.mark.parametrize("numbered", [False, True])
+def test_single_review_aliases_match_canonical_column_groups(numbered):
+    facts = {"/quoted": "a\tb", "/missing": None, "/false": False, "/number": 0,
+             "/decimal": 0.0, "/negative": -0.0, "/repeat": "a\tb", "/array": [2, None],
+             "/first": {"z": [1, 2], "α": "note"}, "/second": {"α": "note", "z": [1, 2]}}
+    item = {"id": "m", "facts": facts}
+    original = deepcopy(item)
+    groups = {}
+    for path, value in facts.items():
+        group = groups.setdefault(reference({"m": value}), {"paths": [], "value": value})
+        group["paths"].append(path)
+    desired = []
+    i = 0
+    for group in groups.values():
+        paths = {}
+        for path in group["paths"]:
+            i += 1
+            paths["f_" + (str(i) if numbered else reference(path)[:12])] = path
+        desired.append({"paths": paths, "values_in_id_order": [group["value"]]})
+    got = evidence.compact_packet([item], citation_numbers=numbered)
+    assert json.dumps(got["facts"]) == json.dumps(desired)
+    assert item == original
+
+
+def test_sparse_values_in_a_shared_packet_do_not_fill_missing_observations():
+    items = [{"id": "a", "facts": {"/value": 0, "/flag": False}},
+             {"id": "b", "facts": {"/flag": False, "/other": "value"}}]
+    packet = evidence.compact_packet(items, citation_numbers=True)
+    assert packet["facts"] == [
+        {"paths": {"f_1": "/value"}, "values_in_id_order": [0, None]},
+        {"paths": {"f_2": "/flag"}, "shared": False, "overrides": {}},
+        {"paths": {"f_3": "/other"}, "values_in_id_order": [None, "value"]},
+    ]
+
+
+def test_individual_paging_uses_the_exact_serialized_size_and_review_view():
+    from aso_agents.shortlist_paging import encoded_size, needs_paging
+    item = {"id": "x", "identity": ["x"], "facts": {"/large": "β" * 50_000},
+            "review_facts": {"/small": None}, "overview": [{"question": "where?"}]}
+    threshold = encoded_size(evidence.compact_packet([item], include_overviews=True))
+    assert not needs_paging(item, threshold)
+    assert needs_paging(item, threshold - 1)
+    item.pop("review_facts")
+    assert needs_paging(item, threshold)
+
+
+@pytest.mark.parametrize("value", [math.nan, {"nested": [math.inf]}])
+def test_single_review_preserves_nonfinite_value_rejection(value):
+    with pytest.raises(ValueError):
+        evidence.compact_packet([{"id": "m", "facts": {"/measure": value}}])
