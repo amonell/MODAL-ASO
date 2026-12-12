@@ -150,3 +150,19 @@ packet. Mismatch arrays supply a separate
 arithmetic table for each bin, with missing values retained.
 Reopening the report stays
 offline. New installations generate their own index from their run's evidence.
+
+### Measure review time
+
+Each review invocation that starts work writes a timing receipt under
+`recommendation_review/timings/`. From a source checkout, summarize saved runs with
+`python scripts/summarize_shortlist_timings.py RUN_DIRECTORY [RUN_DIRECTORY ...]`.
+The summary gives completion counts, median end-to-end time for completed reviews,
+the slowest completed review and the number completed in under five minutes.
+
+Filtering, independent challenge, ranking, explanation and evidence audits each have
+a wall time when used. Overlapping components within a stage count once. Other wall
+time includes local preparation and selection outside the measured components.
+First attempts, subsequent attempts for the same input and reviewer, and runs with
+pre-existing receipts of unknown timing history have separate summaries.
+An unfinished receipt retains its starting status. Reading a cached panel creates
+no timing attempt.
