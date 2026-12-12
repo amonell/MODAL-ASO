@@ -34,7 +34,7 @@ def read_prompt(path):
     return path.read_bytes().decode("utf-8")
 
 
-def worker(run_dir, case, data_dir):
+def worker(run_dir, case, data_dir, *, scripted_reply=None):
     sys.path.insert(0, str(REPO))
     from aso_agents.cli import _run
 
@@ -51,7 +51,9 @@ def worker(run_dir, case, data_dir):
                               question, flags=re.IGNORECASE)
         )
         answer = read_prompt(run_dir / "reply.txt") if replay else None
-        reply_used = reply_used or bool(replay)
+        if scripted_reply and question and not reply_used and re.search(scripted_reply["match"], question, re.I):
+            answer = scripted_reply["text"]
+        reply_used = reply_used or answer is not None
         with (run_dir / "clarifications.jsonl").open("a", encoding="utf-8") as log:
             log.write(json.dumps({"questions": questions, "context": context, "reply": answer},
                                  default=str) + "\n")

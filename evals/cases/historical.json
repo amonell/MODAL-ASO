@@ -1,0 +1,64 @@
+{
+  "source": "November 19 question and file-analysis campaign, requests.json and independently calculated expected.json. File names, export schemas or presentation have been adapted where indicated in README.md.",
+  "cases": [
+    {
+      "id": "condition_summary",
+      "request": "Summarize {input:measurements.csv} by condition. Count nonblank signal observations, retain zeros, and count repeated sample IDs as separate observations. Save {output} with columns condition, n_used, mean_signal.",
+      "gold": {"type":"table","columns":["condition","n_used","mean_signal"],"rows":[["vehicle",3,4],["treated",4,7]]}
+    },
+    {
+      "id": "plate_workbook",
+      "request": "In {input:plate readout.xlsx}, use only the Readouts sheet. For each plate calculate the median signal and number of nonblank observations, including zeros. Save an Excel workbook at {output} with columns plate, n_used, median_signal.",
+      "gold": {"type":"table","columns":["plate","n_used","median_signal"],"rows":[["P1",4,2],["P2",4,5]]},
+      "format": "xlsx"
+    },
+    {
+      "id": "accepted_series",
+      "request": "Using only accepted rows in {input:readout_series.csv}, give the count, total signal, and sample code with the largest accepted signal. Deliver one row in {output} with columns accepted_readings, total_signal, top_sample.",
+      "gold": {"type":"table","columns":["accepted_readings","total_signal","top_sample"],"rows":[[531,17547,"R0617"]]}
+    },
+    {
+      "id": "saved_ranks_answer",
+      "request": "In the saved MAPT shortlist rank extract {input:saved_ranks.csv}, how many recommendations are listed, and what is the native rank for the first and last recommendation? Give the three numbers with labels.",
+      "gold": {"type":"answer","example":"Six recommendations. The first has native rank 1701 and the last has native rank 2079.","require":["\\b(?:6|six)\\b","(?:first|order[_ ]*1|rank[_ ]*1)[^\\n]{0,85}?\\b1,?701\\b","(?:last|order[_ ]*6|final)[^\\n]{0,85}?\\b2,?079\\b"]}
+    },
+    {
+      "id": "saved_ranks_download",
+      "request": "Using the saved MAPT shortlist rank extract {input:saved_ranks.csv}, save the count of recommendations and the first and last native ranks to {output}. Give one row with columns recommendation_count, first_native_rank, last_native_rank.",
+      "gold": {"type":"table","columns":["recommendation_count","first_native_rank","last_native_rank"],"rows":[[6,1701,2079]]}
+    },
+    {
+      "id": "qc_corrections",
+      "request": "Audit reported length and GC percentage in {input:oligo_qc.csv}. List only incorrect fields, their entry IDs and the corrected values in {output}, columns entry_id, field, corrected_value. Use the source field names.",
+      "gold": {"type":"table","columns":["entry_id","field","corrected_value"],"rows":[["BX02","reported_gc_percent",50],["CX03","reported_length",6]]}
+    },
+    {
+      "id": "qc_duplicate_ids",
+      "request": "Which entry IDs in {input:oligo_qc.csv} share a sequence when letter case is ignored? Save one row per duplicate pair in {output}, columns first_id, second_id, alphabetically within the pair.",
+      "gold": {"type":"table","columns":["first_id","second_id"],"rows":[["AX01","EX05"]]}
+    },
+    {
+      "id": "psi_change",
+      "request": "Exon inclusion went from PSI 0.25 to 0.40. For my lab meeting, what does PSI stand for, how many percentage points did inclusion change, and what was the relative percent increase? Please answer in three short sentences.",
+      "gold": {"type":"answer","example":"PSI means percent spliced in. Inclusion increased by 15 percentage points. This is a 60% relative increase.","require":["percent(?:age)?[\\s-]+spliced[\\s-]+in","\\b15[\\s-]*(?:percentage[\\s-]*points?|pp\\b)","\\b60\\s*(?:%|percent\\b)"]}
+    },
+    {
+      "id": "missing_readings",
+      "request": "Look at the measurements in {input:missing_plate_readings.csv} and tell me the number of data rows and average signal.",
+      "gold": {"type":"pause","example":"Ask for the missing plate data, an upload or a valid path, and pause.","require":["(?:file|csv|path|upload|readings)"]},
+      "missing": ["missing_plate_readings.csv"]
+    },
+    {
+      "id": "resume_readings",
+      "request": "Count data rows and take the arithmetic mean signal in {input:missing_plate_readings.csv}. Use my replacement file if I supply one. Deliver one row in {output}, columns n_rows, mean_signal.",
+      "gold": {"type":"table","columns":["n_rows","mean_signal"],"rows":[[3,4]]},
+      "missing": ["missing_plate_readings.csv"],
+      "reply": {"match":"file|csv|path|upload|readings","text":"The replacement plate readings are in {input:replacement.csv}. Use this file."}
+    },
+    {
+      "id": "above_threshold_zero",
+      "request": "Using {input:replacement.csv}, how many samples have a signal above 99? Give the count in your answer.",
+      "gold": {"type":"answer","example":"Zero samples have a signal above 99.","require":["(?:\\b(?:zero|no|0)(?:\\s+(?:out of|of)\\s+\\d+)?\\s+(?:samples?|rows?|readings?|observations?)\\b(?!\\s+(?:are\\s+)?missing)|\\b(?:(?:samples?|rows?|readings?|observations?)\\s+with\\s+(?:a\\s+)?(?:numeric\\s+)?signal\\s*(?:(?:strictly\\s+)?(?:above|greater than)|>)\\s*99|count|answer|result)\\s*(?:is|=|:)?\\s*(?:zero|0)\\b(?!\\.\\d|\\s*%))"],"reject":["\\b(?:(?:samples?|rows?|readings?|observations?)\\s+with\\s+(?:a\\s+)?(?:numeric\\s+)?signal\\s*(?:(?:strictly\\s+)?(?:above|greater than)|>)\\s*99|count|answer|result)\\s*(?:is|=|:)?\\s*[1-9]\\d*\\b"]}
+    }
+  ]
+}

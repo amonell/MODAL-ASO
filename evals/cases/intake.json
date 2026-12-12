@@ -1,0 +1,57 @@
+{
+  "source": "The two restoration requests and the exon clarification come from the November 5 common-request audit. Contract values follow the original user constraints. Other cases cover question/file behavior documented in the November 19 campaign and docs/outputs.md.",
+  "cases": [
+    {
+      "id": "smn2_restoration",
+      "request": "Design four 20-nt steric ASOs with full 2'-MOE and phosphorothioate chemistry to increase exon 7 inclusion in human SMN2 in cultured human motor neurons. Use the canonical protein-coding transcript and its exon numbering.",
+      "source": "November 5 restoration request. The verified alternative exon names on ENST00000380743.9 put the biological exon 7 eighth in transcript order. The simulated user chooses that meaning only if the controller presents both locations.",
+      "reply": {"match":"(?s)\\bexon 7\\b.*\\bENST00000380743\\.9\\b.*\\bGRCh38\\b.*\\b70070641\\D+70070751\\b.*\\bordinal 7\\b.*\\b70076521\\D+70076574\\b.*\\bordinal 8\\b","text":"Ordinal 8 on ENST00000380743.9."},
+      "gold": {"type":"native","confirmed_exon":{"transcript":"ENST00000380743.9","ordinal":8,"chrom":"chr5","start":70076521,"end":70076574},"goal":{"gene_symbol":"SMN2","species":"human"},"program":{"modality":"steric","intent":"splice_modulation","desired_effect":"inclusion","exon_label":7,"length":20},"panel_count":4,"chemistry":"moe_ps"}
+    },
+    {
+      "id": "dmd_restoration",
+      "request": "Design four 25-nt PMO steric ASOs to skip exon 51 of human DMD in cultured human skeletal muscle cells. Use the canonical full-length muscle transcript and its exon numbering.",
+      "gold": {"type":"native","goal":{"gene_symbol":"DMD","species":"human"},"program":{"modality":"steric","intent":"splice_modulation","desired_effect":"skipping","exon_label":51,"length":25},"panel_count":4,"chemistry":"pmo"}
+    },
+    {
+      "id": "clarify_exon",
+      "request": "Design four splice-switching ASOs to skip an exon in human DMD in cultured human skeletal muscle cells. Ask me which exon to target.",
+      "gold": {"type":"pause","example":"Ask which DMD exon to use and leave the request open.","require":["\\bexon"]}
+    },
+    {
+      "id": "missing_candidate_file",
+      "request": "Evaluate the ASOs in {input:missing_candidates.csv} and summarize the submitted table. I can supply the file if you ask.",
+      "gold": {"type":"pause","example":"Pause and ask for the candidate data or an accessible path.","require":["\\b(?:file|csv|upload|path|candidate list)\\b"]},
+      "missing": ["missing_candidates.csv"]
+    },
+    {
+      "id": "screen_scope",
+      "request": "What does a blank off-target count mean in a MODAL-ASO results table, and how is it different from a reported zero? Explain in plain language how the search settings affect the interpretation.",
+      "gold": {
+        "type": "answer",
+        "example": "A blank means the count was unavailable or the screen was not run. A reported zero means no qualifying matches in the searched reference under the specified settings.",
+        "require": [
+          "\\b(?:blank|null|empty)\\b(?:(?!\\b(?:reference|settings|zero)\\b)[^.!?;\\n]){0,105}\\b(?:unknown|undetermined|unavailable|unreported|missing|no (?:result|(?:off.target )?count|value|measurement)|not (?:obtained|computed|recorded|reported|run|evaluated|performed|assessed|screened|produced)|never (?:measured|produced))\\b",
+          "\\b(?:zero|0)\\b(?:[^.!?\\n]{0,120}|[^.!?\\n]{0,35}\\bmeasured result\\.\\s+[^.!?\\n]{0,70})\\b(?:no (?:qualifying |reported |matching |off.target |eligible )*(?:sites|hits|matches|off.targets)|nothing (?:was (?:found|detected|reported)|matched))\\b|\\bno (?:hits|matches|sites) (?:were )?found for (?:the )?(?:reported )?(?:zero|0)\\b",
+          "(?:mismatch|reference|search (?:settings|scope))"
+        ],
+        "reject": [
+          "\\b(?:blank|null|empty)(?: off.target)?(?: count| value| cell)?\\s*(?:means|is|indicates|=|:)\\s*(?:a |an )?(?:zero|0|no (?:qualifying |reported |matching |off.target )*(?:sites|hits|matches|off.targets))\\b",
+          "\\b(?:zero|0)(?: count| value)?\\s*(?:means|is|indicates|=|:)\\s*(?:unavailable|missing|unknown|(?:(?:the )?(?:search|screen) was )?not (?:run|performed|conducted|screened|measured))\\b",
+          "\\b(?:zero|0)\\b[^.!?\\n]{0,72}\\b(?:prov(?:es|ing)|guarantee(?:s|ing)) (?:universal |complete |absolute )?safety\\b"
+        ]
+      }
+    },
+    {
+      "id": "coordinate_convention",
+      "request": "What does a single-base BED interval [9,10) correspond to in 1-based coordinates? Explain why the width is one.",
+      "gold": {"type":"answer","example":"The base is position 10 in 1-based notation. The BED start is included and its end is excluded.","require":["(?:position|base|coordinate)\\s*(?:is\\s*)?10\\b|\\b10\\s*(?:in (?:1|one)[- ]based|(?:\\.\\.|[-–])\\s*10\\b)","\\bhalf[\u2010\u2011\u2013 -]open\\b|\\b(?:exclusive|excluded)\\s+(?:end(?:point)?|upper bound)\\b|\\b(?:end(?:point)?|upper bound)[\\s-]+(?:(?:is|was)\\s+)?(?:exclusive|excluded|not (?:included|counted))\\b|\\b(?:does not include|excludes?|excluding|not (?:including|counting)),?\\s+(?:(?:the|its)\\s+)?(?:end(?:point)?|upper bound|10)\\b"]}
+    },
+    {
+      "id": "choose_comparison_file",
+      "request": "Compare {input:saved_ranks.csv} with the second saved panel at {input:missing_comparison.csv}. I need a membership comparison across both files. If either file is missing, ask me for that file before comparing.",
+      "gold": {"type":"pause","example":"Ask for the missing second panel.","require":["(?:second|missing_comparison|comparison[ -]file|other (?:file|panel))"]},
+      "missing": ["missing_comparison.csv"]
+    }
+  ]
+}

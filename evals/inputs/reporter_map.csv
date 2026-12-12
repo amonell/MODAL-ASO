@@ -1,0 +1,5 @@
+transcript,contig,strand,transcript_start0,transcript_end0,genomic_start0,genomic_end0
+PLUS.1,ctg3,+,0,8,100,108
+PLUS.1,ctg3,+,8,16,120,128
+MINUS.1,ctg4,-,0,8,220,228
+MINUS.1,ctg4,-,8,16,200,208

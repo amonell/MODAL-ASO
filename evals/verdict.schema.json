@@ -1,0 +1,42 @@
+{
+  "type": "object",
+  "properties": {
+    "winner": {
+      "type": "string",
+      "enum": [
+        "A",
+        "B",
+        "tie",
+        "inconclusive"
+      ]
+    },
+    "reason": {
+      "type": "string"
+    },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "detail"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "winner",
+    "reason",
+    "evidence"
+  ],
+  "additionalProperties": false
+}

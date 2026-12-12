@@ -1,0 +1,45 @@
+{
+  "source": "Constructed timing and outcome receipts with explicit durations, attempt numbers and reviewed membership. Based on the denominator and timing regressions tracked in issues #43 and #50.",
+  "cases": [
+    {
+      "id": "first_attempt_medians",
+      "request": "For each library in {input:trials.csv}, report the median wall time among completed first attempts and the number of such completions. Save {output}, columns library, n_completed, median_seconds.",
+      "gold": {"type":"table","columns":["library","n_completed","median_seconds"],"rows":[["L1",2,360],["L2",3,300]]}
+    },
+    {
+      "id": "under_five_minutes",
+      "request": "Count completed first attempts with wall time strictly less than five minutes per library in {input:trials.csv}. Also give the denominator of completed first attempts. Save {output}, columns library, below_target, denominator.",
+      "gold": {"type":"table","columns":["library","below_target","denominator"],"rows":[["L1",1,2],["L2",1,3]]}
+    },
+    {
+      "id": "retry_vs_completion",
+      "request": "Use {input:trials.csv} to count distinct trials by eventual outcome: first-attempt completion, completion on continuation, and never completed. Save one row in {output}, columns first_complete, continued_complete, never_complete.",
+      "gold": {"type":"table","columns":["first_complete","continued_complete","never_complete"],"rows":[[5,1,1]]}
+    },
+    {
+      "id": "slowest_review",
+      "request": "What was the slowest completed first attempt for each library in {input:trials.csv}? Save {output}, columns library, trial, wall_seconds.",
+      "gold": {"type":"table","columns":["library","trial","wall_seconds"],"rows":[["L1","T3",480],["L2","T7",301]]}
+    },
+    {
+      "id": "stage_residual",
+      "request": "In {input:trials.csv} find the completed L1 first attempt with the greatest recorded audit time. Filter and audit are disjoint for this fixture. Report the seconds outside these two stages in that trial. Save {output}, columns trial, other_seconds.",
+      "gold": {"type":"table","columns":["trial","other_seconds"],"rows":[["T3",145]]}
+    },
+    {
+      "id": "membership_vs_order",
+      "request": "Compare the two Q1 model-A repeats in {input:outcomes.csv}; panel lists are plus-delimited and ordered. State whether membership agreed and whether order agreed, using yes/no. Save one row to {output}, columns same_members, same_order.",
+      "gold": {"type":"table","columns":["same_members","same_order"],"rows":[["yes","no"]]}
+    },
+    {
+      "id": "empty_vs_unobserved",
+      "request": "For Q2 in {input:outcomes.csv}, count reviewed empty panels, provisional attempts and missing attempts separately. Write one row to {output}, columns reviewed_empty, provisional, missing.",
+      "gold": {"type":"table","columns":["reviewed_empty","provisional","missing"],"rows":[[1,1,1]]}
+    },
+    {
+      "id": "cross_model_overlap",
+      "request": "For Q1 in {input:outcomes.csv}, compare the first A repeat with the first B repeat. Report their panel intersection size, union size and Jaccard similarity (rounded to four decimal places). Save one row to {output}, columns intersection, union_size, jaccard.",
+      "gold": {"type":"table","columns":["intersection","union_size","jaccard"],"rows":[[1,3,0.3333]]}
+    }
+  ]
+}
