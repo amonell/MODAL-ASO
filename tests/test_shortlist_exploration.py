@@ -55,6 +55,9 @@ def test_query_workflow_retains_every_candidate_and_reviews_complete_finalists(t
     assert coverage['compared_molecule_count'] < 200
     assert set(receipt['selected_ids']) <= set(receipt['fully_reviewed_ids'])
     assert rows == before
+    timing_file, = (tmp_path / 'recommendation_review' / 'timings').glob('*.json')
+    timing = json.loads(timing_file.read_text())
+    assert {'filtering', 'independent_challenge', 'ranking', 'explanation', 'evidence_audit'} <= timing['stage_wall_seconds'].keys()
     def offline(*args, **kwargs):
         raise AssertionError('An accepted matching review should resume offline.')
     monkeypatch.setattr(review, '_model_call', offline)

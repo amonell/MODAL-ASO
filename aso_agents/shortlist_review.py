@@ -17,6 +17,7 @@ from pathlib import Path
 import time
 
 from .artifact_io import write_json
+from .shortlist_timing import ReviewTiming, timed_component
 from .shortlist_facts import (apply_mismatch_findings, audit_reference_errors, count_edit_requirements,
     focus_repair, merge_repair, missing_count_handles,
     mismatch_citation_findings, render_phrases, resolve_citations, sourced_audit_edit, verified_phrases)
@@ -776,6 +777,7 @@ def _only_summary_too_long(response, schema):
             and list(errors[0].absolute_path) == ['summary'])
 
 
+@timed_component
 def _call(kind, payload, schema, check, directory, configuration):
     """Repair boundedly; only verified successful components are reused."""
     key = digest({'version': VERSION, 'kind': kind, 'payload': payload,
@@ -1945,6 +1947,7 @@ def recommend_panel(pool, goal, directory, *, select_panel, allow_model_calls=Fa
     Rendering never starts a model. The report execution stage explicitly enables
     review; subsequent exports consume a matching accepted run-local result.
     """
+    started = time.monotonic()
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     if review_strategy not in {'auto', 'exhaustive'}:
@@ -1979,7 +1982,6 @@ def recommend_panel(pool, goal, directory, *, select_panel, allow_model_calls=Fa
             from .runtime_warnings import emit_progress
             emit_progress('Skipping model-based shortlist review; retaining the provisional panel.')
         return selected, selection, review
-    catalog = evidence_catalog(pool)
     path = directory / 'recommendation_review.json'
     saved = _read(path)
     configured_reviewer = None
@@ -2020,11 +2022,14 @@ def recommend_panel(pool, goal, directory, *, select_panel, allow_model_calls=Fa
     if not allow_model_calls:
         return fallback, fallback_selection, pending
     configuration = configured_reviewer
+    timer = ReviewTiming(directory, identity, configuration, started)
+    status = 'interrupted'
     try:
         from .llm_provider import get_provider_config
         config = get_provider_config(require_credentials=False)
         configuration = _review_configuration(config)
         review_details = {}
+        catalog = evidence_catalog(pool)
         entries = [entry for entry in catalog.values() if entry['eligible']]
         use_query = (review_strategy == 'auto' and goal.get('shortlist_size_preference') != 'all_eligible'
             and (len(entries) > SCREEN_THRESHOLD or len(json.dumps(
@@ -2136,6 +2141,7 @@ def recommend_panel(pool, goal, directory, *, select_panel, allow_model_calls=Fa
         for row in selected:
             row.pop('_recommendation_order', None)
             row['recommendation_review'] = reasons[molecule_id(row)]
+        status = 'completed'
         return selected, selection, {**result, 'status': 'completed', 'receipt_path': str(path)}
     except Exception as exc:
         # Reports and complete pools remain available during provider failures.
@@ -2149,4 +2155,7 @@ def recommend_panel(pool, goal, directory, *, select_panel, allow_model_calls=Fa
             'provisional_molecule_count': provisional_count,
             'reviewer': configuration, 'receipt_path': str(path)}
         write_json(path, {'input_sha256': identity, **review})
+        status = 'unavailable'
         return fallback, fallback_selection, review
+    finally:
+        timer.finish(status)
