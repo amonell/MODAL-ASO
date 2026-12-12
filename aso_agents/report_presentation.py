@@ -266,6 +266,23 @@ def artifact_href(path, root):
     return quote(Path(os.path.relpath(path, root)).as_posix(), safe="/.")
 
 
+PROVISIONAL_NOTICE = "**The listed candidates are provisional because recommendation review is incomplete.**"
+
+
+def append_shortlist_section(markdown, source, report_dir):
+    """Introduce provisional status before discussing predictions or displaying candidates."""
+    section = read_markdown_fragment(source, report_dir, as_section=True)
+    if section.partition("\n")[0].strip() == "## Provisional panel":
+        lines = markdown.splitlines(keepends=True)
+        at = int(bool(lines and lines[0].startswith("# ")))
+        if at < len(lines) and lines[at].startswith("Output folder:"):
+            at += 1
+        front = "".join(lines[:at]).rstrip("\r\n")
+        markdown = ((front + "\n\n" if front else "") + PROVISIONAL_NOTICE
+                    + "\n\n" + "".join(lines[at:]).lstrip("\r\n"))
+    return markdown + "\n\n" + section
+
+
 def read_markdown_fragment(source, report_dir, *, as_section=False):
     """Rebase local links and optionally nest the fragment's title under the report title."""
     source, root = Path(source).resolve(), Path(report_dir).resolve()
