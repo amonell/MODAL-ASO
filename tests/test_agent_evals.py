@@ -575,6 +575,8 @@ def test_inconsistent_repeats_do_not_promote(tmp_path, monkeypatch):
 
 def test_native_grade_requires_an_attested_complete_panel(tmp_path):
     from aso_molecule import molecule_record
+    from aso_agents.artifact_io import file_sha256
+    from aso_agents.shortlist_evidence import citation, evidence_catalog
 
     cases, hashes, _ = suite.load_suite()
     case = cases["dmd_restoration"]
@@ -596,10 +598,28 @@ def test_native_grade_requires_an_attested_complete_panel(tmp_path):
             }
         )
     path = native / "artifacts/candidates/recommended_shortlist.json"
-    panel = {"count": 4, "review": {"status": "completed"}, "records": records}
+    pool = path.with_name("candidate_assessments.json")
+    rows = [{"molecule_specification": r["molecule_specification"], "observation": i}
+            for i, r in enumerate(records)]
+    write_json(pool, {"rows": rows})
+    for record, entry in zip(records, evidence_catalog(rows).values(), strict=True):
+        pointer = "/contexts/0/observation"
+        record.update(molecule_identity=entry["identity"], reason="Selected", tradeoff="Unknown",
+                      recommendation_review={"candidate_id": entry["id"], "why_chosen": "Selected",
+                                             "tradeoff": "Unknown", "evidence_paths": [pointer],
+                                             "evidence": [citation(entry, pointer)], "comparison_evidence": []})
+    panel = {"count": 4, "review": {"status": "completed"}, "records": records,
+             "pool_sha256": file_sha256(pool)}
     write_json(path, panel)
     assert grading.grade_attempt(case, tmp_path, hashes)["status"] == "pass"
     assert len(review.output_snapshot(case, tmp_path)["reviewed_panel"]) == 4
+    assert review.output_snapshot(case, tmp_path)["cited_evidence"][0]["own"] == {"/rows/0/observation": 0}
+    records[0]["recommendation_review"]["evidence"][0]["value"] = False
+    write_json(path, panel)
+    assert grading.grade_attempt(case, tmp_path, hashes)["status"] == "fail"
+    with pytest.raises(ValueError, match="citation disagrees"):
+        review.output_snapshot(case, tmp_path)
+    records[0]["recommendation_review"]["evidence"][0]["value"] = 0
     panel["review"]["status"] = "pending"
     write_json(path, panel)
     assert grading.grade_attempt(case, tmp_path, hashes)["status"] == "fail"

@@ -205,6 +205,13 @@ def check_confirmed_review(run, report, gold, source):
     return issues
 
 
+def native_sources(run, panel):
+    from .panel_evidence import verified_sources
+
+    path = under(resolve_run_file(run, "candidate_assessments.json"), run)
+    return verified_sources(path, panel)
+
+
 def check_native(run, gold):
     from aso_molecule import validate_molecule_record
 
@@ -256,6 +263,11 @@ def check_native(run, gold):
             issues.append(f"Recommendation {index} has no valid molecule record: {exc}")
     if len(identities) != len(records):
         issues.append("Reviewed identities are missing or repeated")
+    if not issues:
+        try:
+            native_sources(run, panel)
+        except (OSError, ValueError) as exc:
+            issues.append(f"Unverified shortlist citations: {exc}")
     return issues
 
 

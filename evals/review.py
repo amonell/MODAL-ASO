@@ -12,7 +12,8 @@ from aso_agents.asset_store import file_lock
 from aso_agents.run_layout import resolve_run_file
 from consistency_sandbox.compare_runs import local_output, read_object
 from . import blind
-from .grading import answer_text, delivered_rows, normalized_row, numeric_columns, under
+from .grading import answer_text, delivered_rows, native_sources, normalized_row, numeric_columns, under
+from .panel_evidence import with_reference_sources
 from .suite import ROOT, delivery, input_names
 
 
@@ -51,6 +52,8 @@ def incumbent(case):
                 raise ValueError(f"{path}: the stored output did not win its review")
         elif not (record.get("source") or {}).get("artifact_sha256"):
             raise ValueError(f"{path}: missing initial source or winning review")
+        if case["gold"]["type"] == "native":
+            return with_reference_sources(ROOT, record["output"])
         return record["output"]
     gold = case["gold"]
     if gold["type"] == "table":
@@ -120,6 +123,7 @@ def output_snapshot(case, attempt):
     snapshot = {"text": clean(text)}
     if gold["type"] == "native":
         snapshot["reviewed_panel"] = [{key: clean(v) for key, v in row.items()} for row in rows]
+        snapshot["cited_evidence"] = native_sources(run, panel)
     return snapshot
 
 

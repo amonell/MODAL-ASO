@@ -71,6 +71,12 @@ Use a signed-in Codex CLI or set its own `CODEX_API_KEY`. This path was tested w
 
 The comparison key includes the review instructions, schema and isolation code. Their versions matter when rechecking a decision. These controls constrain retrieval during the comparison. They cannot rule out information acquired during model training. Scientific comparison studies must separately control the tools and sources available to the agents that generate the answers.
 
+### Checking support for a panel
+
+The panel review includes the displayed answer and the evidence cited for each recommendation. The evaluator checks the assessed pool digest, molecule identity, explanation and citation paths. It then resolves every cited field from the saved rows, including separate records for comparison molecules. The review distinguishes a claim supported by the underlying screen from one the reader can verify in the report itself. Neither establishes a measured effect.
+
+New winning snapshots keep these fields with the output. An older winning panel retains its original text, digest and verdict. Its companion under `panel_sources/` uses that digest as the filename. To prepare one, recover the exact winning attempt, call `output_snapshot(case, attempt)` and remove `cited_evidence` from a copy. Require the remainder to match the entire stored output and its digest. Keep the verified citations, their digest, the winning output digest and the two input file digests in the companion. A missing or inconsistent companion blocks comparison. The original pairwise verdict cannot certify a new comparison with additional evidence.
+
 ## Time and provider usage
 
 Inspect a running or archived live batch offline with `python evals/usage.py "$batch"`. Add `--json` for totals and one record per request and repeat. The command uses only the Python standard library. It can read a batch from an earlier revision without loading its fixtures, grading answers or contacting providers.
