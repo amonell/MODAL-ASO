@@ -3971,6 +3971,10 @@ def _collect_alerts(
             text = _stringify(value)
             if text and text not in alerts:
                 alerts.append(text)
+    from .expression_report import expression_warnings
+    for warning in expression_warnings(structured_goal, final_payload):
+        if warning not in alerts:
+            alerts.append(warning)
     return alerts
 
 
