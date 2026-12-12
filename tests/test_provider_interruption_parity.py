@@ -66,8 +66,28 @@ def test_truncation_pays_once_per_attempt_without_replaying_partial_tool(direct,
     assert calls[0]["system"] in calls[1]["system"] and "partial" not in json.dumps(calls[1])
     assert calls[1]["output_config"] == calls[0]["output_config"] == {"effort": "high"}
     assert [r["requested_max_output_tokens"] for r in trace.calls] == [900, 900]
+    assert [r["dispatched_max_output_tokens"] for r in trace.calls] == [900, 900]
     assert [r["usage"]["output_tokens"] for r in trace.calls] == [7, 7]
     assert "test-key" not in json.dumps(trace.snapshot())
+
+
+def test_catalog_adjustment_is_logged_for_each_claude_dispatch(direct, tmp_path, monkeypatch):
+    config, answers, calls = direct
+    path = tmp_path / "calls.jsonl"
+    monkeypatch.setenv("ASO_EVAL_LIVE_EVENTS", str(path))
+    monkeypatch.setattr("aso_agents.anthropic_messages._model_output_limit", lambda client, model: 6000)
+    answers.extend([(529, {"type": "error", "error": {"type": "overloaded_error", "message": "private"}}),
+                    (200, message())])
+    with evaluation_trace({}) as trace:
+        provider.create_response({**PAYLOAD, "max_output_tokens": 500_000}, config)
+    records = [json.loads(line) for line in path.read_text().splitlines()]
+    terminal = [r for r in records if r["status"] != "started"]
+    assert len(terminal) == len(trace.calls) == len(calls) == 2
+    assert [r["max_tokens"] for r in calls] == [6000, 6000]
+    for record in terminal + trace.calls:
+        assert record["requested_max_output_tokens"] == 500_000
+        assert record["dispatched_max_output_tokens"] == 6000
+    assert "private" not in path.read_text() and "test-key" not in path.read_text()
 
 
 @pytest.mark.parametrize("status", [429, 500, 529])

@@ -744,8 +744,10 @@ def _create_response_once(payload: Mapping[str, Any], config: ProviderConfig) ->
             try:
                 if resolved_config.name == "anthropic":
                     from .anthropic_messages import send_messages
-                    response = send_messages(client, call_prepared, stream_constraints,
-                                             report_model_limit=True)
+                    response = send_messages(
+                        client, call_prepared, stream_constraints, report_model_limit=True,
+                        on_dispatch_limit=pending_call.record_dispatch_limit if pending_call else None,
+                    )
                 elif stream_constraints:
                     call_prepared["stream"] = True
                     response = consume_guarded_response(

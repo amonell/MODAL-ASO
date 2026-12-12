@@ -309,6 +309,7 @@ def test_use_actual_remaining_context_and_keep_usage_and_privacy(client, via_htt
     with evaluation_trace({}) as trace:
         assert llm_provider.create_response(PAYLOAD)["id"] == "final"
     assert [r["requested_max_output_tokens"] for r in trace.calls] == [943718, 907576]
+    assert [r["dispatched_max_output_tokens"] for r in trace.calls] == [943718, 907576]
     assert client.posts[0]["input"] == client.posts[1]["input"]
     assert "private" not in json.dumps(trace.snapshot())
 

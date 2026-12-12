@@ -168,5 +168,19 @@ def test_stream_rejects_same_array_violation():
     from contextlib import nullcontext
     stream = SimpleNamespace(text_stream=iter(['{"ids":[1,', '1]}']))
     sdk = SimpleNamespace(messages=SimpleNamespace(stream=lambda **kw: nullcontext(stream)))
-    data = send_messages(sdk, {"max_tokens": 1200}, {"ids": {"uniqueItems": True}})
+    recorded = []
+    data = send_messages(sdk, {"max_tokens": 1200}, {"ids": {"uniqueItems": True}},
+                         on_dispatch_limit=recorded.append)
+    assert recorded == [1200]
     assert data["incomplete_details"]["reason"] == "invalid_structured_output" and not data["output"]
+
+
+def test_failed_model_lookup_does_not_claim_a_message_was_dispatched(monkeypatch):
+    def unavailable(*args):
+        raise RuntimeError("catalog unavailable")
+
+    monkeypatch.setattr("aso_agents.anthropic_messages._model_output_limit", unavailable)
+    recorded = []
+    with pytest.raises(RuntimeError, match="catalog unavailable"):
+        send_messages(None, {"model": "example", "max_tokens": 10000}, {}, on_dispatch_limit=recorded.append)
+    assert recorded == []

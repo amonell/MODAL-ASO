@@ -163,7 +163,7 @@ def _model_output_limit(client, model):
         raise
 
 
-def send_messages(client, request, constraints, *, report_model_limit=False):
+def send_messages(client, request, constraints, *, report_model_limit=False, on_dispatch_limit=None):
     catalog_cap = None
     if request["max_tokens"] > 8192:
         maximum = _model_output_limit(client, request["model"])
@@ -171,6 +171,8 @@ def send_messages(client, request, constraints, *, report_model_limit=False):
             request = {**request, "max_tokens": maximum}
             if report_model_limit:
                 catalog_cap = maximum
+    if on_dispatch_limit is not None:
+        on_dispatch_limit(request["max_tokens"])
     if not constraints and request["max_tokens"] <= 8192:
         return normalize_message(client.messages.create(**request), model_output_limit=catalog_cap)
     # The SDK requires streaming for long requests. Close the stream promptly

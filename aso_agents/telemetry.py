@@ -190,7 +190,12 @@ class PendingLLMCall:
     call_id: str
     span_id: str
     started_at: float
-    attribution: dict[str, str | None]
+    attribution: dict[str, str | int | None]
+
+    def record_dispatch_limit(self, tokens: int) -> None:
+        """Record the SDK argument after all provider-specific adjustments."""
+        if type(tokens) is int and tokens > 0:
+            self.attribution["dispatched_max_output_tokens"] = tokens
 
 
 _CURRENT_TRACE: ContextVar[EvaluationTrace | None] = ContextVar(
@@ -348,6 +353,7 @@ def instrument_openrouter_request(
     allowance = prepared.get("max_output_tokens")
     if type(allowance) is int:
         pending.attribution["requested_max_output_tokens"] = allowance
+        pending.record_dispatch_limit(allowance)
 
     extra_headers_value = prepared.get("extra_headers")
     if isinstance(extra_headers_value, Mapping):

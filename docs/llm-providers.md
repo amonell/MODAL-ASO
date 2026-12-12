@@ -90,6 +90,10 @@ modal-aso run --agentic-state-path "/path/to/run_state.json"
 
 The desktop interface accepts the same path under Run options. Resuming can repeat unfinished work since the last save. Keep the original run directory and its files. Evaluation traces retain the requested allowance and any reported usage for each attempt, including interruptions.
 
+## Reading output limits in evaluation traces
+
+For each attempt, `requested_max_output_tokens` records the prepared request. Claude can reduce that number after looking up the model capacity. The terminal event records the actual SDK argument as `dispatched_max_output_tokens` when an explicit allowance was set. For OpenRouter this includes any adjustment following a context rejection. Compare these fields with `usage.output_tokens` to see how much output the provider returned. A missing dispatch field leaves that limit unknown, including in older traces.
+
 ## Evaluation spending plan
 
 For a bounded experiment, pin the provider, model and endpoint. Set `ASO_EVAL_BUDGET_FILE` to an absolute path on a local disk. The following JSON illustrates the format with **fictional** rates. Replace the route, prices and token bounds with conservative upper bounds for the endpoint in use. Include every resolved model. Check the provider's billing settings before starting.
