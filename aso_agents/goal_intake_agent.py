@@ -1,4 +1,4 @@
-from aso_agents.model_defaults import DEFAULT_MODEL
+from aso_agents.model_defaults import DEFAULT_MODEL, RoleOutputLimit
 import os
 from typing import Optional, Dict
 from agents import Agent, ModelSettings
@@ -40,7 +40,7 @@ BINDING_CONSTRAINT_REPAIR_REASONING_EFFORT = (
     or "max"
 )
 BINDING_CONSTRAINT_REPAIR_MAX_OUTPUT_TOKENS = (
-    _env_optional_positive_int("ASO_BINDING_CONSTRAINT_REPAIR_MAX_OUTPUT_TOKENS") or 2000
+    _env_optional_positive_int("ASO_BINDING_CONSTRAINT_REPAIR_MAX_OUTPUT_TOKENS") or RoleOutputLimit(2000)
 )
 BINDING_CONSTRAINT_REPAIR_SETTINGS = ModelSettings(
     reasoning={"effort": BINDING_CONSTRAINT_REPAIR_REASONING_EFFORT},
@@ -53,7 +53,7 @@ BINDING_CONSTRAINT_REPAIR_SETTINGS = ModelSettings(
 # configuration, so this is part of the same model setting as the request.
 PHYSICAL_SITE_SCOPE_SETTINGS = ModelSettings(
     reasoning={"effort": GOAL_INTAKE_REASONING_EFFORT},
-    max_output_tokens=600,
+    max_output_tokens=RoleOutputLimit(600),
     extra_body={"text": {"format": {"type": "json_object"}}},
 )
 GOAL_SCHEMA_REPAIR_REASONING_EFFORT = (

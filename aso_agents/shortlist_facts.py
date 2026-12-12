@@ -103,17 +103,31 @@ def render_phrases(item, phrases):
     """Expand only this molecule's handles and retain exact comparison citations."""
     errors = []
     owner = item['candidate_id']
+    # Failed expansions go back to the model for correction. Keep the exact
+    # rejected sentence and avoid leaking partially added citations into it.
+    rendered = {}
+    evidence = list(item['evidence_paths'])
+    comparisons = list(item['comparison_evidence'])
     for field in ('why_chosen', 'tradeoff', 'panel_role'):
+        location = f'{owner}/{field}'
         value = item[field]
         parts = value.split('[[')
         if ']]' in parts[0]:
-            errors.append(f'{field} contains a malformed verified fact.')
+            errors.append(f'{location} contains an unmatched closing fact marker.')
         output = [parts[0]]
         for part in parts[1:]:
             token, end, tail = part.partition(']]')
-            fact = phrases.get('[[' + token + ']]')
-            if not end or ']]' in tail or not fact or fact['candidate_id'] != owner:
-                errors.append(f'{field} requires an exact verified fact handle belonging to this ASO.')
+            handle = '[[' + token + ']]'
+            fact = phrases.get(handle)
+            if not end or ']]' in tail or not fact:
+                errors.append(f'{location} requires an exact handle from verified_phrases for this candidate.')
+                continue
+            if fact['candidate_id'] != owner:
+                errors.append(
+                    f"{location} uses {handle} from {fact['candidate_id']}. Remove that handle. "
+                    "For a comparison, name the other ASO in plain prose and cite its candidate_id "
+                    "and exact source path in comparison_evidence. Use only this entry's own handles."
+                )
                 continue
             phrase = fact['text']
             if not ''.join(output).strip():
@@ -121,12 +135,148 @@ def render_phrases(item, phrases):
             output.extend((phrase, tail))
             for ref in fact['sources']:
                 if ref['candidate_id'] == owner:
-                    item['evidence_paths'].append(ref['path'])
-                elif ref not in item['comparison_evidence']:
-                    item['comparison_evidence'].append(dict(ref))
-        item[field] = ''.join(output)
-        if len(item[field]) > 450:
-            errors.append(f'Keep the rendered {field} within 450 characters.')
+                    evidence.append(ref['path'])
+                elif ref not in comparisons:
+                    comparisons.append(dict(ref))
+        rendered[field] = ''.join(output)
+        length = len(rendered[field])
+        if length > 450:
+            errors.append(f'{location} expands to {length} characters. Shorten it to 450 or fewer. '
+                          f'Remove at least {length - 450} characters after expanding the supplied phrases.')
+    if not errors:
+        item.update(rendered, evidence_paths=evidence, comparison_evidence=comparisons)
+    return errors
+
+
+def focus_repair(request):
+    """Narrow a retry only if all reported problems belong to specific requested entries."""
+    errors = request.get('corrections_needed')
+    previous = request.get('previous_response')
+    if not errors or not isinstance(previous, dict):
+        return None
+    ids = request.get('repair_candidate_ids') or []
+    fields = request.get('repair_fields') or {}
+    affected = {error.partition('/')[0] for error in errors if '/' in error}
+    if (any('/' not in error for error in errors) or not affected or not affected < set(ids)
+            or not affected.issubset(fields)):
+        return None
+    entries = previous.get('recommendations') or []
+    if len(entries) != len(ids) or {row['candidate_id'] for row in entries} != set(ids):
+        return None
+    return {**request, 'repair_candidate_ids': [key for key in ids if key in affected],
+            'repair_fields': {key: fields[key] for key in ids if key in affected},
+            **({'required_count_handles': {k:v for k,v in request['required_count_handles'].items()
+                                           if k in affected}} if request.get('required_count_handles') else {}),
+            'repair_panel': False,
+            'previous_response': {'summary': None, 'size_reason': None,
+                'recommendations': [row for row in entries if row['candidate_id'] in affected]},
+            'retry_scope': 'Return only the listed repair_candidate_ids with null panel fields. '
+                           'The other entries remain fixed. The complete draft will be checked again.'}
+
+
+def merge_repair(previous, revision, requested):
+    """Validate the identity of replacements before rechecking the complete response."""
+    from copy import deepcopy
+
+    entries = revision['recommendations']
+    updates = {row['candidate_id']: row for row in entries}
+    if len(updates) != len(entries) or set(updates) != set(requested):
+        raise ValueError('Return each requested repair_candidate_id exactly once and no others.')
+    if revision['summary'] is not None or revision['size_reason'] is not None:
+        raise ValueError('A targeted correction requires null panel fields.')
+    return deepcopy({**previous, 'recommendations': [
+        updates.get(row['candidate_id'], row) for row in previous['recommendations']]})
+
+
+def reference_error(catalog, candidate_id, pointer, reference_ids):
+    """Distinguish a sparse column from an unknown source. Do not echo model-authored paths."""
+    if candidate_id not in catalog:
+        return 'Use a candidate_id listed in evidence.ids.'
+    try:
+        value = fact_value(catalog[candidate_id], pointer)
+    except KeyError:
+        if pointer not in reference_ids:
+            return (f'Use the exact supplied path or short citation ID for {candidate_id}. '
+                    'For an array, cite a recorded index.')
+    else:
+        if value is not None:
+            return None
+    handle = reference_ids.get(pointer)
+    label = f'Cell {handle}' if handle else 'This cell'
+    return (f'{label} is unavailable for {candidate_id}. Omit this reference. '
+            'Limit numerical comparisons to candidates with recorded values. '
+            'You can explain the gap in the supplied evidence without citing a missing measurement.')
+
+
+def resolve_citations(item, catalog, expand_reference, reference_ids):
+    """Expand all exact references together, or leave the unaccepted entry untouched."""
+    owner = item['candidate_id']
+    if owner not in catalog:
+        return ['Use a selected candidate_id for every recommendation.']
+    errors, evidence, comparisons = [], [], []
+    for index, raw in enumerate(item['evidence_paths']):
+        pointer = expand_reference(raw)
+        problem = reference_error(catalog, owner, pointer, reference_ids)
+        if problem:
+            errors.append(f'{owner}/evidence_paths/{index}: {problem}')
+        evidence.append(pointer)
+    for index, ref in enumerate(item['comparison_evidence']):
+        pointer = expand_reference(ref['path'])
+        problem = reference_error(catalog, ref['candidate_id'], pointer, reference_ids)
+        if problem:
+            errors.append(f'{owner}/comparison_evidence/{index}: {problem}')
+        comparisons.append({**ref, 'path': pointer})
+    if not errors:
+        item.update(evidence_paths=list(dict.fromkeys(evidence)), comparison_evidence=comparisons)
+    return errors
+
+
+def audit_reference_errors(corrections, catalog, expand_reference, reference_ids):
+    """Identify bad proposed sources before a repair copies them from the audit."""
+    errors = []
+    for i, correction in enumerate(corrections):
+        for j, ref in enumerate(correction.get('sources') or []):
+            problem = reference_error(catalog, ref['candidate_id'], expand_reference(ref['path']), reference_ids)
+            if problem:
+                errors.append(f'review_corrections/{i}/sources/{j}: {problem}')
+    return errors
+
+
+def count_edit_requirements(draft, corrections, phrases, expand_reference):
+    """Bind a proposed change to a count to its own recorded value and unit."""
+    existing = {item['candidate_id']: item for item in draft['recommendations']}
+    indexed = {(fact['candidate_id'], ref['path']): handle
+               for handle, fact in phrases.items() for ref in fact['sources']
+               if ref['candidate_id'] == fact['candidate_id']
+               and '/counts_by_mismatch/' in ref['path']}
+    required = {}
+    for edit in corrections:
+        owner, field = edit.get('candidate_id'), edit.get('field')
+        replacement = edit.get('replacement')
+        if (owner not in existing or not replacement or edit.get('selection_impact') != 'text_only'
+                or field not in ('why_chosen', 'tradeoff', 'panel_role')
+                or existing[owner][field] == replacement):
+            continue
+        for ref in edit.get('sources') or []:
+            if ref['candidate_id'] != owner:
+                continue
+            handle = indexed.get((owner, expand_reference(ref['path'])))
+            if handle:
+                handles = required.setdefault(owner, {}).setdefault(field, [])
+                if handle not in handles:
+                    handles.append(handle)
+    return required
+
+
+def missing_count_handles(items, required):
+    errors = []
+    for item in items:
+        owner = item['candidate_id']
+        for field, handles in required.get(owner, {}).items():
+            invalid = [h for h in handles if item[field].count(h) != 1]
+            if invalid:
+                errors.append(f'{owner}/{field}: use the verified count handles {", ".join(invalid)} exactly once '
+                              'instead of retyping the numbers in the proposed correction.')
     return errors
 
 
@@ -150,7 +300,8 @@ def sourced_audit_edit(draft, audit, catalog, expand_reference, *, attach_panel_
             result = set()
             for ref in finding.get(name) or []:
                 candidate, path = ref['candidate_id'], expand_reference(ref['path'])
-                fact_value(catalog[candidate], path)
+                if fact_value(catalog[candidate], path) is None:
+                    raise KeyError(path)
                 result.add((candidate, path))
             return result
         try:

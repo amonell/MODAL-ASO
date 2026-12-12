@@ -1,4 +1,7 @@
-from aso_agents.model_defaults import DEFAULT_MODEL
+from aso_agents.report_inventories import EXPRESSION_FIELDS, collect_stage_inventories, comparison_rows
+from aso_agents.structured_model_output import load_model_json
+from aso_agents.model_defaults import DEFAULT_MODEL, RoleOutputLimit
+from aso_agents.route_outcomes import primary_viability
 from aso_agents.paths import runs_root as managed_runs_root
 import csv
 import asyncio
@@ -19,7 +22,9 @@ import sys
 import time
 import importlib
 from pathlib import Path
-from aso_agents.reporting_contracts import generated_sequence_fields, exact_count_unit, ISOFORM_SCORE_DEFINITION
+from aso_agents.reporting_contracts import (
+    generated_sequence_fields, exact_count_unit, ISOFORM_SCORE_DEFINITION, report_field_definitions,
+)
 from aso_agents.sequence_orientation import SEQUENCE_ROLES, molecule_key, preferred_binding_hits, interpret_orientation
 from aso_agents.input_rows import assign_input_row_ids, reconcile_file_expansions, reconcile_file_row_references, assessment_row_lookup
 from aso_agents.feature_identity import exon_number
@@ -1131,7 +1136,7 @@ def _record_chemical_requirements(
             recorder, input=json.dumps(recording_input, ensure_ascii=False), max_steps=6))
         try:
             requirements = validate_requirement_response(
-                json.loads(recorded.final_output) if isinstance(recorded.final_output, str) else recorded.final_output,
+                load_model_json(recorded.final_output) if isinstance(recorded.final_output, str) else recorded.final_output,
                 sources)
             return json.dumps(requirements, ensure_ascii=False)
         except Exception as exc:
@@ -1158,7 +1163,7 @@ def _run_chemistry_agent_for_goal(chemistry_agent_obj: Any, goal: Dict[str, Any]
         mechanism_audit_schema,
     )
     requested_length = _requested_oligo_length(goal)
-    from .chemical_requirements import (requirement_sources, requirement_schema,
+    from .chemical_requirements import (chemistry_review_goal, requirement_sources, requirement_schema,
         chemical_requirement_agent, require_native_requirement_capabilities,
         requirement_configuration_errors)
     sources = requirement_sources(goal)
@@ -1179,7 +1184,8 @@ def _run_chemistry_agent_for_goal(chemistry_agent_obj: Any, goal: Dict[str, Any]
         chemistry_agent_obj = _agent_with_strict_output_schema(
             chemistry_agent_obj, schema_name="aso_chemical_architecture", schema=schema)
     native_contract = native_chemistry_contract()
-    prompt: Dict[str, Any] = {"structured_goal": goal,
+    review_goal = chemistry_review_goal(goal)
+    prompt: Dict[str, Any] = {"structured_goal": review_goal,
                               "exact_requested_length_nt": requested_length,
                               "recorded_chemical_requirements": requirements,
                               "native_chemistry_contract": native_contract,
@@ -1226,7 +1232,7 @@ def _run_chemistry_agent_for_goal(chemistry_agent_obj: Any, goal: Dict[str, Any]
                     schema_name="aso_chemistry_mechanism_findings",
                     schema=audit_schema,
                 )
-                audit_input = {"structured_goal": goal, "chemistry": canonical,
+                audit_input = {"structured_goal": review_goal, "chemistry": canonical,
                                **review_evidence,
                                "output_schema": audit_schema}
                 if audit_feedback is not None:
@@ -1238,7 +1244,7 @@ def _run_chemistry_agent_for_goal(chemistry_agent_obj: Any, goal: Dict[str, Any]
                 ))
                 errors = chemistry_mechanism_errors(audit.final_output, canonical)
                 try:
-                    body = json.loads(audit.final_output) if isinstance(audit.final_output, str) else audit.final_output
+                    body = load_model_json(audit.final_output) if isinstance(audit.final_output, str) else audit.final_output
                 except (TypeError, ValueError):
                     body = None
                 if errors and not all(error.startswith("Mechanism consistency:") for error in errors):
@@ -1259,7 +1265,7 @@ def _run_chemistry_agent_for_goal(chemistry_agent_obj: Any, goal: Dict[str, Any]
                     judge = _agent_with_strict_output_schema(chemistry_finding_adjudicator,
                         schema_name="aso_chemistry_finding_adjudication", schema=adjudication_schema)
                     adjudication = run_async_from_sync(lambda: _run_schema_validated_agent_once(
-                        agent=judge, prompt=json.dumps({"structured_goal": goal, "chemistry": canonical,
+                        agent=judge, prompt=json.dumps({"structured_goal": review_goal, "chemistry": canonical,
                             **review_evidence,
                             "issues": issues, "output_schema": adjudication_schema}, ensure_ascii=False),
                         schema=adjudication_schema, error_prefix="chemistry_finding_adjudication",
@@ -2857,7 +2863,7 @@ def _isoform_resolution_status_by_label(
             statuses[label] = "skipped"
         elif decision == "upload":
             statuses[label] = "unresolved"
-        elif decision in {"accept", "user_selected"} and (
+        elif decision in {"accept", "user_selected", "delegate"} and (
             item.get("transcript_id") or item.get("suggested_transcript_id")
         ):
             statuses.setdefault(label, "pending")
@@ -2961,6 +2967,8 @@ def _program_is_conditional_gapmer_fallback(program: Any) -> bool:
         if isinstance(program.get("execution_policy"), dict)
         else {}
     )
+    if str(execution_policy.get("role") or "").strip().lower() == "primary":
+        return False
     if (
         str(execution_policy.get("role") or "").strip().lower() == "fallback"
         and str(execution_policy.get("activation_condition") or "")
@@ -2981,12 +2989,10 @@ def _program_is_conditional_gapmer_fallback(program: Any) -> bool:
             "fallback_condition",
         )
     ).lower()
-    if "fallback" in text:
+    if re.search(r"(?:^|[^a-z])fallback(?:[^a-z]|$)", text):
         return True
-    priority = _coerce_positive_int(program.get("priority"))
-    if priority is not None and priority > 1 and "primary" not in text:
-        return True
-    return bool("if" in text and "splice" in text and "viable" in text)
+    # A lower priority alone does not make an explicitly requested program optional.
+    return bool(re.search(r"\bif\b", text) and "splice" in text and "viable" in text)
 
 
 def _routing_policy_from_goal(
@@ -3047,18 +3053,16 @@ def _routing_policy_from_goal(
     policy: Dict[str, Any] = {"primary_modality": primary_modality}
     fallback_modality = _program_modality(fallback_program)
     if fallback_modality:
-        viable_primary_routes = _route_summary_has_viable_steric_candidates(
-            route_summary
-        )
+        viability = primary_viability(route_summary)
         policy["conditional_fallback"] = {
             "modality": fallback_modality,
             "activation_condition": "no_viable_primary_routes",
-            "activated": not viable_primary_routes,
-            "activation_reason": (
-                "no_viable_primary_routes"
-                if not viable_primary_routes
-                else "viable_primary_routes_available"
-            ),
+            "activated": viability is False,
+            "activation_reason": {
+                None: "primary_viability_unresolved",
+                True: "viable_primary_routes_available",
+                False: "no_viable_primary_routes",
+            }[viability],
         }
     return policy
 
@@ -3068,63 +3072,23 @@ def _gapmer_programs_are_conditional_fallback_only(structured_goal: Optional[Dic
     return bool(programs) and all(_program_is_conditional_gapmer_fallback(program) for program in programs)
 
 
-def _route_summary_has_viable_steric_candidates(summary: Any) -> bool:
-    if not isinstance(summary, dict):
-        return False
-    goals = summary.get("goals")
-    if isinstance(goals, list):
-        for goal in goals:
-            if isinstance(goal, dict) and _coerce_positive_int(goal.get("count")):
-                return True
-    jobs = summary.get("jobs")
-    if isinstance(jobs, list):
-        for job in jobs:
-            if isinstance(job, dict) and _coerce_positive_int(job.get("selected_tile_count")):
-                return True
-    steps = summary.get("steps")
-    if isinstance(steps, list):
-        for step in steps:
-            if not isinstance(step, dict):
-                continue
-            result = step.get("result")
-            if isinstance(result, dict) and _coerce_positive_int(result.get("count")):
-                return True
-    return False
-
-
-def _run_has_viable_steric_routes(run_dir: str) -> bool:
-    run_path = Path(run_dir).expanduser()
-    summary_path = _run_path(run_path, "strategy_router_summary.json")
-    if summary_path.exists():
-        try:
-            summary = json.loads(summary_path.read_text(encoding="utf-8"))
-        except Exception:
-            summary = {}
-        if _route_summary_has_viable_steric_candidates(summary):
-            return True
-    routes_dir = _run_path(run_path, "strategy_routes")
-    if routes_dir.exists():
-        for csv_path in routes_dir.glob("*.route.csv"):
-            try:
-                with csv_path.open(newline="", encoding="utf-8") as handle:
-                    reader = csv.reader(handle)
-                    next(reader, None)
-                    if next(reader, None) is not None:
-                        return True
-            except Exception:
-                continue
-    return False
-
-
-def _run_attempted_steric_routing(run_dir: str) -> bool:
-    run_path = Path(run_dir).expanduser()
-    return bool(_run_path(run_path, "strategy_router_summary.json").exists() or any(_run_path(run_path, "strategy_routes").glob("*.route.csv")))
-
-
-def _run_needs_conditional_gapmer_fallback(run_dir: str) -> bool:
-    if not _run_attempted_steric_routing(run_dir):
-        return False
-    return not _run_has_viable_steric_routes(run_dir)
+def _gapmer_work_required(goal: Dict[str, Any], routing: Any) -> bool:
+    """Use the same declared modalities and routing evidence in planning and reporting."""
+    if _coerce_bool((goal.get("junction_gapmers") or {}).get("enabled")) is True:
+        return True
+    steric = bool(_design_programs(goal, "steric"))
+    programs = _effective_gapmer_design_programs(goal)
+    if programs:
+        if (steric or _has_splice_objective_signal(goal)) and all(
+            _program_is_conditional_gapmer_fallback(program) for program in programs
+        ):
+            return primary_viability(routing) is False
+        return True
+    if _splice_switch_gapmer_support_policy(goal, _design_programs(goal)).get("enabled"):
+        return True
+    # Knockdown describes an outcome. Only legacy requests without a declared
+    # modality need it to infer the kind of work to schedule.
+    return not steric and str(goal.get("intent") or "").strip().lower() == "knockdown"
 
 
 def _synthesize_splice_switch_gapmer_programs(
@@ -6133,7 +6097,7 @@ def _copy_offtarget_expression_annotations(
 
     source_schema = source_payload.get("schema") if isinstance(source_payload.get("schema"), dict) else {}
     source_columns = source_schema.get("columns") if isinstance(source_schema.get("columns"), dict) else {}
-    expression_fields = tuple(field for field in _OFF_TARGET_EXPRESSION_ROW_KEYS)
+    expression_fields = tuple(EXPRESSION_FIELDS)
     by_identity: Dict[Tuple[str, str, str, str], Dict[str, Any]] = {}
     by_sequence: Dict[str, List[Dict[str, Any]]] = {}
     for row in source_rows:
@@ -6759,13 +6723,8 @@ def _build_branch_outcomes_for_report(
             )
         )
     )
-    gapmer_requested = bool(
-        gapmer_jobs
-        or _effective_gapmer_design_programs(structured_goal)
-        or _splice_switch_gapmer_support_policy(structured_goal, _design_programs(structured_goal)).get("enabled")
-        or str(structured_goal.get("intent") or "").strip().lower() == "knockdown"
-        or _coerce_bool((structured_goal.get("junction_gapmers") or {}).get("enabled"))
-    )
+    routing = final_payload.get("strategy_routing", structured_goal.get("strategy_routing"))
+    gapmer_requested = bool(gapmer_jobs or _gapmer_work_required(structured_goal, routing))
 
     if steric_requested:
         steric_all_empty = bool(steric_jobs) and all(
@@ -6781,20 +6740,7 @@ def _build_branch_outcomes_for_report(
                 if isinstance(job, dict)
             )
         )
-        strategy_routing = final_payload.get("strategy_routing")
-        zero_hit_all_routes = False
-        if isinstance(strategy_routing, dict):
-            goals = strategy_routing.get("goals")
-            if isinstance(goals, list) and goals:
-                counts: List[int] = []
-                for goal in goals:
-                    if not isinstance(goal, dict):
-                        continue
-                    try:
-                        counts.append(int(goal.get("count") or 0))
-                    except Exception:
-                        counts.append(0)
-                zero_hit_all_routes = bool(counts) and all(count <= 0 for count in counts)
+        viability = primary_viability(routing)
         if steric_all_empty and steric_skipped_summary:
             outcomes["steric"] = {
                 "requested": True,
@@ -6807,7 +6753,12 @@ def _build_branch_outcomes_for_report(
                 "status": "no_candidates_after_constraints",
                 "reason": "Requested steric region constraints exhausted the steric search space.",
             }
-        elif zero_hit_all_routes:
+        elif viability is None and routing and _gapmer_programs_are_conditional_fallback_only(structured_goal):
+            outcomes["steric"] = {
+                "requested": True, "status": "unknown",
+                "reason": "Primary route viability is unresolved. The conditional fallback is pending.",
+            }
+        elif viability is False:
             reason = "Steric routing completed, but no ASOs met the routing thresholds."
             if steric_skipped_summary:
                 reason = steric_skipped_summary + " Remaining steric jobs completed routing, but no ASOs met the routing thresholds."
@@ -7926,15 +7877,17 @@ def _structured_goal_has_user_transcript_scope(structured_goal: Any) -> bool:
             return True
         if isinstance(value, list) and any(re.search(r"\bENST\d+", str(item), flags=re.IGNORECASE) for item in value):
             return True
-    for field in ("splice_isoform_objectives", "site_direction_hints"):
+    for field in ("splice_isoform_objectives", "site_direction_hints", "design_programs",
+                  "evaluation_targets", "explicit_splice_targets"):
         entries = structured_goal.get(field)
         if not isinstance(entries, list):
             continue
         for entry in entries:
             if not isinstance(entry, dict):
                 continue
-            for key in ("transcript_id", "isoform_label", "from_transcript_id", "to_transcript_id"):
-                if re.search(r"\bENST\d+", str(entry.get(key) or ""), flags=re.IGNORECASE):
+            for key in ("transcript_id", "reference_transcript_id", "isoform_label",
+                        "from_transcript_id", "to_transcript_id"):
+                if re.search(r"\b(?:ENS[A-Z]*T|NM_|NR_)\d+", str(entry.get(key) or ""), flags=re.IGNORECASE):
                     return True
     return False
 
@@ -8083,6 +8036,13 @@ def _goal_for_routing_job(
     if not isinstance(job_goal, dict):
         return {}
 
+    # A resumed job can retain its original annotation index after the user
+    # selects a different physical exon. Resolve the copy before scoping sites.
+    instruction = (job_goal.get("transcript_rule_resolution") or {}).get("numbering_instruction") or {}
+    if instruction.get("ordinal_confirmation"):
+        from .transcript_rules import bind_confirmed_exon_ordinals
+        job = deepcopy(job)
+        bind_confirmed_exon_ordinals(job_goal, job)
     runtime = _goal_runtime_module()
     splice_plan = _effective_routing_splice_site_plan(job_goal)
     strategy_analysis = (
@@ -8223,7 +8183,8 @@ def _parse_route_delta_floats(value: Any) -> List[Optional[float]]:
 
 
 def _route_site_effect_value(del_val: Optional[float], rep_val: Optional[float]) -> Optional[float]:
-    candidates = [float(value) for value in (del_val, rep_val) if isinstance(value, (int, float))]
+    from .splice_prediction_records import numeric_prediction
+    candidates = [float(value) for value in (del_val, rep_val) if numeric_prediction(value)]
     if not candidates:
         return None
     return max(candidates, key=lambda value: abs(float(value)))
@@ -8367,6 +8328,8 @@ def _strategy_label_for_exon_set(exon_labels: Set[int], objective: Dict[str, Any
 def _explicit_splice_objective_fallback_routing_entries(
     structured_goal: Dict[str, Any],
     runtime: Any,
+    observed: dict,
+    row_count: int,
 ) -> List[Dict[str, Any]]:
     """Build low-confidence route targets from explicit exon objectives when model deltas are flat."""
     if not isinstance(structured_goal, dict):
@@ -8449,18 +8412,20 @@ def _explicit_splice_objective_fallback_routing_entries(
             annotated["target_exon_labels"] = sorted(exon_labels)
             annotated["strategy_objective_index"] = objective_index
             annotated["strategy_plan_index"] = plan_index
-            annotated.setdefault("observed_support", 0)
-            annotated.setdefault("observed_directional_support", 0)
-            annotated.setdefault("observed_opposite_support", 0)
-            annotated.setdefault("observed_mean_effect", 0.0)
-            annotated.setdefault("observed_max_abs_delta", 0.0)
-            annotated.setdefault("observed_directional_max_delta", 0.0)
-            annotated.setdefault("observed_opposite_max_delta", 0.0)
-            annotated["ranking_confidence"] = "low"
-            annotated["ranking_rationale"] = (
-                f"Explicit user-requested {strategy_label} target retained even though "
-                "the splice model produced flat local deltas; use route rows as a proximity/off-target audit."
-            )
+            stats = observed.get(label)
+            support = stats["support"] if stats else 0
+            toward, away = ("positive", "negative") if direction == "increase" else ("negative", "positive")
+            annotated.update(
+                observed_support=support, measurement_count=support, candidate_count_assessed=row_count,
+                observed_directional_support=stats[toward + "_support"] if stats else 0,
+                observed_opposite_support=stats[away + "_support"] if stats else 0,
+                observed_mean_effect=stats["sum_effect"] / support if stats else None,
+                observed_max_abs_delta=stats["max_abs"] if stats else None,
+                observed_directional_max_delta=stats["max_" + toward] if stats else None,
+                observed_opposite_max_delta=stats["max_" + away] if stats else None,
+                ranking_confidence="low", allow_zero_delta_fallback=bool(support),
+                ranking_rationale=("Measured effects did not qualify for this route."
+                                   if support else "No candidate has a recorded prediction at this site."))
             entries.append(annotated)
             entries_by_label_direction[key] = annotated
 
@@ -8750,42 +8715,16 @@ def _routing_effect_thresholds(structured_goal: Dict[str, Any]) -> Tuple[float, 
     return max(0.0, min_abs_value), max(1, min_support_value)
 
 
-def _observed_routing_targets_from_scored_json(
-    *,
-    structured_goal: Dict[str, Any],
-    scored_path: str,
-    runtime: Any,
-) -> List[Dict[str, Any]]:
-    scored_obj = Path(str(scored_path or "")).expanduser()
-    if not scored_obj.exists():
-        return []
-    try:
-        payload = _read_json(scored_obj)
-    except Exception:
-        return []
-    rows = payload.get("rows")
-    if not isinstance(rows, list) or not rows:
-        return []
-
-    min_abs_effect, min_support = _routing_effect_thresholds(structured_goal)
-    catalog_entries = _routing_catalog_entries(structured_goal)
-    catalog_by_label: Dict[str, Dict[str, Any]] = {}
-    for entry in catalog_entries:
-        label = _routing_candidate_label(entry, runtime)
-        if label and label not in catalog_by_label:
-            catalog_by_label[label] = entry
-
+def _routing_measurements(rows):
+    """Aggregate finite signed observations at each measured site, including measured zeros."""
+    from .splice_strategy_router_agent import _parse_site_metrics
     observed: Dict[str, Dict[str, Any]] = {}
     for row in rows:
-        if not isinstance(row, dict):
+        if not isinstance(row, dict) or str(row.get("splice_eval_status") or "").startswith("skipped"):
             continue
-        labels = _parse_route_delta_labels(row.get("delta_names"))
-        deltas_del = _parse_route_delta_floats(row.get("delta_deletion"))
-        deltas_rep = _parse_route_delta_floats(row.get("delta_replacement"))
-        for idx, label in enumerate(labels):
-            del_val = deltas_del[idx] if idx < len(deltas_del) else None
-            rep_val = deltas_rep[idx] if idx < len(deltas_rep) else None
-            effect_value = _route_site_effect_value(del_val, rep_val)
+        for record in _parse_site_metrics(row):
+            label = record["label"]
+            effect_value = _route_site_effect_value(record["delta_deletion"], record["delta_replacement"])
             if effect_value is None:
                 continue
             stats = observed.setdefault(
@@ -8809,6 +8748,24 @@ def _observed_routing_targets_from_scored_json(
             elif float(effect_value) < 0:
                 stats["negative_support"] += 1
                 stats["max_negative"] = max(float(stats["max_negative"]), abs(float(effect_value)))
+
+    return observed
+
+
+def _observed_routing_targets(
+    *,
+    structured_goal: Dict[str, Any],
+    observed: dict,
+    row_count: int,
+    runtime: Any,
+) -> List[Dict[str, Any]]:
+    min_abs_effect, min_support = _routing_effect_thresholds(structured_goal)
+    catalog_entries = _routing_catalog_entries(structured_goal)
+    catalog_by_label: Dict[str, Dict[str, Any]] = {}
+    for entry in catalog_entries:
+        label = _routing_candidate_label(entry, runtime)
+        if label and label not in catalog_by_label:
+            catalog_by_label[label] = entry
 
     routed_entries: List[Dict[str, Any]] = []
     for label, stats in observed.items():
@@ -8888,6 +8845,8 @@ def _observed_routing_targets_from_scored_json(
         else:
             base_entry["source_delta_direction"] = direction
             base_entry["delta_direction"] = direction
+        base_entry["measurement_count"] = support
+        base_entry["candidate_count_assessed"] = row_count
         base_entry["observed_support"] = support
         base_entry["observed_directional_support"] = directional_support
         base_entry["observed_opposite_support"] = opposite_support
@@ -8916,11 +8875,13 @@ def _routing_target_entries(
         return []
     runtime = _goal_runtime_module()
     if isinstance(scored_path, str) and scored_path.strip():
-        observed_entries = _observed_routing_targets_from_scored_json(
-            structured_goal=structured_goal,
-            scored_path=scored_path,
-            runtime=runtime,
-        )
+        try:
+            rows = _read_json(Path(scored_path)).get("rows") or []
+        except (OSError, ValueError):
+            return []
+        observed = _routing_measurements(rows)
+        observed_entries = _observed_routing_targets(
+            structured_goal=structured_goal, observed=observed, row_count=len(rows), runtime=runtime)
         if observed_entries:
             prioritized = _objective_relevant_routing_entries(structured_goal, observed_entries, runtime)
             if prioritized:
@@ -8928,7 +8889,7 @@ def _routing_target_entries(
             if _routing_anchor_source_entries(structured_goal):
                 return []
             return observed_entries
-        fallback_entries = _explicit_splice_objective_fallback_routing_entries(structured_goal, runtime)
+        fallback_entries = _explicit_splice_objective_fallback_routing_entries(structured_goal, runtime, observed, len(rows))
         if fallback_entries:
             return fallback_entries
         return []
@@ -9223,6 +9184,8 @@ def _serialize_routing_candidate_for_llm(
         "observed_opposite_max_delta": entry.get("observed_opposite_max_delta"),
         "observed_mean_effect": entry.get("observed_mean_effect"),
         "observed_support": entry.get("observed_support"),
+        "measurement_count": entry.get("measurement_count"),
+        "candidate_count_assessed": entry.get("candidate_count_assessed"),
         "observed_directional_support": entry.get("observed_directional_support"),
         "observed_opposite_support": entry.get("observed_opposite_support"),
         "source_delta_direction": str(entry.get("source_delta_direction") or "").strip().lower() or None,
@@ -16580,7 +16543,7 @@ def _run_answer_web_search_once(
             "tools": [hosted_search_tool],
             "max_tool_calls": 3,
             "parallel_tool_calls": False,
-            "max_output_tokens": tokens,
+            "max_output_tokens": RoleOutputLimit(tokens),
         }
         try:
             data = create_response(payload, provider_config)
@@ -16695,7 +16658,7 @@ def _request_clarification_review_schema(question_count: int) -> Dict[str, Any]:
                 "uniqueItems": True,
                 "items": {
                     "type": "integer",
-                    "enum": list(range(bounded_count)),
+                    **({"enum": list(range(bounded_count))} if bounded_count else {}),
                 },
             },
             "additional_blocking_questions": {
@@ -20250,6 +20213,21 @@ def _missing_analysis_inputs(context: Dict[str, Any]) -> List[str]:
     return missing
 
 
+def _missing_candidate_tables(context: Dict[str, Any]) -> List[str]:
+    """A preview (or another valid file) cannot replace a required source table."""
+    missing = []
+    for ref in _collect_provided_aso_file_specs(context):
+        if isinstance(ref, dict) and ref.get("required") is False:
+            continue
+        raw = _provided_aso_file_path_from_spec(ref)
+        if not raw or not _artifact_ref_is_local_path(raw):
+            continue
+        path = _artifact_ref_path(raw)
+        if not (path.is_file() and os.access(path, os.R_OK)):
+            missing.append(str(path))
+    return list(dict.fromkeys(missing))
+
+
 def _missing_artifact_refs_question(missing_refs: Any = None) -> str:
     refs = [str(item).strip() for item in (missing_refs or []) if str(item).strip()]
     if refs and any(Path(ref).exists() for ref in refs):
@@ -23303,6 +23281,21 @@ def _request_validation_summary(
         questions: List[str] = []
         reason = ""
         status = "runnable"
+        missing = []
+        if task_id not in (completed_task_ids or ()):
+            if task_type in {"analyze_artifact", "answer_question", "sandbox_analysis"}:
+                missing = _missing_analysis_inputs(context)
+            elif task_type in {"evaluate_existing_aso_set", "compare_aso_sets", "trace_filter_decisions"}:
+                missing = _missing_candidate_tables(context)
+        if missing and deps:
+            upstream = _upstream_task_ids(task_id, dependency_map)
+            future_outputs = {
+                str(_artifact_ref_path(output["path"]))
+                for output in request_envelope.get("final_outputs") or []
+                if isinstance(output, dict) and output.get("task_id") in upstream
+                and isinstance(output.get("path"), str) and Path(output["path"]).is_absolute()
+            }
+            missing = [path for path in missing if path not in future_outputs]
 
         if task_type not in _SUPPORTED_V3_TASK_TYPES:
             issues.append("unsupported_task_type")
@@ -23352,25 +23345,15 @@ def _request_validation_summary(
                 repairable_issues.extend(
                     _design_goal_execution_contract_issues(context_goal)
                 )
+        elif missing:
+            # Ask for the actual source once. Revalidate its contents and any
+            # unresolved context after it arrives, even if a preview was supplied.
+            issues.append("artifact_refs_unavailable")
+            questions.append(_missing_artifact_refs_question(missing))
+            reason = "The task needs the referenced input before it can produce the requested result."
+            status = "blocked"
         elif task_type in {"analyze_artifact", "answer_question", "sandbox_analysis"}:
-            # Availability gates execution. A completed calculation can be reopened
-            # from its saved evidence after its original input has moved.
-            missing = [] if task_id in (completed_task_ids or ()) else _missing_analysis_inputs(context)
-            if missing and deps:
-                upstream = _upstream_task_ids(task_id, dependency_map)
-                future_outputs = {
-                    str(_artifact_ref_path(output["path"]))
-                    for output in request_envelope.get("final_outputs") or []
-                    if isinstance(output, dict) and output.get("task_id") in upstream
-                    and isinstance(output.get("path"), str) and Path(output["path"]).is_absolute()
-                }
-                missing = [path for path in missing if path not in future_outputs]
-            if missing:
-                issues.append("artifact_refs_unavailable")
-                questions.append(_missing_artifact_refs_question(missing))
-                reason = "The task needs the referenced input before it can produce the requested result."
-                status = "blocked"
-            elif (task_type == "analyze_artifact" and not artifact_refs
+            if (task_type == "analyze_artifact" and not artifact_refs
                   and not _analysis_local_inputs(context) and not has_generated_design_output):
                 issues.append("artifact_refs_missing")
                 questions.append("Which run directory or artifact path should I inspect?")
@@ -23475,6 +23458,7 @@ def _request_validation_summary(
                     "task_id": task_id,
                     "label": str(task.get("label") or "").strip() or task_type,
                     "missing_fields": issues,
+                    **({"unavailable_input_paths": missing} if missing else {}),
                     "questions": questions,
                     "reason": reason or "task_context_missing",
                 }
@@ -23588,11 +23572,22 @@ def _merge_validation_questions_into_intake(
     merged = [str(item).strip() for item in intake_questions if str(item).strip()]
     existing_text = "\n".join(merged).lower()
     queue = validation.get("clarification_queue") if isinstance(validation.get("clarification_queue"), list) else []
+    sources = {path for item in queue if isinstance(item, dict) for path in item.get("unavailable_input_paths") or []}
     for item in queue:
         if not isinstance(item, dict):
             continue
         issues = [str(issue or "").strip() for issue in item.get("missing_fields") or [] if str(issue or "").strip()]
-        if issues:
+        paths = item.get("unavailable_input_paths") or []
+        if paths and issues == ["artifact_refs_unavailable"]:
+            # A generic mention of a file must not hide a second missing input.
+            # A basename is sufficient only if it uniquely identifies one path.
+            asked = "\n".join(merged)
+            if all(path in asked or (
+                sum(Path(src).name == Path(path).name for src in sources) == 1
+                and re.search(r"(?<![\w.-])" + re.escape(Path(path).name) + r"(?![\w-])", asked)
+            ) for path in paths):
+                continue
+        elif issues:
             covered = True
             for issue in issues:
                 keywords = _validation_issue_topic_keywords(issue)
@@ -27242,101 +27237,6 @@ def _repair_request_envelope_if_needed(
     }
 
 
-def _load_sequence_set_from_json(path: Path) -> Set[str]:
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        return set()
-    rows = payload.get("rows") if isinstance(payload, dict) and isinstance(payload.get("rows"), list) else []
-    sequences: Set[str] = set()
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        sequence = row.get("sequence") or row.get("Sequence") or row.get("seq") or row.get("ASO")
-        normalized = _normalize_aso_sequence(sequence).get("sequence")
-        if normalized:
-            sequences.add(str(normalized))
-    return sequences
-
-
-def _load_sequence_set_from_csv(path: Path) -> Set[str]:
-    sequences: Set[str] = set()
-    try:
-        with path.open("r", encoding="utf-8", errors="replace", newline="") as handle:
-            reader = csv.DictReader(handle)
-            for row in reader:
-                if not isinstance(row, dict):
-                    continue
-                sequence = row.get("sequence") or row.get("Sequence") or row.get("seq") or row.get("ASO")
-                normalized = _normalize_aso_sequence(sequence).get("sequence")
-                if normalized:
-                    sequences.add(str(normalized))
-    except Exception:
-        return set()
-    return sequences
-
-
-def _sequence_set_for_path(path: Path) -> Set[str]:
-    if not path.exists() or path.is_dir():
-        return set()
-    if path.suffix.lower() == ".json":
-        return _load_sequence_set_from_json(path)
-    if path.suffix.lower() in {".csv", ".tsv"}:
-        return _load_sequence_set_from_csv(path)
-    return set()
-
-
-_OFF_TARGET_EXPRESSION_ROW_KEYS = {
-    "Off_target_expression_details",
-    "off_target_expression_details",
-    "Off_target_expression_tissue",
-    "off_target_expression_tissue",
-    "Target_gene_expression",
-    "target_gene_expression",
-    "Off_target_expression_sum",
-    "Off_target_expression_sum_0mm",
-    "Off_target_expression_sum_1mm",
-    "Off_target_expression_sum_2mm",
-    "Off_target_expression_sum_3mm",
-    "off_target_expression_sum",
-    "Off_target_expression_ratio",
-    "off_target_expression_ratio",
-    "Off_target_expression_weighted_risk",
-    "off_target_expression_weighted_risk",
-    "off_target_by_species",
-    "off_target_search_provenance_by_species",
-    "off_target_expression_by_species",
-    "off_target_expression_risk_by_species",
-    "worst_species_off_target_gene_count",
-    "worst_species_off_target_expression_risk",
-    "worst_species_off_target_expression_incomplete",
-}
-
-
-def _row_has_off_target_expression_annotation(row: Dict[str, Any]) -> bool:
-    return any(key in row for key in _OFF_TARGET_EXPRESSION_ROW_KEYS)
-
-
-def _load_expression_annotated_sequence_set(path: Path) -> Set[str]:
-    if not path.exists() or path.is_dir():
-        return set()
-    if path.suffix.lower() == ".json":
-        rows = _load_candidate_rows_from_json(path)
-    elif path.suffix.lower() in {".csv", ".tsv"}:
-        rows = _load_candidate_rows_from_csv(path)
-    else:
-        return set()
-    sequences: Set[str] = set()
-    for row in rows:
-        if not isinstance(row, dict) or not _row_has_off_target_expression_annotation(row):
-            continue
-        sequence = row.get("sequence") or row.get("Sequence") or row.get("seq") or row.get("ASO")
-        normalized = _normalize_aso_sequence(sequence).get("sequence")
-        if normalized:
-            sequences.add(str(normalized))
-    return sequences
-
-
 def _canonical_gapmer_candidate_path(run_dir: str) -> Optional[Path]:
     try:
         context = _goal_payload_context(run_dir)
@@ -27528,42 +27428,11 @@ def _generated_stage_source_paths(run_dir: str, *, include_delivered: bool = Tru
 
 
 def _collect_generated_stage_sets(run_dir: str) -> Dict[str, Any]:
-    from .dependency_references import sequence_inventory_available
-    stage_sources = _generated_stage_source_paths(run_dir)
-    stage_sets: Dict[str, Set[str]] = {}
-    source_manifest: Dict[str, List[str]] = {}
-    for stage, paths in stage_sources.items():
-        seqs: Set[str] = set()
-        used_paths: List[str] = []
-        seen_paths: Set[str] = set()
-        for path in paths:
-            path_key = str(path)
-            if path_key in seen_paths:
-                continue
-            seen_paths.add(path_key)
-            if not sequence_inventory_available(path):
-                continue
-            sequence_set = _sequence_set_for_path(path)
-            if stage == "expression_annotation":
-                sequence_set = _load_expression_annotated_sequence_set(path)
-            seqs.update(sequence_set)
-            used_paths.append(str(path))
-        stage_sets[stage] = seqs
-        source_manifest[stage] = used_paths
-    return {"stage_sets": stage_sets, "sources": source_manifest}
+    return collect_stage_inventories(_generated_stage_source_paths(run_dir), _normalize_aso_sequence)
 
 
 def _load_candidate_rows_from_csv(path: Path) -> List[Dict[str, Any]]:
-    rows: List[Dict[str, Any]] = []
-    try:
-        with path.open("r", encoding="utf-8", errors="replace", newline="") as handle:
-            reader = csv.DictReader(handle)
-            for row in reader:
-                if isinstance(row, dict):
-                    rows.append(dict(row))
-    except Exception:
-        return []
-    return rows
+    return comparison_rows(path)
 
 
 def _load_candidate_rows_from_json(path: Path) -> List[Dict[str, Any]]:
@@ -31728,6 +31597,8 @@ _V2_EXCEL_SHEETS: List[Tuple[str, List[str]]] = [
             "off_target_exact_count",
             "off_target_gene_count",
             "splice_eval_status",
+            "splice_eval_backend", "splice_eval_model", "perturbation_model",
+            "splice_reference_transcript", "splice_reference_scope", "supplied_variant_overlap", "population_variant_screen",
             "cryptic_splice_evidence",
             "splice_eval_skip_reason",
             "delta_inclusion_deletion",
@@ -31792,6 +31663,8 @@ _V2_EXCEL_SHEETS: List[Tuple[str, List[str]]] = [
             "sequence",
             "provided_input_sequence",
             "splice_eval_status",
+            "splice_eval_backend", "splice_eval_model", "perturbation_model",
+            "splice_reference_transcript", "splice_reference_scope", "supplied_variant_overlap", "population_variant_screen",
             "splice_eval_skip_reason",
             "nearest_splice_site_distance_bp",
             "nearest_splice_site_kind",
@@ -39162,6 +39035,7 @@ def _normalize_isoform_transcript_confirmation_items(raw: Any) -> List[Dict[str,
             "description",
             "note",
             "raw_answer",
+            "delegation_quote",
             "error",
         ):
             value = entry.get(field)
@@ -39252,17 +39126,23 @@ def _clarification_request_from_state(state: Dict[str, Any]) -> Optional[Dict[st
             else:
                 questions.append(
                     f"For isoform '{isoform_label}', should I use transcript {transcript_id}? "
-                    "Reply naturally: accept it, skip it, upload a SnapGene reference, paste an ENST ID, or describe the transcript you want."
+                    "You can accept it, delegate the choice, skip it, upload a SnapGene reference, "
+                    "paste an ENST ID, or describe the transcript you want."
                 )
         return {
             "kind": "isoform_transcript_confirmation",
+            "transcript_choices": [
+                {"isoform_label": item.get("isoform_label"),
+                 "transcript_id": item.get("suggested_transcript_id") or item.get("transcript_id")}
+                for item in pending_transcript_confirmations[:8]
+            ],
             "reason": "Transcript resolution found one or more auto-matched isoform transcripts that need your confirmation before continuation.",
             "context": " | ".join(context_lines),
             "why_this_matters": (
                 "Transcript choice changes exon structure, splice-site mapping, and downstream ASO ranking."
             ),
             "recommendation": (
-                "Reply naturally. You can accept, skip, upload, paste an ENST ID, or describe the transcript you want."
+                "You can accept, delegate a provisional choice, skip, upload, paste an ENST ID, or describe the transcript you want."
             ),
             "suggested_answers": ["accept" for _question in questions],
             "restart_stage": "resolution",
@@ -39486,6 +39366,8 @@ def _pending_clarification_request_from_state(
     suggested_answers = _normalize_text_items(clarification.get("suggested_answers"))
     if suggested_answers:
         payload["suggested_answers"] = suggested_answers
+    if payload["kind"] == "isoform_transcript_confirmation" and clarification.get("transcript_choices"):
+        payload["transcript_choices"] = deepcopy(clarification["transcript_choices"])
     return payload
 
 
@@ -40025,18 +39907,15 @@ def _resolve_run_splice_router(run_dir: str) -> bool:
 def _resolve_intent_knockdown(run_dir: str) -> bool:
     context = _goal_payload_context(run_dir)
     structured_goal = context["structured_goal"]
-    if _coerce_bool((structured_goal.get("junction_gapmers") or {}).get("enabled")) is True:
-        return True
-    gapmer_programs = _effective_gapmer_design_programs(structured_goal)
-    if gapmer_programs:
-        has_steric_primary = bool(_design_programs(structured_goal, "steric") or _has_splice_objective_signal(structured_goal))
-        if has_steric_primary and _gapmer_programs_are_conditional_fallback_only(structured_goal):
-            return _run_needs_conditional_gapmer_fallback(run_dir)
-        return True
-    if _splice_switch_gapmer_support_policy(structured_goal, _design_programs(structured_goal)).get("enabled"):
-        return True
-    intent = str(structured_goal.get("intent") or "").strip().lower()
-    return intent == "knockdown"
+    routing = context["final_payload"].get("strategy_routing", structured_goal.get("strategy_routing"))
+    if _gapmer_programs_are_conditional_fallback_only(structured_goal):
+        path = _run_path(Path(run_dir).expanduser(), "strategy_router_summary.json")
+        if path.exists():
+            try:
+                routing = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                routing = None
+    return _gapmer_work_required(structured_goal, routing)
 
 
 def _resolve_intent_steric(run_dir: str) -> bool:
@@ -45209,6 +45088,7 @@ def tool_answer_question(state_path: str) -> Dict[str, Any]:
     if not isinstance(response, dict):
         response_payload = {
             "task_type": "answer_question",
+            "installed_report_definitions": report_field_definitions(),
             "request_text": request_text,
             "request_summary": response_meta.get("request_summary"),
             "artifact_context": artifact_context,
@@ -46701,7 +46581,8 @@ def tool_validate_goal_schema(
     ):
         missing_fields.append("gene_symbol_or_gene_id")
     gapmer_only = (
-        str(structured_goal.get("intent") or "").strip().lower() == "knockdown"
+        not _design_programs(structured_goal, "steric")
+        and str(structured_goal.get("intent") or "").strip().lower() == "knockdown"
         and _coerce_bool(structured_goal.get("run_splice_router")) is False
         and _coerce_bool(structured_goal.get("run_splice_eval")) is False
     )
@@ -49893,7 +49774,8 @@ def tool_build_gapmer_regions(
         gapmer_region_meta = {}
     gapmer_design_programs = _effective_gapmer_design_programs(structured_goal)
     gapmer_only = (
-        str(structured_goal.get("intent") or "").strip().lower() == "knockdown"
+        not _design_programs(structured_goal, "steric")
+        and str(structured_goal.get("intent") or "").strip().lower() == "knockdown"
         and _coerce_bool(structured_goal.get("run_splice_router")) is False
         and _coerce_bool(structured_goal.get("run_splice_eval")) is False
     )
@@ -52184,8 +52066,13 @@ def _run_splice_eval_on_tiles_json(
 
     rows = filtered_tiles.get("rows") if isinstance(filtered_tiles.get("rows"), list) else []
     results = splicing_eval.get("results") if isinstance(splicing_eval.get("results"), list) else []
-    min_len = min(len(rows), len(results))
-    if min_len <= 0:
+    from .splice_coverage import align_results, measured_row
+    try:
+        results = align_results(rows, results)
+    except ValueError as exc:
+        return {"error": str(exc)}
+    min_len = len(rows)
+    if not min_len:
         return {"error": "splice_eval_no_results"}
 
     def _fmt_float(value: Any) -> str:
@@ -52195,6 +52082,8 @@ def _run_splice_eval_on_tiles_json(
 
     site_label_set: Set[str] = set()
     focus_label = str(splicing_eval.get("focus_splice_site_label") or "").strip()
+    from .supplied_snv import SuppliedSNVs
+    snvs = SuppliedSNVs(structured_goal.get("patient_reference"))
     for idx in range(min_len):
         row = rows[idx]
         result_entry = results[idx] if isinstance(results[idx], dict) else {}
@@ -52202,6 +52091,13 @@ def _run_splice_eval_on_tiles_json(
         delta_rep = result_entry.get("delta_inclusion_replacement")
         row["delta_inclusion_deletion"] = delta_del
         row["delta_inclusion_replacement"] = delta_rep
+        for field in ("splice_eval_backend", "splice_eval_species", "splice_eval_model", "perturbation_model"):
+            if splicing_eval.get(field) is not None:
+                row[field] = splicing_eval[field]
+        row["splice_reference_transcript"] = transcript_id
+        row["splice_reference_scope"] = "supplied_patient_fasta" if patient_reference_fasta else "reference_assembly"
+        row["supplied_variant_overlap"] = snvs.annotate(row)
+        row["population_variant_screen"] = "not_assessed_by_splice_prediction"
         for key in (
             "splice_eval_status",
             "splice_eval_skip_reason",
@@ -52267,7 +52163,7 @@ def _run_splice_eval_on_tiles_json(
                     if not isinstance(candidate, (int, float)):
                         continue
                     abs_val = abs(float(candidate))
-                    if abs_val > shared_context_abs:
+                    if math.isfinite(abs_val) and (shared_context_label is None or abs_val > shared_context_abs):
                         shared_context_abs = abs_val
                         shared_context_delta = float(candidate)
                         shared_context_label = label
@@ -52286,7 +52182,7 @@ def _run_splice_eval_on_tiles_json(
             row["delta_replacement"] = ", ".join(delta_rep_values)
         row["shared_context_label"] = shared_context_label
         row["shared_context_delta"] = shared_context_delta
-        row["shared_context_abs_delta"] = shared_context_abs if shared_context_abs > 0 else None
+        row["shared_context_abs_delta"] = shared_context_abs if shared_context_label is not None else None
         row["shared_context_site_kind"] = shared_context_site_kind
         row["shared_context_covers_all"] = shared_context_covers_all
 
@@ -52304,6 +52200,11 @@ def _run_splice_eval_on_tiles_json(
     columns_map["shared_context_site_kind"] = "string"
     columns_map["shared_context_covers_all"] = "boolean"
     columns_map["splice_eval_status"] = "string"
+    for field in ("splice_eval_backend", "splice_eval_species", "splice_eval_model",
+                  "splice_reference_transcript", "splice_reference_scope", "population_variant_screen"):
+        columns_map[field] = "string"
+    columns_map["perturbation_model"] = "object"
+    columns_map["supplied_variant_overlap"] = "object"
     columns_map["splice_eval_skip_reason"] = "string"
     columns_map["nearest_splice_site_distance_bp"] = "number"
     columns_map["nearest_splice_site_kind"] = "string"
@@ -52365,23 +52266,8 @@ def _run_splice_eval_on_tiles_json(
             output_space="genomic",
         )
 
-    evaluated_count = _optional_int(splicing_eval.get("evaluated_count"))
-    skipped_count = _optional_int(splicing_eval.get("skipped_count"))
-    if evaluated_count is None or skipped_count is None:
-        derived_skipped = 0
-        derived_evaluated = 0
-        for result_entry in results:
-            if not isinstance(result_entry, dict):
-                continue
-            result_status = str(result_entry.get("splice_eval_status") or "").strip().lower()
-            if result_status.startswith("skipped"):
-                derived_skipped += 1
-            else:
-                derived_evaluated += 1
-        if evaluated_count is None:
-            evaluated_count = derived_evaluated
-        if skipped_count is None:
-            skipped_count = derived_skipped
+    evaluated_count = sum(measured_row(row) for row in rows)
+    skipped_count = len(rows) - evaluated_count
 
     splice_eval_summary = {
         "path": scored_path,
@@ -52390,7 +52276,7 @@ def _run_splice_eval_on_tiles_json(
         "skipped_count": skipped_count,
         "sites": sorted(list(site_label_set)),
     }
-    for key in ("splice_eval_backend", "splice_eval_species", "splice_eval_model", "runtime_recovery"):
+    for key in ("splice_eval_backend", "splice_eval_species", "splice_eval_model", "perturbation_model", "runtime_recovery"):
         if splicing_eval.get(key):
             splice_eval_summary[key] = splicing_eval.get(key)
     if isinstance(repeat_risk_summary, dict):
@@ -52668,6 +52554,14 @@ def tool_run_splice_eval(
         and not force_stage
         and _design_results_cover_for_jobs(final_payload, "steric", "scored_tiles_path", eligible_jobs)
     ):
+        from .splice_coverage import measured_row
+        existing = _read_json(Path(tiling_results["scored_tiles_path"]))
+        existing_rows = existing.get("rows", []) if isinstance(existing, dict) else []
+        if existing_rows and not any(measured_row(row) for row in existing_rows if isinstance(row, dict)):
+            return _tool_failure(state=state, state_path=state_path, tool_name="tool_run_splice_eval",
+                stage_name="splice_eval", phase="tool_splice_eval_failed", error_kind="splice_predictions_unavailable",
+                error_message="The saved table contains no measured splice predictions.",
+                details={"scored_tiles_path": tiling_results["scored_tiles_path"]})
         return _finish_stage_idempotent(
             state=state,
             state_path=state_path,
@@ -52972,6 +52866,13 @@ def tool_run_splice_eval(
     structured_goal["tiling_results"] = tiling_results
     _save_goal_payload(run_dir, payload, structured_goal, final_payload)
 
+    if total_evaluated == 0:
+        return _tool_failure(state=state, state_path=state_path, tool_name="tool_run_splice_eval",
+            stage_name="splice_eval", phase="tool_splice_eval_failed", error_kind="splice_predictions_unavailable",
+            error_message="No candidate has a measured splice prediction. See per-row coverage in scored_tiles.json.",
+            details={"run_dir": run_dir, "scored_tiles_path": tiling_results["scored_tiles_path"],
+                     "splice_transformer": splice_eval_summary})
+
     state["status"] = "splice_eval_ready"
     state["phase"] = "splice_eval_ready"
     state["last_error"] = None
@@ -53026,6 +52927,7 @@ def _build_atomic_routing_plan(
         safeguard_candidates if isinstance(safeguard_candidates, list) else [],
         structured_goal=structured_goal,
         measured_site_labels=runtime._measured_safeguard_site_labels(scored_path),
+        review_checkpoint_directory=str(_write_run_path(run_dir, 'strategy_router_debug', 'safeguard_review')),
     )
     requested_binding_limit = runtime._extract_requested_binding_limit(structured_goal)
     requested_gc_min, requested_gc_max = runtime._extract_requested_gc_bounds(structured_goal)
@@ -53140,6 +53042,8 @@ def _build_atomic_routing_plan(
             "observed_opposite_max_delta": target.get("observed_opposite_max_delta"),
             "observed_mean_effect": target.get("observed_mean_effect"),
             "observed_support": target.get("observed_support"),
+            "measurement_count": target.get("measurement_count"),
+            "candidate_count_assessed": target.get("candidate_count_assessed"),
             "observed_directional_support": target.get("observed_directional_support"),
             "observed_opposite_support": target.get("observed_opposite_support"),
             "notes": "LLM-ranked routing target",
@@ -53156,7 +53060,7 @@ def _build_atomic_routing_plan(
             goal_meta["zero_delta_fallback"] = True
             goal_meta["notes"] = (
                 "Low-confidence fallback route retained from explicit user objective; "
-                "candidate rows are proximity/off-target audit rows because splice deltas were flat."
+                "candidate rows are exploratory and did not meet the requested effect threshold."
             )
         goal_meta = {
             key: value
@@ -56533,10 +56437,12 @@ def tool_apply_gapmer_constraints(
 
 
 def _request_exon_identity_clarification(state_path, run_dir, payload, structured_goal, final_payload, exc):
+    from .exon_identity_clarification import pending_ordinal_choice
     _save_goal_payload(run_dir, payload, structured_goal, final_payload)
     # Register the execution blocker before deriving the next action. Otherwise
     # a generic intake question can replace this question and its restart stage.
     state = _load_state(state_path)
+    state["pending_exon_ordinal_choice"] = pending_ordinal_choice(exc)
     state['pending_questions'] = list(exc.questions)
     state['status'] = 'needs_user_input'
     state['phase'] = 'awaiting_clarification'
@@ -57478,6 +57384,10 @@ def request_clarification(
     else:
         clarification.pop("recommendation", None)
     clarification["suggested_answers"] = normalized_suggested_answers
+    clarification.pop("transcript_choices", None)
+    if (clarification["kind"] == "isoform_transcript_confirmation"
+            and isinstance(auto, dict) and auto.get("transcript_choices")):
+        clarification["transcript_choices"] = deepcopy(auto["transcript_choices"])
     state["pending_questions"] = normalized_questions
     state["status"] = "needs_user_input"
     state["phase"] = "awaiting_clarification"
@@ -58064,8 +57974,13 @@ def apply_clarification_to_goal(
                 known_labels.update(item["isoform_label"] for item in structured_goal.get(field) or []
                                     if isinstance(item, dict) and item.get("isoform_label"))
             pending_labels = {item["isoform_label"] for item in pending_items}
+            from .clarification_identity import declared_product_scope
+            product_scope = declared_product_scope(
+                payload.get("request") or state.get("request"), structured_goal.get("splice_isoform_objectives"))
+            product_ids = {tid.partition(".")[0] for ids in product_scope.values() for tid in ids}
             additional_selections = interpret_additional_transcript_selections(
-                normalized_answers, sorted(known_labels - pending_labels))
+                normalized_answers, sorted(label for label in known_labels - pending_labels
+                                           if label.upper().partition(".")[0] not in product_ids))
             for selection in additional_selections:
                 existing_by_isoform[selection["isoform_label"]] = selection
                 applied_transcript_confirmations += 1
@@ -58106,6 +58021,7 @@ def apply_clarification_to_goal(
                     rationale=str(pending_item.get("rationale") or "").strip(),
                     evidence_summary=str(pending_item.get("evidence_summary") or "").strip(),
                     candidate_transcripts=transcript_candidates,
+                    **({"declared_ids": product_scope[isoform_label]} if isoform_label in product_scope else {}),
                 )
                 decision = str(parsed.get("decision") or "").strip().lower()
                 parsed_rationale = str(parsed.get("rationale") or "").strip()
@@ -58129,6 +58045,11 @@ def apply_clarification_to_goal(
                 transcript_id = parsed.get("transcript_id")
                 if transcript_id:
                     record["transcript_id"] = transcript_id
+                if decision == "delegate":
+                    record["delegation_quote"] = parsed["delegation_quote"]
+                    for key in ("evidence_summary", "evidence_refs"):
+                        if pending_item.get(key):
+                            record[key] = deepcopy(pending_item[key])
                 if parsed_rationale:
                     record["note"] = parsed_rationale
                 display_name = str(pending_item.get("display_name") or "").strip()
@@ -58172,6 +58093,15 @@ def apply_clarification_to_goal(
         requested_restart = _normalize_restart_stage(clarification.get("restart_stage"))
     if not requested_restart:
         requested_restart = "resolution"
+
+    prompt = state.pop("pending_exon_ordinal_choice", None)
+    if (prompt and requested_restart == "intake" and selection_kind == "goal_intake"
+            and pending_apply and not request_was_replaced and len(normalized_answers) == 1):
+        from .exon_identity_clarification import confirmed_ordinal_only
+        if confirmed_ordinal_only(_load_structured_goal_for_clarification_preseed(state),
+                                  prompt, qa_history, state.get("request") or ""):
+            requested_restart = "resolution"
+            issue_summary = "Recheck the confirmed transcript position against the saved reference."
 
     summary = str(issue_summary or "").strip()
     if not summary:

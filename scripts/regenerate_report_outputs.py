@@ -25,6 +25,7 @@ from aso_agents.llm_provider import (
 
 _NO_LLM_CREDENTIAL = "REPORT_REGEN_REUSE_ONLY"
 _PROVIDER_CREDENTIAL_NAMES = {
+    "anthropic": "ANTHROPIC_API_KEY",
     "openai": "OPENAI_API_KEY",
     "openrouter": "OPENROUTER_API_KEY",
 }

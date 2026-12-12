@@ -21,6 +21,74 @@ _NON_CHOICE = re.compile(
 )
 
 
+_ENSEMBL = r"ENS[A-Z]*T\d+(?:\.\d+)?"
+_PRODUCT_SET = re.compile(
+    r"(?:^|(?<=[.!?\n]))\s*"
+    r"(?:(?:the\s+|my\s+)?(?:target\s+)?(?:products|transcripts|isoforms)"
+    r"(?:\s+of\s+interest)?(?:\s+are|\s*[:=])"
+    r"|(?:please\s+)?(?:compare|use|consider)\s+only(?:\s+(?:these|the)\s+(?:transcripts|isoforms))?:?)"
+    rf"\s*(?P<ids>{_ENSEMBL}(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+){_ENSEMBL})+)"
+    r"[ \t]*(?=\.(?:\s|$)|[!\n]|$)", re.I)
+
+
+def declared_product_ids(text):
+    """Recognize one affirmative list, never a collection of scattered ID mentions."""
+    declaration = _PRODUCT_SET.search(text) if isinstance(text, str) else None
+    if not declaration:
+        return ()
+    ids = [t.upper() for t in _ID.findall(declaration.group("ids"))]
+    if len({t.partition(".")[0] for t in ids}) != len(ids) or len(_ID.findall(text)) != len(ids):
+        return ()
+    return tuple(sorted(ids))
+
+
+def declared_product_scope(request, objectives):
+    """Constrain equally many named products without assigning roles by list order."""
+    ids = declared_product_ids(request)
+    if not ids or len(objectives or []) != len(ids):
+        return {}
+    labels = set()
+    for obj in objectives:
+        if (not isinstance(obj, dict) or obj.get("objective_scope") != "specific_isoform"
+                or obj.get("junction_changes") or not obj.get("isoform_label")):
+            return {}
+        labels.add(str(obj["isoform_label"]).strip())
+    if len(labels) != len(ids) or "" in labels:
+        return {}
+    return dict.fromkeys(sorted(labels), ids)
+
+
+def unclaimed_products(catalog, labels, current, selected, pending, confirmations):
+    """Do not propose a sibling's reference for another member of the same set."""
+    occupied = set()
+    for rows in (selected, {p["isoform_label"]: p for p in pending}, confirmations):
+        for label, row in rows.items():
+            if label == current or label not in labels or row.get("decision") in {"skip", "upload", "omit"}:
+                continue
+            tid = row.get("transcript_id") or row.get("suggested_transcript_id")
+            if tid:
+                occupied.add(str(tid).partition(".")[0].upper())
+    return [row for tid, row in catalog.items() if tid.partition(".")[0] not in occupied]
+
+
+def clarification_round_key(result, answers):
+    """Identify an answered decision in the current run without relying on generated explanations."""
+    planning = result.get("planning") or {}
+    request = planning.get("clarification_request") or result.get("clarification_request") or {}
+    kind = request.get("kind")
+    choices = request.get("transcript_choices")
+    if (kind == "isoform_transcript_confirmation" and isinstance(choices, list)
+            and len(choices) == len(answers)
+            and all(isinstance(c, dict) and c.get("isoform_label") and c.get("transcript_id") for c in choices)):
+        # The interpreter may paraphrase the reason every time it rejects the
+        # same response. The reference and isoform are the stable question.
+        scope = tuple((str(c["isoform_label"]), str(c["transcript_id"])) for c in choices)
+    else:
+        scope = (str(request.get("context") or ""), tuple(a["question"] for a in answers))
+    return (str(result.get("state_path")), str(result.get("current_task_id") or planning.get("task_id") or ""),
+            str(kind), str(request.get("restart_stage")), scope, tuple(a["answer"] for a in answers))
+
+
 def explicit_transcript_choices(answers):
     """Return positively designated IDs and other unclassified references."""
     choices = []

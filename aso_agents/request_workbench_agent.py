@@ -1,4 +1,4 @@
-from aso_agents.model_defaults import DEFAULT_MODEL
+from aso_agents.model_defaults import DEFAULT_MODEL, RoleOutputLimit
 import os
 from typing import Optional
 
@@ -38,20 +38,17 @@ REQUEST_WORKBENCH_MODEL = (
     ).strip()
     or DEFAULT_MODEL
 )
-REQUEST_WORKBENCH_REASONING_EFFORT = (
-    str(
-        os.environ.get("ASO_REQUEST_WORKBENCH_REASONING_EFFORT")
-        or os.environ.get("ASO_GOAL_INTAKE_REASONING_EFFORT")
-        or "max"
-    )
-    .strip()
-    .lower()
-    or "max"
-)
+_REQUEST_WORKBENCH_EFFORT_OVERRIDE = (
+    os.environ.get("ASO_REQUEST_WORKBENCH_REASONING_EFFORT")
+    or os.environ.get("ASO_GOAL_INTAKE_REASONING_EFFORT")
+    or ""
+).strip().lower()
+REQUEST_WORKBENCH_REASONING_EFFORT = _REQUEST_WORKBENCH_EFFORT_OVERRIDE or "max"
 REQUEST_WORKBENCH_MAX_OUTPUT_TOKENS = _env_optional_positive_int(
     "ASO_REQUEST_WORKBENCH_MAX_OUTPUT_TOKENS"
 )
 REQUEST_WORKBENCH_SETTINGS = ModelSettings(
+    provider_reasoning_efforts=None if _REQUEST_WORKBENCH_EFFORT_OVERRIDE else {"anthropic": "high"},
     reasoning={"effort": REQUEST_WORKBENCH_REASONING_EFFORT},
     max_output_tokens=REQUEST_WORKBENCH_MAX_OUTPUT_TOKENS,
     extra_body=strict_json_text_format(
@@ -74,7 +71,7 @@ GOAL_CONTRACT_AUDIT_MAX_OUTPUT_TOKENS = (
     _env_optional_positive_int("ASO_GOAL_CONTRACT_AUDIT_MAX_OUTPUT_TOKENS")
     or _env_optional_positive_int("ASO_REQUEST_WORKBENCH_MAX_OUTPUT_TOKENS")
     or _env_optional_positive_int("ASO_GOAL_INTAKE_MAX_OUTPUT_TOKENS")
-    or 500_000
+    or RoleOutputLimit(500_000)
 )
 GOAL_CONTRACT_AUDIT_SETTINGS = ModelSettings(
     reasoning={"effort": GOAL_CONTRACT_AUDIT_REASONING_EFFORT},
@@ -198,6 +195,9 @@ request_workbench_agent = Agent(
         "task field. The evidence auditor owns those exact fields.\n"
         "For other task types, preserve applicable artifact_refs, provided_asos, "
         "provided_aso_files, gene/transcript/species context, and task-local inputs. "
+        "If an input table is unavailable, ask once for the table or a readable path. "
+        "Do not also ask the user to transcribe its rows. Defer questions about fields "
+        "the file may supply until it can be inspected. Keep independent choices explicit. "
         "When a compare_aso_sets request explicitly specifies a pooled exon-bound "
         "sequence-metric ranking, put a typed comparison_contract in that task's "
         "context: transcript_id, exon_ordinal, binding_requirement='exact_antisense_in_exon', "
@@ -216,7 +216,9 @@ request_workbench_agent = Agent(
         "literal in the envelope with the original input. Never invent or alter an "
         "identifier, sequence, number, source, path, or task.\n"
         "For answer_question, set context.web_retrieval when correctness depends on "
-        "externally resolvable facts. It contains needed, required, reason, queries, "
+        "externally resolvable facts. Questions confined to interpreting MODAL-ASO "
+        "report fields use installed definitions, with no web lookup needed. "
+        "Respect explicit requests for external sources. The retrieval object contains needed, required, reason, queries, "
         "and source_policy. Prefer retrieval over asking the user for public facts; "
         "ask only for user-specific choices, missing local artifacts, or genuine "
         "ambiguity.\n"

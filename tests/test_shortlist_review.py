@@ -750,11 +750,35 @@ def test_extra_audit_metadata_cannot_approve_unreviewed_fields(tmp_path, monkeyp
     assert len(receipt['recommendations']) == 2
 
 
+def test_reconsideration_preserves_complete_membership_and_independent_audit_objections():
+    panel = [{'id': 'a'}, {'id': 'b'}, {'id': 'c'}]
+    draft = {'recommendations': [{'candidate_id': 'b'}]}
+    issues = [{'candidate_id': 'panel', 'problem': 'Incorrect size in summary.'}]
+    findings = [{'candidate_id': 'b', 'problem': 'Opposing evidence.', 'source_records': [1, 2]}]
+    payload = {'goal': {'candidate_limit': 3}, 'complete_panel': panel,
+               'explanation_scope': review._explanation_scope(panel, ['b'], 2, 3),
+               'selection_contract_result': {'selected_count': 3}, 'evidence': {'unneeded_copy': True}}
+    decision = review._selection_review_input(payload, draft, issues, findings)
+    assert decision['selection_contract_result']['selected_count'] == decision['explanation_scope']['panel_count'] == 3
+    assert decision['complete_panel'] == panel
+    assert decision['draft'] == draft and decision['explanation_scope']['draft_ids'] == ['b']
+    assert decision['findings'] == issues and decision['source_findings'] == findings
+    assert 'evidence' not in decision
+
+
 def test_each_explanation_batch_owns_its_fields_when_auditor_repeats_other_members(tmp_path, monkeypatch):
     monkeypatch.setattr(review, 'MAX_BATCH_MOLECULES', 2)
     audited = []
+    explanations = []
     def repeats_other_members(kind, payload, schema):
         result, metadata = model(kind, payload, schema)
+        if kind in {'explain', 'audit'}:
+            scope = payload['explanation_scope']
+            assert scope['panel_count'] == len(payload['complete_panel']) == 4
+            assert scope['batch_count'] == len(scope['draft_ids']) == 2
+            assert set(payload['selected_ids']) <= set(scope['draft_ids'])
+            if kind == 'explain':
+                explanations.append(scope['batch_number'])
         if kind == 'audit':
             audited.extend(payload['selected_ids'])
             other = next(item['id'] for item in payload['complete_panel'] if item['id'] not in payload['selected_ids'])
@@ -766,6 +790,7 @@ def test_each_explanation_batch_owns_its_fields_when_auditor_repeats_other_membe
     _, _, receipt = run(pool(4), tmp_path, {'candidate_limit': 4})
     assert receipt['status'] == 'completed'
     assert sorted(audited) == sorted(receipt['selected_ids'])
+    assert explanations == [1, 2]
 
 
 @pytest.mark.parametrize('pointer', ['panel_order', '/panel_order', '/complete_panel/0/panel_order'])

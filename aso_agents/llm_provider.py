@@ -17,15 +17,22 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
-from openai import OpenAI
+from openai import OpenAI, Timeout
 
+from aso_agents.evaluation_cost import generation_budget
 from aso_agents.model_defaults import (
-    DEFAULT_MODEL, DEFAULT_SMALL_MODEL, DEFAULT_OPENROUTER_MODEL, DEFAULT_PROVIDER,
+    DEFAULT_ANTHROPIC_MODEL, DEFAULT_MODEL, DEFAULT_SMALL_MODEL, DEFAULT_OPENROUTER_MODEL, DEFAULT_PROVIDER,
+    RoleOutputLimit, provider_retry_count, uses_deepseek,
+)
+from aso_agents.provider_recovery import (
+    LENGTH_CODES, REJECTION_CODES, TRANSIENT_CODES, endpoint_limits, fit_context, interrupt,
+    provider_diagnostics, request_compact_completion, set_output_allowance, transport_interruption,
 )
 from aso_agents.structured_stream import consume_guarded_response, root_array_constraints
 from aso_agents.resource_limits import acquire_resource, defer_resource, resource_cooldown_seconds, scoped_resource_name
 from aso_agents.llm_transport import (
     TransportRetryPolicy,
+    anthropic_request_diagnostic,
     avoid_failed_provider,
     openrouter_credit_error_hint,
     reservation_retry_delay,
@@ -54,6 +61,8 @@ _OPENROUTER_MODEL_ID = re.compile(
 )
 
 _MODEL_NAMES: dict[str, dict[str, str]] = {
+    "anthropic": dict.fromkeys((DEFAULT_MODEL, DEFAULT_SMALL_MODEL, "gpt-5.2-2025-12-11",
+                               "gpt-5-mini-2025-08-07"), DEFAULT_ANTHROPIC_MODEL),
     "openai": {
         DEFAULT_MODEL: "gpt-5.2-2025-12-11",
         DEFAULT_SMALL_MODEL: "gpt-5-mini-2025-08-07",
@@ -78,9 +87,10 @@ _ClientCacheKey = tuple[
     tuple[tuple[str, str], ...],
     float | None,
     int | None,
+    bool,
     bytes,
 ]
-_CLIENT_CACHE: dict[_ClientCacheKey, OpenAI] = {}
+_CLIENT_CACHE: dict[_ClientCacheKey, Any] = {}
 _CLIENT_CACHE_LOCK = threading.Lock()
 
 
@@ -88,11 +98,20 @@ class TransientGenerationError(RuntimeError):
     """The provider explicitly reported a temporary failure before returning a generation."""
 
 
+class ProviderRefusalError(RuntimeError):
+    """A terminal refusal with the provider's public accounting fields."""
+
+    def __init__(self, message, response):
+        super().__init__(message)
+        self.receipt = {key: response.get(key) for key in ("id", "model", "usage")}
+        self.receipt["status"] = "refused"
+
+
 @dataclass(frozen=True)
 class ProviderConfig:
     """Resolved settings for one supported LLM provider."""
 
-    name: Literal["openai", "openrouter"]
+    name: Literal["openai", "openrouter", "anthropic"]
     api_key: str = field(repr=False)
     base_url: str
     default_headers: dict[str, str]
@@ -104,6 +123,7 @@ class ProviderConfig:
     request_timeout_seconds: float | None = None
     max_retries: int | None = None
     structured_output_mode: Literal["json_object", "json_schema"] | None = None
+    unbounded_read: bool = False
 
     def resolve_model(self, logical_model: str) -> str:
         """Resolve a logical model name to the selected provider's request ID."""
@@ -111,7 +131,7 @@ class ProviderConfig:
         if self.name not in _MODEL_NAMES:
             raise ValueError(
                 "LLM model resolution failed: unsupported provider "
-                f"{self.name!r}; expected 'openai' or 'openrouter'."
+                f"{self.name!r}; expected 'openai', 'openrouter' or 'anthropic'."
             )
         if not isinstance(logical_model, str) or not logical_model.strip():
             raise ValueError(
@@ -120,7 +140,7 @@ class ProviderConfig:
             )
 
         requested_model = logical_model.strip()
-        if self.name == "openrouter" and self.model_override is not None:
+        if self.name in {"openrouter", "anthropic"} and self.model_override is not None:
             return self.model_override
 
         registered_model = _MODEL_NAMES[self.name].get(requested_model)
@@ -136,6 +156,8 @@ class ProviderConfig:
                 "slug or a registered logical model ID."
             )
 
+        if self.name == "anthropic" and not requested_model.startswith("claude-"):
+            raise ValueError(f"Expected a Claude API model ID for anthropic, received {requested_model!r}")
         if "/" in requested_model:
             raise ValueError(
                 "LLM model resolution failed for provider 'openai': "
@@ -152,10 +174,10 @@ def selected_provider_name(env: Mapping[str, str] | None = None) -> str:
     if raw_name is None:
         return DEFAULT_PROVIDER
     normalized_name = raw_name.strip().lower()
-    if normalized_name not in {"openai", "openrouter"}:
+    if normalized_name not in _MODEL_NAMES:
         raise ValueError(
             "LLM provider configuration failed: ASO_LLM_PROVIDER must be "
-            f"'openai' or 'openrouter', not {raw_name!r}."
+            f"'openai', 'openrouter' or 'anthropic', not {raw_name!r}."
         )
     return normalized_name
 
@@ -200,6 +222,22 @@ def get_provider_config(
             default_headers={},
             continuation_mode="previous_response_id",
             provider_preferences={},
+        )
+
+    if provider_name == "anthropic":
+        endpoint = _env_value_or_default(source, "ANTHROPIC_BASE_URL", "https://api.anthropic.com")
+        override = source.get("ANTHROPIC_MODEL", "").strip() or None
+        if override and not re.fullmatch(r"claude-[A-Za-z0-9.-]+", override):
+            raise ValueError("ANTHROPIC_MODEL must be a direct Claude API model ID")
+        workspace_id = source.get("ANTHROPIC_WORKSPACE_ID", "").strip() if api_key else ""
+        return ProviderConfig(
+            name="anthropic", api_key=api_key, continuation_mode="stateless",
+            base_url=endpoint,
+            default_headers={"anthropic-workspace-id": workspace_id} if workspace_id else {},
+            provider_preferences={}, model_override=override,
+            max_output_tokens_cap=_parse_optional_integer(source, "ANTHROPIC_MAX_OUTPUT_TOKENS", minimum=1),
+            request_timeout_seconds=_parse_optional_float(source, "ANTHROPIC_TIMEOUT_SECONDS", minimum_exclusive=0),
+            max_retries=_parse_optional_integer(source, "ANTHROPIC_MAX_RETRIES", minimum=0),
         )
 
     headers: dict[str, str] = {}
@@ -337,6 +375,8 @@ def build_hosted_web_search_tool(
     if max_results is not None:
         _require_positive_integer(max_results, "max_results")
 
+    if config.name == "anthropic":
+        return {"type": "web_search_20250305", "name": "web_search", "max_uses": max_uses}
     if config.name == "openai":
         return {"type": "web_search"}
     if config.name != "openrouter":
@@ -377,11 +417,20 @@ def prepare_responses_payload(
             f"logical model {requested_model!r}: {exc}"
         ) from None
     prepared["model"] = resolved_model
+    if isinstance(prepared.get("max_output_tokens"), RoleOutputLimit):
+        if uses_deepseek(config.name, resolved_model):
+            prepared.pop("max_output_tokens")
+        else:
+            prepared["max_output_tokens"] = int(prepared["max_output_tokens"])
     attribution = {
         "provider": config.name,
         "requested_model": requested_model,
         "resolved_model": resolved_model,
     }
+
+    if config.name == "anthropic":
+        from .anthropic_messages import prepare_messages
+        return prepare_messages(prepared, config), attribution
 
     text_config = prepared.get("text")
     text_format = (
@@ -436,7 +485,22 @@ def prepare_responses_payload(
             raise TypeError(
                 "LLM request preparation failed: canonical output schema is missing."
             )
-        from aso_agents.schema_prompt import compact_schema_for_prompt
+        from aso_agents.schema_prompt import compact_audit_input, compact_schema_for_prompt
+
+        compact_audit = (uses_deepseek(config.name, resolved_model)
+                         and output_schema_name == "aso_goal_contract_audit_evidence_bound")
+        if compact_audit:
+            items = prepared.get("input")
+            if isinstance(items, str):
+                prepared["input"] = compact_audit_input(items)
+            elif isinstance(items, list):
+                for item in items:
+                    if not isinstance(item, dict) or item.get("role") != "user":
+                        continue
+                    for part in item.get("content") or ():
+                        if (isinstance(part, dict) and part.get("type") == "input_text"
+                                and isinstance(part.get("text"), str)):
+                            part["text"] = compact_audit_input(part["text"])
 
         schema_instruction = (
             "Return exactly one JSON value satisfying the following canonical JSON "
@@ -445,7 +509,7 @@ def prepare_responses_payload(
             "not add aliases or commentary.\n\n"
             f"Schema name: {output_schema_name}\n"
             + json.dumps(
-                compact_schema_for_prompt(canonical_output_schema),
+                compact_schema_for_prompt(canonical_output_schema, share_choices=compact_audit),
                 ensure_ascii=False,
                 separators=(",", ":"),
                 sort_keys=True,
@@ -576,7 +640,22 @@ def create_response(
     payload: Mapping[str, Any],
     config: ProviderConfig | None = None,
 ) -> dict[str, Any]:
-    """Send one Responses request and return its plain-dictionary response."""
+    """Send a model request, resuming a bounded hosted-tool pause when necessary."""
+    resolved = get_provider_config() if config is None else config
+    for continuation in range(4):
+        data = _create_response_once(payload, resolved)
+        if resolved.name != "anthropic" or data.get("stop_reason") != "pause_turn":
+            return data
+        if continuation == 3:
+            interrupt("pause_turn", "Claude paused before completing this turn.")
+        inputs = payload["input"]
+        if isinstance(inputs, str):
+            inputs = [{"role": "user", "content": inputs}]
+        payload = {**payload, "input": [*inputs, data.replay_item]}
+    raise AssertionError("unreachable")
+
+
+def _create_response_once(payload: Mapping[str, Any], config: ProviderConfig) -> dict[str, Any]:
 
     from aso_agents.telemetry import (
         begin_llm_call,
@@ -585,29 +664,32 @@ def create_response(
         instrument_openrouter_request,
     )
 
-    resolved_config = get_provider_config() if config is None else config
+    resolved_config = config
+    prepared, attribution = prepare_responses_payload(payload, resolved_config)
+    deepseek = uses_deepseek(resolved_config.name, prepared["model"])
+    claude = resolved_config.name == "anthropic"
+    recover = deepseek or claude
+    provider_label = "Claude" if claude else "DeepSeek"
+    default_retries = provider_retry_count(resolved_config.max_retries) if recover else 0
     retry_policy = (
-        TransportRetryPolicy.from_env()
-        if resolved_config.name == "openrouter"
+        TransportRetryPolicy.from_env(default_retries=default_retries)
+        if resolved_config.name in {"openrouter", "anthropic"}
         else TransportRetryPolicy()
     )
     automatic_reservation_retry = (resolved_config.name == "openrouter" and resolved_config.max_retries != 0
                                    and "ASO_LLM_TRANSPORT_RETRIES" not in os.environ)
-    if retry_policy.retries:
+    if retry_policy.retries or recover:
         # Own retries here so waits release admission slots and publish a
         # provider-wide cooldown instead of multiplying hidden SDK retries.
-        resolved_config = replace(resolved_config, max_retries=0)
-    prepared, attribution = prepare_responses_payload(payload, resolved_config)
+        resolved_config = replace(resolved_config, max_retries=0, unbounded_read=deepseek)
     stream_constraints = root_array_constraints(payload)
 
     if not resolved_config.api_key.strip():
-        credential_name = _credential_variable(resolved_config.name)
         raise RuntimeError(
             "LLM client configuration failed for provider "
             f"'{attribution['provider']}', logical model "
             f"{attribution['requested_model']!r}, resolved model "
-            f"{attribution['resolved_model']!r}. Set {credential_name} for "
-            f"ASO_LLM_PROVIDER={resolved_config.name}."
+            f"{attribution['resolved_model']!r}. {provider_credential_help({'ASO_LLM_PROVIDER': resolved_config.name})}"
         )
 
     try:
@@ -627,6 +709,9 @@ def create_response(
         ) from None
 
     resource_name = str(os.environ.get("ASO_LLM_CALL_RESOURCE") or "").strip()
+    # An implicit retry policy must not serialize healthy jobs on a new
+    # single-slot route. Join the cooldown queue only after a transient fault.
+    retry_only = recover and not resource_name and "ASO_LLM_TRANSPORT_RETRIES" not in os.environ
     if retry_policy.retries and not resource_name:
         route = resolved_config.provider_preferences.get("only") or [resolved_config.name]
         resource_name = scoped_resource_name("llm_transport", "_".join(route))
@@ -634,24 +719,34 @@ def create_response(
     # window only when the first retryable failure has actually arrived.
     retry_started: float | None = None
     reservation_resource = None
-    if automatic_reservation_retry or retry_policy.retries:
+    if resolved_config.name == "openrouter" and (automatic_reservation_retry or retry_policy.retries):
         key_digest = hashlib.sha256(resolved_config.api_key.encode()).hexdigest()[:16]
         reservation_resource = scoped_resource_name("openrouter_reservations", key_digest)
     retrying_reservation = False
+    adjusted_context = compact_retry = False
+    retry_wait = 0.0
     for attempt in range(max(retry_policy.retries, int(automatic_reservation_retry)) + 1):
+        # A route may have narrowed after a provider fault. Use cached endpoint
+        # metadata for the remaining routes and retain any stricter user cap.
+        context = set_output_allowance(client, prepared) if deepseek else None
         # Only requests affected by a provider reservation queue for its release.
         waiting = reservation_resource and (
             retrying_reservation or resource_cooldown_seconds(reservation_resource) > 0
         )
         reservation = acquire_resource(reservation_resource) if waiting else nullcontext()
-        admit_route = resource_name and (not waiting or resource_name != reservation_resource)
+        admit_route = (resource_name and (not retry_only or retry_started is not None)
+                       and (not waiting or resource_name != reservation_resource))
         admission = acquire_resource(resource_name) if admit_route else nullcontext()
-        with reservation, admission:
+        with reservation, admission, generation_budget(resolved_config.name, attribution["resolved_model"]) as hold:
             pending_call = begin_llm_call(attribution)
             call_prepared = copy.deepcopy(prepared)
             instrument_openrouter_request(call_prepared, pending_call)
             try:
-                if stream_constraints:
+                if resolved_config.name == "anthropic":
+                    from .anthropic_messages import send_messages
+                    response = send_messages(client, call_prepared, stream_constraints,
+                                             report_model_limit=True)
+                elif stream_constraints:
                     call_prepared["stream"] = True
                     response = consume_guarded_response(
                         client.responses.create(**call_prepared), stream_constraints,
@@ -660,37 +755,65 @@ def create_response(
                     response = client.responses.create(**call_prepared)
             except Exception as exc:
                 details = transport_error_details(exc)
+                reason = details.get("provider_reason")
+                if (deepseek and not adjusted_context and attempt < retry_policy.retries
+                        and details.get("headers", {}).get("x-should-retry") != "false"
+                        and fit_context(prepared, details, context)):
+                    adjusted_context = True
+                    fail_llm_call(pending_call, status="context_retry", error_type=reason,
+                                  transport_details={**details, "attempt": attempt + 1, "will_retry": True})
+                    continue
                 hint = reservation_retry_delay(details) if reservation_resource else None
                 retries = max(retry_policy.retries, int(hint is not None and automatic_reservation_retry))
                 delay = retry_policy.delay(attempt, details) if retries else 0.0
                 eligible = hint is not None or retryable_transport_error(exc, details)
+                if (claude and details.get("headers", {}).get("x-should-retry") != "false"
+                        and (details.get("status_code") == 529 or reason == "overloaded_error")):
+                    eligible = True
+                # Mid-stream SDK errors can carry a canonical provider code
+                # without an HTTP status. Respect an explicit no-retry header.
+                if (deepseek and reason in TRANSIENT_CODES and "status_code" not in details
+                        and details.get("headers", {}).get("x-should-retry") != "false"):
+                    eligible = True
+                # A 402 can carry both payment_required and an explicit temporary
+                # in-flight reservation. Only the latter with Retry-After can wait.
+                if deepseek and reason in REJECTION_CODES | LENGTH_CODES and hint is None:
+                    eligible = False
+                interruption = transport_interruption(details, eligible) if recover else None
                 if eligible and retry_started is None:
                     retry_started = time.monotonic()
                 will_retry = (
                     eligible and retry_started is not None and attempt < retries
-                    and time.monotonic() - retry_started + delay <= retry_policy.budget_seconds
+                    and (retry_wait if recover else time.monotonic() - retry_started) + delay <= retry_policy.budget_seconds
                 )
                 if hint is not None and retries:
                     retrying_reservation = True
                     if delay <= retry_policy.budget_seconds:
                         defer_resource(reservation_resource, delay)
-                elif retry_policy.retries and eligible:
+                elif retry_policy.retries and eligible and (will_retry or not retry_only):
                     defer_resource(resource_name, delay)
                 details.update({
                     "attempt": attempt + 1, "will_retry": will_retry,
                     "cooldown_seconds": round(delay, 3) if eligible else 0.0,
                 })
-                if will_retry and hint is None:
+                if will_retry and hint is None and not claude:
                     details["excluded_providers_for_retry"] = avoid_failed_provider(prepared, details)
                 fail_llm_call(
                     pending_call,
-                    status="transport_retry" if will_retry else "transport_error",
+                    status="transport_retry" if will_retry else "interrupted" if interruption else "transport_error",
                     error_type=type(exc).__name__,
                     transport_details=details,
                 )
                 if will_retry:
+                    retry_wait += delay
                     continue
                 hint = openrouter_credit_error_hint(details) if resolved_config.name == "openrouter" else ""
+                if claude and (diagnostic := anthropic_request_diagnostic(exc)):
+                    _, hint = diagnostic
+                if interruption:
+                    code = details.get("status_code")
+                    prefix = f"HTTP {code}. " if code else ""
+                    interrupt(interruption, prefix + (hint or f"{provider_label} request interrupted ({interruption})."))
                 raise RuntimeError(
                     "LLM API transport failed for provider "
                     f"'{attribution['provider']}', logical model "
@@ -727,6 +850,8 @@ def create_response(
                     f"{attribution['resolved_model']!r} ({type(exc).__name__})."
                 ) from None
 
+            if hold is not None:
+                hold.settle(response_data)
             # Responses can report a provider failure inside an HTTP 200
             # envelope. It must follow the same bounded recovery path as a
             # retryable HTTP exception, retaining usage from every attempt.
@@ -735,20 +860,52 @@ def create_response(
                 str(raw_error.get("code") or "").strip()
                 if isinstance(raw_error, Mapping) else ""
             )
-            if (
-                retry_policy.retries
-                and str(response_data.get("status") or "").lower() == "failed"
-                and error_code in {"server_error", "rate_limit_exceeded"}
-            ):
+            response_status = str(response_data.get("status") or "").strip().lower()
+            diagnostics = provider_diagnostics(response_data) if deepseek else {}
+            reason = diagnostics.get("provider_reason", error_code)
+            if (deepseek and response_status == "failed"
+                    and reason not in LENGTH_CODES | REJECTION_CODES | TRANSIENT_CODES
+                    and reason not in {"refusal", "content_filter", "content_policy_violation",
+                                       "safety", "moderation_blocked", "invalid_structured_output"}):
+                reason = "provider_error"
+            incomplete = response_data.get("incomplete_details")
+            unfinished = incomplete.get("reason") if isinstance(incomplete, Mapping) else None
+            length_stop = response_status == "incomplete" and unfinished in {
+                "max_output_tokens", "model_context_window_exceeded", "max_tokens", "length",
+            }
+            rejected = response_status == "failed" and reason in LENGTH_CODES | REJECTION_CODES | {"provider_error"}
+            if (recover and length_stop) or (deepseek and rejected):
+                if length_stop:
+                    reason = ("context_length_exceeded" if unfinished == "model_context_window_exceeded"
+                              else "max_output_tokens")
+                retry = False
+                if attempt < retry_policy.retries:
+                    if deepseek and not adjusted_context and fit_context(prepared, diagnostics, context):
+                        adjusted_context = retry = True
+                    elif length_stop and not compact_retry and request_compact_completion(prepared):
+                        compact_retry = retry = True
+                fail_llm_call(
+                    pending_call, status="length_retry" if retry else "interrupted",
+                    error_type=reason, response=response_data,
+                    transport_details={**diagnostics, "attempt": attempt + 1, "will_retry": retry,
+                                       "response_status": response_status},
+                )
+                if retry:
+                    continue
+                interrupt(reason, f"{provider_label} did not return a complete response ({reason}).")
+            transient = (reason in TRANSIENT_CODES if deepseek
+                         else error_code in {"server_error", "rate_limit_exceeded"})
+            if (retry_policy.retries or deepseek) and response_status == "failed" and transient:
                 if retry_started is None:
                     retry_started = time.monotonic()
-                details = {"response_status": "failed", "error_code": error_code}
+                details = {"response_status": "failed", "error_code": error_code, **diagnostics}
                 delay = retry_policy.delay(attempt, details)
                 will_retry = (
                     attempt < retry_policy.retries
-                    and time.monotonic() - retry_started + delay <= retry_policy.budget_seconds
+                    and (retry_wait if recover else time.monotonic() - retry_started) + delay <= retry_policy.budget_seconds
                 )
-                defer_resource(resource_name, delay)
+                if resource_name and retry_policy.retries and (will_retry or not retry_only):
+                    defer_resource(resource_name, delay)
                 details.update({
                     "attempt": attempt + 1, "will_retry": will_retry,
                     "cooldown_seconds": round(delay, 3),
@@ -759,20 +916,27 @@ def create_response(
                     )
                 fail_llm_call(
                     pending_call,
-                    status="transport_retry" if will_retry else "transport_error",
+                    status="transport_retry" if will_retry else "interrupted" if deepseek else "transport_error",
                     error_type=error_code, transport_details=details,
                     response=response_data,
                 )
                 if will_retry:
+                    retry_wait += delay
                     continue
+                if deepseek:
+                    interrupt(reason, f"{provider_label} request interrupted ({reason}).")
                 raise RuntimeError(
                     "LLM API response transport failed for provider "
                     f"'{attribution['provider']}', resolved model "
                     f"{attribution['resolved_model']!r} ({error_code})."
                 ) from None
 
+            if (recover and response_status == "incomplete"
+                    and unfinished not in ("invalid_structured_output", "content_filter", "pause_turn")):
+                fail_llm_call(pending_call, status="interrupted", error_type="incomplete_response",
+                              response=response_data, transport_details={"response_status": response_status})
+                interrupt("incomplete_response", f"{provider_label} returned an incomplete response.")
             complete_llm_call(pending_call, response_data)
-            response_status = str(response_data.get("status") or "").strip().lower()
             if response_status == "failed":
                 raw_error = response_data.get("error")
                 if isinstance(raw_error, Mapping):
@@ -792,26 +956,36 @@ def create_response(
                     error_parts = [str(raw_error).strip()] if str(raw_error or "").strip() else []
                 failure_detail = "; ".join(error_parts) or "provider returned status=failed"
                 exception = RuntimeError
-                if (resolved_config.name == "openrouter" and error_code == "server_error"
+                if (not deepseek and resolved_config.name == "openrouter" and error_code == "server_error"
                         and "ASO_LLM_TRANSPORT_RETRIES" not in os.environ):
                     exception = TransientGenerationError
-                raise exception(
+                message = (
                     "LLM API response failed for provider "
                     f"'{attribution['provider']}', logical model "
                     f"{attribution['requested_model']!r}, resolved model "
                     f"{attribution['resolved_model']!r}: {failure_detail}."
                 )
+                if resolved_config.name == "anthropic" and error_code == "refusal":
+                    raise ProviderRefusalError(message, response_data)
+                raise exception(message)
+            if resolved_config.name == "anthropic" and hasattr(response, "replay_item"):
+                return response
             return response_data
 
 
 def reset_provider_runtime_for_tests() -> None:
     """Clear cached SDK clients so tests cannot retain runtime configuration."""
 
+    from .anthropic_messages import _model_output_limit
     with _CLIENT_CACHE_LOCK:
         _CLIENT_CACHE.clear()
+        endpoint_limits.cache_clear()
+        _model_output_limit.cache_clear()
 
 
 def _credential_variable(provider_name: str) -> str:
+    if provider_name == "anthropic":
+        return "ANTHROPIC_API_KEY"
     if provider_name == "openai":
         return "OPENAI_API_KEY"
     if provider_name == "openrouter":
@@ -896,6 +1070,7 @@ def _client_cache_key(config: ProviderConfig) -> _ClientCacheKey:
         tuple(sorted(config.default_headers.items())),
         config.request_timeout_seconds,
         config.max_retries,
+        config.unbounded_read,
         hmac.digest(
             _CREDENTIAL_FINGERPRINT_KEY,
             config.api_key.encode("utf-8"),
@@ -904,12 +1079,11 @@ def _client_cache_key(config: ProviderConfig) -> _ClientCacheKey:
     )
 
 
-def _get_client(config: ProviderConfig) -> OpenAI:
+def _get_client(config: ProviderConfig) -> Any:
     if not config.api_key.strip():
-        credential_name = _credential_variable(config.name)
         raise RuntimeError(
             f"LLM provider configuration failed for '{config.name}': "
-            f"Set {credential_name} for ASO_LLM_PROVIDER={config.name}."
+            f"{provider_credential_help({'ASO_LLM_PROVIDER': config.name})}"
         )
 
     cache_key = _client_cache_key(config)
@@ -930,9 +1104,19 @@ def _get_client(config: ProviderConfig) -> OpenAI:
             )
             if config.request_timeout_seconds is not None:
                 client_kwargs["timeout"] = config.request_timeout_seconds
+            elif config.unbounded_read:
+                client_kwargs["timeout"] = Timeout(None, connect=35.0, write=120.0, pool=35.0)
         if config.default_headers:
             client_kwargs["default_headers"] = dict(config.default_headers)
-        client = OpenAI(**client_kwargs)
+        if config.name == "anthropic":
+            from anthropic import Anthropic
+            if config.max_retries is not None:
+                client_kwargs["max_retries"] = config.max_retries
+            if config.request_timeout_seconds is not None:
+                client_kwargs["timeout"] = config.request_timeout_seconds
+            client = Anthropic(**client_kwargs)
+        else:
+            client = OpenAI(**client_kwargs)
         _CLIENT_CACHE[cache_key] = client
         return client
 

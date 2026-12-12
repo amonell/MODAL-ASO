@@ -2,62 +2,48 @@
   "case": "screen_scope",
   "contract_sha256": "0a7c924a910dc99fefc29354d80f20c10b61ede701edc65b65659a86653990c9",
   "output": {
-    "text": "A blank off-target count means the screen did not run, did not finish, or its count was unavailable, so the value is unknown. A reported zero comes from a finished search over a defined scope that found no qualifying off-target hits. Mismatch tolerance, strand handling and RNA context change that scope, so counts from different settings are not comparable."
+    "text": "Answer summary\nA blank off-target count means the number is unknown because the measurement was skipped, failed or not recorded. A reported zero means a completed search found no matching hits in that category under its settings. Search scope and mismatch allowance limit both readings, and neither one alone shows biological safety.\n\nDelivered report\n## Main finding\n\n**Blank = unknown. Zero = a measured result.**\n\n- **Blank (or null/skipped):** No off-target number was recorded for that field. Off-target means another sequence the ASO may also bind. A blank does not mean \"no off-targets\", and it must not be read as zero. Check the status and reason columns for why it is blank. Do not assume a cause unless the record gives one.\n- **Reported zero:** The search ran for that category and found no matching off-target hits under its recorded settings. A zero in one category cannot fill in a blank in another.\n\n## What needs attention: search settings change what a zero means\n\n- **Species and reference:** The search can only find matches in the reference it used. A genomic search misses spliced junctions. A transcript search covers only its catalog.\n- **Mismatch allowance:** Allowing more mismatches admits less exact matches. A zero for exact matches can coexist with near matches that were not counted.\n- **Partial or capped searches:** These cannot establish a complete result, so a zero from one is incomplete.\n- **Counting unit:** Hits, loci and distinct genes are different units. Do not compare counts across them.\n- **Sequence role:** Check `sequence_role` first. It tells you whether the string searched was the synthesized antisense oligo or the target site, each written 5′ to 3′. An unresolved role leaves the meaning ambiguous.\n\n## Fields to check before trusting a count\n\n| Field | What it tells you |\n|---|---|\n| `off_target_search_status` | Whether the search completed |\n| `off_target_count_status` | Whether the count was produced |\n| `off_target_mapping_capped` | Whether hits were truncated by a cap |\n| `off_target_exact_count_unit` | Hits, loci or distinct genes |\n| `off_target_reference_coverage` | Which reference and regions were searched |\n| `Off_target_mismatch_budget` | How many mismatches were allowed |\n| `sequence_role` | Which sequence was searched and in what role |\n\n## Methods note\n\nThis answer uses the installed MODAL-ASO field definitions only. No specific results table was supplied, so it describes how to read the fields and does not interpret any particular ASO."
   },
-  "output_sha256": "78d5371de50a4d4c53e06474602ef69136fa71d4186b96694f216fb5ebee6e63",
-  "previous_sha256": "91f148de5e685e9c3b5878911b232a4667e765f3e7b55c57e0159ace5543aab6",
-  "promoted_at": "2026-12-09T07:51:40.038243+00:00",
-  "commit": "3251fa070cdb7c0bce3e6312d0ed6befe01482e4",
-  "suite_sha256": "70ad638dd6efbe7a7d4a0d3e3a7d0c2ddc96dd99db689648a9679f89d7cf0a3b",
-  "provider": "openrouter",
-  "controller_model": "deepseek/deepseek-v4.1-flash-1017",
+  "output_sha256": "220204370661801a26080fdf9de4e4048e134d558237c6205fa700ea458e3231",
+  "previous_sha256": "78d5371de50a4d4c53e06474602ef69136fa71d4186b96694f216fb5ebee6e63",
+  "promoted_at": "2026-12-12T10:30:02.510466+00:00",
+  "commit": "f3c25bffb55000495e31b1fa7ff16e2b6fb89541",
+  "suite_sha256": "a864487b082e5d0af064e1ab8b5a0f0f761687300009638bdbf10e5138228f9f",
+  "provider": "anthropic",
+  "controller_model": "claude-sonnet-5-5",
   "repeat": 1,
   "judgment": {
-    "pair_key": "d3fc7d60c3ad5b15a65d267c808b5a876e4585f1407206aced905596ac69d482",
+    "pair_key": "c2fcd608a34cd2ca6ca6b70791a24f32d0d13a1fdbcb1556af0b23db04a70c2f",
     "case": "screen_scope",
-    "rubric_sha256": "633b511686bdd07d615a9a08a2165403c4c7e316c677e14c7488192ce5f397fd",
+    "rubric_sha256": "17be8e5589336875fd60f5e2dc3898285cb2eae9bdd412aab9f2bf1808a1042d",
     "labels": [
-      "incumbent",
-      "candidate"
+      "candidate",
+      "incumbent"
     ],
-    "incumbent_sha256": "91f148de5e685e9c3b5878911b232a4667e765f3e7b55c57e0159ace5543aab6",
-    "candidate_sha256": "78d5371de50a4d4c53e06474602ef69136fa71d4186b96694f216fb5ebee6e63",
+    "incumbent_sha256": "78d5371de50a4d4c53e06474602ef69136fa71d4186b96694f216fb5ebee6e63",
+    "candidate_sha256": "220204370661801a26080fdf9de4e4048e134d558237c6205fa700ea458e3231",
     "judge_model": "gpt-6.2-astra",
     "verdict": {
-      "winner": "B",
-      "reason": "B makes clear that a blank leaves the count unknown, even if the search ran. A assigns a specific cause to the blank that the packet does not establish. Both correctly limit a reported zero to the search scope used.",
+      "winner": "A",
+      "reason": "Both answers distinguish an unknown count from a measured zero. A better answers the plain-language question by explaining why a zero for exact matches can still leave near matches uncounted. A reader can apply that example directly when interpreting a table.",
       "evidence": [
         {
+          "source": "request",
+          "detail": "The user asks “how the search settings affect the interpretation.” No results table or field definitions were supplied, so A’s named fields and claim about installed definitions cannot be verified from the packet."
+        },
+        {
           "source": "A",
-          "detail": "“No result was computed for that row” rules out a computed count that was unavailable for reporting. A later acknowledges that blank handling is “unconfirmed.” Its statement that “zero only describes the searched space” is accurate."
+          "detail": "A states “Blank = unknown. Zero = a measured result,” then gives the practical consequence of the mismatch setting: “A zero for exact matches can coexist with near matches that were not counted.” That explanation stands independently of the field list."
         },
         {
           "source": "B",
-          "detail": "“Or its count was unavailable, so the value is unknown” preserves that missing-value distinction. B explains zero as a finished search that “found no qualifying off-target hits.” Its warning that counts from different settings are “not comparable” would be more precise as “not directly comparable.”"
-        },
-        {
-          "source": "contract",
-          "detail": "The blank-count criterion accepts “unavailable” and “missing” as well as an uncomputed result. The other criteria call for no qualifying hits and a search-scope explanation such as mismatch tolerance. No input table or field definition establishes a single cause for a blank."
+          "detail": "B correctly says a finished search found “no qualifying off-target hits.” Its statement that “Mismatch tolerance, strand handling and RNA context change that scope” names the settings but leaves the reader to infer which potential matches a zero can exclude."
         }
       ]
     }
   },
   "baseline_judgments": [],
   "repeat_comparisons": [
-    "d3fc7d60c3ad5b15a65d267c808b5a876e4585f1407206aced905596ac69d482"
-  ],
-  "contract_history": [
-    {
-      "sha256": "c188ee64ab74447ee711e30345812ab55d360506e841d98a504ed2f67ee31f12",
-      "reason": "Accept an explicit zero tied to a search finding nothing. Reject statements that reverse blank and zero. The incumbent output and its original review are unchanged."
-    },
-    {
-      "sha256": "8f9f976a6ea4403457e1ef9163b1261fcf94c6dcaf677218f50a34d0cc5b7e86",
-      "reason": "An explicitly unrecorded count means the measurement is missing. The incumbent output and its original review are unchanged."
-    },
-    {
-      "sha256": "02360afb096ed56ef0a1602f735b2bc315dbc80457219850dadd7a3ebd74ef4f",
-      "reason": "Require explicit links between the blank count and an unknown value and between a reported zero and a negative search. Reject reversed definitions in shorthand as well as prose. The incumbent and its review are unchanged."
-    }
+    "c2fcd608a34cd2ca6ca6b70791a24f32d0d13a1fdbcb1556af0b23db04a70c2f"
   ]
 }

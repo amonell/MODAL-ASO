@@ -12,6 +12,7 @@ from typing import Any, Callable, Dict, Iterator, Optional
 
 from agents import Runner
 from .chemistry_contracts import UnsupportedChemistryError
+from .provider_recovery import ProviderInterruption, interruptible_turn
 
 from .pipeline_controller_agent import pipeline_controller_agent
 from .pipeline_tools import (
@@ -267,6 +268,31 @@ class _RunController:
         self.path = _live_state_path(state_path)
         self.agent = copy(pipeline_controller_agent)
         self.agent.tools = [self._bind(tool) for tool in pipeline_controller_agent.tools]
+        self.agent.final_output_from_tool = self._verified_completion
+
+    def _verified_completion(self, name: str, result: Any) -> Optional[str]:
+        """End only after this controller's finalizer and saved checks agree."""
+        if (name != "finalize_run_state" or not isinstance(result, dict)
+                or result.get("status") != "ok" or result.get("terminal_status") != "run_complete"):
+            return None
+        path = _live_state_path(self.path)
+        if _canonical_state_path(result.get("state_path")) != str(path):
+            return None
+        saved = _infer_status_from_state(path)
+        integrity = saved.get("integrity")
+        if (saved.get("status") != "run_complete" or saved.get("state_status") != "completed"
+                or saved.get("state_phase") != "pipeline_complete" or saved.get("pending_questions")
+                or not isinstance(integrity, dict) or integrity.get("ok") is not True
+                or integrity.get("blocking_errors")):
+            return None
+        # The caller rereads the canonical record for paths, planning, review
+        # status, integrity and warnings, just as for a model-written reply.
+        return json.dumps({
+            "status": "run_complete", "terminal_status": "run_complete",
+            "completion_source": "verified_run_state", "state_path": str(path),
+            "run_dir": saved.get("run_dir"),
+            "stop_reason": (saved.get("planning") or {}).get("stop_reason") or "integrity_ok",
+        }, ensure_ascii=False)
 
     def _bind(self, tool: Callable[..., Dict[str, Any]]) -> Callable[..., Dict[str, Any]]:
         signature = inspect.signature(tool)
@@ -436,6 +462,20 @@ def _first_deterministic_action(planning: Dict[str, Any]) -> Optional[Dict[str, 
     return None
 
 
+def _provider_pause(state_path: Path, exc: ProviderInterruption, tool: str = "") -> Dict[str, Any]:
+    # Keep the last durable planning state. Advancing it or assigning a stage
+    # failure here would consume a scientific repair attempt on an empty turn.
+    live_path = _live_state_path(state_path)
+    if tool:
+        _mark_deterministic_tool_finished(live_path, tool, "interrupted")
+    result = _infer_status_from_state(live_path)
+    interruption = {"kind": "provider_interruption", "reason": exc.reason, "message": str(exc)}
+    if tool:
+        interruption["tool"] = tool
+    result.update(status="interrupted", state_path=str(live_path), interruption=interruption)
+    return result
+
+
 def _run_planned_next_action_once(
     state_path: Path,
     event_callback: Optional[Callable[[Dict[str, Any]], None]] = None,
@@ -474,8 +514,10 @@ def _run_planned_next_action_once(
     })
     tool_result: Any = {"status": "interrupted"}
     try:
-        with _termination_signal_guard():
+        with _termination_signal_guard(), interruptible_turn():
             tool_result = tool(**arguments)
+    except ProviderInterruption as exc:
+        return _provider_pause(state_path, exc, tool_name)
     except KeyboardInterrupt:
         live_path = _live_state_path(state_path)
         _mark_deterministic_tool_failed(
@@ -498,8 +540,7 @@ def _run_planned_next_action_once(
         live_path = _live_state_path(state_path)
         tool_result = tool_module.request_clarification(
             state_path=str(live_path),
-            questions=["The requested chemistry cannot be used with these design requirements. "
-                       "Which chemistry or design requirement would you like to change?"],
+            questions=[f"{exc.reason} Which chemistry or design requirement would you like to change?"],
             reason=exc.reason, context=exc.reason,
             clarification_kind="goal_intake", restart_stage="intake")
     except Exception as exc:
@@ -734,12 +775,16 @@ def run_agentic_pipeline(
             return deterministic
 
     controller = _RunController(existing_state_path_resolved)
-    run_result = Runner._run_sync(
-        controller.agent,
-        input=json.dumps(controller_input, ensure_ascii=False),
-        max_steps=max_steps,
-        event_callback=event_callback,
-    )
+    try:
+        with interruptible_turn():
+            run_result = Runner._run_sync(
+                controller.agent,
+                input=json.dumps(controller_input, ensure_ascii=False),
+                max_steps=max_steps,
+                event_callback=event_callback,
+            )
+    except ProviderInterruption as exc:
+        return _provider_pause(controller.path, exc)
     parsed = _parse_json_object(run_result.final_output)
     parsed.setdefault("controller_agent", pipeline_controller_agent.name)
     parsed.setdefault("controller_steps", len(run_result.responses or []))

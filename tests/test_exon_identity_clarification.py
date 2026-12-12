@@ -21,6 +21,69 @@ def unavailable(monkeypatch):
     monkeypatch.setattr(naming, '_read', lambda *_: (_ for _ in ()).throw(OSError('source unavailable')))
 
 
+@pytest.mark.parametrize("reply,external,restart", [
+    ("Ordinal 3 on ENST00000000001.2.", True, "resolution"),
+    ("Ordinal 2.", True, "resolution"),
+    ("Ordinal 1.", True, "intake"),
+    ("Ordinal 3 on ENST00000000001.1.", True, "intake"),
+    ("Ordinal 3. Change the scope too.", True, "intake"),
+    ("Ordinal 3.", False, "intake"),
+])
+def test_only_a_confirmed_offered_ordinal_reuses_the_reviewed_goal(
+        tmp_path, monkeypatch, reply, external, restart):
+    from aso_agents.transcript_rules import numbering_instruction, resolve_transcript_rule
+
+    root, entry = fixture()
+    mock_sources(monkeypatch, root)
+    monkeypatch.setattr(pipeline, "provider_credentials_available", lambda: False)
+    goal = goal_for(entry)
+    rule = "canonical protein-coding transcript"
+    request = f"Review exon 2. Use the {rule} and its exon numbering."
+    selected = entry["transcript_id"]
+    versioned = entry["metadata"]["versioned_id"]
+    goal.update(transcript_id=selected, transcript_lock={"kind": "explicit_id", "value": selected},
+                transcript_rule_resolution={"status": "resolved", "rule": rule,
+                    "selected_transcript_id": selected, "annotation": {"versioned_id": versioned},
+                    "numbering_instruction": numbering_instruction(rule, request, versioned)})
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    state = {"run_dir": str(run_dir), "request": request, "status": "resolution_ready",
+             "phase": "resolution_ready", "force_rerun_stages": [],
+             "active_runner": {"tool": "tool_resolve_isoforms_and_sites"}}
+    path = str(tmp_path / "state.json")
+    pipeline._save_state(path, state)
+    result = pipeline._prepare_exon_identity_for_execution(
+        path, str(run_dir), {}, goal, {"structured_goal": goal})
+    assert result.get("needs_user_input"), result
+    assert len(result["questions"]) == 1 and "ordinal 3" in result["questions"][0]
+    pipeline.submit_clarification_answers(path, [reply])
+    if external:
+        state = pipeline._load_state(path)
+        state["clarification"]["answer_source"] = "external_user"
+        pipeline._save_state(path, state)
+    status = pipeline.apply_clarification_to_goal(path)
+    assert status["restart_stage"] == restart
+    if restart == "resolution":
+        assert pipeline.restart_from_stage(path, restart, status["issue_summary"])["status"] == "ok"
+        current = pipeline._load_structured_goal_for_clarification_preseed(pipeline._load_state(path))
+        resolve_transcript_rule(None, current, {}, request + "\n" + reply)
+        require_resolved_exon_identities(current)
+        assert identity.resolved_exon_requests(current)[0]["resolved_transcript_ordinal"] == int(reply[8])
+
+
+@pytest.mark.parametrize("field,key,accession", [
+    ("design_programs", "transcript_id", "ENST00000000001.4"),
+    ("evaluation_targets", "reference_transcript_id", "NM_001234.2"),
+    ("explicit_splice_targets", "transcript_id", "ENSMUST00000000555.2"),
+])
+def test_coordinates_do_not_override_a_named_numbering_reference(field, key, accession):
+    goal = {"explicit_splice_targets": [{"chrom": "chr2", "start": 30, "end": 55, "strand": "+"}]}
+    goal.setdefault(field, [{}])[0][key] = accession
+    assert pipeline._structured_goal_has_user_transcript_scope(goal)
+    assert pipeline._seed_explicit_coordinate_splice_resolution(goal, {}, object()) == {}
+    assert "resolved_transcript_strategy" not in goal
+
+
 def define_group(goal):
     goal['splice_isoform_objectives'] = [{'objective_scope': 'aggregate_class',
         'reference_accession': 'ENST00000000001.2', 'desired_abundance': 'decrease',

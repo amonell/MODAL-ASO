@@ -7,6 +7,50 @@ import re
 from typing import Any, Dict
 
 
+def report_field_definitions() -> Dict[str, str]:
+    """Installed field meanings for the answer agent and the public output guide.
+
+    Keep these independent of user input and of observations in a particular run.
+    Return a fresh mapping so enriching one task cannot change a later answer.
+    """
+    return {
+        "Missing and numeric values": (
+            "A blank, null or skipped measurement leaves the value unknown. Check the status and "
+            "reason to learn why. A reported zero is a numeric result for that field. It cannot "
+            "fill another missing measurement."
+        ),
+        "Off-target counts": (
+            "A zero in a completed search means no matching off-target hits were found in the "
+            "reported category under those settings. Check off_target_search_status, "
+            "off_target_count_status and off_target_mapping_capped. A partial or capped search "
+            "cannot establish a complete result. Check off_target_exact_count_unit before "
+            "comparing hits, loci or distinct genes."
+        ),
+        "Search scope": (
+            "The species, reference and mismatch allowance determine which matches a search can "
+            "find. A genomic search misses spliced junctions. A transcript search covers its "
+            "catalog. Allowing more mismatches admits less exact matches, so a zero for exact "
+            "matches can coexist with near matches. Check off_target_reference_coverage and "
+            "Off_target_mismatch_budget. Counts alone cannot establish biological safety."
+        ),
+        "Sequence roles": (
+            "Check sequence_role before interpreting a source string. target_binding_sequence "
+            "describes the target site and synthesized_antisense_sequence describes the oligo, "
+            "each written from 5′ to 3′. An unresolved role remains ambiguous."
+        ),
+        "Splice predictions": (
+            "Read each predicted change with its transcript, site, prediction model and simulated "
+            "perturbation. Deletion and masking can yield different estimates. A single site "
+            "score cannot establish the measured change in exon inclusion."
+        ),
+        "Rank and evidence": (
+            "Rank orders the evaluated alternatives within the reported comparison. Panel "
+            "membership records selection. Neither establishes experimental activity. "
+            "A prediction or an untested hypothesis still needs validation."
+        ),
+    }
+
+
 def _plain_bases(value: Any) -> str:
     value = str(value or '').strip().upper().replace('U', 'T')
     return value if value and re.fullmatch('[ACGTN]+', value) else ''

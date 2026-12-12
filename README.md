@@ -59,7 +59,7 @@ For an offline preview, append `--test`. [GUI setup](docs/installation.md#option
 
 ## Output files
 
-Open `report.html` at the path printed when the run finishes. The run folder also contains a Markdown report, candidate tables and supporting evidence. [Output guide](docs/outputs.md)
+Open `report.html` at the path printed when the run finishes. The run folder also contains a Markdown report, candidate tables and supporting evidence. [Output guide](docs/outputs.md) · [How to read report fields](docs/outputs.md#how-to-read-report-fields)
 
 ## More
 
@@ -68,3 +68,5 @@ Open `report.html` at the path printed when the run finishes. The run folder als
 MODAL-ASO is research software. Candidate predictions require experimental validation.
 
 Licensed under [GPL-3.0](LICENSE). See [third-party acknowledgments](THIRD_PARTY_NOTICES.md) and [citation information](CITATION.cff).
+
+Researchers can inspect and replay a saved splice-route decision offline, including required preservation sites and unmeasured candidates. [Worked example and interpretation guide](docs/reviewing-splice-decisions.md)

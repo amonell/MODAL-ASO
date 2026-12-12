@@ -76,9 +76,9 @@ class TransportRetryPolicy:
     budget_seconds: float = 900.0
 
     @classmethod
-    def from_env(cls) -> "TransportRetryPolicy":
+    def from_env(cls, *, default_retries: int = 0) -> "TransportRetryPolicy":
         policy = cls(
-            retries=int(os.environ.get("ASO_LLM_TRANSPORT_RETRIES", "0")),
+            retries=int(os.environ.get("ASO_LLM_TRANSPORT_RETRIES", str(default_retries))),
             base_seconds=float(os.environ.get("ASO_LLM_RETRY_BASE_SECONDS", "15")),
             max_seconds=float(os.environ.get("ASO_LLM_RETRY_MAX_SECONDS", "120")),
             budget_seconds=float(os.environ.get("ASO_LLM_RETRY_BUDGET_SECONDS", "900")),
@@ -124,6 +124,7 @@ def transport_error_details(exc: Exception) -> dict[str, Any]:
     """Allowlist diagnostic fields; exclude bodies/messages that can echo prompts."""
 
     from aso_agents.telemetry import _safe_openrouter_metadata, _safe_value
+    from aso_agents.provider_recovery import provider_diagnostics
 
     details: dict[str, Any] = {}
     response = getattr(exc, "response", None)
@@ -145,6 +146,7 @@ def transport_error_details(exc: Exception) -> dict[str, Any]:
             envelope = response.json()
         except Exception:
             pass
+    details.update(provider_diagnostics(envelope if isinstance(envelope, Mapping) else body))
     if isinstance(envelope, Mapping):
         body = envelope.get("error", body)
         router = _safe_openrouter_metadata(envelope.get("openrouter_metadata"))
@@ -163,6 +165,21 @@ def transport_error_details(exc: Exception) -> dict[str, Any]:
                 ) if isinstance(metadata.get(key), (str, int, bool))
             }
     return _safe_value(details)
+
+
+def anthropic_request_diagnostic(exc: Exception) -> tuple[str, str] | None:
+    body = getattr(exc, "body", None)
+    if getattr(exc, "status_code", None) != 400 or not isinstance(body, Mapping):
+        return None
+    detail = body.get("error", body)
+    if not isinstance(detail, Mapping) or detail.get("type") != "invalid_request_error":
+        return None
+    message = str(detail.get("message", "")).casefold()
+    if "credit balance is too low" in message:
+        return "Billing", "Anthropic reports insufficient API credits for the selected account. Check Plans & Billing in Claude Console."
+    if "not scoped to a workspace" in message and "anthropic-workspace-id" in message:
+        return "Workspace", "Set ANTHROPIC_WORKSPACE_ID to the Claude Console workspace ID for this organization-scoped API key."
+    return None
 
 
 def openrouter_credit_error_hint(details: Mapping[str, Any]) -> str:
@@ -195,5 +212,6 @@ def retryable_transport_error(exc: Exception, details: Mapping[str, Any]) -> boo
     if details.get("headers", {}).get("x-should-retry") == "false":
         return False
     return details.get("status_code") in {408, 409, 429, 500, 502, 503, 504} or (
-        type(exc).__name__ in {"APIConnectionError", "APITimeoutError"}
+        type(exc).__name__ in {"APIConnectionError", "APITimeoutError", "ReadTimeout", "ReadError",
+                               "RemoteProtocolError", "StreamInterrupted"}
     )

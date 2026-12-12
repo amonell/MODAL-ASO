@@ -33,6 +33,44 @@ def test_chat_inherits_terminal_defaults_without_calling_provider(monkeypatch):
     assert "inherited-key" not in repr(ui.session_state["validated"])
 
 
+def test_flash_chat_shows_transport_retries_and_no_default_read_deadline(monkeypatch):
+    monkeypatch.setenv("ASO_LLM_PROVIDER", "openrouter")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-only")
+    for key in ("OPENROUTER_MODEL", "ASO_LLM_TRANSPORT_RETRIES", "OPENROUTER_TIMEOUT_SECONDS"):
+        monkeypatch.delenv(key, raising=False)
+    ui = app()
+    assert not ui.exception
+    assert any("no default read deadline" in caption.value for caption in ui.caption)
+    assert all(c.label != "Set SDK retry count" for c in ui.checkbox)
+    next(c for c in ui.checkbox if c.label == "Set transport retry count").check().run()
+    retries = next(c for c in ui.number_input if c.label == "Transport retries")
+    retries.set_value(0).run()
+    next(button for button in ui.button if button.label == "Start Chat").click().run()
+    assert not ui.exception
+    assert ui.session_state["validated"].max_retries == 0
+    assert ui.session_state["validated"].timeout_seconds is None
+
+
+def test_provider_interruption_offers_state_path_without_failure(tmp_path):
+    from queue import Queue
+    from types import SimpleNamespace
+    from aso_agents.gui.config import Settings
+    events = Queue()
+    state = str(tmp_path / "saved-run.json")
+    events.put(("result", {"status": "interrupted", "state_path": state,
+                           "interruption": {"reason": "max_output_tokens", "message": "No complete reply."}}))
+    events.put(("done", None))
+    ui = AppTest.from_file(str(APP))
+    ui.session_state["validated"] = Settings("openrouter", "test")
+    ui.session_state["messages"] = []
+    ui.session_state["job"] = (SimpleNamespace(is_alive=lambda: True, exitcode=None), events, Queue())
+    ui.run(timeout=15)
+    assert not ui.exception and not ui.error
+    assert any(role == "assistant" and "Analysis paused" in value and state in value
+               for role, value in ui.session_state["messages"])
+    assert any(b.label == "Resume run" for b in ui.button)
+
+
 def test_catalog_failure_does_not_prevent_chat(monkeypatch):
     monkeypatch.setenv("ASO_LLM_PROVIDER", "openrouter")
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)

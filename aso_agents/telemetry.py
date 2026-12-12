@@ -339,8 +339,15 @@ def instrument_openrouter_request(
 ) -> None:
     """Opt in to OpenRouter routing metadata for one evaluation call."""
 
-    if pending is None or pending.attribution.get("provider") != "openrouter":
+    if pending is None:
         return
+    if pending.attribution.get("provider") == "anthropic" and type(prepared.get("max_tokens")) is int:
+        pending.attribution["requested_max_output_tokens"] = prepared["max_tokens"]
+    if pending.attribution.get("provider") != "openrouter":
+        return
+    allowance = prepared.get("max_output_tokens")
+    if type(allowance) is int:
+        pending.attribution["requested_max_output_tokens"] = allowance
 
     extra_headers_value = prepared.get("extra_headers")
     if isinstance(extra_headers_value, Mapping):

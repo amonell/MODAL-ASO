@@ -8,7 +8,7 @@ the structural ordinal needed for coordinate materialization.
 
 from __future__ import annotations
 
-from aso_agents.model_defaults import DEFAULT_MODEL
+from aso_agents.model_defaults import DEFAULT_MODEL, RoleOutputLimit
 
 import hashlib
 import gzip
@@ -119,7 +119,7 @@ _REASONING_EFFORT = (
 _MAX_OUTPUT_TOKENS = (
     _optional_positive_int("ASO_EXON_NOMENCLATURE_MAX_OUTPUT_TOKENS")
     or _optional_positive_int("ASO_GOAL_INTAKE_MAX_OUTPUT_TOKENS")
-    or 500_000
+    or RoleOutputLimit(500_000)
 )
 
 

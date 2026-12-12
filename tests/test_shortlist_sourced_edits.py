@@ -5,8 +5,191 @@ import pytest
 
 from aso_agents import shortlist_review as review
 from aso_agents.shortlist_evidence import citation, evidence_catalog, panel_binding_geometry
-from aso_agents.shortlist_facts import apply_mismatch_findings, render_phrases, sourced_audit_edit, verified_phrases
+from aso_agents.shortlist_facts import (apply_mismatch_findings, audit_reference_errors, render_phrases,
+    resolve_citations, sourced_audit_edit, verified_phrases)
 from test_shortlist_review import model, pool, run
+
+
+@pytest.mark.parametrize('fields', [{}, {'/contexts/0/score': None}])
+def test_sparse_comparisons_name_the_missing_cell_and_keep_measured_zero(fields):
+    path = '/contexts/0/score'
+    entries = {'a': {'facts': {path: 0}}, 'b': {'facts': fields}}
+    aliases = {path: 'f_7'}
+
+    def expand(raw):
+        return path if raw == 'f_7' else raw
+
+    comparison = {'candidate_id': 'b', 'path': path}
+    item = {'candidate_id': 'a', 'evidence_paths': ['f_7'], 'comparison_evidence': [comparison]}
+    original = deepcopy(item)
+    errors = resolve_citations(item, entries, expand, aliases)
+    assert len(errors) == 1 and 'a/comparison_evidence/0' in errors[0]
+    assert 'f_7 is unavailable for b' in errors[0]
+    assert item == original
+    correction = {'sources': [{'candidate_id': 'a', 'path': 'f_7'}, comparison]}
+    hints = audit_reference_errors([correction], entries, expand, aliases)
+    assert len(hints) == 1 and 'review_corrections/0/sources/1' in hints[0]
+    assert 'unavailable for b' in hints[0]
+    item['comparison_evidence'] = []
+    assert resolve_citations(item, entries, expand, aliases) == []
+    assert item['evidence_paths'] == [path]
+
+
+def test_retry_preserves_other_corrected_entries_and_checks_the_entire_patch(tmp_path, monkeypatch):
+    packet = {'repair_candidate_ids': ['first', 'second', 'third'], 'repair_panel': True,
+              'repair_fields': {key: ['tradeoff'] for key in ['first', 'second', 'third']}}
+    calls, checked = [], []
+
+    def revise(kind, payload, schema):
+        calls.append(deepcopy(payload))
+        ids = payload['repair_candidate_ids']
+        panel = payload['repair_panel']
+        return {'summary': 'Kept' if panel else None, 'size_reason': 'Same' if panel else None,
+            'recommendations': [{'candidate_id': key, 'tradeoff': 'edit ' + str(len(calls)),
+                'why_chosen': 'Reason.', 'panel_role': 'Role.', 'evidence_paths': ['/example'],
+                'comparison_evidence': []} for key in ids]}, []
+
+    def check(response):
+        checked.append(deepcopy(response))
+        return {1: ['first/tradeoff is too long.', 'third/panel_role is incomplete.'],
+                2: ['third/comparison_evidence/0: Invalid.']}.get(len(checked), [])
+
+    monkeypatch.setattr(review, '_model_call', revise)
+    final = review._call('repair', packet, review.PATCH_SCHEMA, check, tmp_path, {})
+    assert [p['repair_candidate_ids'] for p in calls] == [
+        ['first', 'second', 'third'], ['first', 'third'], ['third']]
+    assert not calls[1]['repair_panel'] and list(calls[-1]['repair_fields']) == ['third']
+    assert all(len(p['recommendations']) == 3 and p['summary'] == 'Kept' for p in checked)
+    assert [row['tradeoff'] for row in final['recommendations']] == ['edit 2', 'edit 1', 'edit 3']
+    receipt = review._read(next((tmp_path / 'recommendation_review/components').glob('*.json')))
+    assert len(receipt['attempts'][1]['candidate_revision']['recommendations']) == 2
+    assert receipt['attempts'][1]['response'] == checked[1] and receipt['response'] == final
+
+
+@pytest.mark.parametrize('error', ['panel/summary is invalid.', 'Invalid response.', 'unknown/field is invalid.'])
+def test_unscoped_problem_cannot_narrow_repair(error):
+    request = {'repair_candidate_ids': ['a', 'b'], 'repair_fields': {'a': ['tradeoff'], 'b': ['tradeoff']},
+               'previous_response': {'recommendations': [{'candidate_id': 'a'}, {'candidate_id': 'b'}]},
+               'corrections_needed': ['a/tradeoff invalid.', error]}
+    assert review.focus_repair(request) is None
+
+
+@pytest.mark.parametrize('keys,summary', [(['b'], None), (['a', 'b'], None), ([], None),
+                                           (['a', 'a'], None), (['a'], 'Rewrite')])
+def test_targeted_retry_rejects_extra_missing_or_duplicated_members_and_panel_changes(keys, summary):
+    prior = {'recommendations': [{'candidate_id': 'a'}, {'candidate_id': 'b'}]}
+    revision = {'summary': summary, 'size_reason': None, 'recommendations': [{'candidate_id': k} for k in keys]}
+    with pytest.raises(ValueError):
+        review.merge_repair(prior, revision, ['a'])
+    assert prior == {'recommendations': [{'candidate_id': 'a'}, {'candidate_id': 'b'}]}
+
+
+@pytest.mark.parametrize('candidate,path', [('unknown text', 'f_1'), ('b', 'invalid text'), ('b', '/contexts/0/bins/3')])
+def test_unknown_references_stay_invalid_and_untrusted_input_is_not_repeated(candidate, path):
+    entries = {key: {'facts': {'/contexts/0/bins': [0, 2]}} for key in ('a', 'b')}
+    item = {'candidate_id': 'a', 'evidence_paths': ['/contexts/0/bins/0'],
+            'comparison_evidence': [{'candidate_id': candidate, 'path': path}]}
+    errors = resolve_citations(item, entries, lambda x: x, {})
+    assert len(errors) == 1 and 'a/comparison_evidence/0' in errors[0]
+    assert 'text' not in errors[0] and 'unavailable' not in errors[0]
+
+
+def test_corrected_sparse_column_is_reaudited_with_no_phantom_comparison(tmp_path, monkeypatch):
+    rows = pool(2)
+    rows[0]['optional_score'] = 0
+    records = evidence_catalog(rows)
+    own, other = list(records)
+    path = '/contexts/0/optional_score'
+    audits, repairs = [], []
+
+    def reviewer(kind, payload, schema):
+        result, metadata = model(kind, payload, schema)
+        if kind == 'audit':
+            audits.append(deepcopy(payload))
+            if len(audits) == 1:
+                issue = {'candidate_id': own, 'field': 'tradeoff',
+                         'problem': 'Indicate which entries have a recorded score.',
+                         'selection_impact': 'text_only', 'replacement': 'Only one score is recorded.',
+                         'sources': [{'candidate_id': cid, 'path': path} for cid in (own, other)],
+                         'superseded_sources': []}
+                result['issues'] = [issue]
+                check = next(x for x in result['checks'] if x['candidate_id'] == own)
+                check['facts_and_citations_match'] = False
+                field = next(x for x in result['field_reviews']
+                             if x['candidate_id'] == own and x['field'] == 'tradeoff')
+                field.update(supported=False, evidence_statement='Only one score was available.')
+        elif kind == 'repair':
+            repairs.append(deepcopy(payload))
+            entry = next(x for x in result['recommendations'] if x['candidate_id'] == own)
+            entry['tradeoff'] = 'A score was recorded for only one panel member.'
+            entry['evidence_paths'] = [path]
+            if len(repairs) == 1:
+                entry['comparison_evidence'] = [{'candidate_id': other, 'path': path}]
+        return result, metadata
+
+    monkeypatch.setattr(review, '_model_call', reviewer)
+    _, _, outcome = run(rows, tmp_path)
+    assert outcome['status'] == 'completed' and len(repairs) == len(audits) == 2
+    assert 'unavailable for ' + other in repairs[0]['invalid_suggested_sources'][0]
+    assert 'comparison_evidence' in repairs[1]['corrections_needed'][0]
+    item = next(x for x in audits[1]['cited_measurements'] if x['displayed_candidate'] == own)
+    assert [x for x in item['citations'] if x['path'] == path] == [
+        {'candidate_id': own, 'path': path, 'value': 0}]
+
+
+def test_rejected_fact_names_both_owners_and_keeps_the_unedited_entry():
+    phrases = {
+        '[[F1]]': {'candidate_id': 'first', 'text': 'one fact',
+                   'sources': [{'candidate_id': 'first', 'path': '/fact'}]},
+        '[[F2]]': {'candidate_id': 'second', 'text': 'another fact',
+                   'sources': [{'candidate_id': 'second', 'path': '/other'}]},
+    }
+    item = {'candidate_id': 'first', 'why_chosen': '[[F1]].', 'tradeoff': 'Tradeoff.',
+            'panel_role': 'Compared with [[F2]].', 'evidence_paths': [], 'comparison_evidence': []}
+    submitted = deepcopy(item)
+    errors = render_phrases(item, phrases)
+    assert len(errors) == 1
+    assert all(token in errors[0] for token in ('first/panel_role', '[[F2]]', 'second', 'comparison_evidence'))
+    assert item == submitted
+    item['panel_role'] = 'Compared with the second entry.'
+    item['comparison_evidence'] = [{'candidate_id': 'second', 'path': '/other'}]
+    assert render_phrases(item, phrases) == []
+    assert item['evidence_paths'] == ['/fact']
+    assert item['comparison_evidence'] == [{'candidate_id': 'second', 'path': '/other'}]
+
+
+def test_invalid_handle_never_injects_its_contents_back_into_the_correction():
+    item = {'candidate_id': 'first', 'why_chosen': '[[untrusted text]]', 'tradeoff': 'Limitation.',
+            'panel_role': 'Reason.', 'evidence_paths': [], 'comparison_evidence': []}
+    errors = render_phrases(item, {})
+    assert errors and 'first/why_chosen' in errors[0] and 'untrusted' not in errors[0]
+
+
+def test_foreign_handle_is_repaired_before_whole_panel_audit(tmp_path, monkeypatch):
+    attempts = []
+    audits = []
+
+    def reviewer(kind, payload, schema):
+        result, metadata = model(kind, payload, schema)
+        if kind == 'explain':
+            item = result['recommendations'][0]
+            other = result['recommendations'][1]['candidate_id']
+            token = next(h for h, fact in payload['verified_phrases'].items() if fact['candidate_id'] == other)
+            attempts.append(deepcopy(payload))
+            if len(attempts) == 1:
+                item['panel_role'] += ' ' + token
+        if kind == 'audit':
+            audits.append(deepcopy(payload['draft']))
+        return result, metadata
+
+    monkeypatch.setattr(review, '_model_call', reviewer)
+    _, _, outcome = run(pool(2), tmp_path)
+    assert outcome['status'] == 'completed'
+    assert len(attempts) == 2 and audits
+    correction = ' '.join(attempts[1]['corrections_needed'])
+    assert 'comparison_evidence' in correction and '/panel_role' in correction
+    assert '[[' in attempts[1]['previous_response']['recommendations'][0]['panel_role']
+    assert all('[[' not in r['panel_role'] for draft in audits for r in draft['recommendations'])
 
 
 @pytest.mark.parametrize('strand,edge', [('+', '8 nt upstream and 5 nt downstream'),
@@ -105,6 +288,58 @@ def test_sourced_auditor_edit_rechecks_complete_text_and_replaces_wrong_citation
     item = drafts[1]['recommendations'][0]
     assert '[[' not in item['why_chosen'] and 'exactly 2 mismatches' in item['why_chosen']
     assert path + '1' not in item['evidence_paths'] and path + '2' in item['evidence_paths']
+
+
+def test_reviewer_cannot_retype_a_different_count_while_fixing_the_sentence(tmp_path, monkeypatch):
+    path = '/contexts/0/candidate_assessment/off_target/counts_by_mismatch/'
+    drafts, repairs = [], []
+    def reviewer(kind, payload, schema):
+        result, metadata = model(kind, payload, schema)
+        if kind == 'audit':
+            drafts.append(deepcopy(payload['draft']))
+            if len(drafts) == 1:
+                owner = drafts[0]['recommendations'][0]['candidate_id']
+                result['issues'] = [{'candidate_id': owner, 'field':'tradeoff',
+                    'problem':'State the recorded scope.', 'selection_impact':'text_only',
+                    'replacement':'The screen found 97 genes with one mismatch and 98 with two.',
+                    'sources':[{'candidate_id':owner,'path':path+bin_id} for bin_id in ('1','2')]}]
+                field = next(r for r in result['field_reviews']
+                             if r['candidate_id']==owner and r['field']=='tradeoff')
+                field.update(supported=False, evidence_statement='State the scope.')
+        if kind == 'repair':
+            item, = result['recommendations']
+            handles = payload['required_count_handles'][item['candidate_id']]['tradeoff']
+            assert len(handles)==2
+            repairs.append(payload)
+            item['tradeoff'] = ('The screen found 97 genes.' if len(repairs)==1
+                                else handles[0]+', and '+handles[1]+'.')
+        return result, metadata
+    monkeypatch.setattr(review,'_model_call',reviewer)
+    _, _, result = run(pool(3), tmp_path, {'candidate_limit':2})
+    assert result['status']=='completed'
+    assert len(repairs)==2 and 'verified count handles' in str(repairs[1]['corrections_needed'])
+    assert len(drafts)==2 and drafts[0]['recommendations'][1]==drafts[1]['recommendations'][1]
+    item = drafts[-1]['recommendations'][0]
+    assert '0 genes with exactly one mismatch' in item['tradeoff']
+    assert '2 genes with exactly 2 mismatches' in item['tradeoff']
+    assert all(path+index in item['evidence_paths'] for index in ('1','2'))
+
+
+def test_count_requirements_do_not_import_a_comparison_or_assume_missing_counts():
+    catalog = evidence_catalog(pool(2))
+    own, other = list(catalog)
+    phrases = verified_phrases(catalog,[own,other],{})
+    path = '/contexts/0/candidate_assessment/off_target/counts_by_mismatch/'
+    draft = {'recommendations':[{'candidate_id':own, 'tradeoff':'Unchanged.'}]}
+    issue = {'candidate_id':own,'field':'tradeoff','selection_impact':'text_only',
+             'replacement':'A changed sentence.',
+             'sources':[{'candidate_id':other,'path':path+'1'}, {'candidate_id':own,'path':path+'8'}]}
+    assert review.count_edit_requirements(draft, [issue], phrases, str)=={}
+    issue['sources'].append({'candidate_id':own, 'path':'m17'})
+    assert len(review.count_edit_requirements(draft, [issue], phrases,
+               lambda k: path+'1' if k=='m17' else k)[own]['tradeoff'])==1
+    issue['replacement']='Unchanged.'
+    assert review.count_edit_requirements(draft, [issue], phrases, lambda k:path+'1')=={}
 
 
 @pytest.mark.parametrize('defect', ['source', 'contradiction', 'selection', 'uncertain', 'missing_field', 'second_edit'])

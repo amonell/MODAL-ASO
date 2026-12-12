@@ -2508,8 +2508,12 @@ def _route_goal_rows(strategy_router: Dict[str, Any], run_root: Optional[Path], 
                 "rank": goal.get("rank"),
                 "goal_label": goal.get("goal_label"),
                 "count": goal.get("count"),
-                "directional_delta": goal.get("observed_directional_max_delta"),
-                "opposite_delta": goal.get("observed_opposite_max_delta"),
+                "measurement_count": goal.get("measurement_count", goal.get("observed_support")),
+                "candidate_count_assessed": goal.get("candidate_count_assessed"),
+                "directional_delta": (None if goal.get("observed_support") == 0
+                                      else goal.get("observed_directional_max_delta")),
+                "opposite_delta": (None if goal.get("observed_support") == 0
+                                   else goal.get("observed_opposite_max_delta")),
                 "confidence": goal.get("ranking_confidence"),
                 "csv_path": _relative_report_path(goal.get("csv_path") or goal.get("output_path"), run_root),
                 "rationale": goal.get("rationale"),
@@ -2522,13 +2526,14 @@ def _render_route_goal_table(rows: Sequence[Dict[str, Any]]) -> List[str]:
     if not rows:
         return []
     lines = [
-        "| rank | route | candidates | directional delta | opposite delta | confidence | file |",
-        "|---:|---|---:|---:|---:|---|---|",
+        "| rank | route | candidates | measured/input rows | directional delta | opposite delta | confidence | file |",
+        "|---:|---|---:|---:|---:|---:|---|---|",
     ]
     for row in rows:
         lines.append(
             f"| {_fmt_report_int(row.get('rank'))} | {_stringify(row.get('goal_label')) or 'route'} | "
-            f"{_fmt_report_int(row.get('count'))} | {_fmt_report_float(row.get('directional_delta')) or 'NA'} | "
+            f"{_fmt_report_int(row.get('count'))} | {_fmt_report_int(row.get('measurement_count')) or 'NA'}/"
+            f"{_fmt_report_int(row.get('candidate_count_assessed')) or 'NA'} | {_fmt_report_float(row.get('directional_delta')) or 'NA'} | "
             f"{_fmt_report_float(row.get('opposite_delta')) or 'NA'} | {_stringify(row.get('confidence')) or 'NA'} | "
             f"`{_stringify(row.get('csv_path')) or 'see artifacts/design/strategy_routes/'}` |"
         )
@@ -2935,6 +2940,9 @@ def _build_design_output_summary_markdown(report_payload: Dict[str, Any]) -> str
     if route_rows:
         lines.append("## Predicted Splice-Response Candidate Sets")
         lines.extend(_render_route_goal_table(route_rows))
+        lines.append("Coverage counts candidates with a recorded readout at the route site. "
+                     "NA means no measured effect is available. A measured zero is shown numerically. "
+                     "The scored table records the model, perturbation and reference for each new prediction.")
         lines.append("")
 
     if gapmer:

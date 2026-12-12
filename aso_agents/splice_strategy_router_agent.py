@@ -133,9 +133,14 @@ def _load_scored_tiles(json_path: str) -> Tuple[List[Dict[str, Any]], Dict[str, 
 
 
 def _parse_site_metrics(row: Dict[str, Any]) -> List[Dict[str, Optional[float]]]:
-    names_raw = str(row.get("delta_names") or "").split(",")
-    deletion_raw = str(row.get("delta_deletion") if row.get("delta_deletion") is not None else "").split(",")
-    replacement_raw = str(row.get("delta_replacement") if row.get("delta_replacement") is not None else "").split(",")
+    def cells(value):
+        if isinstance(value, list):
+            return ["" if item is None else str(item) for item in value]
+        return str(value if value is not None else "").split(",")
+
+    names_raw = cells(row.get("delta_names"))
+    deletion_raw = cells(row.get("delta_deletion"))
+    replacement_raw = cells(row.get("delta_replacement"))
 
     metrics: List[Dict[str, Optional[float]]] = []
     for idx, name in enumerate(names_raw):
@@ -799,6 +804,7 @@ def auto_threshold_constrained_site_metrics(
     allow_zero_delta_fallback: bool = False,
     output_path: Optional[str] = None,
     exon_objectives_json: Optional[str] = None,
+    strict_threshold: bool = False,
 ) -> Dict[str, Any]:
     """Filter primary splice effects and mandatory guards; report advisory guards.
 
@@ -817,6 +823,7 @@ def auto_threshold_constrained_site_metrics(
     - Rows include the evaluated safeguard deltas and pass/fail flags. Guards marked required filter candidates, including those with missing measurements. Other safeguards remain advisory.
     - Optional parameter constraints (min_gc, max_gc, max_binding_sites) filter candidate tiles before thresholding.
     - exon_objectives_json optionally supplies explicit, reference-resolved exon outcomes. Paired evidence is matched by reference and coordinates, then used for signed recommendation order. Missing or conflicting evidence stays unknown; no additional eligibility filter is imposed.
+    - strict_threshold excludes direction-only and zero-effect fallback rows below the requested minimum.
     - max_results caps the base shortlist (default 50), with existing strong-effect extras retained. Signed objective evidence orders the base shortlist, and pre-trim counts remain recorded.
     """
     try:
@@ -1236,7 +1243,7 @@ def auto_threshold_constrained_site_metrics(
         threshold = max(threshold - step, min_threshold)
 
     threshold_pass_count = len(selected_indices)
-    if threshold_pass_count == 0 and primary_specs and all(spec["direction"] == "increase" for spec in primary_specs):
+    if threshold_pass_count == 0 and not strict_threshold and primary_specs and all(spec["direction"] == "increase" for spec in primary_specs):
         fallback_primary_reports: Dict[int, List[Dict[str, Any]]] = {}
         fallback_safeguard_reports: Dict[int, List[Dict[str, Any]]] = {}
         fallback_safeguard_status: Dict[int, bool] = {}
@@ -1305,7 +1312,7 @@ def auto_threshold_constrained_site_metrics(
                 "and another splice site may be better to target if available."
             )
 
-    if threshold_pass_count == 0 and allow_zero_fallback:
+    if threshold_pass_count == 0 and not strict_threshold and allow_zero_fallback:
         fallback_primary_reports = {}
         fallback_safeguard_reports = {}
         fallback_safeguard_status = {}
@@ -1344,6 +1351,9 @@ def auto_threshold_constrained_site_metrics(
                         "passes_zero_delta_fallback": True,
                     }
                 )
+            if not all(r["delta_deletion"] is not None or r["delta_replacement"] is not None
+                       for r in row_primary_reports):
+                continue
             passes_safeguards, reports = _passes_safeguards(metric_map)
             if any(r.get('required') and not r['passes'] for r in reports):
                 continue

@@ -143,6 +143,10 @@ def _as_dict(value: Any) -> dict[str, Any]:
     return dict(value) if isinstance(value, Mapping) else value.model_dump(exclude_none=True)
 
 
+class StreamInterrupted(ValueError):
+    """The connection closed before a terminal event."""
+
+
 def consume_guarded_response(stream: Any, constraints: dict[str, dict[str, Any]]) -> dict[str, Any]:
     """Keep complete provider responses; close a rejected generation immediately.
 
@@ -187,6 +191,6 @@ def consume_guarded_response(stream: Any, constraints: dict[str, dict[str, Any]]
                         "usage_available": False,
                     },
                 }
-        raise ValueError("Responses stream ended without a terminal event")
+        raise StreamInterrupted("Responses stream ended without a terminal event")
     finally:
         stream.close()

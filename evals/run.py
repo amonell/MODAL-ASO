@@ -17,6 +17,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 from aso_agents.artifact_io import json_sha256, write_json
+from aso_agents.model_defaults import uses_deepseek
 from consistency_sandbox.compare_runs import read_object
 from consistency_sandbox.run_batch import RECORDED_SETTINGS, RUN_FLAGS, worker
 from evals.grading import grade_attempt
@@ -30,15 +31,6 @@ def git(*args):
 
 def checkout():
     return {"commit": git("rev-parse", "HEAD"), "changes": git("status", "--porcelain").splitlines()}
-
-
-def default_timeout(config):
-    provider = config["provider"]
-    if provider == "anthropic" or (
-        provider == "openrouter" and config["controller_model"].lower().startswith("deepseek/")
-    ):
-        return None
-    return 3600
 
 
 def now():
@@ -69,15 +61,10 @@ def configuration(data_dir):
     settings.update(k for k in os.environ if k.startswith("ASO_") and
                     k.endswith(("_MAX_OUTPUT_TOKENS", "_REASONING_EFFORT")))
     plan = os.environ.get("ASO_EVAL_BUDGET_FILE")
-    if plan and not (REPO / "aso_agents" / "evaluation_cost.py").is_file():
-        raise ValueError("This checkout cannot enforce ASO_EVAL_BUDGET_FILE. No evaluation started.")
-    source_manifest = "MODAL_ASO_EXON_SOURCE_MANIFEST"
+    from aso_agents.exon_sources import ENV as source_manifest, verify as verify_sources
     manifest = os.environ.get(source_manifest)
     sources = {}
     if manifest:
-        if not (REPO / "aso_agents" / "exon_sources.py").is_file():
-            raise ValueError("This checkout cannot bind pinned exon sources. No evaluation started.")
-        from aso_agents.exon_sources import verify as verify_sources
         path = Path(manifest).expanduser().resolve()
         sources["exon_sources_sha256"] = verify_sources(path)
         os.environ[source_manifest] = str(path)
@@ -451,7 +438,10 @@ def run_batch(args, cases, hashes, fingerprint):
                 "suite_sha256": fingerprint,
                 "cases": selection,
                 "repeats": args.repeats or 1,
-                "timeout_seconds": args.timeout if args.timeout is not None else default_timeout(config),
+                "timeout_seconds": args.timeout if args.timeout is not None else (
+                    None if config["provider"] == "anthropic" or
+                    uses_deepseek(config["provider"], config["controller_model"]) else 3600
+                ),
                 "checkout": checkout(),
                 "config": config,
             }

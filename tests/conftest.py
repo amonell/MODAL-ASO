@@ -14,15 +14,14 @@ if str(ROOT) not in sys.path:
 # Importing a submodule initializes aso_agents.__init__, so seed the selected
 # test credential before package imports that may read configuration.
 _PROVIDER_HINT = str(os.environ.get("ASO_LLM_PROVIDER") or "openrouter").strip().lower()
-_CREDENTIAL_HINT = (
-    "OPENROUTER_API_KEY" if _PROVIDER_HINT == "openrouter" else "OPENAI_API_KEY"
-)
+_CREDENTIAL_HINT = f"{_PROVIDER_HINT.upper()}_API_KEY"
 os.environ.setdefault(_CREDENTIAL_HINT, "test-only")
 
 from aso_agents.llm_provider import selected_provider_name
 
 
 _TEST_CREDENTIAL_NAMES = {
+    "anthropic": "ANTHROPIC_API_KEY",
     "openai": "OPENAI_API_KEY",
     "openrouter": "OPENROUTER_API_KEY",
 }

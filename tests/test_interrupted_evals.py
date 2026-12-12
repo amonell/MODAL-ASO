@@ -10,20 +10,6 @@ from evals import run, suite
 REV = {"commit": "ab", "changes": []}
 
 
-@pytest.mark.parametrize("setting", ["ASO_EVAL_BUDGET_FILE", "MODAL_ASO_EXON_SOURCE_MANIFEST"])
-def test_no_dispatch_if_the_checkout_cannot_honor_a_requested_guard(monkeypatch, tmp_path, setting):
-    from aso_agents import llm_provider, runtime_binaries
-
-    monkeypatch.setattr(run, "REPO", tmp_path)
-    monkeypatch.setattr(llm_provider, "get_provider_config", lambda: object())
-    monkeypatch.setattr(runtime_binaries, "ensure_run_runtime", lambda **kw: {"status": "ok"})
-    monkeypatch.delenv("ASO_EVAL_BUDGET_FILE", raising=False)
-    monkeypatch.setenv(setting, str(tmp_path / "private.json"))
-    monkeypatch.setenv("MODAL_ASO_DATA_DIR", "")
-    with pytest.raises(ValueError, match="No evaluation started"):
-        run.configuration(tmp_path)
-
-
 def test_runtime_check_precedes_batch_and_does_not_install(monkeypatch, tmp_path):
     from aso_agents import runtime_binaries
 

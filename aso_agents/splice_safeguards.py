@@ -103,7 +103,7 @@ def paired_exon_guard(candidate, primary, pairs, *, protected_sites=()):
         'guard_policy_source': 'reference_paired_exon_goal', 'paired_exon_objective': deepcopy(context)}
 
 
-def neighborhood_guard_sites(goal, anchors, *, radius_bp=DEFAULT_CONTEXT_RADIUS_BP):
+def neighborhood_guard_sites(goal, anchors, *, radius_bp=DEFAULT_CONTEXT_RADIUS_BP, intervals=()):
     """Find genuine annotated junctions near an anchor, on its chromosome/strand.
 
     First-exon starts and last-exon ends are transcript termini, not junctions.
@@ -129,13 +129,17 @@ def neighborhood_guard_sites(goal, anchors, *, radius_bp=DEFAULT_CONTEXT_RADIUS_
                 endpoint = 'start' if (kind == 'acceptor') == (strand == '+') else 'end'
                 position = exon[endpoint]
                 key = chrom, strand, kind, position
-                if key in anchor_keys or not any(c == chrom and s == strand and abs(p-position) <= radius_bp
-                                                for c, s, _, p in anchor_keys):
+                if key in anchor_keys:
+                    continue
+                inside = any(c == chrom and s == strand and left <= position <= right
+                             for c, s, left, right in intervals)
+                if not inside and not any(c == chrom and s == strand and abs(p-position) <= radius_bp
+                                          for c, s, _, p in anchor_keys):
                     continue
                 item = grouped.setdefault(key, {'site': kind, 'position': position,
                     'chrom': entry.get('chrom') or chrom, 'strand': strand,
                     'label': f'{kind}@{position}', 'canonical_label': f'{kind}@{position}',
-                    'delta_direction': 'context', 'monitoring_purpose': 'splice_neighborhood',
+                    'delta_direction': 'context', 'monitoring_purpose': ('explicit_interval' if inside else 'splice_neighborhood'),
                     'neighborhood_radius_bp': radius_bp, 'exon_indices': {}, 'present_in': []})
                 item['exon_indices'][label] = exon['index']
                 item['present_in'].append(label)
@@ -154,7 +158,7 @@ def neighborhood_guard_sites(goal, anchors, *, radius_bp=DEFAULT_CONTEXT_RADIUS_
     return [grouped[key] for key in sorted(grouped)]
 
 
-def include_neighborhood_measurements(goal, sites, *, window_bp):
+def include_neighborhood_measurements(goal, sites, *, window_bp, intervals=()):
     """Add measured context without changing the plan, targets, or tile windows."""
     result = deepcopy(sites)
     # Preservation additions must not recursively expand the monitoring radius.
@@ -162,7 +166,7 @@ def include_neighborhood_measurements(goal, sites, *, window_bp):
     existing = {physical_site(site) for site in sites}
     catalog = {**(goal.get('all_transcripts_full') or {}), **(goal.get('isoform_transcripts') or {})}
     selected = goal.get('isoform_transcripts') or {}
-    for site in neighborhood_guard_sites(goal, anchors):
+    for site in neighborhood_guard_sites(goal, anchors, intervals=intervals):
         if physical_site(site) in existing:
             continue
         label = min(site['present_in'], key=lambda name: (name not in selected, name))

@@ -11,11 +11,38 @@ modal-aso "your request"
 
 To choose another model, set `OPENROUTER_MODEL` to an exact ID from the [model catalog](https://openrouter.ai/models). This override applies to every agent, including intake, planning, repairs and reporting. Choose a model with tool calling and support for the selected reasoning effort. Without an effort override, each role keeps its configured reasoning effort.
 
+## Claude through Anthropic
+
+From a checkout with the Claude integration, run `uv sync --frozen` with the same extras you use for OpenRouter. With a direct API key available in your shell, select the provider before starting the CLI or browser interface.
+
+```bash
+export ASO_LLM_PROVIDER=anthropic
+export ANTHROPIC_API_KEY="your-api-key"
+modal-aso "your request"
+```
+
+You can keep credentials in a private file outside the checkout. In Bash, to load a trusted file of shell assignments for one invocation, use a subshell. Only source a file whose contents you control.
+
+```bash
+(
+  set -a
+  source "$HOME/.config/modal-aso/llm-credentials.env"
+  set +a
+  ASO_LLM_PROVIDER=anthropic modal-aso "your request"
+)
+```
+
+To use the other key from the same file, change the last command to `ASO_LLM_PROVIDER=openrouter modal-aso "your request"`. Protect the credential file with `chmod 600`. Keep it out of Git and evaluation records.
+
+The default direct model is `claude-sonnet-5-5`. Built-in roles keep their configured output allowances up to the selected model's published maximum. If a role requests more than 8,192 tokens the client checks the model catalog and streams long responses. Signed message blocks needed for tool continuation stay in memory. The local validator checks structured results even when a large schema exceeds hosted grammar limits.
+
+A [paused hosted tool turn](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons) can continue up to three times. An output limit allows one compact regeneration within the retry budget. A refusal remains a refusal. An unresolved transport interruption produces a resumable receipt. Partial tool requests are discarded.
+
 ## Common settings
 
 | Variable | Purpose |
 | --- | --- |
-| `ASO_LLM_PROVIDER` | `openrouter` by default; set `openai` to use OpenAI directly. |
+| `ASO_LLM_PROVIDER` | Choose `openrouter` (default), `anthropic` or `openai`. |
 | `OPENROUTER_API_KEY` | OpenRouter credential. |
 | `OPENROUTER_MODEL` | Optional exact `provider/model` override for every OpenRouter call. The built-in default is `deepseek/deepseek-v4.1-flash-1017`. |
 | `OPENROUTER_REASONING_EFFORT` | Model-supported effort: `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. |
@@ -24,7 +51,18 @@ To choose another model, set `OPENROUTER_MODEL` to an exact ID from the [model c
 | `OPENROUTER_PROVIDER_SORT` | `throughput` (default), `latency`, `price` or `balanced`. |
 | `OPENROUTER_ZDR` | Set `true` to request zero-data-retention endpoints. |
 | `OPENROUTER_DATA_COLLECTION` | `allow` or `deny`. |
-| `ASO_LLM_TRANSPORT_RETRIES` | Retry count for transient transport failures; default `0`. |
+| `ANTHROPIC_API_KEY` | API key for direct Claude Messages. |
+| `ANTHROPIC_MODEL` | Direct `claude-…` model ID for all roles. |
+| `ANTHROPIC_WORKSPACE_ID` | Optional workspace header for the selected API key. |
+| `ANTHROPIC_BASE_URL` | Optional trusted API endpoint. Credentials go to this endpoint. |
+| `ANTHROPIC_MAX_OUTPUT_TOKENS` | Optional lower ceiling on individual Claude replies. |
+| `ANTHROPIC_TIMEOUT_SECONDS` | Optional SDK timeout in seconds. |
+| `ANTHROPIC_MAX_RETRIES` | Application retries for Claude if the shared setting is unset, up to 20. |
+| `ASO_LLM_TRANSPORT_RETRIES` | Extra attempts for transient transport issues. DeepSeek and direct Claude default to three and other models default to zero at this layer. Use `0` to disable these retries. |
+| `ASO_EVAL_BUDGET_FILE` | Optional absolute path to a private [evaluation spending plan](#evaluation-spending-plan). |
+| `OPENROUTER_MAX_OUTPUT_TOKENS` | Optional maximum for one reply including reasoning. For DeepSeek only explicit operator limits apply. |
+| `OPENROUTER_TIMEOUT_SECONDS` | Optional SDK timeout in seconds. DeepSeek has no default read deadline. |
+| `OPENROUTER_MAX_RETRIES` | SDK retries for other models. DeepSeek handles retries in the application and uses this value when the transport retry count is unset, up to 20. |
 
 `OPENROUTER_BASE_URL` overrides the API endpoint. Credentials are read from the environment.
 
@@ -32,9 +70,53 @@ For individual roles, `ASO_GOAL_INTAKE_MODEL`, `ASO_REQUEST_WORKBENCH_MODEL`, `A
 
 MODAL-ASO validates structured model responses locally. Reports retain model attribution and evidence from the run.
 
+## DeepSeek capacity and interrupted runs
+
+For a model resolved to `deepseek/…`, leave the output and timeout variables unset for the full available allowance. The client reads the selected gateway's [endpoint catalog](https://openrouter.ai/docs/api/api-reference/endpoints/list-all-endpoints-for-a-model), respects the provider allowlist and uses the largest compatible published completion limit. If a retry excludes a failed endpoint, the client checks the remaining endpoints’ limits again. If the catalog is unavailable the gateway chooses the default. A built-in role suggestion such as 8,192 tokens no longer clips these replies. An explicit operator limit still applies. Very long generations and retries can cost more.
+
+Input, reasoning and the visible answer share a finite [context window](https://openrouter.ai/docs/api_reference/parameters). When the gateway confirms a context rejection and supplies an exact input count, the client can reduce the allowance to the remaining space. It retains the complete input. A generic HTTP 400 has no automatic context adjustment. If the model runs out of output space, the client requests a compact regeneration of that turn at most once. It retains the original instructions, model, reasoning setting and previous tool results. It never executes a partial tool batch. A response that violates a validated schema follows the normal validation process.
+
+In the default JSON mode, the DeepSeek goal audit shares identical fields across object alternatives and defines repeated closed objects once. Each alternative retains its linked operation, path and value constraints. The generated audit input drops indentation only after an exact JSON round trip. The local validator still uses the original schema. This reduces the request size without dropping evidence. It cannot guarantee a completed answer.
+
+Connection failures, rate limits, temporary reservations and [server faults in otherwise successful HTTP replies](https://openrouter.ai/docs/api_reference/errors-and-debugging) can retry within one shared attempt budget. The SDK does no hidden retries for DeepSeek. Backoff observes the provider's retry hints. The default retry wait budget is 900 seconds and does not time out an active generation. Authentication, permanent credit issues and malformed requests require operator attention.
+
+An unresolved interruption returns `status=interrupted`, a reason, a state path and CLI exit code 75. After resolving the provider issue, use the path from that receipt to resume the last saved stage.
+
+During safeguard review, each batch that yields verified decisions writes a checkpoint inside the current run. On resume, the reviewer checks the input, instructions, model, routing settings and reply digest, then validates the decisions again. A partially accepted batch can resume its correction request. The review audit marks reused turns and records a storage error if a checkpoint could not be written. Separate runs start with fresh reviews.
+
+```bash
+modal-aso run --agentic-state-path "/path/to/run_state.json"
+```
+
+The desktop interface accepts the same path under Run options. Resuming can repeat unfinished work since the last save. Keep the original run directory and its files. Evaluation traces retain the requested allowance and any reported usage for each attempt, including interruptions.
+
+## Evaluation spending plan
+
+For a bounded experiment, pin the provider, model and endpoint. Set `ASO_EVAL_BUDGET_FILE` to an absolute path on a local disk. The following JSON illustrates the format with **fictional** rates. Replace the route, prices and token bounds with conservative upper bounds for the endpoint in use. Include every resolved model. Check the provider's billing settings before starting.
+
+```json
+{
+  "maximum_usd": 10,
+  "rates": {
+    "anthropic/claude-example": {
+      "maximum_input_tokens": 1000000,
+      "maximum_output_tokens": 128000,
+      "input_per_million": 3,
+      "output_per_million": 15
+    }
+  }
+}
+```
+
+For OpenRouter the route is `openrouter/<provider>/<model>`. Each dispatch reserves the full cost bound in an adjacent `.sqlite3` ledger shared by local workers. A settled call counts the higher of the reported charge and the token estimate. Missing usage keeps the full reservation, including after a crash.
+
+Workers can make concurrent requests while the plan can cover each full generation. If pending charges are the only obstacle, a worker waits for active requests on that plan to finish and checks the ledger again. It pauses before dispatch if the balance still cannot cover the call. This leaves the output allowance unchanged. Keep the plan, ledger and `.inflight` lock file together. Changing the plan in place stops future dispatches.
+
+Use separate plans for different budget pools. This local estimate depends on the supplied bounds. Use provider-side controls too, particularly for changing prices, SDK-internal retries on other models and separately billed services such as hosted tools.
+
 ## Explicit OpenAI configuration
 
-Existing OpenAI users can retain their provider and its GPT-5.2/GPT-5-mini role defaults by selecting it explicitly:
+Existing OpenAI users can retain their provider and its GPT-5.2/GPT-5-mini role defaults by selecting it explicitly.
 
 ```bash
 export ASO_LLM_PROVIDER=openai

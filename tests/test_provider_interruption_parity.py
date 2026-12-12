@@ -1,0 +1,121 @@
+"""Exercise direct Messages and OpenRouter Responses at the shared retry boundary."""
+import json
+
+from anthropic import Anthropic
+import httpx
+import pytest
+
+from aso_agents import llm_provider as provider
+from aso_agents.gui.config import Settings, configuration_preview, environment_for
+from aso_agents.model_defaults import DEFAULT_ANTHROPIC_MODEL
+from aso_agents.provider_recovery import ProviderInterruption
+from aso_agents.telemetry import evaluation_trace
+
+
+PAYLOAD = {"model": "modal-default", "input": "test only", "instructions": "Respond briefly.",
+           "max_output_tokens": 900, "reasoning": {"effort": "high"}}
+
+
+def message(stop="end_turn", content=None):
+    return {"id": "msg_fake", "type": "message", "role": "assistant", "model": DEFAULT_ANTHROPIC_MODEL,
+            "content": content or [{"type": "text", "text": "complete"}],
+            "stop_reason": stop, "stop_sequence": None, "usage": {"input_tokens": 50, "output_tokens": 7}}
+
+
+@pytest.fixture
+def direct(monkeypatch, tmp_path):
+    monkeypatch.setenv("ASO_RESOURCE_LOCK_ROOT", str(tmp_path))
+    monkeypatch.setenv("ASO_LLM_RETRY_BASE_SECONDS", "0.001")
+    monkeypatch.delenv("ASO_LLM_TRANSPORT_RETRIES", raising=False)
+    config = provider.get_provider_config({
+        "ASO_LLM_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "test-key",
+        "ANTHROPIC_WORKSPACE_ID": "test-workspace", "ANTHROPIC_MODEL": DEFAULT_ANTHROPIC_MODEL,
+        "OPENROUTER_API_KEY": "unused", "OPENROUTER_MODEL": "unused", "OPENROUTER_MAX_RETRIES": "0",
+    })
+    answers, calls = [], []
+    def dispatch(request):
+        assert request.url.path == "/v1/messages"
+        assert "authorization" not in request.headers
+        assert request.headers["x-api-key"] == "test-key"
+        assert request.headers["anthropic-workspace-id"] == "test-workspace"
+        calls.append(json.loads(request.content))
+        status, body = answers.pop(0)
+        return httpx.Response(status, json=body)
+
+    sdk = Anthropic(api_key=config.api_key, base_url="https://service.invalid",
+                    default_headers=config.default_headers, max_retries=0,
+                    http_client=httpx.Client(transport=httpx.MockTransport(dispatch)))
+    def client_for(value):
+        assert value.max_retries == 0
+        return sdk
+
+    monkeypatch.setattr(provider, "_get_client", client_for)
+    yield config, answers, calls
+    sdk.close()
+
+
+@pytest.mark.parametrize("reason", ["max_tokens", "model_context_window_exceeded"])
+def test_truncation_pays_once_per_attempt_without_replaying_partial_tool(direct, reason):
+    config, answers, calls = direct
+    partial = [{"type": "tool_use", "id": "partial", "name": "save", "input": {"private": "test"}}]
+    answers.extend([(200, message(reason, partial)), (200, message())])
+    with evaluation_trace({}) as trace:
+        response = provider.create_response(PAYLOAD, config)
+    assert response["status"] == "completed"
+    assert len(calls) == 2 and calls[1]["messages"] == calls[0]["messages"]
+    assert calls[0]["system"] in calls[1]["system"] and "partial" not in json.dumps(calls[1])
+    assert calls[1]["output_config"] == calls[0]["output_config"] == {"effort": "high"}
+    assert [r["requested_max_output_tokens"] for r in trace.calls] == [900, 900]
+    assert [r["usage"]["output_tokens"] for r in trace.calls] == [7, 7]
+    assert "test-key" not in json.dumps(trace.snapshot())
+
+
+@pytest.mark.parametrize("status", [429, 500, 529])
+def test_transient_fault_retries_without_changing_provider_or_inputs(direct, status):
+    config, answers, calls = direct
+    answers.extend([(status, {"type": "error", "error": {"type": "overloaded_error", "message": "private"}}),
+                    (200, message())])
+    with evaluation_trace({}) as trace:
+        assert provider.create_response(PAYLOAD, config)["status"] == "completed"
+    assert len(calls) == 2 and calls[0] == calls[1]
+    assert "private" not in json.dumps(trace.snapshot())
+
+
+@pytest.mark.parametrize("status", [400, 401, 403])
+def test_configuration_problem_pauses_without_retry_or_echo(direct, status):
+    config, answers, calls = direct
+    answers.append((status, {"type": "error", "error": {"type": "invalid_request_error", "message": "private"}}))
+    with evaluation_trace({}) as trace, pytest.raises(ProviderInterruption) as caught:
+        provider.create_response(PAYLOAD, config)
+    assert len(calls) == 1 and trace.calls[0]["status"] == "interrupted"
+    assert "private" not in str(caught.value) + json.dumps(trace.snapshot())
+
+
+def test_repeated_truncation_leaves_a_pending_result(direct):
+    config, answers, calls = direct
+    answers.extend([(200, message("max_tokens"))] * 2)
+    with evaluation_trace({}) as trace, pytest.raises(ProviderInterruption) as caught:
+        provider.create_response(PAYLOAD, config)
+    assert len(calls) == 2 and caught.value.reason == "max_output_tokens"
+    assert [row["status"] for row in trace.calls] == ["length_retry", "interrupted"]
+
+
+def test_refusal_is_a_real_outcome(direct):
+    config, answers, calls = direct
+    answers.append((200, message("refusal")))
+    with pytest.raises(provider.ProviderRefusalError) as exc:
+        provider.create_response(PAYLOAD, config)
+    assert len(calls) == 1 and exc.value.receipt["status"] == "refused"
+    assert exc.value.receipt["usage"]["output_tokens"] == 7
+
+
+def test_gui_uses_provider_specific_settings_and_preserves_other_provider_defaults():
+    both = {"OPENROUTER_API_KEY": "unused-key", "ANTHROPIC_API_KEY": "direct-key",
+            "OPENROUTER_MAX_RETRIES": "0", "OPENROUTER_MODEL": "vendor/other"}
+    choice = Settings("anthropic", "", "claude-pinned", timeout_seconds=120, max_retries=2)
+    env = environment_for(choice, base=both)
+    assert env["ANTHROPIC_MODEL"] == "claude-pinned" and env["OPENROUTER_MODEL"] == "vendor/other"
+    view = configuration_preview(choice, base=both)
+    assert view["Provider"] == "anthropic" and view["SDK retries"] == 0
+    assert view["Network timeout (seconds)"] == 120 and view["Transport retries"] == "2"
+    assert "direct-key" not in json.dumps(view) and "unused-key" not in json.dumps(view)

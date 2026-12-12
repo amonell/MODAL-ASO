@@ -12,14 +12,22 @@ Load your API keys from a trusted private file outside the checkout. Select the 
 set -a
 source "$HOME/.config/modal-aso/llm-credentials.env"
 set +a
-export ASO_LLM_PROVIDER=openrouter
+export ASO_LLM_PROVIDER=openrouter  # or anthropic for direct Claude
 ```
 
-Use distinct batch directories for different providers. For comparable trials, fix the available tools, references, provider, model and reasoning settings in advance. The batch records the effective provider configuration. A changed output limit, provider or request requires a new batch. The worker uses the providers available in the tested CLI. Live evaluations incur provider charges. On a checkout without a spending guard, set a provider-side budget before starting. The runner refuses to start if a spending file or local exon manifest was requested but the checkout lacks support for it.
+Use distinct batch directories for different providers. For comparable trials, fix the available tools, references, provider, model and reasoning settings in advance. The batch records the effective provider configuration. A changed output limit, provider or request requires a new batch. The optional [spending plan](../docs/llm-providers.md#evaluation-spending-plan) reserves funds per attempt, including retries. A spending interruption leaves the trial pending.
 
 On installations with reference and model paths in `~/.config/modal-aso/runtime.env`, source that file in the same shell as well.
 
-The suite includes checks for behavior that older builds lack. For example, an agent that never asks the scripted exon question cannot qualify on the assisted design case. Keep that result as a baseline observation. The suite never supplies the answer in advance or marks a missing report as a passing design. Where public exon names and transcript order differ, the requested interpretation must survive clarification, planning, splice review and the delivered report.
+Where public exon names and transcript order differ, an unavailable reference can change which clarification appears. To use the same public source files across machines and providers, prepare a directory outside the checkout once. For the current suite, run these commands from the repository root.
+
+```bash
+python -m aso_agents.exon_sources snapshot /path/to/snapshot DMD SMN2
+python -m aso_agents.exon_sources verify /path/to/snapshot/manifest.json
+export MODAL_ASO_EXON_SOURCE_MANIFEST=/path/to/snapshot/manifest.json
+```
+
+Keep the directory with its manifest. The runner validates the SHA-256 digests before starting, records the manifest digest in the batch and rechecks it on resume. Each pinned lookup reads only the declared local records. Missing records remain unresolved. Transcript, assembly, strand and coordinate checks and the simulated user's choice still apply. Without the environment setting the software reads the public sources on demand. Prepare a fresh directory when expanding the set of genes.
 
 ```bash
 python evals/run.py list
@@ -42,7 +50,7 @@ A push qualifies when every planned trial passes, every request is present, and 
 - List all cases and validate their answer keys with `python evals/run.py list`. This works offline.
 - For a focused run, append `--case psi_change --case missing_readings --repeats 3` to the run command. The default is one trial per request. For consequential or flaky behavior, use repeats to see whether the improvement holds. A subset is useful during development. The push gate requires the full collection.
 - To measure the change against the previous agent, run the same suite on the incumbent revision and pass `--baseline /path/to/incumbent-batch` to `review`. The evaluator pairs case IDs and repeat numbers with the same suite, provider and runtime settings. It records that baseline for subsequent reviews and the gate. A verifier can inspect the old output and its failure when a prior case missed its contract.
-- Set `--data-dir /path/to/prepared/runtime` to choose the data installation. DeepSeek through OpenRouter has no default trial deadline. Other models default to one hour. Use `--timeout SECONDS` for an explicit trial deadline. Live runs use provider credentials and incur that provider's normal charges. Codex reviews use the configured Codex account. Listing, deterministic grading and running the gate are offline operations.
+- Set `--data-dir /path/to/prepared/runtime` to choose the data installation. DeepSeek and direct Claude have no default trial deadline. Other models default to one hour. Use `--timeout SECONDS` for an explicit trial deadline. Live runs use provider credentials and incur that provider's normal charges. Codex reviews use the configured Codex account. Listing, deterministic grading and running the gate are offline operations.
 - Resume an incomplete batch with `python evals/run.py run --resume --out "$batch"`. This can incur new charges. The runner preserves previous attempts and starts a fresh, isolated attempt only for a missing or verified interrupted observation. It skips completed answers, including poor ones. Use a new batch to evaluate a code change.
 - `python evals/run.py grade "$batch" --json` gives deterministic results, per-case evidence and failure reasons. `report.json` is the last deterministic report produced by a live batch. `gate --json` adds the current semantic and commit checks.
 - Batches contain machine-specific paths and generated reports. Keep them out of Git. Version the small gold records and the evidence for promoting them.
@@ -65,11 +73,11 @@ receipts retain the answer extraction used when they were recorded.
 
 ## Technical interruptions
 
-The tested CLI must report a technical interruption explicitly for the runner to recognize it. The parent process binds exit code 75 to the exact provider interruption receipt. An explicit trial timeout is recorded separately. A model's prose about token limits, a valid refusal, an invalid response format and an arbitrary process failure cannot substitute for that evidence.
+DeepSeek uses the [provider recovery policy](../docs/llm-providers.md#deepseek-capacity-and-interrupted-runs) before a trial can pause. The parent process binds exit code 75 to the exact provider interruption receipt. An explicit trial timeout is recorded separately. A model's prose about token limits, a valid refusal, an invalid response format and an arbitrary process failure cannot substitute for that evidence.
 
 The deterministic report keeps every planned slot. Only assessable outputs enter the pass and fail counts. A batch pending only technical interruptions returns exit code 75. The gate stays closed until every planned slot has a verified result. A case awaiting a response never goes to Codex for comparison or gold promotion. Pairwise comparisons also require an eligible baseline. Do not infer a win or a loss from a missing response.
 
-Each attempt keeps its prompt, inputs, allowed clarification, console log, model event log, elapsed time, terminal receipt and saved output. The report lists earlier attempts for each slot. Review `provider-events.jsonl` for response identifiers and reported usage when available. An absent usage value is unknown. Inspect an interrupted run's saved files before resuming. For ordinary interactive work the CLI can resume a saved state. In this regression suite each replacement attempt starts with the original request and clean inputs to avoid carrying partial answers forward.
+Each attempt keeps its prompt, inputs, allowed clarification, console log, model event log, elapsed time, terminal receipt and saved output. The report lists earlier attempts for each slot. Review `provider-events.jsonl` for response IDs, allowances, reported usage and retries. An absent usage value is unknown. Inspect an interrupted run's saved files before resuming. For ordinary interactive work the CLI can resume a saved state. In this regression suite each replacement attempt starts with the original request and clean inputs to avoid carrying partial answers forward.
 
 Keep prospective experiments with fixed first-attempt schedules separate. Preserve their original delivery counts and interrupted records, evaluate any eligible files saved before interruption, and report the number of matched observations used for scientific comparisons. A new recovery policy requires a new comparison under the same conditions in both arms.
 
@@ -97,7 +105,7 @@ For a request with one verified input, a count may name the file immediately bef
 
 The files in `cases/` contain each request, its source and its gold table, example answer, expected clarification or native output contract. The two native design cases grade the requested scope, chemistry, length, count and completed review. A passing result establishes those software properties. Assessing experimental performance requires independent biological evidence.
 
-The restoration case involving two possible exon identities includes one scripted clarification. The simulated user confirms a transcript position only when the question gives the matching transcript version, assembly, both intervals and both ordinals. The script stays outside the first prompt. The grade requires the exchange and the same physical feature in the saved design, splice review and delivered report. The original panel and chemistry checks still apply. Earlier runs without this reply retain their original incomplete delivery. A new run with the reply evaluates the assisted workflow.
+The restoration case involving two possible exon identities includes one scripted clarification. The simulated user confirms a transcript position only when the question gives the matching transcript version, assembly, both intervals and both ordinals. The script stays outside the first prompt. The grade requires the exchange, agreement between the chosen reference and the final saved scope, and the full original panel and chemistry checks. Earlier runs without this reply retain their original incomplete delivery. A new run with the reply evaluates the assisted workflow.
 
 Four inputs were copied byte-for-byte from `modal-questions-artifacts-20261119/inputs` and matched that campaign's `expected.json`: measurements.csv, plate readout.xlsx, readout_series.csv and oligo_qc.csv. The saved MAPT extract contains the original six recommendation orders and native ranks projected from recommended_shortlist.csv. Its source SHA-256 is `0e9a5dd6bb7eee61c7da7e3dae3bcca3736fe846499834788c4aca9a4e795af5`. The 619-row readout fixture exercises an answer beyond the preview. Original terminal receipts, scores and scientific outputs remain in their source campaigns. The initial PSI and screen-scope text references retain the verified answer summaries and source hashes from the November 19 repaired runs.
 

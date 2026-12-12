@@ -22,6 +22,7 @@ class Agent:
         log_tool_calls: bool = False,
         model_settings: Optional["ModelSettings"] = None,
         retry_failed_generation: bool = False,
+        final_output_from_tool: Optional[Callable[[str, Any], Optional[str]]] = None,
     ):
         self.name = name
         self.instructions = instructions
@@ -30,6 +31,7 @@ class Agent:
         self.log_tool_calls = log_tool_calls
         self.model_settings = model_settings
         self.retry_failed_generation = retry_failed_generation
+        self.final_output_from_tool = final_output_from_tool
 
 
 def _pytype_to_jsonschema(py_t) -> Dict[str, Any]:
@@ -204,10 +206,13 @@ class ModelSettings:
     max_output_tokens: Optional[int] = None
     max_tokens: Optional[int] = None
     extra_body: Optional[Dict[str, Any]] = None
+    provider_reasoning_efforts: Optional[Dict[str, str]] = None
 
-    def apply(self, payload: Dict[str, Any]) -> None:
+    def apply(self, payload: Dict[str, Any], *, provider: str | None = None) -> None:
         if self.reasoning is not None:
             payload["reasoning"] = _serialize_model_setting(self.reasoning)
+        if self.provider_reasoning_efforts and provider in self.provider_reasoning_efforts:
+            payload["reasoning"] = {**payload.get("reasoning", {}), "effort": self.provider_reasoning_efforts[provider]}
         if self.verbosity is not None:
             payload["verbosity"] = self.verbosity
         if self.max_output_tokens is not None:
@@ -289,7 +294,7 @@ class Runner:
         if tools:
             payload["tools"] = tools
         if model_settings:
-            model_settings.apply(payload)
+            model_settings.apply(payload, provider=resolved_config.name)
         return Runner._responses(payload, config=resolved_config)
 
     @staticmethod
@@ -414,7 +419,7 @@ class Runner:
         if tools_spec:
             payload["tools"] = tools_spec
         if getattr(agent, "model_settings", None):
-            agent.model_settings.apply(payload)
+            agent.model_settings.apply(payload, provider=config.name)
 
         def request_response(request_payload: Dict[str, Any]) -> Dict[str, Any]:
             Runner._emit_event(event_callback, {
@@ -439,14 +444,18 @@ class Runner:
         # Each permitted continuation is already paid for. Inspect its response
         # even at the limit, without executing another tool batch or nudge.
         for step in range(max_steps + 1):
-            if config.continuation_mode == "stateless":
+            if hasattr(data, "replay_item"):
+                conversation_input.append(data.replay_item)
+            elif config.continuation_mode == "stateless":
                 conversation_input.extend(copy.deepcopy(_response_output_items(data)))
             parsed = Runner._parse_response_output(data)
             msg_content = parsed.get("content", "")
             tool_calls = parsed.get("tool_calls") or []
             response_history.append(_compact_history_entry(data, parsed, attribution))
 
-            if tool_calls:
+            # A length stop may carry a syntactically complete *prefix* of a
+            # tool batch. Never dispatch any tool from an unfinished turn.
+            if tool_calls and data.get("status") != "incomplete":
                 if step == max_steps:
                     return _RunResult(
                         final_output={"error": "Max tool-calling steps exceeded"},
@@ -517,6 +526,16 @@ class Runner:
                             print(f"[TOOL RESULT] agent={agent.name} tool={name} result={result_str}")
                         except Exception:
                             print(f"[TOOL RESULT] agent={agent.name} tool={name} result=<unserializable>")
+                    # A trusted tool may have already committed the terminal
+                    # outcome. Never abandon a parallel batch or skip logging.
+                    finish = getattr(agent, "final_output_from_tool", None)
+                    if len(tool_calls) == 1 and func and callable(finish):
+                        terminal = finish(name, tool_result)
+                        if terminal is not None:
+                            Runner._emit_event(event_callback, {
+                                "type": "final_output", "agent": agent.name, "content": terminal,
+                            })
+                            return _RunResult(final_output=terminal, responses=response_history[:])
                     output_payload: Any
                     if isinstance(tool_result, str):
                         output_payload = tool_result
@@ -546,7 +565,7 @@ class Runner:
                 if tools_spec:
                     followup_payload["tools"] = tools_spec
                 if getattr(agent, "model_settings", None):
-                    agent.model_settings.apply(followup_payload)
+                    agent.model_settings.apply(followup_payload, provider=config.name)
                 data = request_response(followup_payload)
                 continue
 
@@ -614,7 +633,7 @@ class Runner:
             if tools_spec:
                 followup_payload["tools"] = tools_spec
             if getattr(agent, "model_settings", None):
-                agent.model_settings.apply(followup_payload)
+                agent.model_settings.apply(followup_payload, provider=config.name)
             data = request_response(followup_payload)
             continue
 

@@ -1,4 +1,6 @@
 """Bounded model-directed exploration and an independent exclusion challenge."""
+from aso_agents.structured_model_output import load_model_json
+from aso_agents.model_defaults import RoleOutputLimit
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -227,7 +229,7 @@ def _run_model(phase, payload, index, records, save, configuration):
     budget = payload.get('_generation_budget', 8192)
     schema = CHALLENGE_SCHEMA if phase == 'challenge' else FINAL_SCHEMA
     decision_settings = ModelSettings(reasoning=reasoning,
-        max_output_tokens=max(16384, budget) if phase == 'challenge' else budget,
+        max_output_tokens=RoleOutputLimit(max(16384, budget) if phase == 'challenge' else budget),
         extra_body={'text': {'format': {'type': 'json_schema', 'name': 'shortlist_exploration',
             'strict': True, 'schema': portable_strict_json_schema(schema)}}})
     agent = Agent(name='ASO Library ' + phase.title(), instructions=instructions,
@@ -235,7 +237,7 @@ def _run_model(phase, payload, index, records, save, configuration):
         # The provider's JSON compatibility adapter adds a system instruction
         # demanding an immediate JSON value. Keep that contract on the final
         # decision boundary; native function arguments have their own schemas.
-        model_settings=ModelSettings(reasoning=reasoning, max_output_tokens=budget))
+        model_settings=ModelSettings(reasoning=reasoning, max_output_tokens=RoleOutputLimit(budget)))
     if (payload.get('corrections') and not payload.get('needs_more_queries')
             and _can_finalize_from_observations(phase, records)):
         from agents import _RunResult
@@ -248,7 +250,7 @@ def _run_model(phase, payload, index, records, save, configuration):
         result = Runner._run_sync(agent, input=json.dumps({**payload, 'output_schema': schema},
             ensure_ascii=False, separators=(',', ':')), max_steps=tool_turns)
     try:
-        decoded = json.loads(result.final_output) if isinstance(result.final_output, str) else None
+        decoded = load_model_json(result.final_output) if isinstance(result.final_output, str) else None
     except ValueError:
         decoded = None
     if decoded is None and (isinstance(result.final_output, str) or
@@ -277,7 +279,7 @@ def _run_model(phase, payload, index, records, save, configuration):
     if not isinstance(result.final_output, str):
         raise ExplorationExhausted('Exploration did not finish within its bounded turns.',
             {'completion': result.final_output, 'model_metadata': result.responses})
-    return json.loads(result.final_output), result.responses
+    return load_model_json(result.final_output), result.responses
 
 
 def _session(phase, payload, index, directory, configuration):
@@ -636,7 +638,7 @@ def project(index, candidate_ids, attribute_ids):
     return result
 
 
-def explore(catalog, context, directory, configuration, reserve_ids):
+def explore(catalog, context, directory, configuration, reserve_ids, *, compare_all=False):
     from .shortlist_review import _progress
     index = CandidateIndex(catalog, reserve_ids)
     desired = context.get('candidate_limit') or 6
@@ -703,7 +705,12 @@ def explore(catalog, context, directory, configuration, reserve_ids):
     else:
         withdrawn = []
     attributes = list(dict.fromkeys(attributes+(challenge or {}).get('attribute_ids', [])))[:24]
-    projection = project(index, proposed, attributes)
+    # A selection challenge can invalidate the initial filter. In that case
+    # use the newly reviewed attributes for every eligible molecule, including
+    # the ones that neither query would have nominated.
+    if compare_all and not attributes:
+        raise ExplorationExhausted('No reviewed attributes for the complete comparison.')
+    projection = project(index, index.ids if compare_all else proposed, attributes)
     used_sets = [] if withdrawn else [item['set_id'] for item in proposal['query_slices']]
     if not withdrawn and proposal['candidate_ids']:
         used_sets.extend(proposal['basis_set_ids'])
@@ -717,5 +724,8 @@ def explore(catalog, context, directory, configuration, reserve_ids):
         'operations': index.operations, 'basis_set_ids': used_sets, 'withdrawn_set_ids': withdrawn,
         'summary': (challenge or proposal)['summary'],
         'source_sha256': payload['input_sha256']}
-    write_json(Path(directory)/'recommendation_review'/'exploration.json', receipt)
+    if compare_all:
+        receipt['comparison_scope'] = 'all_indexed'
+    name = 'reconsideration_exploration.json' if compare_all else 'exploration.json'
+    write_json(Path(directory)/'recommendation_review'/name, receipt)
     return projection, receipt

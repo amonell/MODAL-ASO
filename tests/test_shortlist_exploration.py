@@ -345,6 +345,91 @@ def test_contrary_finalist_evidence_reopens_selection_and_can_leave_empty_panel(
     assert (tmp_path/'recommendation_review/selection_reconsideration.json').exists()
 
 
+@pytest.mark.parametrize('fault', [None, 'missing_projection', 'duplicate_order', 'no_support', 'large_outsider'])
+def test_reopen_paged_selection_compares_entire_index_before_rereading_finalists(tmp_path, monkeypatch, fault):
+    rows = large_pool(140)
+    requested = {molecule_id(row) for row in rows}
+    original_explain, original_rank = review._explain, review._rank
+    original_explore = exploration.explore
+    # Exercise the multi-packet branch with small fixture records.
+    monkeypatch.setattr(review, 'MAX_PACKET_CHARACTERS', 16_000)
+    stages, first, revisited, full = [], [], [], []
+    source = {'candidate_id': molecule_id(rows[0]), 'problem': 'Check the alternate record.',
+              'source_records': [{'exact': 'Retain the original source.'}]}
+
+    def explain(catalog, ids, ranked, context, *args, **kwargs):
+        if kwargs.get('reconsider'):
+            first.extend(ids)
+            # Stand in for completed source paging without changing the fixture rows.
+            key = ids[0]
+            if fault == 'large_outsider':
+                # The selected records fit, but at least one outsider requires
+                # paging. Simulate its size at the decision to reopen.
+                from aso_agents import shortlist_paging
+                original = shortlist_paging.needs_paging
+                def large_record(entry, budget):
+                    if entry['id'] not in ids:
+                        monkeypatch.setattr(shortlist_paging, 'needs_paging', original)
+                        return True
+                    return False
+                monkeypatch.setattr(shortlist_paging, 'needs_paging', large_record)
+            else:
+                catalog[key] = {**catalog[key], 'evidence_review': {'source_sha256': 'fixture'}}
+            raise review.PanelReconsideration('adverse_evidence', details={
+                'issues': [{'candidate_id': key, 'problem': 'Review the remaining library.'}],
+                'source_findings': [source]})
+        assert context['selection_review_findings']['source_findings'] == [source]
+        assert set(ids) <= set(ranked)
+        return original_explain(catalog, ids, ranked, context, *args, **kwargs)
+
+    def explore(catalog, context, directory, config, reserve, **kwargs):
+        result, receipt = original_explore(catalog, context, directory, config, reserve, **kwargs)
+        if kwargs.get('compare_all'):
+            assert set(first) <= set(reserve)
+            assert set(result) == requested
+            finding = context['selection_review_findings']['source_findings'][0]
+            assert finding['problem'] == source['problem'] and 'source_records' not in finding
+            if fault == 'missing_projection':
+                result.pop(next(iter(result)))
+        return result, receipt
+
+    def rank(catalog, context, *args, **kwargs):
+        if context.get('selection_review_findings'):
+            if not kwargs.get('preselected'):
+                full.extend(catalog)
+            elif all(row.get('query_projection') for row in catalog.values()):
+                stages.append(set(catalog))
+                if fault == 'duplicate_order':
+                    return [next(iter(catalog))]*len(catalog), 3, []
+                if fault == 'no_support':
+                    return list(catalog), 0, []
+            else:
+                revisited.extend(catalog)
+                assert context['selection_review_findings']['source_findings'] == [source]
+        return original_rank(catalog, context, *args, **kwargs)
+
+    monkeypatch.setattr(exploration, '_run_model', querying_model)
+    monkeypatch.setattr(exploration, 'explore', explore)
+    monkeypatch.setattr(review, '_model_call', nomination_model)
+    monkeypatch.setattr(review, '_rank', rank)
+    monkeypatch.setattr(review, '_explain', explain)
+    selected, _, receipt = run(rows, tmp_path, {'candidate_limit': 4}, review_strategy='auto')
+    assert receipt['status'] == 'completed' and len(selected) == 4
+    assert set(receipt['ranked_ids']) == requested
+    folder = tmp_path/'recommendation_review'
+    assert (folder/'exploration.json').exists() and (folder/'reconsideration_exploration.json').exists()
+    if fault and fault != 'large_outsider':
+        assert set(full) == requested and receipt['reconsideration']['comparison'] == 'exhaustive'
+        assert (folder/'reconsideration_fallback.json').exists()
+    else:
+        assert not full and stages == [requested]
+        assert set(first) <= set(revisited) < requested
+        assert set(receipt['selected_ids']) <= set(revisited)
+        assert receipt['review_coverage']['compared_molecule_count'] == len(requested)
+        assert receipt['review_coverage']['fully_reviewed_molecule_count'] == len(set(revisited))
+        assert 'all 140' in receipt['selection_process']['summary']
+
+
 def test_incomplete_exploration_resume_retains_attempts_and_reports_each_query_once(tmp_path, monkeypatch):
     from aso_agents.shortlist_query import CandidateIndex
     catalog = evidence_catalog(large_pool(50))

@@ -578,6 +578,7 @@ def _evaluate_with_openspliceai(
             {
                 "id": tile_id,
                 "name": str(row.get(col_name)) if col_name else None,
+                "row_index": idx,
                 "chrom": chrom,
                 "start": start0,
                 "end": end_bp,
@@ -665,6 +666,7 @@ def _evaluate_with_openspliceai(
 
         result_entry = {
             "name": ctx["name"],
+            "row_index": ctx["row_index"],
             "cryptic_splice_evidence":tile_result.get("cryptic_splice_evidence") or {
                 "status":"unavailable","reason":"backend_did_not_return_unannotated_gain_evidence"},
             "chrom": ctx["chrom"],
@@ -1308,6 +1310,8 @@ def evaluate_splice_shifts_on_tiles(
             model_path=str(backend_info.get("model") or ""),
         )
         if isinstance(openspliceai_result, dict) and not openspliceai_result.get("error"):
+            openspliceai_result["perturbation_model"] = {"first": "length_preserving_N_mask",
+                "second": "same_length_repeat_replacement", "flanking_size_bp": OPENSPLICEAI_FLANKING_SIZE}
             openspliceai_result["splice_eval_backend"] = backend_info.get("backend")
             openspliceai_result["splice_eval_species"] = species_key
             openspliceai_result["splice_eval_model"] = backend_info.get("model")
@@ -1714,6 +1718,7 @@ def evaluate_splice_shifts_on_tiles(
             return float(sum(vals) / len(vals))
 
         result_entry = {
+            "row_index": idx,
             "name": str(row.get(col_name)) if col_name else None,
             "chrom": chrom,
             "start": start0,
@@ -1766,6 +1771,8 @@ def evaluate_splice_shifts_on_tiles(
         "splice_sites": normalized_sites,
         "ref_fasta": ref_fasta_path,
         "count": len(results),
+        "perturbation_model": {"first": "span_deletion_with_output_zero_padding",
+                               "second": "same_length_repeat_replacement", "context_len": 4000},
         "evaluated_count": evaluated_count,
         "skipped_count": skipped_count,
         "splice_eval_backend": backend_info.get("backend"),

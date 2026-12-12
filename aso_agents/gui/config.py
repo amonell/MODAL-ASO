@@ -2,9 +2,9 @@
 from dataclasses import dataclass, field
 import os
 from datetime import date
-from aso_agents.model_defaults import DEFAULT_OPENROUTER_MODEL
+from aso_agents.model_defaults import DEFAULT_MODEL, DEFAULT_OPENROUTER_MODEL, provider_retry_count, uses_deepseek
 
-BASES = {"openai": "https://api.openai.com/v1", "openrouter": "https://openrouter.ai/api/v1"}
+BASES = {"anthropic": "https://api.anthropic.com", "openai": "https://api.openai.com/v1", "openrouter": "https://openrouter.ai/api/v1"}
 ALL_EFFORTS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 VALIDATION_TIMEOUT_SECONDS = 40
 
@@ -32,7 +32,7 @@ def credential_name(provider):
 def environment_for(settings, base=None):
     """Translate GUI choices into existing CLI variables, without rewriting requests."""
     if settings.provider not in BASES:
-        raise SetupError("Provider", "Select OpenAI or OpenRouter.")
+        raise SetupError("Provider", "Select Anthropic, OpenAI or OpenRouter.")
     env = dict(os.environ if base is None else base)
     variable = credential_name(settings.provider)
     key = settings.api_key.strip() or env.get(variable, "").strip()
@@ -40,6 +40,14 @@ def environment_for(settings, base=None):
         raise SetupError("API key", f"Paste your API key or set {variable} in the terminal that starts the GUI.")
     env["ASO_LLM_PROVIDER"] = settings.provider
     env[variable] = key
+    if settings.provider == "anthropic":
+        if settings.model != "default":
+            env["ANTHROPIC_MODEL"] = settings.model
+        if settings.timeout_seconds is not None:
+            env["ANTHROPIC_TIMEOUT_SECONDS"] = str(settings.timeout_seconds)
+        if settings.max_retries is not None:
+            env["ANTHROPIC_MAX_RETRIES"] = str(settings.max_retries)
+        return env
     if settings.provider == "openai":
         if settings.model != "default" or settings.effort != "default" or settings.timeout_seconds is not None or settings.max_retries is not None:
             raise SetupError("Configuration", "Direct OpenAI uses the existing CLI per-agent settings. Select inherited settings; global GUI overrides are unavailable.")
@@ -60,12 +68,22 @@ def configuration_preview(settings, base=None):
     from aso_agents.llm_provider import get_provider_config
     env = environment_for(settings, base)
     config = get_provider_config(env)
+    resolved = config.resolve_model(DEFAULT_MODEL)
+    deepseek = uses_deepseek(config.name, resolved)
+    managed = deepseek or config.name == "anthropic"
+    default_retries = provider_retry_count(config.max_retries) if managed else 0
+    transport = (env.get("ASO_LLM_TRANSPORT_RETRIES", str(default_retries))
+                 if config.name in {"openrouter", "anthropic"} else "0")
+    sdk_retries = config.max_retries if config.max_retries is not None else "Existing CLI/SDK default"
+    if managed or int(transport):
+        sdk_retries = 0
+    timeout = "No read deadline" if deepseek else "Existing SDK default"
     return {"Provider": config.name, "API endpoint": config.base_url,
-            "Model": config.model_override or "Existing per-agent CLI models",
+            "Model": config.model_override or (f"{resolved} (default roles)" if managed else "Existing per-agent CLI models"),
             "Reasoning effort": config.reasoning_effort_override or "Existing per-agent CLI reasoning settings",
-            "Network timeout (seconds)": config.request_timeout_seconds or "Existing SDK default",
-            "SDK retries": config.max_retries if config.max_retries is not None else "Existing CLI/SDK default",
-            "Transport retries": env.get("ASO_LLM_TRANSPORT_RETRIES", "0") if config.name == "openrouter" else "0",
+            "Network timeout (seconds)": config.request_timeout_seconds or timeout,
+            "SDK retries": sdk_retries,
+            "Transport retries": transport,
             "Provider routing": config.provider_preferences,
             "Role settings from environment": {key: value for key, value in env.items()
                 if key.startswith("ASO_") and key.endswith(("_MODEL", "_REASONING_EFFORT"))}}
@@ -108,7 +126,10 @@ def catalog_efforts(row):
 
 def api_error(exc):
     from openai import APITimeoutError
-    if isinstance(exc, (APITimeoutError, TimeoutError)):
+    from aso_agents.llm_transport import anthropic_request_diagnostic
+    if diagnostic := anthropic_request_diagnostic(exc):
+        return SetupError(*diagnostic)
+    if isinstance(exc, (APITimeoutError, TimeoutError)) or type(exc).__name__ == "APITimeoutError":
         return SetupError("Timeout", "The provider exceeded the 40-second network timeout. Retry validation; if it repeats, check your connection or choose another model.")
     status = getattr(exc, "status_code", None)
     body = getattr(exc, "body", None) or {}
@@ -134,12 +155,17 @@ def api_error(exc):
 
 def client_for(provider, key):
     if provider not in BASES:
-        raise SetupError("Provider", "Select OpenAI or OpenRouter.")
+        raise SetupError("Provider", "Select Anthropic, OpenAI or OpenRouter.")
     if not key.strip():
         raise SetupError("API key", "Paste your API key.")
     from openai import OpenAI
     from aso_agents.llm_provider import get_provider_config
     config = get_provider_config(environment_for(Settings(provider, key)))
+    if provider == "anthropic":
+        from anthropic import Anthropic
+        return Anthropic(api_key=key.strip(), base_url=config.base_url,
+                         default_headers=config.default_headers,
+                         timeout=VALIDATION_TIMEOUT_SECONDS, max_retries=0)
     return OpenAI(api_key=key.strip(), base_url=config.base_url,
                   default_headers=config.default_headers,
                   timeout=VALIDATION_TIMEOUT_SECONDS, max_retries=0)
@@ -148,6 +174,9 @@ def client_for(provider, key):
 def list_models(provider, key):
     client = client_for(provider, key)
     try:
+        if provider == "anthropic":
+            return dict(sorted((model.id, ["default"]) for model in client.models.list()
+                               if model.id.startswith("claude-")))
         if provider == "openrouter":
             import requests
             from aso_agents.llm_provider import get_provider_config

@@ -101,6 +101,64 @@ def test_non_numeric_names_resolve_and_explicit_ordinals_stay_explicit(monkeypat
     assert request['resolved_transcript_ordinal'] == 3 and not request['biological_label_verified']
 
 
+@pytest.mark.parametrize('negative', [False, True])
+def test_transcript_numbering_conflict_gives_both_locations_and_accepts_confirmation(monkeypatch, negative):
+    from aso_agents.exon_identity_clarification import ExonIdentityClarification, require_resolved_exon_identities
+    root, entry = fixture(negative=negative)
+    mock_sources(monkeypatch, root)
+    goal = goal_for(entry)
+    transcript = goal['design_programs'][0]['transcript_id']
+    goal['transcript_rule_resolution'] = {'status': 'resolved', 'selected_transcript_id': transcript,
+        'numbering_instruction': {'quote': 'Use its exon numbering', 'transcript': transcript, 'exons': [2]}}
+    goal['evaluation_targets'] = [{'transcript_id': transcript, 'exon_label': 2}]
+    identity.prepare_goal_exon_nomenclature(goal)
+    with pytest.raises(ExonIdentityClarification) as caught:
+        require_resolved_exon_identities(goal)
+    assert len(caught.value.questions) == 1
+    question = caught.value.questions[0]
+    assert transcript in question and 'GRCh38' in question
+    for exon in entry['exons_tx'][1:]:
+        assert f"{exon['start']}–{exon['end']} (ordinal {exon['index']})" in question
+    assert all('resolved_transcript_ordinal' not in feature for feature in caught.value.features)
+    goal['design_programs'][0]['exon_index'] = 3
+    with pytest.raises(ExonIdentityClarification):
+        require_resolved_exon_identities(goal)
+    goal['transcript_rule_resolution']['numbering_instruction']['ordinal_confirmation'] = {'ordinal': 3, 'quote': 'ordinal 3'}
+    require_resolved_exon_identities(goal)
+    assert {r['resolved_transcript_ordinal'] for r in identity.resolved_exon_requests(goal)} == {3}
+
+
+@pytest.mark.parametrize('unavailable', ['index', 'xml'])
+def test_numbering_source_outage_needs_physical_confirmation(monkeypatch, unavailable):
+    from aso_agents.exon_identity_clarification import ExonIdentityClarification, require_resolved_exon_identities
+    root, entry = fixture()
+    mock_sources(monkeypatch, root)
+    source = naming._read
+    def read(url, timeout):
+        if unavailable == 'index' or url.endswith('.xml'):
+            raise OSError('source unavailable')
+        return source(url, timeout)
+    monkeypatch.setattr(naming, '_read', read)
+    goal = goal_for(entry)
+    transcript = goal['design_programs'][0]['transcript_id']
+    goal['transcript_rule_resolution'] = {'status': 'resolved', 'selected_transcript_id': transcript,
+        'numbering_instruction': {'quote': 'Use its exon numbering', 'transcript': transcript, 'exons': [2]}}
+    goal['evaluation_targets'] = [{'transcript_id': transcript, 'exon_label': 2}]
+    identity.prepare_goal_exon_nomenclature(goal)
+    with pytest.raises(ExonIdentityClarification) as caught:
+        require_resolved_exon_identities(goal)
+    assert len(caught.value.questions) == 1
+    question = caught.value.questions[0]
+    assert 'unavailable' in question and transcript in question and '1051–1070' in question
+    assert 'resolved_transcript_ordinal' not in caught.value.features[0]
+    goal['design_programs'][0]['exon_index'] = 2
+    with pytest.raises(ExonIdentityClarification):
+        require_resolved_exon_identities(goal)
+    goal['transcript_rule_resolution']['numbering_instruction']['ordinal_confirmation'] = {'ordinal': 3, 'quote': 'ordinal 3'}
+    require_resolved_exon_identities(goal)
+    assert {r['resolved_transcript_ordinal'] for r in identity.resolved_exon_requests(goal)} == {3}
+
+
 def test_aggregate_class_uses_its_reference_accession_without_renaming_the_group(monkeypatch):
     root, entry = fixture(); mock_sources(monkeypatch, root)
     goal = goal_for(entry)

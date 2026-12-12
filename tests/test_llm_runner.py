@@ -139,6 +139,9 @@ def test_final_paid_response_is_processed_without_an_extra_tool_batch(
                 "incomplete_details": {"reason": "max_output_tokens"}}
         expected = {"error": "incomplete_response", "status": "incomplete",
                     "reason": "max_output_tokens"}
+    if provider == "openrouter" and terminal == "incomplete":
+        # The DeepSeek recovery policy has its own interrupted-turn tests.
+        monkeypatch.setenv("OPENROUTER_MODEL", "openai/gpt-5.2")
     fake = _install_fake_client(monkeypatch, provider, [tool, last])
     events = []
     result = Runner._run_sync(
@@ -181,6 +184,7 @@ def test_zero_step_budget_inspects_initial_response_without_tool_execution(
 
 
 def test_read_only_reviewer_retries_failed_generation_without_repeating_tools(monkeypatch):
+    monkeypatch.setenv('ASO_LLM_RETRY_BASE_SECONDS', '.01')
     monkeypatch.delenv('ASO_LLM_TRANSPORT_RETRIES', raising=False)
     executed = []
     @function_tool
@@ -203,6 +207,7 @@ def test_read_only_reviewer_retries_failed_generation_without_repeating_tools(mo
     (True, None, 'server_error', 2), (False, None, 'server_error', 1),
     (True, '0', 'server_error', 1), (True, None, 'invalid_request', 1)])
 def test_read_only_generation_retry_honors_limits_and_permanent_failures(monkeypatch, enabled, explicit, code, requests):
+    monkeypatch.setenv('OPENROUTER_MODEL', 'openai/gpt-5.2')
     if explicit is None:
         monkeypatch.delenv('ASO_LLM_TRANSPORT_RETRIES', raising=False)
     else:
@@ -486,7 +491,8 @@ def test_incomplete_output_preserves_structured_error(
     monkeypatch: pytest.MonkeyPatch,
     provider: str,
 ) -> None:
-    response_model = "deepseek/deepseek-v4.1-flash-1017" if provider == "openrouter" else "gpt-5-mini-2025-08-07"
+    response_model = "openai/gpt-5-mini" if provider == "openrouter" else "gpt-5-mini-2025-08-07"
+    monkeypatch.setenv("OPENROUTER_MODEL", "openai/gpt-5-mini")
     _install_fake_client(
         monkeypatch,
         provider,
@@ -520,6 +526,8 @@ def test_failed_provider_response_raises_without_empty_turn_retries(
     provider: str,
 ) -> None:
     response_model = "openai/gpt-5-mini" if provider == "openrouter" else "gpt-5-mini-2025-08-07"
+    if provider == "openrouter":
+        monkeypatch.setenv("OPENROUTER_MODEL", response_model)
     fake = _install_fake_client(
         monkeypatch,
         provider,

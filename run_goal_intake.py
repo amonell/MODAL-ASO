@@ -140,6 +140,9 @@ from aso_agents.transcript_chooser_agent import (
     EnsemblServiceError,
     FrozenDependencyUnavailableError,
     _source_identifier_matches,
+    delegated_transcript_candidate,
+    product_catalog,
+    product_comparison,
     _transcript_reference_identity,
     web_search,
 )
@@ -6079,7 +6082,8 @@ def _transcript_match_requires_confirmation(
     normalized_method = str(method or "").strip().lower()
     if normalized_method in {"direct_id", "user_provided", "preseeded", "interactive"}:
         return False
-    if normalized_method in {"web_search", "web_search_primary", "llm_web_search", "fallback", "override"}:
+    if normalized_method in {"web_search", "web_search_primary", "web_search_cited", "uncited_model_proposal",
+                             "llm_web_search", "fallback", "override"}:
         return True
     return _confidence_requires_confirmation(confidence)
 
@@ -13222,6 +13226,8 @@ def _build_safeguard_candidates_by_target(
     candidates: List[Dict[str, Any]],
     structured_goal: Optional[Dict[str, Any]] = None,
     measured_site_labels: Optional[Set[str]] = None,
+    *,
+    review_checkpoint_directory: Optional[str] = None,
 ) -> Dict[str, List[Dict[str, Any]]]:
     """Bind derived guards to reference objectives, not an optional cache.
 
@@ -13376,7 +13382,8 @@ def _build_safeguard_candidates_by_target(
             review_cases.append(case)
             reviewed_case_ids.add(case['case_id'])
             entries.append((label, cand, action, reason, case))
-    review = review_plan({**goal, 'user_request': user_request}, review_cases, traces=trace_log)
+    review = review_plan({**goal, 'user_request': user_request}, review_cases, traces=trace_log,
+                         checkpoint_directory=review_checkpoint_directory)
     selections = []
     for label, cand, fallback_action, reason, case in entries:
         decision = review['decisions'].get(case['case_id'])
@@ -13739,7 +13746,30 @@ def _compute_native_splice_site_plan(
         if label in isoform_transcripts and isinstance(exon, int):
             _resolve_authoritative_transcript_exon_ordinal(isoform_transcripts[label], exon, structured_goal)
 
-    isoform_objectives = [{**obj, "isoform_label": resolved_label(obj.get("isoform_label"))}
+    def objective_label(objective: Dict[str, Any]) -> Optional[str]:
+        # An explicit reference can be the only supplied identity. Leaving it
+        # under None silently detaches the intended direction from its sites.
+        # Keep the user's original record and only bind a unique catalog alias.
+        label = objective.get("isoform_label")
+        if str(label or "").strip():
+            return resolved_label(label)
+        identifiers = [objective.get("transcript_id")]
+        if (objective.get("objective_scope") == "default_exon_context"
+                and not _splice_objective_has_transcript_or_artifact_reference(objective)
+                and isinstance(structured_goal, dict)
+                and not structured_goal.get("default_exon_context_reference")):
+            # A resolved task lock may carry the entire identity of an unnamed
+            # exon objective. Require the lock and materialized reference to
+            # identify the same unique entry, including any requested version.
+            lock = structured_goal.get("transcript_lock")
+            selected = structured_goal.get("transcript_id")
+            if (isinstance(lock, dict) and lock.get("kind") == "explicit_id"
+                    and lock.get("value") and selected):
+                identifiers = [lock["value"], selected]
+        matches = _declared_reference_isoform_labels(isoform_transcripts, *identifiers)
+        return next(iter(matches)) if len(matches) == 1 else None
+
+    isoform_objectives = [{**obj, "isoform_label": objective_label(obj)}
                          for obj in isoform_objectives if isinstance(obj, dict)]
     if isinstance(structured_goal, dict):
         structured_goal = {**structured_goal, "site_direction_hints": [
@@ -30545,9 +30575,10 @@ def _sanitize_label(label: str) -> str:
 def _build_splice_sites_for_eval(structured_goal: Dict[str, Any], isoform_label: Optional[str], window_bp: int) -> List[Dict[str, Any]]:
     from aso_agents.preservation import include_preserved_exon_boundaries
     from aso_agents.splice_safeguards import include_neighborhood_measurements
-    def with_monitoring(sites):
+    def with_monitoring(sites, intervals=()):
         return include_neighborhood_measurements(structured_goal,
-            include_preserved_exon_boundaries(structured_goal, sites, window_bp=window_bp), window_bp=window_bp)
+            include_preserved_exon_boundaries(structured_goal, sites, window_bp=window_bp),
+            window_bp=window_bp, intervals=intervals)
     explicit_targets = _normalize_explicit_splice_targets(structured_goal, structured_goal.get("isoform_transcripts") or {})
     if explicit_targets:
         sites: List[Dict[str, Any]] = []
@@ -30601,7 +30632,9 @@ def _build_splice_sites_for_eval(structured_goal: Dict[str, Any], isoform_label:
                     },
                 })
         if sites:
-            return with_monitoring(sites)
+            intervals = [(str(t["chrom"]).removeprefix("chr"), t["strand"], t["start"], t["end"])
+                         for t in explicit_targets]
+            return with_monitoring(sites, intervals)
     plan = structured_goal.get("splice_site_plan") or []
     if not isinstance(plan, list) or not plan:
         return []
@@ -30865,6 +30898,7 @@ def _normalize_isoform_transcript_confirmation_items(raw: Any) -> List[Dict[str,
             "description",
             "note",
             "raw_answer",
+            "delegation_quote",
             "error",
         ):
             value = entry.get(field)
@@ -31130,7 +31164,9 @@ def _resolve_isoform_transcripts(
 ) -> Optional[Dict[str, Any]]:
     # A confirmed selection takes precedence over any cached inferred reference.
     # Apply before testing the resolution lock or reusing existing entries.
-    from aso_agents.clarification_identity import apply_confirmed_transcript_identities
+    from aso_agents.clarification_identity import (
+        apply_confirmed_transcript_identities, declared_product_scope, unclaimed_products,
+    )
     confirmations = _normalize_isoform_transcript_confirmation_items(
         structured_goal.get("isoform_transcript_confirmations")
         or final_payload.get("isoform_transcript_confirmations"))
@@ -31140,6 +31176,7 @@ def _resolve_isoform_transcripts(
     isoform_objectives = structured_goal.get("splice_isoform_objectives") or final_payload.get("splice_isoform_objectives") or []
     preservation_objectives = preservation_resolution_objectives(structured_goal)
     resolution_objectives = [*isoform_objectives, *preservation_objectives]
+    product_scope = declared_product_scope(user_request or user_evidence_text, isoform_objectives)
     has_explicit_targets = bool(explicit_context) or bool(structured_goal.get("explicit_splice_targets"))
     if not resolution_objectives and not has_explicit_targets:
         return {}
@@ -31147,6 +31184,7 @@ def _resolve_isoform_transcripts(
     existing_isoforms = structured_goal.get("isoform_transcripts")
     if (
         structured_goal.get("isoform_resolution_locked")
+        and not product_scope
         and isinstance(existing_isoforms, dict)
         and existing_isoforms
         and all(ref["resolution_status"] == "resolved" for ref in preservation_reference_context(structured_goal, existing_isoforms))
@@ -31287,6 +31325,13 @@ def _resolve_isoform_transcripts(
     confirmation_by_isoform = {
         item["isoform_label"]: item for item in confirmation_items if item.get("isoform_label")
     }
+    if product_scope:
+        ids = next(iter(product_scope.values()))
+        catalog = product_catalog(transcripts, ids)
+        if not catalog:
+            raise RuntimeError("isoform_resolution_failed: each declared product must match exactly "
+                               "one transcript in the gene catalog, including any requested version")
+        resolution_notes["declared_product_ids"] = list(ids)
 
     preseeded = structured_goal.get("preseeded_isoform_transcripts") or final_payload.get("preseeded_isoform_transcripts") or {}
     if isinstance(preseeded, dict):
@@ -31314,6 +31359,10 @@ def _resolve_isoform_transcripts(
         for iso_label, entry in existing_isoforms.items():
             iso_label_str = str(iso_label).strip()
             if not iso_label_str or iso_label_str not in objective_labels or iso_label_str in isoform_transcripts:
+                continue
+            if iso_label_str in product_scope:
+                # Recheck both membership and delegation against the current
+                # request and catalog, including after a resumed clarification.
                 continue
             if not isinstance(entry, dict):
                 continue
@@ -31947,6 +31996,13 @@ def _resolve_isoform_transcripts(
         skip_isoform = False
         user_confirmed_auto = False
         confirmation = confirmation_by_isoform.get(str(isoform_label))
+        declared_ids = product_scope.get(isoform_label, ())
+        choices = transcripts
+        matching_objective = objective
+        if declared_ids:
+            choices = unclaimed_products(catalog, product_scope, isoform_label, isoform_transcripts,
+                                         pending_confirmations, confirmation_by_isoform)
+            matching_objective = {**objective, "product_comparison": product_comparison(catalog, product_scope)}
         if confirmation:
             decision = str(confirmation.get("decision") or "").strip().lower()
             selected_tid = _extract_stable_transcript_id(
@@ -31963,6 +32019,28 @@ def _resolve_isoform_transcripts(
                     "User opted to upload SnapGene reference after transcript confirmation."
                 )
                 continue
+            if decision == "delegate":
+                candidate = delegated_transcript_candidate(confirmation, transcripts, declared_ids=declared_ids)
+                pinned = [_extract_stable_transcript_id(value) for value in (
+                    objective.get("ensembl_transcript_id"), objective.get("transcript_id"),
+                    objective.get("transcript"), isoform_label)]
+                if not candidate or any(_is_ensembl_transcript_id(tid) and not _source_identifier_matches(candidate, tid)
+                                        for tid in pinned):
+                    _queue_pending_confirmation(
+                        isoform_label, {"id": confirmation.get("suggested_transcript_id") or selected_tid},
+                        method=confirmation.get("method"), confidence=confirmation.get("confidence"),
+                        rationale=confirmation.get("rationale"),
+                        error="The delegated choice could not be verified against the current references and request. "
+                              "Please specify the reference to use.",
+                    )
+                    continue
+                method = "delegated"
+                confidence = confirmation.get("confidence") or "unknown"
+                rationale = confirmation.get("rationale") or "Proposed from the current transcript list."
+                note = "Provisional choice delegated by the user. Original method: " + str(confirmation.get("method") or "auto")
+                requested_reference_id = next((tid for tid in pinned if _is_ensembl_transcript_id(tid) and "." in tid),
+                                              confirmation["transcript_id"])
+                requires_confirmation = False
             if decision in {"accept", "user_selected"} and selected_tid:
                 requested_reference_id = str(selected_tid)
                 candidate = _find_transcript(str(selected_tid))
@@ -32049,8 +32127,8 @@ def _resolve_isoform_transcripts(
                 match = auto_match_isoform_transcript(
                     gene,
                     isoform_label,
-                    transcripts,
-                    objective=objective,
+                    choices,
+                    objective=matching_objective,
                     species=species,
                 )
                 if isinstance(match, dict):
@@ -32071,7 +32149,7 @@ def _resolve_isoform_transcripts(
                     match_tid_raw = match.get("transcript_id")
                     match_tid = _extract_stable_transcript_id(match_tid_raw)
                     if match_tid:
-                        candidate = _find_transcript(str(match_tid))
+                        candidate = _find_transcript_by_id(choices, str(match_tid))
                         if candidate:
                             print(
                                 f"Auto-matched isoform '{isoform_label}' to transcript {candidate['id']}"
@@ -32082,10 +32160,22 @@ def _resolve_isoform_transcripts(
                                 f"Auto-matcher suggested transcript {match_tid} for '{isoform_label}',"
                                 " but it was not found in the transcript listing."
                             )
+        if declared_ids:
+            if not candidate or candidate not in choices:
+                raise RuntimeError("isoform_resolution_failed: the declared products need a distinct "
+                                   f"reference per label. Check the mapping for {isoform_label}.")
+            requested_reference_id = next(tid for tid, row in catalog.items() if row == candidate)
+            if (method not in {"interactive", "delegated"}
+                    and isoform_label.upper() != requested_reference_id):
+                # Membership is not evidence that the user assigned this label.
+                requires_confirmation = True
+                if method == "user_provided_transcript_id":
+                    method, confidence = "proposed_mapping", "unverified"
+                    rationale = "The request names this transcript but does not assign its product label."
         if candidate and not allow_interactive and method != "interactive" and bool(requires_confirmation):
             _queue_pending_confirmation(
                 isoform_label,
-                candidate,
+                {**candidate, "id": requested_reference_id} if declared_ids else candidate,
                 method=method,
                 confidence=confidence,
                 rationale=rationale,
@@ -32116,7 +32206,8 @@ def _resolve_isoform_transcripts(
         if skip_isoform:
             continue
 
-        if candidate and allow_interactive and (not user_confirmed_auto) and _confidence_requires_confirmation(confidence):
+        if (candidate and allow_interactive and not user_confirmed_auto and method != "delegated"
+                and _confidence_requires_confirmation(confidence)):
             candidate, method, confidence, rationale, note = _prompt_low_confidence_decision(
                 isoform_label,
                 candidate,
@@ -32549,7 +32640,20 @@ def main(*, argv=None, clarification_resolver=None, result_callback=None, event_
         controller_stalled_passes = 0
         last_progress_signature = _agentic_progress_signature(current_state_path)
         captured_cli_logs: List[str] = []
+        from aso_agents.clarification_identity import clarification_round_key
+
+        answered_rounds = set()
         while controller_passes < controller_pass_limit:
+            if pending_answers and agentic_result.get("status") == "needs_user_input":
+                signature = clarification_round_key(agentic_result, pending_answers)
+                if signature in answered_rounds:
+                    agentic_result = dict(agentic_result, stop_reason="repeated_clarification_answer",
+                                          progress="The same answer left this choice unresolved. "
+                                                   "Resume with a different answer or a specific reference.")
+                    if pretty_cli:
+                        print(agentic_result["progress"])
+                    break
+                answered_rounds.add(signature)
             controller_passes += 1
             if pretty_cli:
                 stdout_buffer = io.StringIO()
@@ -32762,6 +32866,9 @@ def main(*, argv=None, clarification_resolver=None, result_callback=None, event_
                 )
             elif final_status == "out_of_scope":
                 narrator.show_out_of_scope(agentic_result)
+            elif final_status == "interrupted":
+                print("Model request interrupted. " + agentic_result["interruption"]["message"])
+                print("Resume with --agentic-state-path " + json.dumps(agentic_result["state_path"]))
             elif final_status in {"fatal", "failed", "error"}:
                 narrator.show_failure(agentic_result, captured_text=final_captured_text)
         else:
@@ -32774,6 +32881,8 @@ def main(*, argv=None, clarification_resolver=None, result_callback=None, event_
         status = str(agentic_result.get("status") or "").strip().lower()
         if result_callback is not None:
             result_callback(dict(agentic_result))
+        if status == "interrupted":
+            raise SystemExit(75)
         if status in {"fatal", "failed", "error"}:
             raise SystemExit(1)
         return

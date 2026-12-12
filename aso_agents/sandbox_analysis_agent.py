@@ -58,9 +58,12 @@ ANALYSIS_RESULT_DELIVERY_RULES = (
     "For a delivery check, cite that exported location and its scope; computation code alone "
     "establishes only computation. Preserve a known zero as a numeric zero when the user "
     "requests a count. Keep unavailable totals unknown and any observed lower bounds "
-    "separately labeled; blank detail fields do not establish zero. Do not add unrequested "
-    "analyses or require a particular column name when equivalent labeled output satisfies "
-    "the user's requested structure.\n"
+    "separately labeled; blank detail fields do not establish zero. When the user names "
+    "the full set of output fields, use exactly those headers in the requested order. "
+    "Keep helper columns, row indices and unrequested totals out of that table. Check "
+    "the exported header against the original request. An explicitly open-ended list "
+    "of examples or minimum fields allows additional relevant columns. When names are "
+    "unspecified, accept equivalent clear labels. Do not add unrequested analyses.\n"
 )
 
 

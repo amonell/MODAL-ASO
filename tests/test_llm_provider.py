@@ -207,7 +207,7 @@ def test_credential_availability_and_help_are_provider_specific(
     )
 
 
-@pytest.mark.parametrize("value", ["", "anthropic", "open-router"])
+@pytest.mark.parametrize("value", ["", "unknown-provider", "open-router"])
 def test_invalid_provider_fails_configuration(value: str) -> None:
     with pytest.raises(ValueError, match="ASO_LLM_PROVIDER"):
         llm_provider.get_provider_config(

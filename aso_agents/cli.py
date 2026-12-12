@@ -156,8 +156,11 @@ def _run(argv, *, clarification_resolver=None, result_callback=None, event_callb
     locations = argparse.ArgumentParser(add_help=False)
     locations.add_argument("--data-dir", type=Path)
     locations.add_argument("--output-dir", type=Path)
+    locations.add_argument("--provider", choices=["openrouter", "anthropic", "openai"])
     locations.add_argument("--require-model", action="append", choices=["oligoai"], default=[])
     args, remainder = locations.parse_known_args(argv)
+    if args.provider:
+        os.environ["ASO_LLM_PROVIDER"] = args.provider
     _configure(args)
     if args.output_dir:
         os.environ["ASO_RUNS_DIR"] = str(args.output_dir.expanduser().resolve())
@@ -225,14 +228,19 @@ def main(argv=None):
         if argv and argv[0] == "gui":
             from .gui.launcher import launch
             return launch(argv[1:])
+        if argv and argv[0] == "plan":
+            from .review_plan import cli
+            return cli(argv[1:])
         if argv and argv[0] not in {"setup", "doctor", "assets", "--help", "-h", "--version"}:
             return _run(argv[1:] if argv[0] == "run" else argv)
         parser = argparse.ArgumentParser(prog="modal-aso", description='Design and evaluate ASOs. Run: modal-aso "your request"')
+        parser.add_argument("--provider", choices=["openrouter", "anthropic", "openai"], help="Select the model provider for this run")
         parser.add_argument("--skip-shortlist", action="store_true",
                             help="Skip model-based shortlist review; retain analysis, reports and a provisional panel")
         parser.add_argument("--version", action="version", version=f"MODAL-ASO {__version__}")
         sub = parser.add_subparsers(dest="command")
         sub.add_parser("gui", help="Launch the optional local browser interface")
+        sub.add_parser("plan", help="Export, validate and replay a scored splice route offline")
         setup = sub.add_parser("setup", help="Install reusable tools, references and models")
         setup.add_argument("--data-dir", type=Path, help="Persistent data directory (saved for future sessions)")
         setup.add_argument("--species", nargs="+", choices=["human", "mouse"], default=["human"])

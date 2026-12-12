@@ -35,6 +35,7 @@ def design_reference_provenance(goal, run_dir=None):
             'source':meta.get('reference_source') or 'resolved transcript catalog; inspect saved snapshot',
             'annotation':meta.get('reference_annotation'), 'version_attested':'.' in versioned})
     from .exon_skip_consequences import requested_skip_reports
+    from .exon_nomenclature_context import confirmed_exon_assignments
     try:
         skipping = requested_skip_reports(goal, catalog, config.genome_fasta)
     except (OSError, KeyError, ValueError) as exc:
@@ -44,6 +45,8 @@ def design_reference_provenance(goal, run_dir=None):
         'transcript_catalog_snapshot':snapshot, 'transcript_catalog_sha256':hashlib.sha256(serialized.encode()).hexdigest(),
         'transcript_count':len(catalog), 'transcript_identities':identities,
         'exon_skip_consequences':skipping,
+        'confirmed_exons':confirmed_exon_assignments(goal),
+        'curated_product':(goal.get('transcript_rule_resolution') or {}).get('curated_product'),
         'region_evidence_snapshot':region_snapshot, 'region_evidence_sha256':region_hash,
         'coordinate_conversion_evidence':goal.get('materialized_region_constraints') or {},
         'hard_mapping_filter_definition':'The native max_binding_sites hard filter first rejects explicitly incomplete or unavailable counts. Otherwise it uses the row\'s recorded exact-match count: an explicit off-target mapping lower bound if present, otherwise annotated other-gene count, otherwise the steric mapper\'s exact genomic placement count (including intended placements). It never substitutes gapmer target-isoform coverage. Missing count evidence cannot pass. Reported one- or higher-mismatch bins are separate secondary screens and are not summed into this exact-match hard threshold. State the actual field and unit; this default does not override a user-specified mismatch-inclusive screen.',
@@ -59,6 +62,17 @@ def reference_markdown(provenance):
         f"Assembly: `{provenance['assembly']}`. Genome: `{provenance['genome_fasta']}`. Gene annotation: `{provenance['gene_annotation']}`.",
         f"Transcript catalog: {provenance['transcript_count']} entries; SHA-256 `{provenance['transcript_catalog_sha256']}`. Full structures: `{provenance.get('transcript_catalog_snapshot')}`.",
         provenance['reference_scope'], provenance['mapping_scope'], provenance['hard_mapping_filter_definition'], provenance['efficacy_scope']])
+    product = provenance.get('curated_product')
+    if product:
+        text += (f"\n\nThe exon chain of {product['reference']} matches the structural annotation "
+                 f"for {product['refseq_accession']} ({product['refseq_product_name']}) across "
+                 f"{product['exon_count']} exons. The name alone cannot establish expression or "
+                 f"predominance in the requested tissue. [Annotation record]({product['source_url']})")
+    for exon in provenance.get('confirmed_exons') or []:
+        text += (f"\n\nFor the request labelled exon {exon['label']}, the user confirmed transcript "
+                 f"ordinal {exon['ordinal']} on {exon['transcript']} "
+                 f"({provenance['assembly']} {exon['chrom']}:{exon['start']}–{exon['end']}, "
+                 "one-based inclusive).")
     conversions = provenance.get('coordinate_conversion_evidence') or {}
     entries = [*(conversions.get('global') or []), *[item for group in (conversions.get('by_program') or {}).values() for item in group]]
     records = [entry.get('materialization_summary') for entry in entries if (entry.get('materialization_summary') or {}).get('coordinate_conversions')]

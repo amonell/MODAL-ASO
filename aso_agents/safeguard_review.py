@@ -1,15 +1,18 @@
 """Review every proposed splice safeguard against the current biological goal."""
 
-from aso_agents.model_defaults import DEFAULT_MODEL
+from aso_agents.model_defaults import DEFAULT_MODEL, RoleOutputLimit
 from copy import deepcopy
 import hashlib
 import json
+from pathlib import Path
 
+from .artifact_io import write_json
 from .splice_safeguards import DEFAULT_GUARD_TOLERANCE, physical_site
 
 MAX_CASES_PER_BATCH = 16
 MAX_BATCH_CHARACTERS = 60000
 REVIEW_MODEL = DEFAULT_MODEL
+REVIEW_EFFORT = 'medium'
 POLICIES = {'protect_both', 'limit_increase', 'limit_decrease', 'observe', 'keep_explicit'}
 ROLES = {'intended', 'acceptable', 'unwanted', 'uncertain'}
 INSTRUCTIONS = """Review the complete proposed splice-safeguard plan for this design job.
@@ -24,6 +27,10 @@ unwanted, or uncertain. Name the candidate in the rationale.
 An exon inclusion goal can favor increases at both its acceptor and donor;
 skipping can favor decreases at both. Use the checked paired-exon relationship.
 Reference exon indices describe annotation order. The requested exon label may
+have been clarified. For confirmed_exons the user resolved this choice. The
+original label records the request. The ordinal and coordinates specify the
+selected feature. Use those coordinates when describing the target.
+In other cases, the requested exon label may
 use a different numbering system. Read exon_objectives.identity: unresolved
 numbering means the biological label remains uncertain. Describe the selected
 physical exon by its coordinates; do not invent a numbering correspondence or
@@ -60,7 +67,7 @@ def _review_batch(payload, traces=None):
     from .splice_strategy_agent import _call_agent_json
     agent = Agent(name='Splice Safeguard Plan Reviewer', instructions=INSTRUCTIONS, tools=[],
         model=REVIEW_MODEL, model_settings=ModelSettings(
-            reasoning={'effort': 'medium'}, max_output_tokens=16384,
+            reasoning={'effort': REVIEW_EFFORT}, max_output_tokens=RoleOutputLimit(16384),
             extra_body={'text': {'format': {'type': 'json_object'}}}))
     return _call_agent_json(agent, payload, max_steps=1, traces=traces)
 
@@ -138,13 +145,43 @@ def _validate(response, cases):
     return accepted, errors
 
 
-def review_plan(goal, cases, *, traces=None):
+def _digest(value):
+    return hashlib.sha256(json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
+
+
+def _review_checkpoint(directory, reviewer, provider, payload):
+    """Key a single turn by the ordered input, instructions and non-secret routing settings."""
+    if directory is None or provider is None:
+        return None
+    key = _digest(['safeguard-review-v1', reviewer, provider.base_url, provider.provider_preferences,
+                   provider.reasoning_effort_override, provider.max_output_tokens_cap,
+                   provider.structured_output_mode, REVIEW_EFFORT, INSTRUCTIONS, payload])
+    return Path(directory) / (key + '.json')
+
+
+def _restore_reply(path):
+    if path is None:
+        return None
+    try:
+        record = json.loads(path.read_text(encoding='utf-8'))
+        if (isinstance(record, dict) and isinstance(record.get('response'), dict)
+                and record.get('key') == path.stem
+                and record.get('sha256') == _digest([path.stem, record['response']])):
+            return record['response']
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def review_plan(goal, cases, *, traces=None, checkpoint_directory=None):
     """Cover all cases in bounded batches, repair once, and disclose fallback."""
     from .llm_provider import get_provider_config
+    from .provider_recovery import ProviderInterruption
     try:
         provider = get_provider_config(require_credentials=False)
         reviewer = {'provider': provider.name, 'model': provider.resolve_model(REVIEW_MODEL)}
     except Exception as exc:
+        provider = None
         reviewer = {'configuration_error_type': type(exc).__name__}
     fields = ('program_id', 'intent', 'desired_effect', 'desired_delta', 'objective',
         'exon_label', 'exon_index', 'isoform_label', 'transcript_id', 'splice_event',
@@ -157,7 +194,10 @@ def review_plan(goal, cases, *, traces=None):
     from .design_event_consistency import _structure
     from .evaluation_feature_identity import transcript_identifier
     from .splice_recommendations import resolve_routing_exon_objectives
+    from .exon_nomenclature_context import confirmed_exon_assignments
     context['exon_objectives'] = resolve_routing_exon_objectives(goal)
+    if choices := confirmed_exon_assignments(goal):
+        context['confirmed_exons'] = choices
     context['selected_references'] = []
     for label, entry in (goal.get('isoform_transcripts') or {}).items():
         structure = _structure(entry)
@@ -188,13 +228,28 @@ def review_plan(goal, cases, *, traces=None):
             if errors:
                 payload['corrections_needed'] = errors
             try:
-                response = _review_batch(payload, traces)
+                path = _review_checkpoint(checkpoint_directory, reviewer, provider, payload)
+                response = _restore_reply(path)
+                reused = response is not None
+                if not reused:
+                    response = _review_batch(payload, traces)
                 decisions, errors = _validate(response, pending)
-                receipt['attempts'].append({'response': response, 'validation_errors': errors})
+                entry = {'response': response, 'validation_errors': errors}
+                if path is not None:
+                    entry.update(checkpoint_key=path.stem, reused=reused)
+                    if decisions and not reused:
+                        try:
+                            write_json(path, {'key': path.stem, 'response': response,
+                                              'sha256': _digest([path.stem, response])})
+                        except OSError as exc:
+                            entry['checkpoint_error'] = type(exc).__name__
+                receipt['attempts'].append(entry)
                 accepted.update(decisions)
                 pending = [case for case in pending if case['case_id'] not in decisions]
                 if not pending:
                     break
+            except ProviderInterruption:
+                raise
             except Exception as exc:
                 # The provider handles transient retries. Preserve successful
                 # batches and finish the run with the remaining checks visible.

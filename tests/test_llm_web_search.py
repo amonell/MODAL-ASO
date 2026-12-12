@@ -174,6 +174,35 @@ def test_transcript_search_uses_facade_tool_and_normalizes_provider_citations(
     assert "Resolve the requested isoform" in payload["input"]
 
 
+@pytest.mark.parametrize("annotated", [True, False])
+def test_transcript_proposal_distinguishes_returned_citations_from_model_links(
+    monkeypatch: pytest.MonkeyPatch, hosted_search_case: dict[str, Any], annotated: bool,
+) -> None:
+    tid = "ENST00000334239"
+    unverified = "https://unverified.example/record"
+    case = copy.deepcopy(hosted_search_case)
+    if not annotated:
+        case["citation"] = {}
+    response = _completed_response(case, {
+        "transcript_id": tid, "confidence": "medium", "rationale": "A proposed reference.",
+        "evidence": [{"url": unverified, "note": "From memory."}], "requires_confirmation": False,
+    })
+    _install_fake_facade(monkeypatch, transcript_chooser_agent, case, lambda _: response)
+    monkeypatch.setattr(transcript_chooser_agent, "provider_credentials_available", lambda: True)
+    result = transcript_chooser_agent._attempt_transcript_via_web_search(
+        "GENE", "form", [{"id": tid}],
+    )
+    assert result["transcript_id"] == tid and result["requires_confirmation"]
+    assert unverified not in str(result)
+    if annotated:
+        assert result["evidence_refs"] == [case["expected_evidence"]["url"]]
+        assert result["method"] == "web_search_cited"
+    else:
+        assert result["evidence_refs"] == []
+        assert result["method"] == "uncited_model_proposal"
+        assert "unverified" in result["rationale"].lower()
+
+
 def test_answer_workbench_search_uses_facade_tool_and_normalizes_provider_citations(
     monkeypatch: pytest.MonkeyPatch,
     hosted_search_case: dict[str, Any],
