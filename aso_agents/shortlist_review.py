@@ -193,6 +193,9 @@ Use the short f_ citation IDs supplied in paths for evidence_paths and for the p
 field of comparison_evidence. The host expands them to exact source paths. Copy
 the supplied IDs literally. Support comparative claims using comparison_evidence.
 Use the provided panel and alternatives; do not invent another candidate or value.
+Distinguish the displayed panel order from a rank recorded in a source library.
+Name the comparison group for a numerical superlative and cite the supporting
+measurements. Give the recorded values directly if the order is uncertain.
 Summary explains why this panel is useful for the requested research and the
 main shared uncertainty. Size_reason explains its count and any shortfall.
 Keep the summary to two sentences and 60 words. Put individual ASO comparisons in
@@ -270,6 +273,11 @@ For claims about the magnitude or size of a signed change, use absolute_ascendin
 or absolute_descending. A change nearest zero has the smallest magnitude; retain
 its recorded sign when describing the direction. numeric_comparisons includes
 both signed and absolute-value rankings. A stated value alone needs no ranking.
+Distinguish a recorded rank from a comparison within the panel. Check a quoted
+source rank against its saved value. Use /panel_order for displayed position.
+For a comparison within a named group, rank the candidate the wording actually
+describes, in the direction stated. If the sentence describes only another
+candidate, verify that cited value instead of assigning its rank to this one.
 The host independently checks the arithmetic. Unavailable or noncomparable metrics
 require a correction to the prose. Pure positional descriptions have their usual
 evidence check. An absent numerical comparison uses an empty array.
@@ -1320,6 +1328,45 @@ def _selection_review_input(payload, response, issues, source_findings):
             'draft': response, 'findings': issues, 'source_findings': source_findings}
 
 
+def _cited_paths(recommendations):
+    paths = {path for item in recommendations for path in item['evidence_paths']}
+    paths.update(ref['path'] for item in recommendations for ref in item['comparison_evidence'])
+    return paths
+
+
+def _numeric_comparisons(recommendations, ids, allowed, number_at, comparable_coordinates):
+    """Compute the same table for citations to the displayed row and to comparison rows."""
+    comparison_paths = _cited_paths(recommendations)
+    comparison_paths.update({'/panel_order', '/binding_geometry/start_shift_genomic_bp',
+                             '/binding_geometry/end_shift_genomic_bp'})
+    comparison_paths.update('/coordinate_observations/' + str(index) + '/' + field
+        for key in ids for index, observation in enumerate(allowed[key].get('coordinate_observations', []))
+        for field, value in observation.items() if type(value) in (int, float)
+        and field not in {'context', 'source_membership_index'})
+    # Count arrays contain separate measurements. Give the auditor
+    # explicit scalar paths and ranks for each recorded bin, preserving
+    # missing values, instead of asking it to rank an entire vector.
+    for pointer in list(comparison_paths):
+        for key in ids:
+            try:
+                value = fact_value(allowed[key], pointer)
+            except KeyError:
+                continue
+            if isinstance(value, list):
+                comparison_paths.update(pointer + '/' + str(index) for index, item in enumerate(value)
+                    if finite_number(item) is not None)
+    numeric_comparisons = []
+    for pointer in sorted(comparison_paths):
+        values = {key: value for key in ids if (value := number_at(key, pointer)) is not None}
+        if len(values) > 1 and comparable_coordinates(values, pointer):
+            numeric_comparisons.append({'path': pointer, 'values': values,
+                'ascending_rank': {key: 1 + sum(v < value for v in values.values()) for key, value in values.items()},
+                'descending_rank': {key: 1 + sum(v > value for v in values.values()) for key, value in values.items()},
+                'absolute_ascending_rank': {key: 1 + sum(abs(v) < abs(value) for v in values.values()) for key, value in values.items()},
+                'absolute_descending_rank': {key: 1 + sum(abs(v) > abs(value) for v in values.values()) for key, value in values.items()}})
+    return numeric_comparisons
+
+
 def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, configuration, *, ranking_review=(), reconsider=False):
     # A large explicitly requested panel gets bounded explanation/audit batches.
     # All selected identities remain available as a panel outline in each batch.
@@ -1512,9 +1559,7 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
                         errors.append('The requested correction left the draft unchanged. '
                                       'Correct the flagged wording or add the evidence needed to support it.')
                     return errors
-                cited_paths = {path for item in response['recommendations'] for path in item['evidence_paths']}
-                cited_paths.update(reference['path'] for item in response['recommendations']
-                                   for reference in item['comparison_evidence'])
+                cited_paths = _cited_paths(response['recommendations'])
                 # Wording edits need the existing citations. An evidence audit
                 # can find a missed source or an incorrect citation. Give that
                 # repair the same full citation directory and exact values that
@@ -1687,34 +1732,8 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
                 audit['mismatch_count_claims'] = scoped
                 apply_mismatch_findings(audit, mismatch_citation_findings(response, scoped, allowed), expand_reference)
                 return errors
-            comparison_paths = {path for item in response['recommendations'] for path in item['evidence_paths']}
-            comparison_paths.update({'/panel_order', '/binding_geometry/start_shift_genomic_bp',
-                                     '/binding_geometry/end_shift_genomic_bp'})
-            comparison_paths.update('/coordinate_observations/' + str(index) + '/' + field
-                for key in ids for index, observation in enumerate(allowed[key].get('coordinate_observations', []))
-                for field, value in observation.items() if type(value) in (int, float)
-                and field not in {'context', 'source_membership_index'})
-            # Count arrays contain separate measurements. Give the auditor
-            # explicit scalar paths and ranks for each recorded bin, preserving
-            # missing values, instead of asking it to rank an entire vector.
-            for pointer in list(comparison_paths):
-                for key in ids:
-                    try:
-                        value = fact_value(allowed[key], pointer)
-                    except KeyError:
-                        continue
-                    if isinstance(value, list):
-                        comparison_paths.update(pointer + '/' + str(index) for index, item in enumerate(value)
-                            if finite_number(item) is not None)
-            numeric_comparisons = []
-            for pointer in sorted(comparison_paths):
-                values = {key: number_at(key, pointer) for key in ids if number_at(key, pointer) is not None}
-                if len(values) > 1 and comparable_coordinates(values, pointer):
-                    numeric_comparisons.append({'path': pointer, 'values': values,
-                        'ascending_rank': {key: 1 + sum(v < value for v in values.values()) for key, value in values.items()},
-                        'descending_rank': {key: 1 + sum(v > value for v in values.values()) for key, value in values.items()},
-                        'absolute_ascending_rank': {key: 1 + sum(abs(v) < abs(value) for v in values.values()) for key, value in values.items()},
-                        'absolute_descending_rank': {key: 1 + sum(abs(v) > abs(value) for v in values.values()) for key, value in values.items()}})
+            numeric_comparisons = _numeric_comparisons(
+                response['recommendations'], ids, allowed, number_at, comparable_coordinates)
             _progress(directory, f'Checking the evidence and rationale for {len(ids)} proposed ASOs.',
                       phase='auditing', total=len(selected_ids))
             audit_parts = [ids[start:start + AUDIT_BATCH_MOLECULES]

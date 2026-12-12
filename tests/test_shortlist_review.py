@@ -123,6 +123,55 @@ def test_nomination_note_uses_the_same_bounded_space_as_final_comparison():
     assert review._validate(response, review.NOMINATE_SCHEMA, lambda value: [])
 
 
+def test_citing_an_alternative_neither_adds_it_to_the_panel_nor_invents_missing_values():
+    metric, other = '/contexts/0/value', '/contexts/0/other'
+    allowed = {key: {'facts': values} for key, values in (
+        ('a', {metric: 9, other: 2}), ('b', {metric: 9}), ('alternative', {metric: 1, other: 3}))}
+    recs = [{'evidence_paths': [metric], 'comparison_evidence': [
+        {'candidate_id': 'alternative', 'path': path} for path in (metric, other)]}]
+    tables = review._numeric_comparisons(
+        recs, ['a', 'b'], allowed, lambda k, p: allowed[k]['facts'].get(p), lambda scope, path: True)
+    assert [row['path'] for row in tables] == [metric]
+    assert tables[0]['values'] == {'a': 9, 'b': 9}
+    assert tables[0]['descending_rank'] == {'a': 1, 'b': 1}
+
+
+def test_comparison_only_citations_supply_complete_arithmetic_to_every_auditor(tmp_path, monkeypatch):
+    rows = pool(4)
+    for row, value in zip(rows, [7, -4, -4, None]):
+        row['recorded_value'] = value
+    scalar = '/contexts/0/recorded_value'
+    counts = '/contexts/0/candidate_assessment/off_target/counts_by_mismatch'
+    seen = []
+
+    def compare(kind, payload, schema):
+        response, metadata = model(kind, payload, schema)
+        if kind == 'explain':
+            # Only one recommendation cites the other entry. The evidence is
+            # neither a self-citation nor a reason to restrict the comparison.
+            for item in response['recommendations']:
+                if item['candidate_id'] == molecule_id(rows[0]):
+                    item['comparison_evidence'] = [
+                        {'candidate_id': molecule_id(rows[1]), 'path': path} for path in (scalar, counts)]
+        if kind == 'audit':
+            assert all(path not in {scalar, counts}
+                       for item in payload['draft']['recommendations'] for path in item['evidence_paths'])
+            tables = {item['path']: item for item in payload['numeric_comparisons']}
+            assert len(tables) == len(payload['numeric_comparisons'])
+            first, second, third, missing = map(molecule_id, rows)
+            assert tables[scalar]['values'] == {first: 7, second: -4, third: -4}
+            assert tables[scalar]['ascending_rank'] == {first: 3, second: 1, third: 1}
+            assert tables[scalar]['absolute_descending_rank'] == {first: 1, second: 2, third: 2}
+            assert tables[counts + '/2']['values'] == {first: 0, second: 1, third: 2, missing: 3}
+            seen.extend(payload['selected_ids'])
+        return response, metadata
+
+    monkeypatch.setattr(review, '_model_call', compare)
+    _, _, receipt = run(rows, tmp_path, {'candidate_limit': 4})
+    assert receipt['status'] == 'completed'
+    assert sorted(seen) == sorted(molecule_id(row) for row in rows)
+
+
 def test_mismatch_arrays_supply_scalar_arithmetic_without_imputing_missing_bins(tmp_path, monkeypatch):
     rows = pool(4)
     rows[0]['candidate_assessment']['off_target']['counts_by_mismatch'][2] = None
