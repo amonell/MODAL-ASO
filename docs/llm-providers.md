@@ -2,6 +2,16 @@
 
 MODAL-ASO defaults to `deepseek/deepseek-v4.1-flash-1017` through OpenRouter for every built-in language-model role, including intake, design, review and reporting. Your provider bills API usage directly. The CLI prints the resolved default model at startup and any separate intake-model override.
 
+## Generated analysis programs
+
+The controller keeps the provider credentials. Generated analysis programs inherit
+only the runtime, data, cache, locale and resource settings listed in
+`aso_agents/analysis_process.py`. For example, a program can use the configured
+temporary directory, but it does not inherit the provider keys or the evaluation
+spending plan. This filter applies to the process environment. Generated programs
+still run with the local user's filesystem and network permissions. Use a separate
+restricted environment when a task requires isolation from private files or the network.
+
 ## OpenRouter
 
 ```bash
