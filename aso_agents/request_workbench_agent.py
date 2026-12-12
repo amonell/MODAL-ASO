@@ -234,7 +234,7 @@ request_workbench_agent = Agent(
         "exactly one genuinely blocking, non-defaultable, unanswered user-specific input; do "
         "not bundle a blocking input with optional choices or confirmation. Before returning "
         "need_clarification, remove every question answerable from the request or defaults.\n"
-        "If the input is unrelated to ASO design, evaluation, analysis, or an "
+        "If the input is unrelated to ASO design, evaluation, supported data analysis, or an "
         "ASO-related question, return need_clarification once for an ASO restatement. "
         "If clarification history shows the user declined ASO work, return "
         "out_of_scope. Return JSON only."

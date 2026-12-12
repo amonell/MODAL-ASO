@@ -66,6 +66,7 @@ from aso_agents.llm_provider import (
     provider_credentials_available,
 )
 from aso_agents.off_target_expression_agent import annotate_off_target_expression
+from aso_agents.task_capabilities import EXPERIMENTAL_DATA_SCOPE
 from aso_agents.request_workbench_agent import (
     REGION_CONSTRAINT_AUDIT_INSTRUCTIONS,
     design_goal_synthesis_agent,
@@ -195,6 +196,7 @@ request_clarification_review_agent = Agent(
     name="ASO Request Clarification Necessity Reviewer",
     instructions=(
         CANONICAL_CLARIFICATION_BOUNDARY_INSTRUCTIONS
+        + EXPERIMENTAL_DATA_SCOPE
         + "You independently audit an ASO request compiler result for clarification completeness. "
         "Review both ready and need_clarification results.\n"
         "A question is blocking only when a canonical execution requirement needs a user-specific "
@@ -521,11 +523,14 @@ TARGET_FEATURE_MAPPING_QUESTION = (
 clarification_request_scope_agent = Agent(
     name="ASO Clarification Request Scope Classifier",
     instructions=(
-        "Classify how the supplied clarification answer affects the active user request. The original "
+        EXPERIMENTAL_DATA_SCOPE
+        + "Classify how the supplied clarification answer affects the active user request. The original "
         "request remains authoritative by default. Return augment_current_request when the answer "
         "supplies a missing parameter, target mapping, coordinate, preference, artifact, or other fact "
         "asked by the clarification, even if the answer contains ASO terminology or could resemble a "
-        "small standalone task. Return replace_current_request only when the user explicitly abandons, "
+        "small standalone task. A file supplied for the original analysis is an augmentation even if "
+        "the question mistakenly asked for a whole-task restatement. "
+        "Return replace_current_request only when the user explicitly abandons, "
         "supersedes, or restarts the original request, or when the original was not executable and the "
         "active question explicitly asked the user to restate the entire ASO task. Return close_out_of_scope "
         "only when the user explicitly cancels ASO work or answers a whole-task restatement with an "
