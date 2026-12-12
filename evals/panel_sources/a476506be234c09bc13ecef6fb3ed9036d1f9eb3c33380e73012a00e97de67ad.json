@@ -1,0 +1,131 @@
+{
+  "output_sha256": "a476506be234c09bc13ecef6fb3ed9036d1f9eb3c33380e73012a00e97de67ad",
+  "pool_sha256": "d56932c4507c732fe06178e2660d79e6614473b2f145e0b4233e8b5e7c86d01f",
+  "shortlist_sha256": "8c9dc8f4ae3b99c6a763d896baca4b88a09f696497e9318c1c3a6d92b9c46769",
+  "cited_evidence": [
+    {
+      "order": 1,
+      "member_sha256": "7ea0b327d42a4ac275c1d0724e8bf86775cce706fdb9ddfe142abb7a67163e7a",
+      "own": {
+        "/rows/18/selected_effect_evidence/0/prediction/values": [
+          -0.9931176864729423,
+          -0.14495301246643066
+        ],
+        "/rows/18/selected_effect_evidence/0/prediction/mean_delta": -0.5690353494696865,
+        "/rows/18/requested_exon_overlap_bp": 25,
+        "/rows/18/end": "31774192",
+        "/rows/18/start": "31774167"
+      },
+      "compared_by_member_sha256": {
+        "fe2a3d8f952ff746b860a71b7934124e1b1b7257d36cc8ef0bee93ca2c080bf2": {
+          "/rows/19/selected_effect_evidence/0/prediction/values": [
+            -7.772445678710938e-05,
+            -0.9908515533898026
+          ]
+        }
+      }
+    },
+    {
+      "order": 2,
+      "member_sha256": "8cb4570e73e69078f59f1418dac8e08ef33196cb941e2eec9275e41073497202",
+      "own": {
+        "/rows/96/selected_effect_evidence/0/prediction/values": [
+          -0.9959269181700847,
+          -0.9959265138982119
+        ],
+        "/rows/96/selected_effect_evidence/0/prediction/directional_mean": 0.9959267160341483,
+        "/rows/96/requested_exon_overlap_bp": 19,
+        "/rows/96/candidate_assessment/motifs/flags/0/rule_id": "lna_383_tgc",
+        "/rows/96/candidate_assessment/motifs/flags/0/positions_1based": [
+          11
+        ],
+        "/rows/96/strand": "-",
+        "/rows/96/source_annotations/Chrom": "chrX",
+        "/rows/96/source_annotations/Start": "31773953",
+        "/rows/96/source_annotations/End": "31773978",
+        "/rows/96/candidate_assessment/motifs/flags/0/applicability": "outside_studied_architecture"
+      },
+      "compared_by_member_sha256": {
+        "7ea0b327d42a4ac275c1d0724e8bf86775cce706fdb9ddfe142abb7a67163e7a": {
+          "/rows/18/selected_effect_evidence/0/prediction/values": [
+            -0.9931176864729423,
+            -0.14495301246643066
+          ],
+          "/rows/18/strand": "-",
+          "/rows/18/source_annotations/Chrom": "chrX",
+          "/rows/18/source_annotations/Start": "31774167",
+          "/rows/18/source_annotations/End": "31774192"
+        }
+      }
+    },
+    {
+      "order": 3,
+      "member_sha256": "a4cfef569df9bc40816616da99823432009ac44c75fc914024c60ba12d829636",
+      "own": {
+        "/rows/97/selected_effect_evidence/0/prediction/values": [
+          -0.9952451586723328,
+          -0.9952413910227733
+        ],
+        "/rows/97/selected_effect_evidence/0/prediction/directional_mean": 0.995243274847553,
+        "/rows/97/requested_exon_overlap_bp": 15,
+        "/rows/97/candidate_assessment/motifs/flags/0/rule_id": "lna_383_tgc",
+        "/rows/97/candidate_assessment/motifs/flags/0/positions_1based": [
+          15
+        ],
+        "/rows/97/strand": "-",
+        "/rows/97/source_annotations/Chrom": "chrX",
+        "/rows/97/source_annotations/Start": "31773949",
+        "/rows/97/source_annotations/End": "31773974",
+        "/rows/97/candidate_assessment/motifs/flags/0/applicability": "outside_studied_architecture"
+      },
+      "compared_by_member_sha256": {
+        "8cb4570e73e69078f59f1418dac8e08ef33196cb941e2eec9275e41073497202": {
+          "/rows/96/selected_effect_evidence/0/prediction/values": [
+            -0.9959269181700847,
+            -0.9959265138982119
+          ],
+          "/rows/96/source_annotations/End": "31773978",
+          "/rows/96/source_annotations/Start": "31773953"
+        },
+        "7ea0b327d42a4ac275c1d0724e8bf86775cce706fdb9ddfe142abb7a67163e7a": {
+          "/rows/18/strand": "-",
+          "/rows/18/source_annotations/Chrom": "chrX"
+        }
+      }
+    },
+    {
+      "order": 4,
+      "member_sha256": "fe2a3d8f952ff746b860a71b7934124e1b1b7257d36cc8ef0bee93ca2c080bf2",
+      "own": {
+        "/rows/19/selected_effect_evidence/0/prediction/values": [
+          -7.772445678710938e-05,
+          -0.9908515533898026
+        ],
+        "/rows/19/selected_effect_evidence/0/prediction/directional_mean": 0.49546463892329484,
+        "/rows/19/requested_exon_overlap_bp": 25,
+        "/rows/19/candidate_assessment/motifs/flags/0/rule_id": "lna_383_tcc",
+        "/rows/19/candidate_assessment/motifs/flags/0/positions_1based": [
+          23
+        ],
+        "/rows/19/strand": "-",
+        "/rows/19/source_annotations/Chrom": "chrX",
+        "/rows/19/source_annotations/Start": "31774121",
+        "/rows/19/source_annotations/End": "31774146",
+        "/rows/19/candidate_assessment/motifs/flags/0/applicability": "outside_studied_architecture"
+      },
+      "compared_by_member_sha256": {
+        "7ea0b327d42a4ac275c1d0724e8bf86775cce706fdb9ddfe142abb7a67163e7a": {
+          "/rows/18/selected_effect_evidence/0/prediction/values": [
+            -0.9931176864729423,
+            -0.14495301246643066
+          ],
+          "/rows/18/strand": "-",
+          "/rows/18/source_annotations/Chrom": "chrX",
+          "/rows/18/source_annotations/Start": "31774167",
+          "/rows/18/source_annotations/End": "31774192"
+        }
+      }
+    }
+  ],
+  "evidence_sha256": "74ad937f1a405076d686ebada863666200f2f4d1345dbb25a4b7a6773d5b528e"
+}
