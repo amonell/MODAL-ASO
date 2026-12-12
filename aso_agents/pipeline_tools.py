@@ -6763,7 +6763,7 @@ def _build_branch_outcomes_for_report(
                 "status": "no_candidates_after_constraints",
                 "reason": "Requested steric region constraints exhausted the steric search space.",
             }
-        elif viability is None and routing and _gapmer_programs_are_conditional_fallback_only(structured_goal):
+        elif viability is None and _gapmer_programs_are_conditional_fallback_only(structured_goal):
             outcomes["steric"] = {
                 "requested": True, "status": "unknown",
                 "reason": "Primary route viability is unresolved. The conditional fallback is pending.",
