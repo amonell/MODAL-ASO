@@ -32,24 +32,36 @@ IDS = array(TEXT)
 INTEGER = {'type': 'integer', 'minimum': 0}
 SCALAR = {'anyOf': [{'type': 'string'}, {'type': 'number'}, {'type': 'boolean'}, {'type': 'null'}]}
 VALUE = {'anyOf': [*SCALAR['anyOf'], array(SCALAR)]}
-PREDICATE = obj({'field_id': TEXT, 'scope_ids': IDS,
-    'operator': {'type': 'string', 'enum': ['eq', 'ne', 'lt', 'lte', 'gt', 'gte', 'between', 'in', 'not_in', 'exists']},
-    'value': VALUE, 'aggregation': {'type': 'string', 'enum': ['any', 'all', 'min', 'max']},
-    'missing': {'type': 'string', 'enum': ['include', 'exclude', 'only']}})
-SORT = obj({'field_id': TEXT, 'scope_ids': IDS,
+ATTRIBUTE = {'type': 'string', 'pattern': '^a_[0-9a-f]{16}$',
+    'description': 'Copy the complete attribute ID returned by survey_candidates.'}
+STARTING_SET = 'Use input_sets=["all"] for the full library or supply IDs of existing query sets.'
+EXISTENCE = 'For operator exists, set value to true or false. Zero is a recorded value.'
+
+
+def predicate(operators, value):
+    return obj({'field_id': ATTRIBUTE, 'scope_ids': IDS,
+        'operator': {'type': 'string', 'enum': operators}, 'value': value,
+        'aggregation': {'type': 'string', 'enum': ['any', 'all', 'min', 'max']},
+        'missing': {'type': 'string', 'enum': ['include', 'exclude', 'only']}})
+
+
+PREDICATE = {'anyOf': [
+    predicate(['exists'], {'type': 'boolean', 'description': EXISTENCE}),
+    predicate(['eq', 'ne', 'lt', 'lte', 'gt', 'gte', 'between', 'in', 'not_in'], VALUE)]}
+SORT = obj({'field_id': ATTRIBUTE, 'scope_ids': IDS,
     'aggregation': {'type': 'string', 'enum': ['min', 'max']},
     'direction': {'type': 'string', 'enum': ['ascending', 'descending']}})
 TOOL_SCHEMAS = {
-    'survey_candidates': obj({'field_ids': array(TEXT, 12), 'terms': array(TEXT, 12),
+    'survey_candidates': obj({'field_ids': array(ATTRIBUTE, 12), 'terms': array(TEXT, 12),
         'offset': INTEGER, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 40}, 'scope_offset': INTEGER}),
-    'filter_candidates': obj({'input_sets': array(TEXT, 16),
+    'filter_candidates': obj({'input_sets': {**array(TEXT, 16), 'minItems': 1, 'description': STARTING_SET},
         'combine': {'type': 'string', 'enum': ['union', 'intersection', 'difference']},
         'predicates': array(PREDICATE, 12), 'join': {'type': 'string', 'enum': ['all', 'any']},
         'context_policy': {'type': 'string', 'enum': ['all', 'any']},
         'rationale': {'type': 'string', 'minLength': 1, 'maxLength': 600},
         'order_by': array(SORT, 4), 'offset': INTEGER,
         'limit': {'type': 'integer', 'minimum': 1, 'maximum': 128}}),
-    'compare_candidates': obj({'candidate_ids': IDS, 'field_ids': array(TEXT, 12),
+    'compare_candidates': obj({'candidate_ids': IDS, 'field_ids': array(ATTRIBUTE, 12),
         'offset': INTEGER, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 32}}),
     'read_candidate_evidence': obj({'candidate_id': TEXT, 'page': INTEGER})}
 SUMMARY = {'type': 'string', 'minLength': 1, 'maxLength': 900}
@@ -179,6 +191,21 @@ def _read(path):
         return {}
 
 
+def _query_correction(error):
+    if list(error.path) == ['input_sets'] and error.validator == 'minItems':
+        return STARTING_SET
+    if error.validator == 'pattern' and error.validator_value == ATTRIBUTE['pattern']:
+        return ATTRIBUTE['description']
+    if error.validator == 'anyOf' and isinstance(error.instance, dict):
+        if error.instance.get('operator') == 'exists' and not isinstance(error.instance.get('value'), bool):
+            return EXISTENCE
+        # The predicate union can hide a more specific field error.
+        for nested in error.context:
+            if nested.validator == 'pattern' and nested.validator_value == ATTRIBUTE['pattern']:
+                return ATTRIBUTE['description']
+    return error.message[:250]
+
+
 def _tools(index, records, save):
     from agents import function_tool
     from jsonschema import Draft7Validator
@@ -193,7 +220,7 @@ def _tools(index, records, save):
                     return {'error': 'Tool operation allowance reached; finish the current comparison.'}
                 errors = list(Draft7Validator(TOOL_SCHEMAS[name]).iter_errors(query))
                 if errors:
-                    value = {'error': 'Invalid structured arguments.', 'corrections': [e.message[:250] for e in errors[:3]]}
+                    value = {'error': 'Invalid structured arguments.', 'corrections': [_query_correction(e) for e in errors[:3]]}
                 else:
                     try:
                         value = function(**query)
@@ -207,7 +234,8 @@ def _tools(index, records, save):
             invoke._tool_name = name
             invoke._tool_parameters_schema = obj({'query': TOOL_SCHEMAS[name]})
             invoke.__doc__ = {'survey_candidates': 'Discover saved attributes, their conditions and distributions. Use field_ids for distributions, or terms/offset for attribute discovery.',
-                'filter_candidates': 'Execute exact reversible filters and sorting over candidate sets. Missing values, context aggregation and scientific scope are explicit.',
+                'filter_candidates': ('Execute reversible filters and sorting. ' + STARTING_SET + ' '
+                    'Use predicates=[] to sort or combine sets without adding conditions. ' + EXISTENCE),
                 'compare_candidates': 'Inspect a page of individual ASOs with their binding and objective context and chosen attribute observations.',
                 'read_candidate_evidence': 'Read a bounded page of exact original evidence with source paths for one physical molecule.'}[name]
             return invoke
