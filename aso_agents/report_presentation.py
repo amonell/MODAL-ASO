@@ -266,10 +266,12 @@ def artifact_href(path, root):
     return quote(Path(os.path.relpath(path, root)).as_posix(), safe="/.")
 
 
-def read_markdown_fragment(source, report_dir):
-    """Rebase a saved fragment's local links when embedding it in a report."""
+def read_markdown_fragment(source, report_dir, *, as_section=False):
+    """Rebase local links and optionally nest the fragment's title under the report title."""
     source, root = Path(source).resolve(), Path(report_dir).resolve()
     text = source.read_text(encoding="utf-8")
+    if as_section and text.startswith("# "):
+        text = "#" + text
     # Match the same code and link tokens supported by inline_markdown. Code
     # literals, external links and in-document anchors retain their bytes.
     pattern = r"(`+)([^`]*?)\1|\[([^\]]+)\]\((<[^>]+>|[^)]+)\)"
