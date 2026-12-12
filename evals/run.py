@@ -16,7 +16,7 @@ import time
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from aso_agents.artifact_io import json_sha256, write_json
+from aso_agents.artifact_io import file_sha256, json_sha256, write_json
 from aso_agents.model_defaults import uses_deepseek
 from consistency_sandbox.compare_runs import read_object
 from consistency_sandbox.run_batch import RECORDED_SETTINGS, RUN_FLAGS, worker
@@ -64,6 +64,11 @@ def configuration(data_dir):
     from aso_agents.exon_sources import ENV as source_manifest, verify as verify_sources
     manifest = os.environ.get(source_manifest)
     sources = {}
+    from aso_agents.analysis_process import LAUNCHER_ENV, analysis_launcher
+    launcher = analysis_launcher()
+    if launcher is not None:
+        settings.add(LAUNCHER_ENV)
+        sources["analysis_launcher_sha256"] = file_sha256(launcher)
     if manifest:
         path = Path(manifest).expanduser().resolve()
         sources["exon_sources_sha256"] = verify_sources(path)

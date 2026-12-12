@@ -12,6 +12,15 @@ spending plan. This filter applies to the process environment. Generated program
 still run with the local user's filesystem and network permissions. Use a separate
 restricted environment when a task requires isolation from private files or the network.
 
+An operator can set `ASO_ANALYSIS_LAUNCHER` to the absolute path of a trusted
+executable that starts generated programs in a restricted environment. It receives
+the original command and arguments, starting with the Python executable, in the
+analysis working directory. MODAL-ASO passes the arguments directly without a
+shell. The launcher must expose the interpreter, runtime script, declared inputs
+and output directories at their original paths and propagate the exit status.
+An invalid launcher stops execution. With the setting unset, execution is local.
+The real-run suite records the launcher's path and SHA-256 for reproducibility.
+
 ## OpenRouter
 
 ```bash
