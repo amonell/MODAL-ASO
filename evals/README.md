@@ -47,6 +47,21 @@ A push qualifies when every planned trial passes, every request is present, and 
 - `python evals/run.py grade "$batch" --json` gives deterministic results, per-case evidence and failure reasons. `report.json` is the last deterministic report produced by a live batch. `gate --json` adds the current semantic and commit checks.
 - Batches contain machine-specific paths and generated reports. Keep them out of Git. Version the small gold records and the evidence for promoting them.
 
+## Compare saved trials across providers and repeats
+
+Use the offline comparison to see whether two models met the same requirements and how their delivered panels differed. It reads completed live batches with the same versioned suite. It makes no model calls and leaves the saved grades, outputs, reviews and gold files unchanged.
+
+```sh
+python evals/compare.py /path/to/openrouter-batch /path/to/claude-batch
+python evals/compare.py /path/to/batch-with-repeats --json > agreement.json
+```
+
+Two batches pair the same case ID and repeat number. A planned slot present on only one side is unmatched. One batch compares each distinct pair of repeats within a case. Pairs sharing a repeat are dependent observations. Check the settings and revisions reported at the top before attributing differences to a model.
+
+The comparison checks each stored grade against the saved files using the current deterministic grader. A changed grade, unverified inputs or checkout, interruptions, missing attempts and software errors stay outside the assessed denominator. A successful recovery retains the earlier interruption in the history. The JSON includes both grades and the reason for each exclusion.
+
+For two passes the command compares the normalized outputs used for review. Different wording can change an answer digest even when both answers are correct. Tables use the suite's row and numeric normalization. For two completed design panels the command also compares physical molecule identities, including chemistry. It reports shared and unique membership across the two lists, whether membership and order agree, and whether the same candidate was first. These checks describe consistency. They do not establish biological activity or replace the blinded review and push gate.
+
 ## How Codex updates gold
 
 1. Grade the newly delivered output against the case contract. Wrong arithmetic, missing files, an unexpected pause or a provisional shortlist cannot become a winning output. The input fixtures and the answer key remain outside the agent's request. For table requests the grader reads the actual CSV or Excel file, compares every requested cell and preserves duplicate rows. Blank and zero are distinct.
