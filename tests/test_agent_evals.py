@@ -81,6 +81,24 @@ def test_snapshots_keep_reference_filenames_without_private_machine_roots(tmp_pa
     assert (tmp_path / "output/goal_1/artifacts/intake/answer_question.json").read_text().find("/home/private") >= 0
 
 
+def test_delta_counts_cover_all_rows_including_unavailable(tmp_path):
+    cases, hashes, _ = suite.load_suite()
+    case = cases["effect_direction"]
+    capture(tmp_path, case)
+    with (tmp_path / "work/inputs/site_scores.csv").open(newline="") as stream:
+        rows = [row for row in csv.DictReader(stream) if row["task"] == "E1"]
+    values = [float(row["observed_delta"]) for row in rows if row["score_status"] == "scored"]
+    unavailable = sum(row["score_status"] == "unavailable" for row in rows)
+    assert unavailable and 0 in values and len(values) + unavailable == len(rows)
+    counts = [sum(x > 0 for x in values), sum(x < 0 for x in values), values.count(0), unavailable]
+    assert case["gold"]["rows"] == [counts]
+    answer = suite.delivery(case, tmp_path / "work")
+    for last, expected in [(unavailable, "pass"), (0, "fail")]:
+        with answer.open("w", newline="") as stream:
+            csv.writer(stream).writerows([case["gold"]["columns"], [*counts[:3], last]])
+        assert grading.grade_attempt(case, tmp_path, hashes)["status"] == expected
+
+
 def test_catalog_has_independent_historical_sources_and_unique_requests():
     cases, hashes, fingerprint = suite.load_suite()
     assert 50 <= len(cases) <= 100
