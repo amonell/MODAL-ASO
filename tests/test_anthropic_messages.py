@@ -166,7 +166,8 @@ def test_model_catalog_clamps_large_role_budgets_on_the_wire():
 
 def test_stream_rejects_same_array_violation():
     from contextlib import nullcontext
-    stream = SimpleNamespace(text_stream=iter(['{"ids":[1,', '1]}']))
+    stream = (SimpleNamespace(type="content_block_delta", delta=SimpleNamespace(type="text_delta", text=part))
+              for part in ['{"ids":[1,', '1]}'])
     sdk = SimpleNamespace(messages=SimpleNamespace(stream=lambda **kw: nullcontext(stream)))
     recorded = []
     data = send_messages(sdk, {"max_tokens": 1200}, {"ids": {"uniqueItems": True}},

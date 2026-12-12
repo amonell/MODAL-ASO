@@ -769,8 +769,12 @@ def _create_response_once(payload: Mapping[str, Any], config: ProviderConfig) ->
                 retries = max(retry_policy.retries, int(hint is not None and automatic_reservation_retry))
                 delay = retry_policy.delay(attempt, details) if retries else 0.0
                 eligible = hint is not None or retryable_transport_error(exc, details)
+                # Messages can send an error after opening a successful HTTP
+                # stream. In that case the SDK reports the original status.
+                claude_stream_error = claude and details.get("status_code") == 200
                 if (claude and details.get("headers", {}).get("x-should-retry") != "false"
-                        and (details.get("status_code") == 529 or reason == "overloaded_error")):
+                        and (details.get("status_code") == 529 or reason == "overloaded_error"
+                             or (claude_stream_error and reason in {"api_error", "rate_limit_error"}))):
                     eligible = True
                 # Mid-stream SDK errors can carry a canonical provider code
                 # without an HTTP status. Respect an explicit no-retry header.
@@ -782,6 +786,8 @@ def _create_response_once(payload: Mapping[str, Any], config: ProviderConfig) ->
                 if deepseek and reason in REJECTION_CODES | LENGTH_CODES and hint is None:
                     eligible = False
                 interruption = transport_interruption(details, eligible) if recover else None
+                if claude_stream_error and not interruption:
+                    interruption = "provider_rejection"
                 if eligible and retry_started is None:
                     retry_started = time.monotonic()
                 will_retry = (

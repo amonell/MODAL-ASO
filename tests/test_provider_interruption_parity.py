@@ -1,5 +1,7 @@
 """Exercise direct Messages and OpenRouter Responses at the shared retry boundary."""
 import json
+import sqlite3
+from contextlib import closing
 
 from anthropic import Anthropic
 import httpx
@@ -39,7 +41,11 @@ def direct(monkeypatch, tmp_path):
         assert request.headers["x-api-key"] == "test-key"
         assert request.headers["anthropic-workspace-id"] == "test-workspace"
         calls.append(json.loads(request.content))
-        status, body = answers.pop(0)
+        status, body, *headers = answers.pop(0)
+        if isinstance(body, bytes):
+            assert calls[-1]["stream"] is True
+            return httpx.Response(status, content=body,
+                                  headers={"content-type": "text/event-stream", **(headers[0] if headers else {})})
         return httpx.Response(status, json=body)
 
     sdk = Anthropic(api_key=config.api_key, base_url="https://service.invalid",
@@ -52,6 +58,104 @@ def direct(monkeypatch, tmp_path):
     monkeypatch.setattr(provider, "_get_client", client_for)
     yield config, answers, calls
     sdk.close()
+
+
+def message_events(cut=None, *, error=None, stop="end_turn", text="complete"):
+    initial = {**message(None), "content": [], "usage": {"input_tokens": 50, "output_tokens": 0}}
+    block = {"type": "text", "text": ""}
+    delta = {"type": "text_delta", "text": text}
+    if stop == "tool_use":
+        block = {"type": "tool_use", "id": "tool_a", "name": "calculate", "input": {}}
+        delta = {"type": "input_json_delta", "partial_json": json.dumps({"arg": text})}
+    events = [
+        {"type": "message_start", "message": initial},
+        {"type": "content_block_start", "index": 0, "content_block": block},
+        {"type": "content_block_delta", "index": 0, "delta": delta},
+        {"type": "content_block_stop", "index": 0},
+        {"type": "message_delta", "delta": {"stop_reason": stop, "stop_sequence": None},
+         "usage": {"output_tokens": 7}},
+        {"type": "message_stop"},
+    ][:cut]
+    if error:
+        events.append({"type": "error", "error": {"type": error, "message": "private-error"}})
+    return "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode()
+
+
+@pytest.fixture
+def streaming(direct, monkeypatch):
+    monkeypatch.setattr("aso_agents.anthropic_messages._model_output_limit", lambda *_: 100_000)
+    return (*direct, {**PAYLOAD, "max_output_tokens": 90_000})
+
+
+@pytest.mark.parametrize(("cut", "code"), [
+    (0, None), (3, None), (5, None), (3, "api_error"), (3, "overloaded_error"), (3, "rate_limit_error"),
+])
+def test_interrupted_claude_stream_recovers_only_the_finished_message(streaming, cut, code):
+    config, answers, calls, payload = streaming
+    answers.extend([(200, message_events(cut, error=code, text="private-answer")), (200, message_events())])
+    with evaluation_trace({}) as trace:
+        reply = provider.create_response(payload, config)
+    assert [row["status"] for row in trace.calls] == ["transport_retry", "completed"]
+    assert len(calls) == 2 and calls[0] == calls[1] and calls[1]["max_tokens"] == 90_000
+    assert reply["output"][0]["content"][0]["text"] == "complete"
+    assert "private" not in json.dumps([reply, reply.replay_item, trace.snapshot()])
+
+
+@pytest.mark.parametrize("stop", ["end_turn", "tool_use"])
+def test_unfinished_stream_never_delivers_a_tool_or_completed_decision(streaming, stop):
+    config, answers, calls, payload = streaming
+    answers.extend([(200, message_events(5, stop=stop, text="private-answer"))] * 4)
+    with evaluation_trace({}) as trace, pytest.raises(ProviderInterruption) as caught:
+        provider.create_response(payload, config)
+    assert len(calls) == 4 and caught.value.reason == "transport"
+    assert [row["status"] for row in trace.calls] == ["transport_retry"] * 3 + ["interrupted"]
+    assert "private" not in json.dumps(trace.snapshot()) + str(caught.value)
+
+
+def test_finished_claude_stream_preserves_tool_arguments(streaming):
+    config, answers, calls, payload = streaming
+    answers.append((200, message_events(stop="tool_use")))
+    result = provider.create_response(payload, config)
+    assert result["output"] == [{"type": "function_call", "call_id": "tool_a", "name": "calculate",
+                                 "arguments": json.dumps({"arg": "complete"})}]
+    assert len(calls) == 1
+
+
+def test_unconfirmed_stream_keeps_the_full_reservation(streaming, tmp_path, monkeypatch):
+    config, answers, calls, payload = streaming
+    plan = tmp_path / "plan.json"
+    rate = {"maximum_input_tokens": 10_000, "maximum_output_tokens": 90_000,
+            "input_per_million": 1, "output_per_million": 1}
+    plan.write_text(json.dumps({"maximum_usd": 0.10, "rates": {"anthropic/" + DEFAULT_ANTHROPIC_MODEL: rate}}))
+    monkeypatch.setenv("ASO_EVAL_BUDGET_FILE", str(plan))
+    answers.append((200, message_events(5)))
+    with pytest.raises(ProviderInterruption) as caught:
+        provider.create_response(payload, config)
+    assert caught.value.reason == "spending_limit" and caught.value.pause_batch
+    with closing(sqlite3.connect(str(plan) + ".sqlite3")) as db:
+        assert db.execute("SELECT settled, accounted_nusd FROM calls").fetchall() == [(0, 100_000_000)]
+    assert len(calls) == 1
+
+
+@pytest.mark.parametrize(("code", "headers"), [
+    ("invalid_request_error", {}), ("api_error", {"x-should-retry": "false"}),
+])
+def test_claude_stream_rejection_is_not_transient(streaming, code, headers):
+    config, answers, calls, payload = streaming
+    answers.append((200, message_events(3, error=code, text="private-answer"), headers))
+    with evaluation_trace({}) as trace, pytest.raises(ProviderInterruption) as caught:
+        provider.create_response(payload, config)
+    assert len(calls) == 1 and caught.value.reason == "provider_rejection"
+    assert [row["status"] for row in trace.calls] == ["interrupted"]
+    assert "private" not in json.dumps(trace.snapshot()) + str(caught.value)
+
+
+def test_finished_claude_stream_refusal_is_a_real_outcome(streaming):
+    config, answers, calls, payload = streaming
+    answers.append((200, message_events(stop="refusal")))
+    with pytest.raises(provider.ProviderRefusalError):
+        provider.create_response(payload, config)
+    assert len(calls) == 1
 
 
 @pytest.mark.parametrize(("input_effort", "prepared_effort"), [

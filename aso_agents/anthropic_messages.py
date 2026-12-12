@@ -5,7 +5,7 @@ from functools import lru_cache
 from hashlib import sha256
 import json
 
-from .structured_stream import RootArrayGuard
+from .structured_stream import RootArrayGuard, StreamInterrupted
 
 
 class MessageResponse(dict):
@@ -180,7 +180,14 @@ def send_messages(client, request, constraints, *, report_model_limit=False, on_
     guard = RootArrayGuard(constraints)
     with client.messages.stream(**request) as stream:
         digest, size = sha256(), 0
-        for delta in stream.text_stream:
+        # The SDK's accumulated snapshot can contain end_turn or tool_use
+        # before the server confirms message_stop. Never replay that snapshot.
+        for event in stream:
+            if event.type == "message_stop":
+                return normalize_message(event.message, model_output_limit=catalog_cap)
+            if event.type != "content_block_delta" or event.delta.type != "text_delta":
+                continue
+            delta = event.delta.text
             digest.update(delta.encode())
             size += len(delta)
             violation = guard.feed(delta) if constraints else None
@@ -189,4 +196,4 @@ def send_messages(client, request, constraints, *, report_model_limit=False, on_
                         "incomplete_details": {"reason": "invalid_structured_output"},
                         "structured_output_rejection": {**violation, "observed_text_characters": size,
                             "observed_text_sha256": digest.hexdigest(), "usage_available": False}}
-        return normalize_message(stream.get_final_message(), model_output_limit=catalog_cap)
+        raise StreamInterrupted("Claude stream ended without message_stop")
