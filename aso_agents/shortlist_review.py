@@ -22,7 +22,7 @@ from .candidate_presentation import molecule_key
 from .splice_recommendations import finite_number
 from .shortlist_evidence import (citation, clean, compact_packet, compact_screening_rows, digest,
     evidence_catalog, fact_value, indexed_packet, molecule_id, nested_packet, panel_binding_geometry, review_context,
-    screening_packet)
+    review_digests, screening_packet)
 
 VERSION = 'evidence-reviewed-shortlist/3'
 MODEL = DEFAULT_MODEL
@@ -1838,9 +1838,9 @@ def recommend_panel(pool, goal, directory, *, select_panel, allow_model_calls=Fa
         context['request_text'] = request_text.strip()
     eligible = [deepcopy(row) for row in pool
                 if (row.get('candidate_assessment') or {}).get('selection_eligible') is True]
-    identity = digest({'version': VERSION, 'pool': clean(pool), 'goal': context,
-        'implementation_basis': 'worker_import_snapshot',
-        'implementation': _IMPLEMENTATION_FINGERPRINT, 'review_strategy': review_strategy})
+    identity, pool_sha256 = review_digests(pool, version=VERSION, goal=context,
+        implementation_basis='worker_import_snapshot',
+        implementation=_IMPLEMENTATION_FINGERPRINT, review_strategy=review_strategy)
     if skip_shortlist:
         # Skip before reviewer configuration, cached recommendations, evidence
         # paging, ranking and explanation. Native selection still enforces the
@@ -1986,7 +1986,7 @@ def recommend_panel(pool, goal, directory, *, select_panel, allow_model_calls=Fa
                 review_details.get('compared_ids', positions)), 'review_levels': levels,
             'source_evidence_reviews': {key: entry['evidence_review'] for key, entry in catalog.items()
                                        if entry.get('evidence_review')},
-            'selection_constraints': clean(selection), 'pool_sha256': digest(clean(pool)), **review_details}
+            'selection_constraints': clean(selection), 'pool_sha256': pool_sha256, **review_details}
         if use_query:
             result['ordering_scope'] = ('Reviewed alternatives appear first; remaining available ASOs retain their saved order.')
         write_json(path, {'status': 'completed', 'input_sha256': identity, 'result': result,
