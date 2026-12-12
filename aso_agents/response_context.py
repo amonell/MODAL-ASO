@@ -6,11 +6,19 @@ delivered artifacts keep their original data and identifiers.
 from collections import Counter
 from copy import deepcopy
 import hashlib
+from itertools import groupby
 import json
 
 
 ENCODING = "lossless_shared_json_v1"
+SEGMENTED_ENCODING = "lossless_shared_json_v2"
 _MARKERS = {"$ref", "$table", "$literal"}
+_SEGMENT_MARKERS = _MARKERS | {"$concat"}
+_CONCAT_RULE = (
+    "Apply the lossless_shared_json_v1 rules for $ref, $literal and $table. "
+    "For $concat, read the enclosed lists and tables in order as one list. "
+    "Each table has its own columns. An absent field stays absent."
+)
 # Two references cost 66 bytes, plus a key and separators in shared_values.
 _MIN_SHARED_BYTES = 80
 _TABLE_OVERHEAD = len('{"$table":{"columns":[],"rows":[]}}') - len('[]')
@@ -36,7 +44,36 @@ def _table_columns(rows):
     return None
 
 
-def encode_response_context(payload, *, min_shared_bytes=_MIN_SHARED_BYTES):
+def _group_adjacent_rows(rows):
+    """Use each run's own columns. Never pad irregular records with nulls."""
+    if len(rows) < 3 or not all(isinstance(row, dict) and row.keys().isdisjoint(_SEGMENT_MARKERS)
+                                for row in rows):
+        return rows
+    parts = []
+    # Bound the extra punctuation for a list of lists. Count only field
+    # names, so wide evidence values need no second serialization.
+    saved = -len('{"$concat":[]}')
+    for _, group in groupby(rows, key=dict.keys):
+        run = list(group)
+        cols = _table_columns(run)
+        if cols:
+            saved += (len(run)-1)*sum(len(k)+3 for k in cols) - _TABLE_OVERHEAD
+            parts.append((run, cols))
+        elif parts and parts[-1][1] is None:
+            parts[-1][0].extend(run)
+        else:
+            parts.append((run, None))
+    # Avoid another decoding step for a marginal reduction. The smallest
+    # accepted saving also covers the once-per-request decoding rule.
+    if len(parts) < 2 or saved-2*len(parts) < 1024:
+        return rows
+    return {"$concat": [
+        {"$table": {"columns": cols, "rows": [[row[k] for k in cols] for row in run]}}
+        if cols else run for run, cols in parts
+    ]}
+
+
+def encode_response_context(payload, *, min_shared_bytes=_MIN_SHARED_BYTES, group_mixed=True):
     """Store identical values once and encode rectangular object lists as tables.
 
     References are local JSON pointers, never filesystem or network resources.
@@ -95,10 +132,14 @@ def encode_response_context(payload, *, min_shared_bytes=_MIN_SHARED_BYTES):
             return {"$ref": "#/shared_values/" + identifiers[key]}
         return encode_value(value)
 
+    segmented = False
+    markers = _SEGMENT_MARKERS if group_mixed else _MARKERS
+
     def encode_value(value):
+        nonlocal segmented
         if isinstance(value, dict):
             encoded = {key: encode(child) for key, child in value.items()}
-            if _MARKERS.intersection(value):
+            if markers.intersection(value):
                 return {"$literal": encoded}
             return encoded
         if isinstance(value, list):
@@ -107,17 +148,27 @@ def encode_response_context(payload, *, min_shared_bytes=_MIN_SHARED_BYTES):
                 return {"$table": {"columns": columns,
                                    "rows": [[encode(row[key]) for key in columns]
                                             for row in value]}}
-            return [encode(child) for child in value]
+            rows = [encode(child) for child in value]
+            if group_mixed:
+                grouped = _group_adjacent_rows(rows)
+                if grouped is not rows:
+                    segmented = True
+                return grouped
+            return rows
         return value
 
     context = encode(payload)
+    if segmented:
+        return {"context_encoding": SEGMENTED_ENCODING, "decoding": _CONCAT_RULE,
+                "context": context, "shared_values": shared}
     return {"context_encoding": ENCODING, "context": context,
             "shared_values": shared}
 
 
 def decode_response_context(document):
     """Expand our local representation for diagnostics and round-trip checks."""
-    if document.get("context_encoding") != ENCODING:
+    version = document.get("context_encoding")
+    if version not in (ENCODING, SEGMENTED_ENCODING):
         raise ValueError("Unknown response context encoding")
     shared = document["shared_values"]
 
@@ -136,6 +187,16 @@ def decode_response_context(document):
             if identifier in stack or identifier not in shared:
                 raise ValueError("Cyclic or missing evidence reference")
             return decode(shared[identifier], (*stack, identifier))
+        if version == SEGMENTED_ENCODING and set(value) == {"$concat"}:
+            parts = value["$concat"]
+            if not isinstance(parts, list) or not parts:
+                raise ValueError("Evidence segments must be a nonempty list")
+            rows = []
+            for part in parts:
+                if not (isinstance(part, list) or isinstance(part, dict) and set(part) == {"$table"}):
+                    raise ValueError("Expected a list or table in evidence segments")
+                rows.extend(decode(part, stack))
+            return rows
         if set(value) == {"$table"}:
             table = value["$table"]
             columns = table["columns"]
@@ -152,13 +213,14 @@ def decode_response_context(document):
     return decode(document["context"])
 
 
-def render_response_context(payload):
+def render_response_context(payload, *, group_mixed=True):
     """Keep ordinary inputs plain and use sharing only when it saves context."""
     plain = _dump(payload)
-    if len(plain.encode("utf-8")) < 24_000:
+    reserved = isinstance(payload, dict) and payload.get("context_encoding") in (ENCODING, SEGMENTED_ENCODING)
+    if not reserved and len(plain.encode("utf-8")) < 24_000:
         return plain
-    encoded = _dump(encode_response_context(payload))
-    return encoded if len(encoded.encode("utf-8")) < len(plain.encode("utf-8")) else plain
+    encoded = _dump(encode_response_context(payload, group_mixed=group_mixed))
+    return encoded if reserved or len(encoded.encode("utf-8")) < len(plain.encode("utf-8")) else plain
 
 
 def panel_reference_alignment_summary(row):
@@ -213,7 +275,8 @@ def evaluation_response_batches(payload, *, target_context_bytes=240_000):
     summary = payload.get("evaluation_summary") or {}
     rows = summary.get("provided_asos") or []
     if (payload.get("task_type") != "evaluate_existing_aso_set" or len(rows) < 2
-            or len(render_response_context(payload).encode("utf-8")) <= target_context_bytes):
+            # Keep observation boundaries stable when only the wire format changes.
+            or len(render_response_context(payload, group_mixed=False).encode("utf-8")) <= target_context_bytes):
         return [payload]
     ids = [row.get("input_row_id") for row in rows]
     if not all(ids) or len(set(ids)) != len(ids):
