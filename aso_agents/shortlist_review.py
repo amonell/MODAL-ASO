@@ -1420,8 +1420,8 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
                 response = draft
         remaining_rounds, verifying_final_edit = EDITORIAL_ROUNDS, False
         used_panel_citation_repair = False
+        wording_repair_pending = False
         while remaining_rounds:
-            remaining_rounds -= 1
             if response is None:
                 # Validate the rendered text while retaining the original model
                 # response for schema checks when this component is reopened.
@@ -1525,7 +1525,17 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
                 numeric_comparisons = []
                 write_json(checkpoint_path, {'key': checkpoint_key, 'draft': response,
                     'draft_sha256': digest(response), 'audit': audit, 'stage': 'wording_repair'})
+                # A local edit must not consume the last independent evidence
+                # check. Allow one scoped wording repair per draft. The repair
+                # itself uses the normal bounded validation attempts.
+                if wording_repair_pending:
+                    raise ReviewUnavailable('explanation_evidence_review_incomplete', details={
+                        'stage': 'wording_repair', 'component_receipt': str(checkpoint_path),
+                        'draft_molecule_count': len(response['recommendations']), 'issues': corrections})
+                wording_repair_pending = True
                 continue
+            wording_repair_pending = False
+            remaining_rounds -= 1
             def audit_check(audit, review_ids=ids, include_panel=True):
                 errors = []
                 # Some reviewers repeat the whole panel in their coverage

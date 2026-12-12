@@ -500,7 +500,9 @@ def test_terminal_summary_cannot_attach_another_molecules_uncited_reference():
     assert draft['summary'] == 'Original.'
 
 
-def test_sourced_replacement_with_poor_wording_gets_a_focused_edit_before_the_full_audit(tmp_path, monkeypatch):
+@pytest.mark.parametrize('rounds', [1, review.EDITORIAL_ROUNDS])
+def test_sourced_replacement_with_poor_wording_gets_a_focused_edit_before_the_full_audit(tmp_path, monkeypatch, rounds):
+    monkeypatch.setattr(review, 'EDITORIAL_ROUNDS', rounds)
     calls, repair_fields, drafts = [], [], []
     def edit(kind, payload, schema):
         calls.append(kind)
@@ -526,3 +528,67 @@ def test_sourced_replacement_with_poor_wording_gets_a_focused_edit_before_the_fu
     assert 'selection_reconsideration' not in calls and calls.count('repair') == 1
     assert drafts[0]['recommendations'][1] == drafts[1]['recommendations'][1]
     assert drafts[1]['recommendations'][0]['tradeoff'] == 'Target RNA accessibility remains unmeasured.'
+
+
+@pytest.mark.parametrize('second_objection', [False, True])
+def test_last_evidence_correction_can_fix_its_wording_before_audit(tmp_path, monkeypatch, second_objection):
+    """A patch needing a local edit still needs the last full evidence check."""
+    monkeypatch.setattr(review, 'EDITORIAL_ROUNDS', 2)
+    repairs, drafts, actions = [], [], []
+
+    def edit(kind, payload, schema):
+        result, meta = model(kind, payload, schema)
+        actions.append(kind)
+        if kind == 'repair':
+            mode = payload['repair_mode']
+            repairs.append(mode)
+            key = payload['repair_candidate_ids'][0]
+            assert payload['repair_fields'] == {key: ['why_chosen']}
+            result['recommendations'][0]['why_chosen'] = (
+                'Recorded selection rank 3 for this region.' if mode == 'evidence'
+                else 'The search used the requested mismatch cutoff.')
+        if kind == 'audit':
+            drafts.append(deepcopy(payload['draft']))
+            if len(drafts) == 1 or second_objection:
+                key = payload['selected_ids'][0]
+                field = next(r for r in result['field_reviews'] if r['candidate_id'] == key
+                             and r['field'] == 'why_chosen')
+                field.update(supported=False, evidence_statement='Check the stated cutoff.')
+                result['issues'] = [{'candidate_id': key, 'problem': 'Check the stated cutoff.'}]
+        return result, meta
+
+    monkeypatch.setattr(review, '_model_call', edit)
+    rows = pool(3)
+    goal = {'candidate_limit': 2}
+    _, _, receipt = run(rows, tmp_path, goal)
+    assert repairs == ['evidence', 'wording']
+    assert actions[-3:] == ['repair', 'repair', 'audit']
+    assert len(drafts) == 2
+    assert drafts[0]['recommendations'][1] == drafts[1]['recommendations'][1]
+    assert drafts[1]['recommendations'][0]['why_chosen'] == 'The search used the requested mismatch cutoff.'
+    if second_objection:
+        assert receipt['status'] == 'unavailable'
+        assert receipt['failure_code'] == 'explanation_evidence_review_incomplete'
+    else:
+        assert receipt['status'] == 'completed'
+        before = actions.copy()
+        _, _, reopened = run(rows, tmp_path, goal)
+        assert reopened['selected_ids'] == receipt['selected_ids']
+        assert actions == before
+
+
+def test_persistent_wording_problem_never_publishes_an_unchecked_draft(tmp_path, monkeypatch):
+    monkeypatch.setattr(review, 'EDITORIAL_ROUNDS', 1)
+    calls = []
+
+    def repeat(kind, payload, schema):
+        calls.append(kind)
+        out, meta = model(kind, payload, schema)
+        if kind in {'repair', 'explain'}:
+            out['recommendations'][0]['why_chosen'] = 'Recorded selection rank 3.'
+        return out, meta
+
+    monkeypatch.setattr(review, '_model_call', repeat)
+    _, _, receipt = run(pool(3), tmp_path, {'candidate_limit': 2})
+    assert receipt['status'] == 'unavailable'
+    assert calls.count('repair') == review.ATTEMPTS and 'audit' not in calls
