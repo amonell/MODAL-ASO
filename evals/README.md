@@ -71,6 +71,15 @@ Use a signed-in Codex CLI or set its own `CODEX_API_KEY`. This path was tested w
 
 The comparison key includes the review instructions, schema and isolation code. Their versions matter when rechecking a decision. These controls constrain retrieval during the comparison. They cannot rule out information acquired during model training. Scientific comparison studies must separately control the tools and sources available to the agents that generate the answers.
 
+## Time and provider usage
+
+Inspect a running or archived live batch offline with `python evals/usage.py "$batch"`. Add `--json` for totals and one record per request and repeat. The command uses only the Python standard library. It can read a batch from an earlier revision without loading its fixtures, grading answers or contacting providers.
+
+- The table sorts by the sum of recorded attempt durations, including earlier attempts. The timer for an open attempt is unavailable until its capture arrives. A capture records the end of an attempt, regardless of the answer's quality.
+- The report matches overlapping starts and finishes by call ID and counts retries separately. An unreturned call has no terminal event yet. Interrupted calls, incomplete responses, missing journals and partial lines remain visible. The reader can skip an unfinished last line in an open journal. Recheck after capture.
+- Reported USD sums only explicit charges. `?` in the table and `null` in JSON mean no reported value. The priced-call count gives coverage. A reported subtotal can exclude additional billed calls. Use provider records to reconcile charges and a separate spending guard to control costs.
+- The JSON includes recorded token counts and the number of events with each field. Provider adapters can supply zero counts on errors. Reasoning tokens can be included in output tokens. The allowance comparison covers only calls that recorded both the requested and dispatched maximum. A difference alone cannot identify why a response ended.
+
 ## Technical interruptions
 
 The tested CLI must report a technical interruption explicitly for the runner to recognize it. The parent process binds exit code 75 to the exact provider interruption receipt. An explicit trial timeout is recorded separately. A model's prose about token limits, a valid refusal, an invalid response format and an arbitrary process failure cannot substitute for that evidence.
