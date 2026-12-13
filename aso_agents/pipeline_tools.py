@@ -52,6 +52,7 @@ from aso_agents.goal_contract import (
     EVALUATION_TARGET_ROLE_CONTRACT,
     EVALUATION_TARGET_ROLE_INSTRUCTIONS,
     evaluation_target_direction_issues,
+    explicit_target_metadata,
     canonical_gapmer_programs_exclude_splicing,
     canonical_goal_destination_catalog,
     canonical_goal_field_registry,
@@ -36402,11 +36403,16 @@ def _overlay_request_context_on_goal(
                     "chrom": chrom,
                     "start": int(start),
                     "end": int(end),
+                    **explicit_target_metadata(item),
                 }
-                for field in ("strand", "isoform_label", "site_kind", "label", "desired_delta"):
+                for field in ("strand", "isoform_label", "site_kind", "label"):
                     text = str(item.get(field) or "").strip()
                     if text:
                         explicit_target[field] = text
+                if item.get("desired_delta") and (
+                    not item.get("objective_type") or not evaluation_target_direction_issues(item)
+                ):
+                    explicit_target["desired_delta"] = item["desired_delta"]
                 if item.get("exon_label") not in (None, "", [], {}):
                     explicit_target["requested_exon_label"] = deepcopy(item.get("exon_label"))
                 explicit_splice_targets.append(explicit_target)

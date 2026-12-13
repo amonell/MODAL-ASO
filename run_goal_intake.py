@@ -73,7 +73,12 @@ if (
     )
 
 from agents import Agent, Runner
-from aso_agents.goal_contract import canonical_resolution_capability_catalog, canonical_gapmer_programs_exclude_splicing
+from aso_agents.goal_contract import (
+    canonical_resolution_capability_catalog,
+    canonical_gapmer_programs_exclude_splicing,
+    evaluation_target_direction_issues,
+    explicit_target_metadata,
+)
 from aso_agents.goal_intake_agent import (
     binding_site_constraint_repair_agent,
     physical_site_scope_agent,
@@ -11965,6 +11970,12 @@ def _extract_splice_sites(structure: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def _resolve_explicit_desired_delta(structured_goal: Dict[str, Any], target: Dict[str, Any]) -> Optional[str]:
+    # Typed targets carry their own direction contract. Missing or inconsistent
+    # values remain for validation on the original request, never a default.
+    if str(target.get("objective_type") or "").strip():
+        if evaluation_target_direction_issues(target):
+            return None
+        return str(target.get("desired_delta") or "").strip().lower() or None
     raw = target.get("desired_delta")
     if isinstance(raw, str):
         delta = raw.strip().lower()
@@ -11980,7 +11991,7 @@ def _resolve_explicit_desired_delta(structured_goal: Dict[str, Any], target: Dic
 
 def _infer_explicit_target_delta_from_goal(structured_goal: Dict[str, Any], target: Dict[str, Any]) -> Optional[str]:
     delta = _resolve_explicit_desired_delta(structured_goal, target)
-    if delta in {"increase", "decrease"}:
+    if delta is not None or str(target.get("objective_type") or "").strip():
         return delta
 
     target_transcript = _normalize_transcript_id(target.get("transcript_id") or target.get("isoform_label"))
@@ -12011,7 +12022,7 @@ def _evaluation_targets_to_explicit_splice_targets(structured_goal: Dict[str, An
     raw_targets = structured_goal.get("evaluation_targets")
     candidates = raw_targets if isinstance(raw_targets, list) else [raw_targets] if isinstance(raw_targets, dict) else []
     explicit_targets: List[Dict[str, Any]] = []
-    seen: Set[Tuple[str, int, int, str, str]] = set()
+    seen: Set[Tuple[Any, ...]] = set()
     for item in candidates:
         if not isinstance(item, dict):
             continue
@@ -12029,7 +12040,11 @@ def _evaluation_targets_to_explicit_splice_targets(structured_goal: Dict[str, An
         transcript_id = str(item.get("transcript_id") or "").strip()
         isoform_label = str(item.get("isoform_label") or transcript_id or "").strip()
         strand = _strand_char(item.get("strand") or structured_goal.get("strand") or "+", default="+")
-        key = (chrom, min(start, end), max(start, end), strand, transcript_id or isoform_label)
+        metadata = explicit_target_metadata(item)
+        desired_delta = _infer_explicit_target_delta_from_goal(structured_goal, item)
+        # One span may be requested for distinct reasons or in different references.
+        key = (chrom, min(start, end), max(start, end), strand, isoform_label,
+               tuple(metadata.items()), desired_delta)
         if key in seen:
             continue
         seen.add(key)
@@ -12039,11 +12054,9 @@ def _evaluation_targets_to_explicit_splice_targets(structured_goal: Dict[str, An
             "end": max(start, end),
             "strand": strand,
             "source": "evaluation_targets",
+            **metadata,
         }
-        if transcript_id:
-            target["transcript_id"] = transcript_id
-            target["isoform_label"] = isoform_label or transcript_id
-        elif isoform_label:
+        if isoform_label:
             target["isoform_label"] = isoform_label
         label = str(item.get("label") or item.get("name") or "").strip()
         if label:
@@ -12051,7 +12064,6 @@ def _evaluation_targets_to_explicit_splice_targets(structured_goal: Dict[str, An
         requested_exon = item.get("exon_label")
         if requested_exon not in (None, "", [], {}):
             target["requested_exon_label"] = requested_exon
-        desired_delta = _infer_explicit_target_delta_from_goal(structured_goal, item)
         if desired_delta in {"increase", "decrease"}:
             target["desired_delta"] = desired_delta
         explicit_targets.append(target)
@@ -12624,6 +12636,7 @@ def _normalize_explicit_splice_targets(
             "desired_delta": desired_delta,
             "label": label,
             "source_index": entry_index,
+            **explicit_target_metadata(entry),
         }
         if entry.get("requested_exon_label") not in (None, "", [], {}):
             normalized_entry["requested_exon_label"] = deepcopy(

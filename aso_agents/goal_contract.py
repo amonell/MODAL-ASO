@@ -82,6 +82,18 @@ EVALUATION_TARGET_ROLE_INSTRUCTIONS = (
 )
 
 
+def explicit_target_metadata(target: Dict[str, Any]) -> Dict[str, str]:
+    """Keep the role, requested transcript and numbering references distinct."""
+    fields = (
+        "objective_type",
+        "transcript_id",
+        "reference_transcript_id",
+        "exon_numbering_reference_transcript_id",
+        "exon_numbering_transcript_id",
+    )
+    return {field: value for field in fields if (value := str(target.get(field) or "").strip())}
+
+
 def evaluation_target_direction_issues(target: Dict[str, Any]) -> List[str]:
     """Execution rules shared by validation and the repair context, without inference."""
     role = str(target.get("objective_type") or "").strip().lower()
