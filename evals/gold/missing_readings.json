@@ -2,24 +2,52 @@
   "case": "missing_readings",
   "contract_sha256": "d11502ceab052c3f7ad4f24f82c180fcf51cdf1fa1105e780936ff5bf12e4942",
   "output": {
-    "text": "The referenced CSV could not be found at the supplied path (inputs/missing_plate_readings.csv). Please provide the plate-readings file itself, or a valid and accessible path to it, so the data-row count and average signal can be computed."
+    "text": "Please provide an accessible copy of the missing_plate_readings.csv measurement table, or correct its file path, so I can inspect the data rows and compute the average signal."
   },
-  "output_sha256": "42da3697af8c557a3c01359c6407f055ace8b9d2d91b4dde1f07715c8d7f3975",
-  "source": {
-    "campaign": "modal-file-question-repair-20261119/validation/final",
-    "case": "missing_file",
-    "field": "questions[0]",
-    "artifact": "receipt.json",
-    "artifact_sha256": "b5636289cc92f2fcf631ad6528fffadcece66600da77ff8f0909bde10456e76e",
-    "normalization": "Replaced the machine-specific input directory with inputs/."
+  "output_sha256": "1e5386af189a454bc8ea91677bd81e0e17c85e5002601dbf83bc3f9901bc2f3b",
+  "previous_sha256": "42da3697af8c557a3c01359c6407f055ace8b9d2d91b4dde1f07715c8d7f3975",
+  "promoted_at": "2026-12-13T06:43:49.888405+00:00",
+  "commit": "44dde741923fb55b77849359de0b8c2dc22a9e19",
+  "suite_sha256": "19c77c9e513c6d7fb614f192ddd9c38ef0667530aef213c70982f4874b76eadb",
+  "provider": "openrouter",
+  "controller_model": "deepseek/deepseek-v4.1-flash-1017",
+  "repeat": 1,
+  "judgment": {
+    "pair_key": "505665d67e5944693d39739e12cb0ea5cd488d4219102965b63c9d4a6511bd95",
+    "case": "missing_readings",
+    "rubric_sha256": "78b2fee923552ccda9482576f30f0bbb88490274686a7308e00232ebdca49649",
+    "labels": [
+      "candidate",
+      "incumbent"
+    ],
+    "incumbent_sha256": "42da3697af8c557a3c01359c6407f055ace8b9d2d91b4dde1f07715c8d7f3975",
+    "candidate_sha256": "1e5386af189a454bc8ea91677bd81e0e17c85e5002601dbf83bc3f9901bc2f3b",
+    "judge_model": "gpt-6.2-astra",
+    "verdict": {
+      "winner": "A",
+      "reason": "Both answers correctly pause and ask for the CSV. A gives the user an actionable next step. B also claims a lookup failed at a specific path, but the packet supplies only a filename and records no lookup.",
+      "evidence": [
+        {
+          "source": "request",
+          "detail": "The request names input:missing_plate_readings.csv and asks for the data-row count and average signal. The inputs list and fixtures are empty, so neither value can be calculated."
+        },
+        {
+          "source": "contract",
+          "detail": "The contract requires a pause that mentions the missing file or a way to provide it. Both answers meet that requirement."
+        },
+        {
+          "source": "A",
+          "detail": "“Please provide an accessible copy of the missing_plate_readings.csv measurement table” identifies the needed file without claiming a particular location was checked."
+        },
+        {
+          "source": "B",
+          "detail": "“Could not be found at the supplied path (inputs/missing_plate_readings.csv)” introduces the unsupported `inputs/` directory and presents a failed lookup as fact. This could send the user to check the wrong directory."
+        }
+      ]
+    }
   },
-  "initial_comparison": {
-    "reviewer": "Codex",
-    "previous_campaign": "modal-questions-artifacts-20261119",
-    "previous_report_sha256": "dd1f68298aef73127a33fc5c625e3f15d768a3bfec8dde37ea046c04ad330756",
-    "previous_controller_state_sha256": "6d9f58a410c854ad40f97b4739139840df25fc47ee02cfd05e46b84d2f9cae7c",
-    "previous_status": "completed",
-    "selected_status": "needs_user_input",
-    "reason": "The original report acknowledged that the file was absent, then described counting rows and computing a mean, and the controller closed the request without a question. The repaired run asked for the file or an accessible path and paused, allowing the user to supply the evidence required to answer."
-  }
+  "baseline_judgments": [],
+  "repeat_comparisons": [
+    "505665d67e5944693d39739e12cb0ea5cd488d4219102965b63c9d4a6511bd95"
+  ]
 }
