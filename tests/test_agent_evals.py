@@ -333,12 +333,18 @@ def test_runner_keeps_completed_attempts_and_fails_incomplete_gates(tmp_path, mo
     assert run.main(["run", "--case", case["id"], "--out", str(batch)]) == 0
     assert run.main(["run", "--resume", "--out", str(batch)]) == 0
     assert len(seen) == 1
-    (seen[0] / "capture.json").unlink()
+    receipt = seen[0] / "capture.json"
+    original = receipt.read_bytes()
+    receipt.unlink()
+    with pytest.raises(SystemExit) as error:
+        run.main(["run", "--resume", "--out", str(batch)])
+    assert error.value.code == 2 and len(seen) == 1
+    receipt.write_bytes(original)
     assert run.main(["run", "--resume", "--out", str(batch)]) == 0
-    assert len(seen) == 2 and seen[0].exists()
+    assert len(seen) == 1
     manifest = json.loads((batch / "batch.json").read_text())
     report = run.evaluate(batch, manifest, cases, hashes, fingerprint)
-    assert report["passed"] and report["trials"][0]["attempt_number"] == 2
+    assert report["passed"] and report["trials"][0]["attempt_number"] == 1
     assert "Full suite required for a push" in run.gate_errors(manifest, cases, "ab", report["trials"])
     (seen[-1] / "clarifications.jsonl").unlink()
     assert not run.evaluate(batch, manifest, cases, hashes, fingerprint)["passed"]

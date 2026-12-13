@@ -2,7 +2,9 @@
 
 import argparse
 from collections import Counter
+from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -11,6 +13,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 REPO = Path(__file__).resolve().parents[1]
@@ -142,6 +145,9 @@ def run_process(command, directory, timeout):
         "ASO_EVAL_LIVE_EVENTS": str(directory / "provider-events.jsonl"),
     }
     with (directory / "console.log").open("wb") as log:
+        # The worker inherits the locked open file description as stdout and
+        # stderr, so even the loss of the launcher cannot permit a second run.
+        fcntl.flock(log, fcntl.LOCK_EX | fcntl.LOCK_NB)
         process = subprocess.Popen(
             command,
             cwd=directory / "work",
@@ -164,6 +170,48 @@ def run_process(command, directory, timeout):
             return process.returncode, True
 
 
+def _check_abandoned_attempt(directory):
+    """Only a stopped worker with no returned result can be retried without a receipt."""
+    log = directory / "console.log"
+    if log.is_file():
+        with log.open("rb") as stream:
+            try:
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise ValueError(f"The worker is still running in {directory}. Wait before resuming.") from exc
+    if (directory / "result.json").exists():
+        raise ValueError(
+            f"{directory} has result.json but no capture.json. Inspect the original exit record before "
+            "resuming. The request has not been resubmitted."
+        )
+
+
+@contextmanager
+def _finish_current_attempt():
+    """On a normal termination request, save the worker exit and stop before the next case."""
+    if threading.current_thread() is not threading.main_thread() or signal.getsignal(signal.SIGTERM) != signal.SIG_DFL:
+        yield
+        return
+    stopping = False
+
+    def stop(signum, frame):
+        nonlocal stopping
+        if stopping:
+            raise KeyboardInterrupt
+        stopping = True
+        with suppress(OSError):
+            os.write(2, b"Stopping after this attempt. Press Ctrl+C to cancel now.\n")
+
+    previous = signal.signal(signal.SIGTERM, stop)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    if stopping:
+        raise SystemExit(128 + signal.SIGTERM)
+
+
+@_finish_current_attempt()
 def run_attempt(trial, case, repeat, data_dir, timeout, hashes, expected_checkout):
     previous = latest_attempt(trial)
     if previous and (previous / "capture.json").is_file():
@@ -173,6 +221,8 @@ def run_attempt(trial, case, repeat, data_dir, timeout, hashes, expected_checkou
         if not (prior.get("checkout") == prior.get("finished_checkout") == expected_checkout
                 and prior.get("repeat") == repeat):
             raise ValueError("Interrupted attempt has a different repeat or checkout")
+    elif previous:
+        _check_abandoned_attempt(previous)
     number = int(previous.name.split("_")[1]) + 1 if previous else 1
     directory = trial / f"attempt_{number:02d}"
     workspace = directory / "work"
@@ -252,7 +302,7 @@ def evaluate(batch, manifest, cases, hashes, fingerprint):
                 entry = {"attempt": str(earlier.relative_to(batch)), "status": prior["status"],
                          "reason": prior.get("reason")}
                 history.append(entry)
-                if prior["status"] == "missing":
+                if prior["status"] == "missing" and not (earlier / "result.json").exists():
                     continue
                 if prior["status"] == "interrupted":
                     receipt = read_object(earlier / "capture.json")
