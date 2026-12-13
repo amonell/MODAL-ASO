@@ -73,6 +73,7 @@ if (
     )
 
 from agents import Agent, Runner
+from aso_agents.reference_exon_identity import verified_reference_exon
 from aso_agents.goal_contract import (
     canonical_resolution_capability_catalog,
     canonical_gapmer_programs_exclude_splicing,
@@ -12229,6 +12230,9 @@ def _explicit_target_base_isoform_label(
 ) -> Optional[str]:
     if not isinstance(target, dict) or not isinstance(isoform_transcripts, dict):
         return default_isoform_label
+    if "reference_exon_index" in target:
+        match = verified_reference_exon(target, isoform_transcripts)
+        return match[0] if match else None
     for key in ("base_isoform_label", "original_isoform_label"):
         label = str(target.get(key) or "").strip()
         if label and label in isoform_transcripts:
@@ -12550,7 +12554,12 @@ def _normalize_explicit_splice_targets(
         span_start = min(start_val, end_val)
         span_end = max(start_val, end_val)
 
-        iso_label = entry.get("isoform_label") or default_iso
+        reference_only = "reference_exon_index" in entry
+        if reference_only:
+            match = verified_reference_exon(entry, isoform_transcripts)
+            iso_label = match[0] if match else None
+        else:
+            iso_label = entry.get("isoform_label") or default_iso
         lookup_candidates = {
             _constraint_transcript_id_key(iso_label),
             _constraint_transcript_id_key(entry.get("base_isoform_label")),
@@ -12560,7 +12569,7 @@ def _normalize_explicit_splice_targets(
         # A constructed model is a separate catalog entry. Prefer its exact
         # identity before considering the annotated base used to construct it.
         iso_entry = isoform_transcripts.get(iso_label) if isinstance(isoform_transcripts, dict) else None
-        if not isinstance(iso_entry, dict) and isinstance(isoform_transcripts, dict):
+        if not reference_only and not isinstance(iso_entry, dict) and isinstance(isoform_transcripts, dict):
             for candidate_label, candidate_entry in isoform_transcripts.items():
                 if not isinstance(candidate_entry, dict):
                     continue
@@ -12584,7 +12593,7 @@ def _normalize_explicit_splice_targets(
             strand_raw = default_strand or structured_goal.get("strand") or "+"
         strand = _strand_char(strand_raw, default="+")
 
-        exon_label = entry.get("exon_label")
+        exon_label = entry.get("exon_label") if not reference_only or iso_label else None
         if not isinstance(exon_label, int):
             exon_label = None
         mapped_start: Optional[int] = None
@@ -12669,6 +12678,9 @@ def _apply_explicit_exon_overrides(
 
     overrides: List[Dict[str, Any]] = []
     for target in targets:
+        if "reference_exon_index" in target:
+            # A checked identity can cite annotation, never rewrite it.
+            continue
         iso_label = target.get("isoform_label")
         exon_label = target.get("exon_label")
         start = target.get("start")
@@ -29182,7 +29194,7 @@ def _ensure_isoform_transcripts_for_explicit_targets(structured_goal: Dict[str, 
         for entry in target_entries:
             if not isinstance(entry, dict):
                 continue
-            if entry.get("isoform_label"):
+            if entry.get("isoform_label") or "reference_exon_index" in entry:
                 continue
             entry["isoform_label"] = iso_label
 
@@ -29190,6 +29202,13 @@ def _ensure_isoform_transcripts_for_explicit_targets(structured_goal: Dict[str, 
     if isinstance(isoform_transcripts, dict) and isoform_transcripts:
         if len(isoform_transcripts) == 1:
             _attach_default_isoform_label(next(iter(isoform_transcripts.keys())))
+        return
+
+    if structured_goal.get("splice_isoform_objectives") and all(
+        isinstance(t, dict) and "reference_exon_index" in t for t in target_entries
+    ):
+        # Product resolution will supply the catalog. A temporary default
+        # can use a different ordinal for this very same physical interval.
         return
 
     transcript_id: Optional[str] = None

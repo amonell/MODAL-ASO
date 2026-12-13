@@ -82,7 +82,7 @@ EVALUATION_TARGET_ROLE_INSTRUCTIONS = (
 )
 
 
-def explicit_target_metadata(target: Dict[str, Any]) -> Dict[str, str]:
+def explicit_target_metadata(target: Dict[str, Any]) -> Dict[str, Any]:
     """Keep the role, requested transcript and numbering references distinct."""
     fields = (
         "objective_type",
@@ -91,7 +91,21 @@ def explicit_target_metadata(target: Dict[str, Any]) -> Dict[str, str]:
         "exon_numbering_reference_transcript_id",
         "exon_numbering_transcript_id",
     )
-    return {field: value for field in fields if (value := str(target.get(field) or "").strip())}
+    result: Dict[str, Any] = {
+        field: value for field in fields if (value := str(target.get(field) or "").strip())
+    }
+    # An ordinal identifying an exon in a named reference is neither a
+    # biological exon name nor an instruction to lock the whole request.
+    if result.get("objective_type") == "identity_anchor" and result.get("reference_transcript_id"):
+        index = target.get("reference_exon_index")
+        if (target.get("target_type") == "exon" and not target.get("transcript_id")
+                and not target.get("isoform_label") and target.get("exon_label") is None
+                and not target.get("exon_numbering_transcript_id")
+                and not target.get("exon_numbering_reference_transcript_id")):
+            index = target.get("exon_index")
+        if type(index) is int and index > 0:
+            result["reference_exon_index"] = index
+    return result
 
 
 def evaluation_target_direction_issues(target: Dict[str, Any]) -> List[str]:
