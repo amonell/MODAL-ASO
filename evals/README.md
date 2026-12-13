@@ -2,6 +2,21 @@
 
 Run a candidate MODAL-ASO checkout against 62 requests. Each request has a versioned expected output. The live runner calls the production CLI controller in a fresh process, using the selected provider, configured tools and installed references. The offline grader reads the terminal state and delivered files. A separate Codex review compares changed outputs and updates the gold when the candidate is materially better.
 
+## While developing
+
+Group related changes into one release candidate. Start with the offline tests for the code you changed. When possible, replay a saved example that exposed the bug and check an example that already worked. These checks cost no provider credits.
+
+If a fix depends on live model behavior, select just the affected cases. After the provider setup below, a change to missing input handling could use one complete request and one with missing data.
+
+```bash
+python evals/run.py list
+sample="runs/evals/focused-$(git rev-parse --short HEAD)-$(date -u +%Y%m%dT%H%M%SZ)"
+python evals/run.py run --out "$sample" --case psi_change --case missing_readings
+python evals/run.py grade "$sample" --json
+```
+
+Keep the full 62-request run for the combined candidate once the focused checks pass. A subset helps diagnose a change. The push gate still requires all cases on the same tested version and the Codex review. If a check finds a regression, investigate it and group the resulting fixes before testing the next candidate.
+
 ## Before pushing a change
 
 Commit the candidate locally and activate the existing MODAL-ASO environment. Use the same installed data and pinned provider/model for comparisons. Set `CODEX_REVIEW_MODEL` to the installed Codex model ID you use for judging. The runner writes under the ignored `runs/` directory in these examples.
@@ -40,7 +55,7 @@ A push qualifies when every planned trial passes, every request is present, and 
 ## Working with a batch
 
 - List all cases and validate their answer keys with `python evals/run.py list`. This works offline.
-- For a focused run, append `--case psi_change --case missing_readings --repeats 3` to the run command. The default is one trial per request. For consequential or flaky behavior, use repeats to see whether the improvement holds. A subset is useful during development. The push gate requires the full collection.
+- The default is one trial per request. For a focused check of repeatability, add `--repeats 3` before starting and retain all three results.
 - To measure the change against the previous agent, run the same suite on the incumbent revision and pass `--baseline /path/to/incumbent-batch` to `review`. The evaluator pairs case IDs and repeat numbers with the same suite, provider and runtime settings. It records that baseline for subsequent reviews and the gate. A verifier can inspect the old output and its failure when a prior case missed its contract.
 - Set `--data-dir /path/to/prepared/runtime` to choose the data installation. DeepSeek through OpenRouter has no default trial deadline. Other models default to one hour. Use `--timeout SECONDS` for an explicit trial deadline. Live runs use provider credentials and incur that provider's normal charges. Codex reviews use the configured Codex account. Listing, deterministic grading and running the gate are offline operations.
 - Resume an incomplete batch with `python evals/run.py run --resume --out "$batch"`. This can incur new charges. The runner preserves previous attempts and starts a fresh, isolated attempt only for a missing or verified interrupted observation. It skips completed answers, including poor ones. Use a new batch to evaluate a code change.
