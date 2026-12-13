@@ -191,6 +191,15 @@ def review_plan(goal, cases, *, traces=None, checkpoint_directory=None):
         'job': {k: deepcopy(job[k]) for k in fields if k in job},
         'isoform_objectives': deepcopy(goal.get('splice_isoform_objectives') or []),
         'preservation_targets': deepcopy(goal.get('preservation_targets') or [])}
+    # A scoped child never inherits a parent request or another task's goals.
+    # Older callers may have only a request saved in strategy context.
+    if goal.get('_ranking_request'):
+        from .route_request import ranker_context
+        origin = ranker_context(goal, {})
+        context['request'] = origin['user_request'] or ''
+        context['request_source'] = origin['request_source']
+        if origin.get('scoped_task'):
+            context['scoped_task'] = origin['scoped_task']
     from .design_event_consistency import _structure
     from .evaluation_feature_identity import transcript_identifier
     from .splice_recommendations import resolve_routing_exon_objectives

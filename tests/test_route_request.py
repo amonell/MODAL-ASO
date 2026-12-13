@@ -9,6 +9,44 @@ from aso_agents.route_request import ranker_context, response_evidence, saved_re
 from aso_agents.report_explainer import _build_design_output_summary_markdown
 
 
+@pytest.mark.parametrize("source", ["saved_request", "child_task", "unavailable"])
+def test_guard_review_uses_the_same_request_boundaries_and_rechecks_on_resume(
+    tmp_path, monkeypatch, source
+):
+    from aso_agents import safeguard_review as review
+    from test_safeguard_plan_review import case, reviewer
+
+    instruction = "Preserve the named reference."
+    saved = {"request_source": source}
+    if source == "saved_request":
+        saved["user_request"] = instruction
+    elif source == "child_task":
+        saved["scoped_task"] = instruction
+    goal = {
+        "_ranking_request": saved,
+        "request_text": "Other task.",
+        "user_request": "Obsolete request.",
+    }
+    prompts = []
+
+    def capture(payload, traces):
+        prompts.append(payload["context"])
+        return reviewer(payload)
+
+    monkeypatch.setattr(review, "_review_batch", capture)
+    for _ in range(2):
+        result = review.review_plan(goal, [case()], checkpoint_directory=tmp_path)
+        assert result["status"] == "completed"
+    (context,) = prompts
+    assert context["request"] == (instruction if source == "saved_request" else "")
+    assert context.get("scoped_task") == (instruction if source == "child_task" else None)
+    assert context["request_source"] == source
+    assert "Other task" not in str(context) and "Obsolete request" not in str(context)
+    goal["_ranking_request"] = {"request_source": "saved_request", "user_request": "Changed request."}
+    review.review_plan(goal, [case()], checkpoint_directory=tmp_path)
+    assert len(prompts) == 2 and prompts[1]["request"] == "Changed request."
+
+
 @pytest.mark.parametrize("source", ["payload", "envelope", "file", "direct", "child", "orphan", "none"])
 def test_ranker_separates_user_words_and_child_task_from_execution_details(tmp_path, source):
     text = "Choose a site while preserving the other transcript."
