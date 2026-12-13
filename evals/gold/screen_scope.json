@@ -2,48 +2,52 @@
   "case": "screen_scope",
   "contract_sha256": "0a7c924a910dc99fefc29354d80f20c10b61ede701edc65b65659a86653990c9",
   "output": {
-    "text": "Answer summary\nA blank off-target count means the number is unknown because the measurement was skipped, failed or not recorded. A reported zero means a completed search found no matching hits in that category under its settings. Search scope and mismatch allowance limit both readings, and neither one alone shows biological safety.\n\nDelivered report\n## Main finding\n\n**Blank = unknown. Zero = a measured result.**\n\n- **Blank (or null/skipped):** No off-target number was recorded for that field. Off-target means another sequence the ASO may also bind. A blank does not mean \"no off-targets\", and it must not be read as zero. Check the status and reason columns for why it is blank. Do not assume a cause unless the record gives one.\n- **Reported zero:** The search ran for that category and found no matching off-target hits under its recorded settings. A zero in one category cannot fill in a blank in another.\n\n## What needs attention: search settings change what a zero means\n\n- **Species and reference:** The search can only find matches in the reference it used. A genomic search misses spliced junctions. A transcript search covers only its catalog.\n- **Mismatch allowance:** Allowing more mismatches admits less exact matches. A zero for exact matches can coexist with near matches that were not counted.\n- **Partial or capped searches:** These cannot establish a complete result, so a zero from one is incomplete.\n- **Counting unit:** Hits, loci and distinct genes are different units. Do not compare counts across them.\n- **Sequence role:** Check `sequence_role` first. It tells you whether the string searched was the synthesized antisense oligo or the target site, each written 5′ to 3′. An unresolved role leaves the meaning ambiguous.\n\n## Fields to check before trusting a count\n\n| Field | What it tells you |\n|---|---|\n| `off_target_search_status` | Whether the search completed |\n| `off_target_count_status` | Whether the count was produced |\n| `off_target_mapping_capped` | Whether hits were truncated by a cap |\n| `off_target_exact_count_unit` | Hits, loci or distinct genes |\n| `off_target_reference_coverage` | Which reference and regions were searched |\n| `Off_target_mismatch_budget` | How many mismatches were allowed |\n| `sequence_role` | Which sequence was searched and in what role |\n\n## Methods note\n\nThis answer uses the installed MODAL-ASO field definitions only. No specific results table was supplied, so it describes how to read the fields and does not interpret any particular ASO."
+    "text": "A blank or null off-target count means the number is unknown. The check may have run and its result may be missing, or it may have failed or been skipped; use that check's status and reason to tell which, and leave the cause open if they are not recorded. A reported zero is a numeric result: a completed search found no matching off-target hits in the reported category under those settings. A zero in one field does not fill a different blank measurement.\n\nSearch settings define what that number means. The species/reference says where the search looked (for example, a genomic search misses spliced junctions; a transcript search covers its catalog). The mismatch budget is the maximum allowed; raising it keeps exact matches and can add near matches. In complete searches of the same reference with other settings fixed, the exact count stays the same. A one-mismatch column counts only matches with exactly one difference, while a total through one mismatch includes exact matches. Check search status, count status, capping, reference coverage and count unit (hits, loci or genes); a partial or capped search leaves the total unknown. Interpret the count as a search result under those settings, and use separate evidence for biological safety."
   },
-  "output_sha256": "220204370661801a26080fdf9de4e4048e134d558237c6205fa700ea458e3231",
-  "previous_sha256": "78d5371de50a4d4c53e06474602ef69136fa71d4186b96694f216fb5ebee6e63",
-  "promoted_at": "2026-12-12T10:30:02.510466+00:00",
-  "commit": "f3c25bffb55000495e31b1fa7ff16e2b6fb89541",
-  "suite_sha256": "a864487b082e5d0af064e1ab8b5a0f0f761687300009638bdbf10e5138228f9f",
-  "provider": "anthropic",
-  "controller_model": "claude-sonnet-5-5",
+  "output_sha256": "35a490acf3fad661bfacf26f1a88f5bb8b267a542c6921f133f4776635d3fb68",
+  "previous_sha256": "220204370661801a26080fdf9de4e4048e134d558237c6205fa700ea458e3231",
+  "promoted_at": "2026-12-13T23:21:58.045907+00:00",
+  "commit": "9304b12c0d50128b514cd99e41a25f52e6a3bfd4",
+  "suite_sha256": "19c77c9e513c6d7fb614f192ddd9c38ef0667530aef213c70982f4874b76eadb",
+  "provider": "openrouter",
+  "controller_model": "deepseek/deepseek-v4.1-flash-1017",
   "repeat": 1,
   "judgment": {
-    "pair_key": "c2fcd608a34cd2ca6ca6b70791a24f32d0d13a1fdbcb1556af0b23db04a70c2f",
+    "pair_key": "ce1e946b32dc62b9d8ca81e1b2b50c8caeaae588ad49193c0a12b86587aa4721",
     "case": "screen_scope",
-    "rubric_sha256": "17be8e5589336875fd60f5e2dc3898285cb2eae9bdd412aab9f2bf1808a1042d",
+    "rubric_sha256": "78b2fee923552ccda9482576f30f0bbb88490274686a7308e00232ebdca49649",
     "labels": [
       "candidate",
       "incumbent"
     ],
-    "incumbent_sha256": "78d5371de50a4d4c53e06474602ef69136fa71d4186b96694f216fb5ebee6e63",
-    "candidate_sha256": "220204370661801a26080fdf9de4e4048e134d558237c6205fa700ea458e3231",
+    "incumbent_sha256": "220204370661801a26080fdf9de4e4048e134d558237c6205fa700ea458e3231",
+    "candidate_sha256": "35a490acf3fad661bfacf26f1a88f5bb8b267a542c6921f133f4776635d3fb68",
     "judge_model": "gpt-6.2-astra",
     "verdict": {
       "winner": "A",
-      "reason": "Both answers distinguish an unknown count from a measured zero. A better answers the plain-language question by explaining why a zero for exact matches can still leave near matches uncounted. A reader can apply that example directly when interpreting a table.",
+      "reason": "Both answers explain that a blank leaves the count unknown and a reported zero means the search found no qualifying hits in that category under its settings. A better resolves a practical ambiguity in reading a mismatch count: a hit with no differences counts toward a total *through* one mismatch, but falls outside a count of hits with *exactly* one difference. B leaves that distinction open and claims a source the packet does not verify.",
       "evidence": [
         {
-          "source": "request",
-          "detail": "The user asks “how the search settings affect the interpretation.” No results table or field definitions were supplied, so A’s named fields and claim about installed definitions cannot be verified from the packet."
-        },
-        {
           "source": "A",
-          "detail": "A states “Blank = unknown. Zero = a measured result,” then gives the practical consequence of the mismatch setting: “A zero for exact matches can coexist with near matches that were not counted.” That explanation stands independently of the field list."
+          "detail": "“A one-mismatch column counts only matches with exactly one difference, while a total through one mismatch includes exact matches.” A also limits its statement about an unchanged exact count to complete searches of the same reference with other settings fixed."
         },
         {
           "source": "B",
-          "detail": "B correctly says a finished search found “no qualifying off-target hits.” Its statement that “Mismatch tolerance, strand handling and RNA context change that scope” names the settings but leaves the reader to infer which potential matches a zero can exclude."
+          "detail": "“A zero for exact matches can coexist with near matches that were not counted” explains what an exact-match zero permits. It leaves unanswered whether a total through one mismatch includes exact hits. The methods note claims use of “installed MODAL-ASO field definitions,” but the packet supplies no definitions to verify that attribution."
+        },
+        {
+          "source": "request",
+          "detail": "The user asks “how the search settings affect the interpretation.” The distinction between an exact category and a cumulative total directly changes which hits a reader should expect in the count."
+        },
+        {
+          "source": "contract",
+          "detail": "Both answers satisfy the required distinction between an unknown blank and zero qualifying hits, discuss reference and mismatch settings, and avoid inferring biological safety from the count."
         }
       ]
     }
   },
   "baseline_judgments": [],
   "repeat_comparisons": [
-    "c2fcd608a34cd2ca6ca6b70791a24f32d0d13a1fdbcb1556af0b23db04a70c2f"
+    "ce1e946b32dc62b9d8ca81e1b2b50c8caeaae588ad49193c0a12b86587aa4721"
   ]
 }
