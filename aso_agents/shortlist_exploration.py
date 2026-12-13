@@ -112,6 +112,9 @@ Choose the comparison pool with query_slices: each slice names a returned set_id
 an offset and a take count in its stored sorted order. For example, offset=0 and
 take=48 selects its first 48 members exactly. This avoids copying long ID lists.
 Use candidate_ids for a few individually chosen additions; otherwise use [].
+An empty filter describes that query only. A reserve list is not the whole
+library. If a comparison preference leaves no matches, query or sort the
+original set again. Retain the user's required constraints and report gaps.
 When combining individuals or overlapping slices, use fill_to_distinct for the
 desired cumulative number of distinct members, including individual picks.
 Give any take slices first. Then one or more fill_to_distinct slices can reach
@@ -248,8 +251,11 @@ def _tools(index, records, save):
 
 
 def _can_finalize_from_observations(phase, records):
+    # A successful query can have zero matches. Corrections still need access
+    # to the original library if no query can supply any entries.
     return phase == 'challenge' or any(record['tool'] == 'filter_candidates'
-        and record.get('outcome') != 'error' for record in records)
+        and record.get('outcome') != 'error' and record['result'].get('matched_count', 0) > 0
+        for record in records)
 
 
 def _run_model(phase, payload, index, records, save, configuration):
@@ -420,6 +426,13 @@ def _session(phase, payload, index, directory, configuration):
             minimum = min(32, min(sizes, default=len(index.ids)), payload['working_limit'])
             if len(ids) < minimum:
                 minimum_needed = minimum
+                if (not _can_finalize_from_observations(phase, records)
+                        and any(r['tool'] == 'filter_candidates' and r.get('outcome') != 'error' for r in records)):
+                    needs_queries = True
+                    errors.append(f'Your filters returned zero matches. The original set all still contains '
+                                  f'{len(index.ids)} entries. A reserve list is not the full library. '
+                                  'Recheck query assumptions and units, then use filter_candidates on all. '
+                                  'Keep the user’s required constraints. Report any unresolved gaps.')
                 errors.append(f'Return at least {minimum} comparison candidates from query results. The final panel is chosen later.')
         if phase == 'challenge':
             outsiders = set(payload['outsider_ids'])
