@@ -56714,7 +56714,9 @@ def tool_write_markdown_report(
 
     from .expression_report import with_expression_coverage
     markdown_text = with_expression_coverage(
-        render_report_markdown(explainer_payload, report_payload).strip(), structured_goal, final_payload
+        render_report_markdown(explainer_payload, report_payload, structured_goal).strip(),
+        structured_goal,
+        final_payload,
     )
     request_envelope = payload.get("request_envelope") if isinstance(payload, dict) else None
     final_outputs = request_envelope.get("final_outputs") if isinstance(request_envelope, dict) else None

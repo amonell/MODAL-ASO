@@ -157,6 +157,55 @@ def test_named_rule_identifies_the_software_as_the_source_of_the_accession(sourc
     assert "description" in info["rationale"] and A + ".3" in info["rationale"]
 
 
+@pytest.mark.parametrize("with_table", [True, False])
+@pytest.mark.parametrize("description", [True, False])
+def test_local_report_keeps_transcript_reason_out_of_compact_manifest(
+    tmp_path, monkeypatch, sources, with_table, description
+):
+    from aso_agents.transcript_choice import choice_summary
+
+    data = described_transcript() if description else goal(A)
+    final = {"tiling_results": {"count": 2}} if with_table else {}
+    intake._ensure_default_splice_context(data, final)
+    expected = choice_summary(data)
+    assert expected and ("description" in expected[0]) == description
+    data["isoform_transcripts"][A]["private"] = "PRIVATE_MARKER"
+    saved = deepcopy(data["isoform_transcripts"])
+    tools = pipeline_tools
+    monkeypatch.setattr(
+        tools,
+        "_prepare_execution_stage",
+        lambda **kw: {"status": "ok", "state": {}, "run_dir": str(tmp_path)},
+    )
+    monkeypatch.setattr(tools, "_run_path", lambda root, name: tmp_path / name)
+    monkeypatch.setattr(
+        tools,
+        "_load_goal_context_from_run_dir",
+        lambda root: {"payload": {}, "structured_goal": data, "final_payload": final},
+    )
+    monkeypatch.setattr(tools, "_emit_v2_generated_design_artifacts", lambda *a, **kw: {})
+    monkeypatch.setattr(tools, "_save_goal_payload", lambda *a: None)
+    monkeypatch.setattr(tools, "_promote_atomic_status", lambda **kw: kw)
+    monkeypatch.setattr(
+        tools,
+        "_generate_report_explainer",
+        lambda **kw: {
+            "explainer": {"summary": {"headline": "Example"}, "key_decisions": [{"title": "Decision"}]}
+        },
+    )
+    result = tools.tool_write_markdown_report(str(tmp_path / "state.json"))
+    assert result["status"] == "report_markdown_ready"
+    manifest = final["report_payload"]
+    assert bool(manifest.get("tiling")) == with_table
+    assert "isoform_transcripts" not in manifest["structured_goal"]
+    markdown = (tmp_path / "report.md").read_text()
+    assert "PRIVATE_MARKER" not in markdown + json.dumps(manifest)
+    assert data["isoform_transcripts"] == saved
+    for line in expected:
+        assert markdown.count(line) == 1
+    assert ("tissue of interest" in markdown) == description
+
+
 @pytest.mark.parametrize(
     "old_record",
     [

@@ -1711,8 +1711,14 @@ def _summary_first_markdown(markdown: str) -> str:
     return '\n\n'.join(parts).strip() + '\n'
 
 
-def render_report_markdown(explainer: Dict[str, Any], report_payload: Dict[str, Any]) -> str:
-    markdown = _render_report_body(explainer, report_payload)
+def render_report_markdown(
+    explainer: Dict[str, Any],
+    report_payload: Dict[str, Any],
+    source_goal: Optional[Dict[str, Any]] = None,
+) -> str:
+    # The compact manifest omits transcript records. Read the local selection
+    # receipt here without adding those records to the model's input.
+    markdown = _render_report_body(explainer, report_payload, source_goal)
     conflicts = report_payload.get("preservation_conflicts") if isinstance(report_payload, dict) else None
     if isinstance(conflicts, list):
         missing = ["- " + " ".join(note.splitlines()) for note in conflicts
@@ -1723,8 +1729,12 @@ def render_report_markdown(explainer: Dict[str, Any], report_payload: Dict[str, 
     return markdown
 
 
-def _render_report_body(explainer: Dict[str, Any], report_payload: Dict[str, Any]) -> str:
-    deterministic_summary = _build_design_output_summary_markdown(report_payload)
+def _render_report_body(
+    explainer: Dict[str, Any],
+    report_payload: Dict[str, Any],
+    source_goal: Optional[Dict[str, Any]] = None,
+) -> str:
+    deterministic_summary = _build_design_output_summary_markdown(report_payload, source_goal)
     if deterministic_summary:
         from .reference_provenance import reference_markdown
         from .binding_region_reports import binding_region_markdown
@@ -1878,6 +1888,8 @@ def _render_report_body(explainer: Dict[str, Any], report_payload: Dict[str, Any
             text = _stringify(value)
             if text:
                 lines.append(f"- {label}: {text}")
+        from .transcript_choice import choice_summary
+        lines.extend(f"- {line}" for line in choice_summary(source_goal or meta))
         lines.append("")
 
     source_search = _source_search_markdown(report_payload)
@@ -2703,7 +2715,9 @@ def _shared_review_lines(router):
     return lines
 
 
-def _build_design_output_summary_markdown(report_payload: Dict[str, Any]) -> str:
+def _build_design_output_summary_markdown(
+    report_payload: Dict[str, Any], source_goal: Optional[Dict[str, Any]] = None
+) -> str:
     if not isinstance(report_payload, dict):
         return ""
     run_root = _infer_report_run_root(report_payload)
@@ -2748,7 +2762,7 @@ def _build_design_output_summary_markdown(report_payload: Dict[str, Any]) -> str
     if context:
         lines.append(f"Target context: {_clean_report_sentence(context)}.")
     from .transcript_choice import choice_summary
-    lines.extend(choice_summary(meta))
+    lines.extend(choice_summary(source_goal or meta))
     lines.extend(_shared_review_lines(strategy_router))
     for program in meta.get("design_programs") or []:
         choice = program.get("delegated_site_comparison") if isinstance(program, dict) else None
