@@ -590,9 +590,9 @@ Use only the supplied findings and goal. Explain the concrete basis briefly.
 Return only reconsider_selection (boolean) and reason (string).
 '''
     if kind in {'evidence', 'evidence_audit'}:
-        from .shortlist_paging import INSTRUCTIONS, AUDIT_INSTRUCTIONS as SOURCE_AUDIT_INSTRUCTIONS
+        from .shortlist_paging import INSTRUCTIONS, AUDIT_INSTRUCTIONS as SOURCE_AUDIT_INSTRUCTIONS, RECORD_ID_GUIDE
         instructions = INSTRUCTIONS if kind == 'evidence' else SOURCE_AUDIT_INSTRUCTIONS
-        return instructions + _SHARED_CONTEXT_GUIDE
+        return instructions + RECORD_ID_GUIDE + _SHARED_CONTEXT_GUIDE
     instructions = {'rank': RANK_INSTRUCTIONS, 'nominate': NOMINATE_INSTRUCTIONS,
                     'select': SELECT_INSTRUCTIONS, 'explain': EXPLAIN_INSTRUCTIONS,
                     'audit': AUDIT_INSTRUCTIONS,
@@ -934,6 +934,12 @@ def _validate(response, schema, check):
     errors = []
     for error in Draft7Validator(schema).iter_errors(response):
         message = 'At /' + '/'.join(str(part) for part in error.absolute_path) + ': '
+        if (error.validator == 'enum' and type(error.instance) is int and len(error.absolute_path) >= 2
+                and error.absolute_path[-2] in ('record_ids', 'selected_ids')
+                and all(type(key) is int for key in error.validator_value)):
+            from .shortlist_paging import record_id_error
+            errors.append(message + record_id_error(error.instance, error.validator_value))
+            continue
         message += str(error.validator) + ' requires ' + str(error.validator_value)[:180]
         if error.validator == 'uniqueItems' and isinstance(error.instance, list):
             duplicates = [item for index, item in enumerate(error.instance) if item in error.instance[:index]]
