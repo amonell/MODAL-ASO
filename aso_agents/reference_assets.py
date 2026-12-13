@@ -42,6 +42,17 @@ CATALOG = {
 INDEX_SUFFIXES = ("1", "2", "3", "4", "rev.1", "rev.2")
 
 
+def is_catalog_reference(path: Path) -> bool:
+    """Recognize a genome or annotation in its configured installation directory.
+
+    This checks location, not file integrity. A managed import can itself
+    be a symlink, so resolve the parent rather than the imported file.
+    """
+    if not any(path.name in (entry["fasta"], entry["gtf"]) for entry in CATALOG.values()):
+        return False
+    return path.parent.resolve() == reference_root().resolve()
+
+
 def assets(species: str) -> list[dict]:
     c = CATALOG[species]
     build, alignment = c["build"], c["alignment"]

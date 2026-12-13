@@ -18241,6 +18241,20 @@ def _design_goal_synthesis_revision_prompt(
     current_goal: Dict[str, Any],
     feedback: Dict[str, Any],
 ) -> str:
+    # The normal first request already includes the full destination catalog.
+    # Preserve the exact original text and add a catalog only for older prompts.
+    catalog = canonical_goal_destination_catalog()
+    try:
+        original = json.loads(original_prompt.partition("\n\n")[2])
+    except ValueError:
+        original = None
+    fields = {
+        "original_synthesis_input": original_prompt,
+        "prior_structured_goal": current_goal,
+        "open_execution_obligations": feedback,
+    }
+    if not isinstance(original, dict) or original.get("canonical_destination_catalog") != catalog:
+        fields["canonical_destination_catalog"] = catalog
     return (
         "Regenerate the complete canonical structured_goal. The prior goal did not "
         "satisfy platform execution validation. Resolve every supplied open obligation "
@@ -18250,18 +18264,7 @@ def _design_goal_synthesis_revision_prompt(
         "catalog to select the field by meaning. If an execution-required value is "
         "absent from all original evidence, return needs_clarification with one focused "
         "question. Return a complete replacement goal, never a patch or partial fragment.\n\n"
-        + json.dumps(
-            {
-                "original_synthesis_input": original_prompt,
-                "prior_structured_goal": current_goal,
-                "open_execution_obligations": feedback,
-                "canonical_destination_catalog": (
-                    canonical_goal_destination_catalog()
-                ),
-            },
-            ensure_ascii=False,
-            separators=(",", ":"),
-        )
+        + json.dumps(fields, ensure_ascii=False, separators=(",", ":"))
     )
 
 
@@ -21107,7 +21110,24 @@ def _build_snapgene_artifact_analysis_response(
     return response
 
 
-def _directory_key_artifact_excerpts(path: Path) -> Dict[str, str]:
+_GOAL_ARTIFACT_PREVIEW_CHARS = 20_000
+
+
+def _design_input_excerpt(path: Path, max_chars: int) -> str:
+    """Leave whole reference files available for lookup without citing their first rows."""
+    from .reference_assets import is_catalog_reference
+
+    try:
+        if (path.is_file() and is_catalog_reference(path)
+                and path.stat().st_size > _GOAL_ARTIFACT_PREVIEW_CHARS):
+            return "<Installed reference. File prefix omitted. Use the declared path for lookup.>"
+    except (OSError, ValueError, RuntimeError):
+        # If installation metadata cannot be resolved, preserve the normal preview.
+        pass
+    return _artifact_excerpt(path, max_chars=max_chars)
+
+
+def _directory_key_artifact_excerpts(path: Path, *, design_only: bool = False) -> Dict[str, str]:
     candidates: List[Path] = [
         _run_path(path, "report.md"),
         _run_path(path, "composite_report.md"),
@@ -21141,7 +21161,8 @@ def _directory_key_artifact_excerpts(path: Path) -> Dict[str, str]:
         rel = str(candidate.relative_to(path))
         if rel in excerpts:
             continue
-        excerpts[rel] = _artifact_excerpt(candidate, max_chars=2500)
+        preview = _design_input_excerpt if design_only else _artifact_excerpt
+        excerpts[rel] = preview(candidate, max_chars=2500)
         if len(excerpts) >= 8:
             break
     return excerpts
@@ -24188,14 +24209,16 @@ def _extend_goal_audit_evidence_from_declared_artifacts(
 ) -> None:
     """Expose declared local artifact contents as provenance-bound audit evidence."""
 
-    declared_paths: List[str] = []
+    # A shared file can be a lookup resource for design and an input to a
+    # separate analysis. Preserve its normal preview in that case.
+    declared_paths: Dict[str, bool] = {}
     for task in request_envelope.get("tasks") or []:
         if not isinstance(task, dict):
             continue
         context = task.get("context") if isinstance(task.get("context"), dict) else {}
+        design = _normalize_task_type_value(task.get("task_type")) == "design_new_asos"
         for ref in _task_context_artifact_refs(context):
-            if ref not in declared_paths:
-                declared_paths.append(ref)
+            declared_paths[ref] = declared_paths.get(ref, True) and design
 
     existing_texts = {
         str(item.get("text") or "")
@@ -24208,19 +24231,20 @@ def _extend_goal_audit_evidence_from_declared_artifacts(
         if isinstance(item, dict)
         and str(item.get("kind") or "") == "declared_task_artifact"
     )
-    for ref in declared_paths:
+    for ref, design_only in declared_paths.items():
         if not _artifact_ref_is_local_path(ref):
             continue
         path = _artifact_ref_path(ref)
         if not path.exists():
             continue
+        preview = _design_input_excerpt if design_only else _artifact_excerpt
         artifact_entry = {
             "declared_ref": ref,
             "resolved_path": str(path),
             "is_dir": path.is_dir(),
-            "excerpt": _artifact_excerpt(path, max_chars=20_000),
+            "excerpt": preview(path, max_chars=_GOAL_ARTIFACT_PREVIEW_CHARS),
             "key_file_excerpts": (
-                _directory_key_artifact_excerpts(path)
+                _directory_key_artifact_excerpts(path, design_only=design_only)
                 if path.is_dir()
                 else {}
             ),
