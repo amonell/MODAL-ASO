@@ -61,7 +61,7 @@ unwrap $literal as data. Use the original field names, values and evidence
 paths for citations. These storage references are local to the input.
 '''
 _IMPLEMENTATION_FINGERPRINT = {name: digest((Path(__file__).parent / name).read_text()) for name in (
-    'response_context.py',
+    'response_context.py', 'shortlist_workers.py',
     'shortlist_review.py', 'shortlist_evidence.py', 'shortlist_paging.py', 'shortlist_query.py',
     'shortlist_exploration.py', 'shortlist_facts.py', 'report_attributes.py', 'candidate_presentation.py',
     'exon_nomenclature_context.py', 'exon_identity_clarification.py', 'curated_exon_nomenclature.py', 'report_exon_names.py',
@@ -1189,7 +1189,8 @@ def _batches(entries, *, include_overviews=False, packet_builder=None, max_molec
 
 def _page_large_evidence(catalog, context, directory, configuration, *, minimum_size=None):
     """Keep ordinary reviews unchanged; page large records before comparison."""
-    from .shortlist_paging import EvidencePagingError, needs_paging, review_large_entry
+    from .shortlist_paging import EvidencePagingError, needs_paging, entry_review_rounds
+    from .shortlist_workers import review_entries
     entries = [entry for entry in catalog.values() if entry['eligible']
                and needs_paging(entry, minimum_size or MAX_PACKET_CHARACTERS // 4)]
     if not entries:
@@ -1201,37 +1202,25 @@ def _page_large_evidence(catalog, context, directory, configuration, *, minimum_
     reviewed = 0
     last_update = 0
     result = dict(catalog)
-    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
-        remaining = iter(entries)
-        pending = {}
 
-        def fill_slots():
-            while len(pending) < MAX_WORKERS:
-                entry = next(remaining, None)
-                if entry is None:
-                    break
-                pending[executor.submit(copy_context().run, review_large_entry,
-                    entry, context, directory, configuration, _call)] = entry['id']
+    def start(entry):
+        return entry_review_rounds(entry, context, directory, configuration, _call)
 
-        try:
-            with guard_provider_workers(pending):
-                fill_slots()
-                while pending:
-                    done, _ = wait(pending, return_when=FIRST_COMPLETED)
-                    for future in done:
-                        key = pending.pop(future)
-                        result[key] = future.result()
-                        reviewed += 1
-                    # Report the first completed group and each five percent.
-                    # Waiting on a model never counts as a completed entry.
-                    if not last_update or reviewed * 20 // total > last_update * 20 // total:
-                        amount = f'{reviewed:,} of {total:,} ASOs' if total > 1 else '1 ASO'
-                        _progress(directory, f'Reviewed detailed evidence for {amount}.',
-                                  phase='evidence_review', total=total, reviewed=reviewed)
-                        last_update = reviewed
-                    fill_slots()
-        except EvidencePagingError as exc:
-            raise ReviewUnavailable(str(exc)) from exc
+    def completed(entry):
+        nonlocal reviewed, last_update
+        result[entry['id']] = entry
+        reviewed += 1
+        # Count only entries whose last round has finished.
+        if not last_update or reviewed * 20 // total > last_update * 20 // total:
+            amount = f'{reviewed:,} of {total:,} ASOs' if total > 1 else '1 ASO'
+            _progress(directory, f'Reviewed detailed evidence for {amount}.',
+                      phase='evidence_review', total=total, reviewed=reviewed)
+            last_update = reviewed
+
+    try:
+        review_entries(entries, start, MAX_WORKERS, completed)
+    except EvidencePagingError as exc:
+        raise ReviewUnavailable(str(exc)) from exc
     return result
 
 

@@ -57,12 +57,13 @@ def test_large_source_progress_counts_only_finished_entries(monkeypatch, tmp_pat
 
     observations = []
     finished = []
-    entries = {str(i): {'id': str(i), 'eligible': True} for i in range(size)}
+    entries = {str(i): {'id': str(i), 'eligible': True, 'identity': (str(i),),
+                        'facts': {'/source': i}} for i in range(size)}
     entries['skipped'] = {'id': 'skipped', 'eligible': False}
 
-    def review_one(entry, *args):
-        finished.append(entry['id'])
-        return dict(entry, complete=True)
+    def review_one(kind, payload, *args):
+        finished.append(payload['molecule']['id'])
+        return {'reviewed_count': len(payload['records']), 'selected_ids': []}
 
     def capture(directory, message, **details):
         assert details['phase'] == 'evidence_review' and details['total'] == size
@@ -72,10 +73,10 @@ def test_large_source_progress_counts_only_finished_entries(monkeypatch, tmp_pat
 
     monkeypatch.setattr(review, '_progress', capture)
     monkeypatch.setattr(paging, 'needs_paging', lambda *a: True)
-    monkeypatch.setattr(paging, 'review_large_entry', review_one)
+    monkeypatch.setattr(review, '_call', review_one)
     output = review._page_large_evidence(entries, {}, tmp_path, {})
     assert output['skipped'] == entries['skipped']
-    assert len(finished) == size == sum(bool(e.get('complete')) for e in output.values())
+    assert len(finished) == size == sum(bool(e.get('evidence_review')) for e in output.values())
     assert observations[0][1] == 0 and observations[-1][1] == size
     assert observations[-1][0].endswith(f'{size} of {size} ASOs.' if size > 1 else '1 ASO.')
     counts = [n for text, n in observations]
@@ -88,16 +89,17 @@ def test_interrupted_source_review_never_claims_completion(monkeypatch, tmp_path
 
     observed = []
 
-    def review_entry(entry, *args):
-        if entry['id'] == '1':
+    def review_entry(kind, payload, *args):
+        if payload['molecule']['id'] == '1':
             raise ProviderInterruption('transport', 'No result received')
-        return entry
+        return {'reviewed_count': len(payload['records']), 'selected_ids': []}
 
     monkeypatch.setattr(review, '_progress', lambda _, text, **data: observed.append(data['reviewed']))
     monkeypatch.setattr(review, 'MAX_WORKERS', 1)
     monkeypatch.setattr(paging, 'needs_paging', lambda *a: True)
-    monkeypatch.setattr(paging, 'review_large_entry', review_entry)
-    entries = {str(i): {'id': str(i), 'eligible': True} for i in range(3)}
+    monkeypatch.setattr(review, '_call', review_entry)
+    entries = {str(i): {'id': str(i), 'eligible': True, 'identity': (str(i),),
+                        'facts': {'/source': i}} for i in range(3)}
     with pytest.raises(ProviderInterruption):
         review._page_large_evidence(entries, {}, tmp_path, {})
     assert observed == [0, 1]

@@ -1,6 +1,7 @@
 """Bounded review of large molecule records, with exact source evidence retained."""
 from collections import defaultdict
 from copy import deepcopy
+from functools import partial
 import json
 
 from .shortlist_evidence import _leaves, compact_packet, digest, fact_value
@@ -323,7 +324,21 @@ def projected_facts(records, original_facts):
 
 def review_large_entry(entry, context, directory, configuration, call, *, page_limit=PAGE_CHARACTERS,
                        comparison_limit=COMPARISON_CHARACTERS):
-    """Review all source fragments, then reduce exact nominations as needed.
+    """Run the same review serially when only a single entry is requested."""
+    rounds = entry_review_rounds(entry, context, directory, configuration, call,
+                                page_limit=page_limit, comparison_limit=comparison_limit)
+    answers = None
+    while True:
+        try:
+            jobs = rounds.send(answers)
+        except StopIteration as finished:
+            return finished.value
+        answers = [job() for job in jobs]
+
+
+def entry_review_rounds(entry, context, directory, configuration, call, *, page_limit=PAGE_CHARACTERS,
+                        comparison_limit=COMPARISON_CHARACTERS):
+    """Yield independent page calls and receive their results in source order.
 
     No model-authored measurements or explanations are introduced. The original
     facts remain authoritative for citation export and numeric validation.
@@ -360,20 +375,27 @@ def review_large_entry(entry, context, directory, configuration, call, *, page_l
         schema['properties']['reviewed_count'] = {'type': 'integer', 'enum': [len(records)]}
         response = call('evidence', payload, schema, check, directory, configuration)
         selected = set(response['selected_ids'])
-        receipts.append({'phase': phase, 'input_sha256': digest(payload),
-                         'reviewed_count': len(records), 'selected_ids': response['selected_ids']})
-        return [record for record in records if record['id'] in selected]
+        receipt = {'phase': phase, 'input_sha256': digest(payload),
+                   'reviewed_count': len(records), 'selected_ids': response['selected_ids']}
+        return [record for record in records if record['id'] in selected], receipt
 
-    nominated = []
-    for number, page in enumerate(pages, 1):
-        nominated.extend(select(page, 'source', number, len(pages)))
+    def review(groups, phase):
+        if not groups:
+            return []
+        replies = yield [partial(select, group, phase, number, len(groups))
+                         for number, group in enumerate(groups, 1)]
+        if len(replies) != len(groups):
+            raise EvidencePagingError('incomplete_evidence_review')
+        receipts.extend(receipt for _, receipt in replies)
+        return [record for selected, _ in replies for record in selected]
+
+    nominated = yield from review(pages, 'source')
     # The fact budget is smaller than a ranking batch so multiple large
     # molecules can actually be compared, rather than trapped in singleton batches.
     while encoded_size(projected_facts(nominated, entry['facts'])) > comparison_limit:
         before = len(nominated)
         groups = evidence_pages(nominated, page_limit)
-        nominated = [record for number, group in enumerate(groups, 1)
-                     for record in select(group, 'reduction', number, len(groups))]
+        nominated = yield from review(groups, 'reduction')
         if len(nominated) >= before:
             raise EvidencePagingError('evidence_reduction_did_not_progress')
     result = dict(entry)
