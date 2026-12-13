@@ -37,6 +37,11 @@ Across both sentences together use exactly the numbers listed in numbers_in_orde
 with the same signs, units, order and number of occurrences. An empty list
 means use no digits. Their combined length including the space between the
 sentences must fit maximum_characters. Return only the requested JSON."""
+SHORTEN = """
+The previous answer did not fit. For each edit_id listed in overruns,
+used_characters includes the space between the two sentences. Shorten
+the pair by at least excess_characters. Keep the full observation, scope
+and limitation. Return a complete answer for all supplied edit IDs."""
 _BREAK = re.compile(r"(?<=[.!?])\s+(?=[A-Z])")
 _NUMBER = re.compile(r"[-+−]?(?:\d+(?:,\d{3})*(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?%?")
 _FIELDS = {"why_chosen", "tradeoff", "panel_role"}
@@ -270,6 +275,14 @@ def editor_payload(request):
     return {**request, "sentences": [{k: item[k] for k in fields} for item in request["sentences"]]}
 
 
+class CharacterOverflow(ValueError):
+    """Only the combined lengths were invalid. No text has been accepted."""
+
+    def __init__(self, overruns):
+        super().__init__("The revised sentences exceed the space remaining in the field.")
+        self.overruns = overruns
+
+
 def apply_edits(response, request, answer):
     edits = request["sentences"]
     if request.get("summary_only"):
@@ -299,6 +312,7 @@ def apply_edits(response, request, answer):
     if len(parts) != len(answer["edits"]) or set(parts) != {item["edit_id"] for item in edits}:
         raise ValueError("Every requested sentence must receive exactly one edit.")
     result = deepcopy(response)
+    overruns = []
     # Replace from the end so character offsets remain valid across edits.
     for item in reversed(edits):
         row, key = _cell(result, item["field"])
@@ -311,9 +325,17 @@ def apply_edits(response, request, answer):
         if any(not s or not s[0].isalnum() or not s.endswith(".") or "\n" in s for s in sentences):
             raise ValueError("State the observation and the limitation as complete sentences.")
         replacement = " ".join(sentences)
-        if len(replacement) > item["maximum_characters"]:
-            raise ValueError("The revised sentences exceed the space remaining in the field.")
         if connector_issue(replacement) or _NUMBER.findall(before) != _NUMBER.findall(replacement):
             raise ValueError("Remove the flagged connectors and preserve the recorded numbers in order.")
+        if len(replacement) > item["maximum_characters"]:
+            overruns.append(
+                {
+                    "edit_id": item["edit_id"],
+                    "used_characters": len(replacement),
+                    "excess_characters": len(replacement) - item["maximum_characters"],
+                }
+            )
         row[key] = row[key][:start] + replacement + row[key][end:]
+    if overruns:
+        raise CharacterOverflow(overruns[::-1])
     return result

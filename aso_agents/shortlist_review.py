@@ -828,6 +828,8 @@ def _decode_reply(result):
 
 def _request_instructions(kind, payload):
     if kind == 'repair' and payload.get('repair_mode') == 'sentence':
+        if payload.get('overruns'):
+            return sentence_edit.INSTRUCTIONS + sentence_edit.SHORTEN
         return sentence_edit.SUMMARY_INSTRUCTIONS if payload.get('summary_only') else sentence_edit.INSTRUCTIONS
     if kind == 'repair' and payload.get('repair_mode') == 'citations':
         return CITATION_INSTRUCTIONS
@@ -997,12 +999,40 @@ def _prior_summary_errors(candidate, attempts, schema, check):
     return []
 
 
+def _shorter_edit(payload, attempts, prior_errors, budget):
+    """Reconstruct the source after a length-only rejection, including after a pause."""
+    last = attempts[-1]
+    if (last.get('revision') != 'sentence' or 'response' in last
+            or not last.get('sentence_revision') or not last.get('sentence_request')):
+        return None
+    candidate = (sentence_edit.initial_patch(payload) if len(attempts) == 1
+                 else deepcopy(attempts[-2].get('response')))
+    if not candidate:
+        return None
+    request = sentence_edit.retry({**payload, 'previous_response': candidate,
+                                   'corrections_needed': prior_errors(candidate),
+                                   '_generation_token_budget': budget})
+    if (not request or request.get('summary_only')
+            or {**request, 'output_schema': SENTENCE_SCHEMA} != last['sentence_request']):
+        return None
+    answer = last['sentence_revision']
+    if _validate(answer, SENTENCE_SCHEMA, lambda _: []):
+        return None
+    try:
+        sentence_edit.apply_edits(candidate, request, answer)
+    except sentence_edit.CharacterOverflow as exc:
+        return candidate, {**request, 'overruns': exc.overruns}
+    except ValueError:
+        pass
+    return None
+
+
 @timed_component
 def _call(kind, payload, schema, check, directory, configuration):
     """Repair boundedly; only verified successful components are reused."""
     key = digest({'version': VERSION, 'kind': kind, 'payload': payload,
                   'configuration': configuration, 'schema': schema,
-                  **({'sentence_retry': [sentence_edit.INSTRUCTIONS, SENTENCE_SCHEMA,
+                  **({'sentence_retry': [sentence_edit.INSTRUCTIONS, sentence_edit.SHORTEN, SENTENCE_SCHEMA,
                                           sentence_edit.SUMMARY_INSTRUCTIONS, SUMMARY_TEXT_SCHEMA]}
                      if kind == 'repair' and schema == WORDING_PATCH_SCHEMA else {}),
                   'instructions': _request_instructions(kind, payload)})
@@ -1102,6 +1132,10 @@ def _call(kind, payload, schema, check, directory, configuration):
             request.update(corrections_needed=errors, previous_response=response)
         source_request = check.retry(request) if kind == 'repair' and isinstance(check, SourceCheck) else None
         edit = sentence_edit.retry(request) if kind == 'repair' and schema == WORDING_PATCH_SCHEMA else None
+        if kind == 'repair' and schema == WORDING_PATCH_SCHEMA and attempts and not (source_request or edit):
+            shorter = _shorter_edit(payload, attempts, prior_errors, budget)
+            if shorter:
+                response, edit = shorter
         focused = focus_repair(request) if kind == 'repair' and not (source_request or edit) else None
         try:
             if revising:

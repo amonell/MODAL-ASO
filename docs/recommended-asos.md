@@ -208,7 +208,11 @@ correction on the first attempt or after a broader correction. It asks for
 the observation and the limitation separately. A panel summary must fit the
 remaining word and sentence limits, so it can express both in one sentence.
 The editor receives the original sentence, its numbers in order and the
-space left in the field. Surrounding text stays local. The software applies the edit
+space left in the field. Surrounding text stays local. If a pair of sentences
+passes the other edit checks but exceeds its space, the next attempt can
+reuse the original sentence once. It includes the measured length and the
+number of excess characters. The rejected text stays out of the new request.
+This uses the existing attempt allowance. The software applies the edit
 only at the recorded character positions and checks the numbers in order.
 The surrounding text, citation list, ranking and measurements stay fixed.
 The full draft still needs to pass the evidence review. A provider pause
