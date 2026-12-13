@@ -91,6 +91,9 @@ def result_message(result, *, elapsed=None):
         return ("Analysis paused. " + detail + "\n\nUse this saved state path under Run options to continue.\n\n"
                 + literal_block(str(result.get("state_path") or "")))
     if status in {"fatal", "failed", "error"}:
+        from aso_agents.recommendation_status import unfulfilled_panel_notice
+        if notice := unfulfilled_panel_notice(result):
+            return notice
         error = result.get("error") or result.get("last_error") or {}
         if not isinstance(error, dict):
             error = {}

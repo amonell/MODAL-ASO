@@ -388,7 +388,7 @@ def _infer_status_from_state(state_path: Path) -> Dict[str, Any]:
                 if bool(exists.get(key))
             }
     planning = payload.get("planning")
-    from .recommendation_status import completion_review
+    from .recommendation_status import completion_review, unfulfilled_panel_notice
     recommendation_review = completion_review(run_dir, response.get('artifacts'))
     if recommendation_review:
         response['recommendation_review'] = recommendation_review
@@ -437,12 +437,17 @@ def _infer_status_from_state(state_path: Path) -> Dict[str, Any]:
         if reason:
             response["reason"] = reason
         return response
-    if planning_terminal == "fatal":
+    def failure(error):
         response["status"] = "fatal"
-        response["error"] = payload.get("last_error") or "controller_failed"
+        response["error"] = error or "controller_failed"
         if isinstance(payload.get("integrity"), dict):
             response["integrity"] = payload.get("integrity")
+        if message := unfulfilled_panel_notice(response):
+            response["error"] = {**response["error"], "message": message}
         return response
+
+    if planning_terminal == "fatal":
+        return failure(payload.get("last_error"))
     if planning_terminal == "run_complete":
         response["status"] = "run_complete"
         if isinstance(payload.get("integrity"), dict):
@@ -456,20 +461,14 @@ def _infer_status_from_state(state_path: Path) -> Dict[str, Any]:
         if integrity is not None:
             response["integrity"] = integrity
             if integrity.get("ok") is False:
-                response["status"] = "fatal"
-                response["error"] = {"kind": "integrity_check_failed", "blocking_errors": integrity.get("blocking_errors") or []}
-                return response
+                return failure({"kind": "integrity_check_failed", "blocking_errors": integrity.get("blocking_errors") or []})
         response["status"] = "run_complete"
         return response
     if state_status in {"intake_partial", "needs_user_input", "awaiting_user_input"}:
         response["status"] = "needs_user_input"
         return response
     if state_status in {"failed", "resolution_failed", "pipeline_failed", "intake_failed"}:
-        response["status"] = "fatal"
-        response["error"] = payload.get("last_error") or "controller_failed"
-        if isinstance(payload.get("integrity"), dict):
-            response["integrity"] = payload.get("integrity")
-        return response
+        return failure(payload.get("last_error"))
     if state_status in {"initialized", "intake_ready", "resolution_ready"}:
         response["status"] = "in_progress"
         return response

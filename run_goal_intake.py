@@ -679,14 +679,23 @@ class _CliNarrator:
 
     def show_failure(self, agentic_result: Dict[str, Any], captured_text: str = "") -> None:
         self.stop_spinner(clear=True)
-        self._stream_line("The run stopped before completion.")
+        from aso_agents.recommendation_status import unfulfilled_panel_notice
+        notice = unfulfilled_panel_notice(agentic_result)
+        self._stream_line(notice or "The run stopped before completion.")
         error = agentic_result.get("error")
         error_text = ""
         if isinstance(error, dict):
             error_text = str(error.get("message") or error.get("kind") or error).strip()
         else:
             error_text = str(error or "").strip()
-        if error_text:
+        if notice:
+            integrity = agentic_result["integrity"]
+            artifacts = agentic_result.get("artifacts")
+            if integrity.get("report_exists") is True and isinstance(artifacts, dict):
+                for key, label in (("report_md", "Report"), ("report_html", "HTML summary")):
+                    if integrity.get(key + "_exists") is True and artifacts.get(key):
+                        self._write(f"{label}: {artifacts[key]}\n")
+        elif error_text:
             self._write(f"Reason: {error_text}\n")
         highlights = _captured_log_highlights(captured_text)
         if highlights:

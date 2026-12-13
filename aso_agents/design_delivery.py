@@ -754,6 +754,11 @@ def write_design_panel(candidate_set, goal, output_directory):
             writer.writeheader(); writer.writerows(exported)
     else:
         csv_path.write_text("candidate,antisense_5to3,target_5to3\n")
+        outcome = ("No ASOs were selected." if candidate_set.get("rows") == []
+                   else "Selection records are unavailable.")
+        lines = ["## Panel availability", "", outcome,
+                 "The [design panel CSV](design_panel.csv) has column headings only.",
+                 "See the [selection record](generated_aso_set.json) for the saved details."]
     chemistry_summaries = set()
     for row in rows:
         molecule = row.get("molecule_specification")
@@ -777,6 +782,9 @@ def write_design_panel(candidate_set, goal, output_directory):
         lines.extend(["", "Exact ranking values, skipped reused molecules and role assignments are recorded in "
             "[generated_aso_set.json](generated_aso_set.json). The complete pool after hard eligibility is retained in "
             "[role_selection_eligible_pool.json](role_selection_eligible_pool.json). This pool contains the candidates that passed the eligibility filters."])
+    if not rows:
+        markdown_path.write_text("\n".join(lines) + "\n")
+        return {"design_panel_csv": str(csv_path), "design_panel_md": str(markdown_path)}
     lines.extend(["", "## Selection and evidence", "",
                   "Selection policy: " + str((candidate_set.get("candidate_selection") or {}).get("method") or "recorded native ranking") + ".",
                   "", "The preview shows each distinct ASO once. The CSV includes all binding sites and prediction results for each molecule. Ranks apply within the named design group. Splice-element labels identify the exons, introns or boundaries covered by an ASO. Response coordinates identify the splice site whose model score changed; binding coordinates identify where the ASO pairs with RNA.",

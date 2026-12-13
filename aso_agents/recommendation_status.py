@@ -43,6 +43,40 @@ def review_notice(review: dict, count: int | None = None) -> str:
     return notice
 
 
+def unfulfilled_panel_notice(result: dict) -> str:
+    """Explain an attested empty selection without masking a separate failure."""
+    if result.get("status") not in ("fatal", "failed", "error"):
+        return ""
+    error = result.get("error")
+    integrity = result.get("integrity")
+    review = result.get("recommendation_review")
+    if not all(isinstance(value, dict) for value in (error, integrity, review)):
+        return ""
+    delivery = integrity.get("design_delivery")
+    if not isinstance(delivery, dict) or integrity.get("ok") is not False:
+        return ""
+    reason = ["requested_candidate_count_not_delivered"]
+    if (
+        error.get("kind") != "integrity_check_failed"
+        or error.get("blocking_errors") != reason
+        or integrity.get("blocking_errors") != reason
+        or delivery.get("errors") != reason
+        or delivery.get("status") != "unfulfilled"
+        or review.get("status") != "no_eligible_candidates"
+    ):
+        return ""
+    counts = (review.get("panel_count"), delivery.get("candidate_rows"),
+              delivery.get("selected_panel_distinct_molecules"), delivery.get("complete_pool_distinct_molecules"))
+    if not all(type(count) is int and count == 0 for count in counts):
+        return ""
+    message = "No ASOs met all selection requirements. The requested minimum was not met."
+    if integrity.get("report_exists") is True:
+        message += " Check the saved report for missing predictions and criteria that were not met."
+    if error.get("message") and error.get("message") != message:
+        return ""
+    return message
+
+
 def completion_review(run_dir, artifacts=None) -> dict:
     """Read a declared shortlist or its canonical/legacy run location."""
     from .run_layout import resolve_run_file
