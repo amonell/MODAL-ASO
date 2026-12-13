@@ -205,3 +205,104 @@ def test_repeated_account_pause_keeps_assessed_slots_and_attempts(monkeypatch, b
     assert result(batch)["counts"] == {"pass": 3}
     assert len(dispatched) == 5
     assert all((d / "capture.json").read_bytes() == receipt for d, receipt in previous.items())
+
+
+@pytest.mark.parametrize('passed', [True, False])
+def test_resume_cannot_replay_a_returned_result_missing_its_capture(monkeypatch, batch, passed, capsys):
+    monkeypatch.setattr(run, "run_process", lambda cmd, directory, timeout: completed(directory, passed))
+    assert start(batch) == (0 if passed else 1)
+    attempt = batch / result(batch)["trials"][0]["attempt"]
+    (attempt / "capture.json").unlink()
+    original = (attempt / "result.json").read_bytes()
+    monkeypatch.setattr(run, "run_process", lambda *_: pytest.fail("must not resubmit a returned result"))
+    with pytest.raises(SystemExit) as error:
+        resume(batch)
+    assert error.value.code == 2
+    assert "result.json but no capture.json" in capsys.readouterr().err
+    assert (attempt / "result.json").read_bytes() == original
+    assert not (attempt.parent / "attempt_02").exists()
+
+
+def test_uncaptured_result_cannot_disappear_from_attempt_history(monkeypatch, batch):
+    monkeypatch.setattr(run, "run_process", lambda cmd, directory, timeout: completed(directory, False))
+    assert start(batch) == 1
+    first = batch / result(batch)["trials"][0]["attempt"]
+    replacement = first.with_name("attempt_02")
+    shutil.copytree(first, replacement)
+    completed(replacement)
+    (first / "capture.json").unlink()
+    assert resume(batch) == 1
+    assert "Earlier attempt was not a verified interruption" in result(batch)["trials"][0]["issues"]
+
+
+def test_resume_does_not_duplicate_a_live_worker(monkeypatch, batch, capsys):
+    import fcntl
+
+    def stopped(cmd, directory, timeout):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(run, "run_process", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        start(batch)
+    attempt, = batch.glob("*/repeat_*/attempt_01")
+    with (attempt / "console.log").open("w") as stdout:
+        fcntl.flock(stdout, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        monkeypatch.setattr(run, "run_process", lambda *_: pytest.fail("must not start a second worker"))
+        with pytest.raises(SystemExit) as error:
+            resume(batch)
+        assert error.value.code == 2
+        assert "worker is still running" in capsys.readouterr().err
+        assert not (attempt.parent / "attempt_02").exists()
+    monkeypatch.setattr(run, "run_process", lambda cmd, directory, timeout: completed(directory))
+    assert resume(batch) == 0
+    assert result(batch)["trials"][0]["attempt_number"] == 2
+
+
+def test_worker_holds_its_own_log_lock(tmp_path):
+    import sys
+
+    (tmp_path / "work").mkdir()
+    probe = '''
+import fcntl
+try:
+    with open("../console.log", "rb") as log:
+        fcntl.flock(log.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+except BlockingIOError:
+    raise SystemExit(0)
+raise SystemExit(1)
+'''
+    assert run.run_process([sys.executable, "-c", probe], tmp_path, 20) == (0, False)
+
+
+def test_termination_finishes_one_capture_and_starts_no_more_workers(tmp_path):
+    import signal
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    # Send the signal only inside a dedicated offline test process.
+    child = '''
+import os, signal, sys
+from evals import run
+from aso_agents.artifact_io import write_json
+
+run.checkout = lambda: {"commit": "ab", "changes": []}
+run.configuration = lambda path: {"provider": "fixture", "controller_model": "fixture", "data_dir": sys.argv[1]}
+def process(command, directory, timeout):
+    os.kill(os.getpid(), signal.SIGTERM)
+    write_json(directory / "result.json", {"status": "needs_user_input", "pending_questions": ["Upload CSV?"]})
+    return 0, False
+
+run.run_process = process
+sys.exit(run.main(["run", "--out", sys.argv[2], "--case", "missing_readings", "--repeats", "2"]))
+'''
+    folder = tmp_path / "attempts"
+    result = subprocess.run([sys.executable, "-c", child, str(tmp_path), str(folder)],
+                            cwd=Path(run.__file__).resolve().parents[1], timeout=30)
+    assert result.returncode == 128 + signal.SIGTERM
+    first, = folder.glob("*/repeat_*/attempt_*")
+    assert first.parent.name == "repeat_01"
+    receipt = json.loads((first / "capture.json").read_bytes())
+    assert receipt["exit_code"] == 0 and receipt["timed_out"] is False
+    assert (first / "result.json").is_file()
+    assert "finished_at" not in json.loads((folder / "batch.json").read_bytes())
