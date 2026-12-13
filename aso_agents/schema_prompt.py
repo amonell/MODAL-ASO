@@ -82,16 +82,21 @@ def _factor_closed_choices(node: dict[str, Any]) -> None:
 
 
 def compact_audit_input(text: str) -> str:
-    """Remove indentation only from a round-trippable, generated audit object."""
+    """Remove structural whitespace from either generated audit format."""
     prefix, separator, body = text.rpartition("\n\n")
-    if not separator or not body.startswith("{\n"):
+    if not separator or not body.startswith("{"):
         return text
     try:
         obj = json.loads(body)
+        if not isinstance(obj, dict) or not {"evidence_sources", "current_request_envelope"} <= obj.keys():
+            return text
+        # The main audit uses json.dumps with default separators. Older
+        # prompts used indent=2. Require an exact round trip to avoid changing
+        # source quotes, duplicate keys or an appended correction message.
+        indent = 2 if body.startswith("{\n") else None
+        if json.dumps(obj, ensure_ascii=False, indent=indent, allow_nan=False) != body:
+            return text
     except ValueError:
-        return text
-    if (not isinstance(obj, dict) or not {"evidence_sources", "current_request_envelope"} <= obj.keys()
-            or json.dumps(obj, ensure_ascii=False, indent=2) != body):
         return text
     return prefix + separator + json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
 

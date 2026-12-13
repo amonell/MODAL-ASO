@@ -498,6 +498,9 @@ def prepare_responses_payload(
                 for item in items:
                     if not isinstance(item, dict) or item.get("role") != "user":
                         continue
+                    if isinstance(item.get("content"), str):
+                        item["content"] = compact_audit_input(item["content"])
+                        continue
                     for part in item.get("content") or ():
                         if (isinstance(part, dict) and part.get("type") == "input_text"
                                 and isinstance(part.get("text"), str)):

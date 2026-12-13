@@ -103,16 +103,46 @@ def test_closed_record_sharing_keeps_variants_and_preexisting_scopes_separate():
     assert compact_schema_for_prompt(schema, share_choices=True) == schema
 
 
-def test_audit_compaction_preserves_exact_evidence_and_retry_prefix():
+@pytest.mark.parametrize("indent", [None, 2])
+def test_audit_compaction_preserves_exact_evidence_and_retry_prefix(indent):
     data = {"current_request_envelope": {"name": "λ\n  requested spelling  ", "number": 43.5},
             "evidence_sources": ["{'input': 'quoted'}", "x\n\n  y"]}
     prefix = "Validation notes\n\nOriginal prompt\n\n"
-    text = prefix + json.dumps(data, ensure_ascii=False, indent=2)
+    text = prefix + json.dumps(data, ensure_ascii=False, indent=indent)
     compact = compact_audit_input(text)
     assert len(compact) < len(text)
     assert compact.startswith(prefix) and json.loads(compact[len(prefix):]) == data
-    for raw in (text + "\n", prefix + "{\ninvalid", prefix + json.dumps({"other": "text"}, indent=2)):
+    assert compact_audit_input(compact) == compact
+    for raw in (text + "\n", prefix + "{\ninvalid", prefix + json.dumps({"other": "text"}, indent=2),
+                prefix + '{"evidence_sources": [], "current_request_envelope": NaN}',
+                prefix + '{"evidence_sources": [], "current_request_envelope": {}, "evidence_sources": [1]}'):
         assert compact_audit_input(raw) == raw
+
+
+@pytest.mark.parametrize("form", ["text", "message", "parts"])
+def test_live_audit_shape_compacts_identically_for_both_providers(form):
+    from aso_agents.anthropic_messages import prepare_messages
+    from aso_agents.model_defaults import DEFAULT_ANTHROPIC_MODEL
+    data = {"evidence_sources": [{"evidence_id": "request", "text": 'x:  4   λ\n\n{"a": 2}',
+             "evidence_quote_spans": [{"span_id": "request.span.0", "text": "x:  4   λ"}]}],
+            "current_request_envelope": {"tasks": [{"path": "/escaped~1key", "result": None}]}}
+    prefix = "Check every quote.\n\n"
+    prompt = prefix + json.dumps(data, ensure_ascii=False)
+    expected = prefix + json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    content = prompt if form == "message" else [{"type": "input_text", "text": prompt}]
+    items = prompt if form == "text" else [{"role": "user", "content": content}]
+    payload = {"model": "modal-default", "input": items, "text": {"format": {
+        "type": "json_schema", "name": "aso_goal_contract_audit_evidence_bound", "schema": edit_choices()}}}
+    original = deepcopy(payload)
+    config = llm_provider.get_provider_config({"OPENROUTER_MODEL": "deepseek/deepseek-v4.1-flash-1017"},
+                                              require_credentials=False)
+    deepseek, _ = llm_provider.prepare_responses_payload(payload, config)
+    wire = deepseek["input"][-1]["content"]
+    assert (wire if isinstance(wire, str) else wire[0]["text"]) == expected
+    anthropic = llm_provider.get_provider_config({"ASO_LLM_PROVIDER": "anthropic"}, require_credentials=False)
+    claude = prepare_messages({**payload, "model": DEFAULT_ANTHROPIC_MODEL}, anthropic)
+    assert claude["messages"][-1]["content"][0]["text"] == expected
+    assert payload == original
 
 
 def test_only_deepseek_goal_audit_uses_factored_choices():
