@@ -316,7 +316,11 @@ def test_runner_keeps_completed_attempts_and_fails_incomplete_gates(tmp_path, mo
         seen.append(directory)
         assert command[-3] == "_worker"
         assert (directory / "work/inputs/replacement.csv").is_file()
-        assert "gold" not in (directory / "prompt.txt").read_text()
+        # Permit arbitrary directory names while excluding any extra hints or answer keys.
+        expected = case["request"].replace(
+            "{input:missing_plate_readings.csv}", f'"{directory / "work/inputs/missing_plate_readings.csv"}"'
+        ).replace("{output}", f'"{directory / "work/delivery/answer.csv"}"')
+        assert (directory / "prompt.txt").read_text(encoding="utf-8") == expected
         rule = json.loads((directory / "reply.json").read_text())
         (directory / "clarifications.jsonl").write_text(
             json.dumps({"reply": rule["text"], "questions": ["Provide the file?"]}) + "\n"
@@ -329,7 +333,7 @@ def test_runner_keeps_completed_attempts_and_fails_incomplete_gates(tmp_path, mo
         return 0, False
 
     monkeypatch.setattr(run, "run_process", process)
-    batch = tmp_path / "batch"
+    batch = tmp_path / "gold-standard-check"
     assert run.main(["run", "--case", case["id"], "--out", str(batch)]) == 0
     assert run.main(["run", "--resume", "--out", str(batch)]) == 0
     assert len(seen) == 1
