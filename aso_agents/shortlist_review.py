@@ -1057,8 +1057,12 @@ def _page_large_evidence(catalog, context, directory, configuration, *, minimum_
                and needs_paging(entry, minimum_size or MAX_PACKET_CHARACTERS // 4)]
     if not entries:
         return catalog
-    _progress(directory, f'Reviewing detailed evidence for {len(entries):,} ASOs in bounded pages.',
-              phase='evidence_review', total=len(entries))
+    total = len(entries)
+    noun = 'ASO' if total == 1 else 'ASOs'
+    _progress(directory, f'Reviewing detailed evidence for {total:,} {noun}.',
+              phase='evidence_review', total=total, reviewed=0)
+    reviewed = 0
+    last_update = 0
     result = dict(catalog)
     with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
         remaining = iter(entries)
@@ -1080,6 +1084,14 @@ def _page_large_evidence(catalog, context, directory, configuration, *, minimum_
                     for future in done:
                         key = pending.pop(future)
                         result[key] = future.result()
+                        reviewed += 1
+                    # Report the first completed group and each five percent.
+                    # Waiting on a model never counts as a completed entry.
+                    if not last_update or reviewed * 20 // total > last_update * 20 // total:
+                        amount = f'{reviewed:,} of {total:,} ASOs' if total > 1 else '1 ASO'
+                        _progress(directory, f'Reviewed detailed evidence for {amount}.',
+                                  phase='evidence_review', total=total, reviewed=reviewed)
+                        last_update = reviewed
                     fill_slots()
         except EvidencePagingError as exc:
             raise ReviewUnavailable(str(exc)) from exc
