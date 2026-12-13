@@ -4278,6 +4278,7 @@ def _derive_exploratory_steric_programs(
     *,
     structured_goal: Dict[str, Any],
     base_program: Optional[Dict[str, Any]] = None,
+    delegated_site_choice: Optional[Dict[str, Any]] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     all_site_entries, source_name = _collect_exploratory_splice_site_entries(
         structured_goal
@@ -4290,6 +4291,14 @@ def _derive_exploratory_steric_programs(
     )
     matches_before_site_type = len(site_entries)
     requested_site_kind = _infer_design_program_site_kind(base_program) if isinstance(base_program, dict) else ""
+    compared_sites = None
+    if delegated_site_choice:
+        from .delegated_site_choice import verified_alternatives
+        verified = verified_alternatives(structured_goal, base_program, site_entries, requested_site_kind)
+        if verified:
+            site_entries, comparison = verified
+            compared_sites = {**comparison, **delegated_site_choice}
+            requested_site_kind = "both"
     if requested_site_kind in {"acceptor", "donor"}:
         site_entries = [
             entry
@@ -4582,6 +4591,24 @@ def _derive_exploratory_steric_programs(
         "parent_program_id": str(base.get("program_id") or "").strip() or None,
         "targeting_policy": "exploratory_derived",
     }
+    if compared_sites:
+        if site_kind != "both" or len(anchor_site_records) != 2:
+            # The anchor stage can apply additional restrictions. Keep the
+            # original branch if it did not retain the verified pair.
+            return _derive_exploratory_steric_programs(
+                structured_goal=structured_goal, base_program=base_program,
+            )
+        derived_program["label"] = "Acceptor and donor comparison"
+        derived_program["objective"] = (
+            f"Compare the two boundaries of the same exon for {compared_sites['desired_effect']} "
+            f"on {compared_sites['reference_transcript_id']}."
+        )
+        if derived_program.get("target_type") in ("splice_donor", "splice_acceptor"):
+            derived_program.pop("target_type")
+        derived_program["delegated_site_comparison"] = {
+            key: val for key, val in compared_sites.items() if key != "quote"
+        }
+        derivation_meta["delegated_site_comparison"] = deepcopy(compared_sites)
     explicit_bindings = []
     for entry in anchor_entries:
         binding = entry.get("explicit_target_route_binding")
@@ -6421,6 +6448,8 @@ def _compact_structured_goal_for_report(structured_goal: Dict[str, Any]) -> Dict
                 "site_kind": program.get("site_kind"),
                 "site_context": program.get("site_context"),
                 "targeting_policy": program.get("targeting_policy"),
+                **({"delegated_site_comparison": deepcopy(program["delegated_site_comparison"])}
+                   if program.get("delegated_site_comparison") else {}),
                 "run_splice_eval": program.get("run_splice_eval"),
                 "run_splice_router": program.get("run_splice_router"),
             }
@@ -48685,9 +48714,11 @@ def tool_derive_exploratory_steric_regions(
                 policy = "default_exploratory"
                 program_copy["targeting_policy"] = policy
             if policy == "default_exploratory":
+                from .delegated_site_choice import saved_delegation
                 derived_programs, derivation_meta = _derive_exploratory_steric_programs(
                     structured_goal=structured_goal,
                     base_program=program_copy,
+                    delegated_site_choice=saved_delegation(payload, raw_programs),
                 )
                 if derived_programs:
                     updated_programs.extend(derived_programs)

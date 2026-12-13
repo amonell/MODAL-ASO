@@ -2712,6 +2712,18 @@ def _build_design_output_summary_markdown(report_payload: Dict[str, Any]) -> str
         )
     if context:
         lines.append(f"Target context: {_clean_report_sentence(context)}.")
+    for program in meta.get("design_programs") or []:
+        choice = program.get("delegated_site_comparison") if isinstance(program, dict) else None
+        if not isinstance(choice, dict) or choice.get("initial_site_kind") not in ("donor", "acceptor"):
+            continue
+        reference = _stringify(choice.get("reference_transcript_id"))
+        if not reference or program.get("site_kind") != "both":
+            continue
+        lines.append(
+            f"The original request left the site choice open. The first plan proposed the {choice['initial_site_kind']}. "
+            f"The search included both the donor and the acceptor of the same exon on {reference}. "
+            "Either boundary can still lack a qualifying candidate."
+        )
     lines.append("")
 
     lines.append("## How To Read The Rankings")

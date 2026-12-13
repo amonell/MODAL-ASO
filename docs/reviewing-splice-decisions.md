@@ -51,6 +51,14 @@ The second result still counts three rows with a measured primary site. It conta
 
 [Output guide](outputs.md) · [Reference setup](references.md)
 
+## Who chose the site?
+
+The request, the proposed search and the ranked responses are separate records. If a researcher asks MODAL-ASO to choose an intervention site, the initial plan may still favor one junction. The intake audit records the instruction under `request_obligation_audit.delegated_site_choice` in `goal_intake.json`. Check the quotation against the saved request. The auditor interprets the instruction. The software checks the literal passage and the request digest.
+
+For a single unrestricted exploratory program, the software can keep both boundaries of one exon open when the initial plan suggested just one. The two boundaries must already be in the directional plan, match the same reference transcript and exon, and agree with the requested change. The check cannot add a new site from a nearby measurement, override an explicit interval, combine separate programs or remove a preservation requirement. With a clarification history or incomplete evidence, the original scope stays in force.
+
+When this check changes the plan, `steric_exploration_plan.derivations` records the initial preference and the two reference positions in `delegated_site_comparison`. The report distinguishes the planned search from the choices that reached ranking. A single eligible response cannot establish which of two sites is better. If a model ranks several responses, the saved input includes the original request or the current child task separately from the plan.
+
 ## What to confirm in the original report
 
 1. Read the request, any clarification and the resolved gene, species, transcript accession/version, assembly, strand, coordinate convention, and exon definition in the intake artifacts. A canonical or MANE selection is an annotation policy. Tissue relevance requires independent sample-specific evidence. An underdetermined transcript choice should be resolved with the researcher.

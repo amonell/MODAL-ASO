@@ -3503,6 +3503,10 @@ async def _audit_request_obligations(
         _normalize_requested_accessibility_provenance(goal, source_text)
         return intake_out
 
+    # Optional permission to compare sites. Silence or an unverified quotation
+    # leaves the planned scope intact and must never block a valid request.
+    from aso_agents.delegated_site_choice import quoted_delegation
+    delegation = quoted_delegation(audit.pop("delegated_site_choice", None), user_request, qa_history)
     from aso_agents.request_evidence_repair import repair_audit_quotes, reaudit_unattested_fields
     audit, quote_repair = await repair_audit_quotes(
         audit, source_text, {'original_request': user_request, 'clarification_history': qa_history},
@@ -3721,6 +3725,7 @@ async def _audit_request_obligations(
         "target_accessibility": accessibility if _quoted_request_obligation(accessibility, source_text) else None,
         "conditional_exon_skip_events": events,
         "program_obligations": program_obligations,
+        **({"delegated_site_choice": delegation} if delegation else {}),
         "quote_repair": quote_repair,
         "contract_completion": contract_completion,
     }
