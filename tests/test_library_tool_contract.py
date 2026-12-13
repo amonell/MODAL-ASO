@@ -96,5 +96,30 @@ def test_provider_requests_retain_query_validation_without_credentials(provider,
     check = Draft7Validator(tool[field])
     assert check.is_valid({"query": query})
     assert not check.is_valid({"query": dict(query, input_sets=[])})
+    for agg in ("min", "max"):
+        rule = dict(query["predicates"][0], aggregation=agg)
+        assert not check.is_valid({"query": dict(query, predicates=[rule])})
+        assert check.is_valid({"query": dict(query, predicates=[dict(rule, operator="gte", value=0)])})
     query["predicates"][0]["value"] = None
     assert not check.is_valid({"query": query})
+
+
+@pytest.mark.parametrize("bad", [{"aggregation": "min"}, {"aggregation": "max"}, {"missing": "only"}])
+def test_invalid_presence_checks_explain_how_to_choose_and_do_not_create_empty_sets(bad):
+    index, records, handles, query = tools()
+    tool = handles["filter_candidates"]
+    predicate = query["predicates"][0]
+    predicate.update(bad)
+    assert not validator(tool).is_valid({"query": query})
+    reply = tool(query)
+    assert "/predicates/0" in reply["corrections"][0]
+    assert "any" in reply["corrections"][0] and "all" in reply["corrections"][0]
+    assert "exists=false" in reply["corrections"][0]
+    with pytest.raises(ValueError, match="aggregation any"):
+        index.filter(**query)
+    assert not index.operations and set(index.sets) == {"all"}
+    predicate.update(aggregation="any", missing="exclude")
+    assert tool(query)["candidate_ids"] == ["x"]
+    predicate.update(value=False, aggregation="all")
+    assert tool(query)["candidate_ids"] == ["y"]
+    assert [r["outcome"] for r in records] == ["error", "success", "success"]

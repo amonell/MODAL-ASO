@@ -8,7 +8,7 @@ import time
 
 from .artifact_io import write_json
 from .shortlist_evidence import catalog_digest, compact_screening_rows, digest, fact_value, screening_packet
-from .shortlist_query import CandidateIndex, VERSION, normalized_path
+from .shortlist_query import CandidateIndex, EXISTENCE, VERSION, normalized_path
 from .shortlist_timing import timed_component
 
 
@@ -35,18 +35,17 @@ VALUE = {'anyOf': [*SCALAR['anyOf'], array(SCALAR)]}
 ATTRIBUTE = {'type': 'string', 'pattern': '^a_[0-9a-f]{16}$',
     'description': 'Copy the complete attribute ID returned by survey_candidates.'}
 STARTING_SET = 'Use input_sets=["all"] for the full library or supply IDs of existing query sets.'
-EXISTENCE = 'For operator exists, set value to true or false. Zero is a recorded value.'
 
 
-def predicate(operators, value):
+def predicate(operators, value, *, numeric_aggregation=True):
     return obj({'field_id': ATTRIBUTE, 'scope_ids': IDS,
         'operator': {'type': 'string', 'enum': operators}, 'value': value,
-        'aggregation': {'type': 'string', 'enum': ['any', 'all', 'min', 'max']},
-        'missing': {'type': 'string', 'enum': ['include', 'exclude', 'only']}})
+        'aggregation': {'type': 'string', 'enum': ['any', 'all', 'min', 'max'] if numeric_aggregation else ['any', 'all']},
+        'missing': {'type': 'string', 'enum': ['include', 'exclude', 'only'] if numeric_aggregation else ['include', 'exclude']}})
 
 
 PREDICATE = {'anyOf': [
-    predicate(['exists'], {'type': 'boolean', 'description': EXISTENCE}),
+    predicate(['exists'], {'type': 'boolean', 'description': EXISTENCE}, numeric_aggregation=False),
     predicate(['eq', 'ne', 'lt', 'lte', 'gt', 'gte', 'between', 'in', 'not_in'], VALUE)]}
 SORT = obj({'field_id': ATTRIBUTE, 'scope_ids': IDS,
     'aggregation': {'type': 'string', 'enum': ['min', 'max']},
@@ -100,10 +99,17 @@ fields, including newly introduced measurements. Query numeric ranges, categorie
 missing values and ordered alternatives with filter_candidates. Every query yields
 a reusable set ID; candidate_ids is a page of that set in the requested order.
 Use empty predicates to combine sets or sort the full library. Use separate queries
-for different units/doses. Explicit min/all aggregation requires every selected
-scope. Conditions joined with all must coexist in the same saved record. Each
+for different units/doses. Choose scope_ids separately for every filter and sort
+on a field with multiple conditions. Minimum and maximum require complete numeric
+values for the selected scopes. Use exists with any or all to test whether values
+are recorded. Conditions joined with all must coexist in the same saved record. Each
 binding context is assessed separately; context_policy controls any/all contexts.
 Unknowns can be retained with missing=include or explored with missing=only.
+For an empty result check the input count and empty_result.predicate_counts.
+Each zero-based predicate_index reports how many inputs satisfy that condition
+alone under the same context and missing-value rules. unknown_count counts
+inputs with an unresolved measurement in at least one context and can overlap
+matched_alone. Separate matches do not establish a match in one saved record.
 
 Filters are reversible review preferences. Keep useful alternatives for required
 regions, physical spacing, chemistry and programs. Count and eligibility contracts
@@ -208,8 +214,10 @@ def _query_correction(error):
     if error.validator == 'pattern' and error.validator_value == ATTRIBUTE['pattern']:
         return ATTRIBUTE['description']
     if error.validator == 'anyOf' and isinstance(error.instance, dict):
-        if error.instance.get('operator') == 'exists' and not isinstance(error.instance.get('value'), bool):
-            return EXISTENCE
+        if error.instance.get('operator') == 'exists' and (
+                type(error.instance.get('value')) is not bool or error.instance.get('aggregation') not in ('any', 'all')
+                or error.instance.get('missing') == 'only'):
+            return 'At /' + '/'.join(map(str, error.absolute_path)) + ': ' + EXISTENCE
         # The predicate union can hide a more specific field error.
         for nested in error.context:
             if nested.validator == 'pattern' and nested.validator_value == ATTRIBUTE['pattern']:
@@ -351,8 +359,13 @@ def _session(phase, payload, index, directory, configuration):
             last = records[-1]
             if last['tool'] == 'filter_candidates' and last.get('outcome') != 'error':
                 result = last['result']
-                _progress(directory,
-                    f'Considering {result["matched_count"]:,} of {result["input_count"]:,} ASOs after checking recorded attributes.',
+                message = (f'Considering {result["matched_count"]:,} of {result["input_count"]:,} ASOs '
+                           'after checking recorded attributes.')
+                if result['matched_count'] == 0:
+                    message = (f'This filter matched none of its {result["input_count"]:,} inputs. '
+                               'The original library remains available.' if result['input_count'] else
+                               'The input set was empty. The original library remains available.')
+                _progress(directory, message,
                     phase='filtering', matched=result['matched_count'], total=result['input_count'])
     # Replay successful read-only operations against the current immutable
     # index. Validate exact output hashes before reusing an accepted decision.
