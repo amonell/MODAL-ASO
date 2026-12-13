@@ -238,6 +238,54 @@ def test_comparison_only_citations_supply_complete_arithmetic_to_every_auditor(t
     assert sorted(seen) == sorted(molecule_id(row) for row in rows)
 
 
+@pytest.mark.parametrize("bad_rank", [False, True])
+def test_rank_of_another_selected_entry_in_a_separate_explanation_batch(tmp_path, monkeypatch, bad_rank):
+    rows = pool(3)
+    for row, measure in zip(rows, [4, 9, 6]):
+        row["recorded_quantity"] = measure
+    metric = "/contexts/0/recorded_quantity"
+    original = review._batches
+    def split(entries, **kwargs):
+        if kwargs.get("include_overviews"):
+            return [[entry] for entry in entries]
+        return original(entries, **kwargs)
+    monkeypatch.setattr(review, "_batches", split)
+    owner, subject = molecule_id(rows[2]), molecule_id(rows[1])
+    corrections, observed = [], []
+    def compare(kind, payload, schema):
+        response, metadata = model(kind, payload, schema)
+        if kind == "explain" and owner in payload["selected_ids"]:
+            item, = response["recommendations"]
+            item["panel_role"] = "ASO 2 has the larger value in this pair."
+            item["evidence_paths"].append(metric)
+            item["comparison_evidence"] = [{"candidate_id": subject, "path": metric}]
+        if kind == "audit" and payload["selected_ids"] == [owner] and not observed:
+            observed.append(payload)
+            response["quantitative_comparisons"] = [{
+                "candidate_id": owner, "source_candidate_id": subject,
+                "field": "panel_role", "path": metric, "scope_ids": [owner, subject],
+                "order": "descending", "claimed_rank": 2 if bad_rank else 1,
+            }]
+        if kind == "repair":
+            corrections.append(payload)
+            response["recommendations"][0]["panel_role"] = "Contributes a second comparison."
+        return response, metadata
+    monkeypatch.setattr(review, "_model_call", compare)
+    _, _, receipt = run(rows, tmp_path, {"candidate_limit": 3})
+    assert receipt["status"] == "completed"
+    first, = observed
+    assert first["selected_ids"] == [owner]
+    table, = [row for row in first["numeric_comparisons"] if row["path"] == metric]
+    assert table["values"] == {molecule_id(row): row["recorded_quantity"] for row in rows}
+    assert table["descending_rank"][subject] == 1 and table["descending_rank"][owner] == 2
+    if bad_rank:
+        repair, = corrections
+        assert repair["repair_candidate_ids"] == [owner]
+        assert "give rank 1" in str(repair["review_corrections"])
+    else:
+        assert not corrections
+
+
 def test_mismatch_arrays_supply_scalar_arithmetic_without_imputing_missing_bins(tmp_path, monkeypatch):
     rows = pool(4)
     rows[0]['candidate_assessment']['off_target']['counts_by_mismatch'][2] = None

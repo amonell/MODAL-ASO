@@ -112,6 +112,8 @@ def test_large_review_context_keeps_all_facts_and_citations(kind, provider, monk
     if kind == "audit":
         assert decoded["output_schema"]["required"] == list(schema["properties"])
         assert "selection_impact" in decoded["output_schema"]["properties"]["issues"]["items"]["required"]
+        comparisons = decoded["output_schema"]["properties"]["quantitative_comparisons"]["items"]
+        assert {"source_candidate_id", "candidate_id"} <= set(comparisons["required"])
 
 
 @pytest.mark.parametrize("kind", ["explain", "repair", "audit"])
