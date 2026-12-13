@@ -1,7 +1,7 @@
 """Bind splice predictions to their original tile and count actual observations."""
 import json
 
-from .splice_prediction_records import METRICS, numeric_prediction
+from .splice_prediction_records import METRICS, explicitly_unscored, numeric_prediction
 
 
 def align_results(rows, results):
@@ -29,8 +29,7 @@ def measured_site(site):
 
 
 def measured_row(row):
-    status = str(row.get("splice_eval_status") or "").strip().lower()
-    if status.startswith("skipped") or status in {"error", "failed", "unavailable"}:
+    if explicitly_unscored(row.get("splice_eval_status")):
         return False
     for key in ("delta_inclusion_deletion", "delta_inclusion_replacement"):
         if numeric_prediction(row.get(key)):

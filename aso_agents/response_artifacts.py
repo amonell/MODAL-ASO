@@ -28,6 +28,8 @@ def implementation_identity():
     names = ('pipeline_tools.py', 'response_artifacts.py', 'response_contracts.py',
              'response_context.py', 'response_records.py', 'response_assembly.py', 'evaluation_response_audit.py',
              'evaluation_evidence.py', 'evaluation_report.py', 'workbench_response_agent.py',
+             'splice_prediction_records.py', 'splice_method_report.py', 'splice_coverage.py',
+             'supplied_splice_results.py',
              'llm_provider.py', 'report_recovery.py')
     return {name: hashlib.sha256((directory / name).read_bytes()).hexdigest() for name in names}
 

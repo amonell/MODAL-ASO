@@ -194,20 +194,23 @@ def annotate_binding_evidence(row, sites, preferred_transcript):
 
 def attach_measurement_references(summary):
     """Give the composer stable tokens; rendering copies the measured values."""
+    from .splice_prediction_records import METRICS, explicitly_unscored, splice_prediction_records
     evidence = {}
     for index, row in enumerate(summary.get("provided_asos") or []):
         position_evidence = chemical_position_evidence(row)
         if position_evidence is not None:
             row['chemical_position_evidence'] = position_evidence
         refs = {}
-        for field, value in (row.get("splice_eval_summary") or {}).items():
+        splice = row.get("splice_eval_summary") or {}
+        for field, value in splice.items():
+            if field in METRICS and explicitly_unscored(splice.get("splice_eval_status")):
+                continue
             if value is None or value == "":
                 continue
             ref = f"M{index + 1:03d}_{field}"
             evidence[ref] = {"name": row.get("name"), "input_row_id": row.get("input_row_id"), "field": "splice_eval_summary." + field, "value": deepcopy(value)}
             refs[field] = "{{" + ref + "}}"
         row["measurement_tokens"] = refs
-        from .splice_prediction_records import splice_prediction_records
         prediction_records = splice_prediction_records(row)
         for record_index, record in enumerate(prediction_records):
             tokens = {}

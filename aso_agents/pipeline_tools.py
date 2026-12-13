@@ -32138,10 +32138,10 @@ _SPLICE_DELTA_KEYS = (
 
 
 def _summary_primary_delta(value: Any) -> Optional[float]:
-    parsed = [item for item in _parse_route_delta_floats(value) if item is not None]
-    if parsed:
-        return max(parsed, key=lambda item: abs(float(item)))
-    return _summary_float(value)
+    from .splice_recommendations import finite_number
+    items = value.split(",") if isinstance(value, str) else value if isinstance(value, list) else [value]
+    parsed = (finite_number(item) for item in items)
+    return max((item for item in parsed if item is not None), key=abs, default=None)
 
 
 def _summary_effect_size_label(delta: Optional[float]) -> str:
@@ -32207,6 +32207,15 @@ def _summary_splice_lookup(row: Dict[str, Any], key: str) -> Any:
 
 
 def _summary_splice_delta(row: Dict[str, Any], key: str) -> Optional[float]:
+    from .splice_prediction_records import explicitly_unscored
+    if explicitly_unscored(_summary_splice_lookup(row, "splice_eval_status")):
+        return None
+    if key in {"delta_deletion", "delta_replacement"}:
+        sites = _summary_splice_lookup(row, "splice_site_deltas")
+        if isinstance(sites, list) and sites and all(
+            isinstance(site, dict) and explicitly_unscored(site.get("evaluation_status")) for site in sites
+        ):
+            return None
     return _summary_primary_delta(_summary_splice_lookup(row, key))
 
 
@@ -32261,7 +32270,8 @@ def _summary_splice_rows_from_payload(payload: Dict[str, Any], run_dir: str) -> 
 
 
 def _summary_top_splice_rows(rows: List[Dict[str, Any]], limit: int = 6) -> List[Dict[str, Any]]:
-    candidates = [row for row in rows if _summary_row_has_splice_score(row)]
+    candidates = [row for row in rows if _summary_row_has_splice_score(row)
+                  and _summary_splice_lookup(row, "parameter_filter_status") in (None, "retained")]
     if not candidates:
         return []
     return sorted(candidates, key=lambda row: (_summary_row_skip_delta(row) if _summary_row_skip_delta(row) is not None else 0.0))[:limit]
@@ -32831,6 +32841,11 @@ def _provided_aso_summary_markdown(
             lines.append("## Top Normal-Ranking Candidates")
             lines.extend(_summary_candidate_table(top_rows))
             lines.append("")
+    from .splice_method_report import filter_notes, prediction_method_notes
+    lines.extend(filter_notes(splice_rows))
+    lines.extend(prediction_method_notes(
+        (number, row) for number, row in enumerate(splice_rows, 1) if _summary_row_has_splice_score(row)
+    ))
     splice_top = _summary_top_splice_rows(merged_rows if splice_request else splice_rows, limit=6)
     if splice_top:
         lines.append("## Strongest Splice-Perturbation Candidates")
@@ -37755,6 +37770,7 @@ def _splice_summary_from_scored_row(scored_row: Dict[str, Any]) -> Dict[str, Any
     are not substitutes for an absent paired exon-inclusion proxy. Preserve
     the per-site records so report composition can resolve that distinction.
     """
+    from .splice_prediction_records import METHOD_FIELDS
     summary: Dict[str, Any] = {
         "delta_inclusion_deletion": scored_row.get("delta_inclusion_deletion"),
         "delta_inclusion_replacement": scored_row.get("delta_inclusion_replacement"),
@@ -37765,6 +37781,7 @@ def _splice_summary_from_scored_row(scored_row: Dict[str, Any]) -> Dict[str, Any
         "shared_context_delta": scored_row.get("shared_context_delta"),
     }
     for key in (
+        *METHOD_FIELDS,
         "splice_site_deltas",
         "primary_label",
         "primary_direction",
@@ -38399,17 +38416,15 @@ def _evaluate_existing_asos_payload(
                 "ranking": {"status": "not_run"},
             }
         entry["near_match_search"] = {"status": "not_run", "reason": "exact_binding_mapping_available"}
-        if preferred_reference_hit:
+        if preferred_reference_hit and not preferred_hit:
             stage_results = entry.get("stage_results") if isinstance(entry.get("stage_results"), dict) else {}
             mapping_stage = stage_results.get("mapping") if isinstance(stage_results.get("mapping"), dict) else {}
             mapping_stage["status"] = "pass"
             mapping_stage["reason_code"] = "matched_reference_candidate"
             stage_results["mapping"] = mapping_stage
-            if isinstance(entry.get("splice_eval_summary"), dict):
-                splice_stage = stage_results.get("splice_eval") if isinstance(stage_results.get("splice_eval"), dict) else {}
-                splice_stage["status"] = "pass"
-                splice_stage["reason_code"] = "matched_reference_candidate"
-                stage_results["splice_eval"] = splice_stage
+            # A matching sequence establishes the mapping. Only the matched
+            # record's own prediction can establish a completed splice check.
+            stage_results["splice_eval"] = _splice_stage_from_scored_row(preferred_reference_hit)
             entry["stage_results"] = stage_results
         alternative_contexts = alternative_transcripts_without_exact_binding(
             mapping_catalog, [*binding_hits, *binding_reference_hits]
@@ -38463,13 +38478,6 @@ def _evaluate_existing_asos_payload(
                     },
                 )
                 group["entries"].append(entry)
-        elif splice_related and preferred_reference_hit and isinstance(entry.get("splice_eval_summary"), dict):
-            stage_results = entry.get("stage_results") if isinstance(entry.get("stage_results"), dict) else {}
-            splice_stage = stage_results.get("splice_eval") if isinstance(stage_results.get("splice_eval"), dict) else {}
-            splice_stage["status"] = "pass"
-            splice_stage["reason_code"] = "matched_reference_candidate"
-            stage_results["splice_eval"] = splice_stage
-            entry["stage_results"] = stage_results
         elif splice_related and preferred_hit and not bool(preferred_hit.get("is_contiguous_genomic_span")):
             _record_provided_splice_skip(entry, "discontinuous_genomic_mapping")
             limitations.append(
@@ -38502,7 +38510,7 @@ def _evaluate_existing_asos_payload(
         output_dir = _task_output_dir(run_dir, task_id)
         build_splice_sites = getattr(runtime, "_build_splice_sites_for_eval", None)
         isoform_catalog = mapping_catalog
-        for group_transcript_id, group in splice_groups.items():
+        for group_number, (group_transcript_id, group) in enumerate(splice_groups.items(), 1):
             group_entries = group.get("entries") if isinstance(group.get("entries"), list) else []
             if not group_entries:
                 continue
@@ -38541,18 +38549,21 @@ def _evaluate_existing_asos_payload(
             splice_sites_json = json.dumps({"sites": splice_sites}, ensure_ascii=False) if splice_sites else None
 
             tiles_rows: List[Dict[str, Any]] = []
-            by_name: Dict[str, Dict[str, Any]] = {}
+            submitted = []
             for entry in group_entries:
                 genomic_span = entry.get("genomic_span") if isinstance(entry.get("genomic_span"), dict) else {}
                 chrom = str(genomic_span.get("chrom") or "").strip()
                 start = genomic_span.get("start")
                 end = genomic_span.get("end")
                 if not chrom or not isinstance(start, int) or not isinstance(end, int):
+                    _record_provided_splice_skip(entry, "missing_genomic_span")
+                    entry["splice_eval_summary"]["site_search_scope"] = deepcopy(site_scope)
                     continue
                 name = str(entry.get("aso_id") or entry.get("name") or "").strip() or f"aso_{len(tiles_rows)+1}"
                 tiles_rows.append(
                     {
                         "name": name,
+                        "input_row_id": entry.get("input_row_id"),
                         "Chrom": chrom,
                         "Start": int(start) - 1,
                         "End": int(end),
@@ -38560,11 +38571,15 @@ def _evaluate_existing_asos_payload(
                         "Sequence": entry.get("comparison_sequence") or entry.get("sequence"),
                     }
                 )
-                by_name[name] = entry
+                submitted.append(entry)
             if not tiles_rows:
                 continue
             tiles_payload = {"rows": tiles_rows, "schema": {"columns": {}}}
-            tiles_json_path = output_dir / f"{task_id}_{group_transcript_id}_splice_tiles.json"
+            # The scorer writes fixed basenames next to its input. Keep each
+            # transcript's complete and filtered tables in its own directory.
+            group_dir = output_dir if len(splice_groups) == 1 else output_dir / f"splice_group_{group_number}"
+            group_dir.mkdir(parents=True, exist_ok=True)
+            tiles_json_path = group_dir / f"{task_id}_{group_transcript_id}_splice_tiles.json"
             tiles_json_path.write_text(json.dumps(tiles_payload, ensure_ascii=False, indent=2), encoding="utf-8")
             splice_eval = _run_splice_eval_on_tiles_json(
                 initial_tiles_path=str(tiles_json_path),
@@ -38576,6 +38591,9 @@ def _evaluate_existing_asos_payload(
             )
             if splice_eval.get("error"):
                 limitations.append(f"{group_transcript_id}: splice evaluation failed ({splice_eval.get('error')}).")
+                for entry in submitted:
+                    entry["splice_eval_summary"]["splice_eval_status"] = "failed"
+                    entry["stage_results"]["splice_eval"] = _splice_stage_from_scored_row(entry["splice_eval_summary"])
                 continue
             skipped_count = _optional_int(splice_eval.get("skipped_count"))
             result_count = _optional_int(splice_eval.get("count")) or _optional_int(splice_eval.get("evaluated"))
@@ -38584,25 +38602,17 @@ def _evaluate_existing_asos_payload(
                 limitations.append(
                     f"{group_transcript_id}: splice evaluation skipped {skipped_count}{denominator} submitted ASOs; consult each ASO's recorded splice_eval_skip_reason and site_search_scope."
                 )
-            scored_tiles_path = str(splice_eval.get("scored_tiles_path") or "").strip()
-            if not scored_tiles_path or not Path(scored_tiles_path).exists():
-                continue
-            try:
-                scored_payload = json.loads(Path(scored_tiles_path).read_text(encoding="utf-8"))
-            except Exception:
-                continue
-            for scored_row in scored_payload.get("rows") or []:
-                if not isinstance(scored_row, dict):
-                    continue
-                name = str(scored_row.get("name") or scored_row.get("Name") or "").strip()
-                if not name or name not in by_name:
-                    continue
-                entry = by_name[name]
-                entry["splice_eval_summary"] = _splice_summary_from_scored_row(scored_row)
-                entry["splice_eval_summary"]["site_search_scope"] = deepcopy(site_scope)
-                stage_results = entry.get("stage_results") if isinstance(entry.get("stage_results"), dict) else {}
-                stage_results["splice_eval"] = _splice_stage_from_scored_row(scored_row)
-                entry["stage_results"] = stage_results
+            from .supplied_splice_results import supplied_splice_results
+            predictions, warnings = supplied_splice_results(tiles_rows, splice_eval, group_transcript_id)
+            limitations.extend(f"{group_transcript_id} · {note}" for note in warnings)
+            for entry, (record, membership) in zip(submitted, predictions, strict=True):
+                summary = (_splice_summary_from_scored_row(record) if record is not None else
+                           {"splice_eval_status": "unavailable", "splice_eval_skip_reason": "no_verified_result"})
+                summary["site_search_scope"] = deepcopy(site_scope)
+                if membership is not None:
+                    summary["parameter_filter_status"] = membership
+                entry["splice_eval_summary"] = summary
+                entry["stage_results"]["splice_eval"] = _splice_stage_from_scored_row(summary)
 
     provided_aso_scoring = _score_provided_asos_with_existing_pipeline(
         rows=rows,

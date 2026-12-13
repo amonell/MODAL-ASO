@@ -77,6 +77,14 @@ When this check changes the plan, `steric_exploration_plan.derivations` records 
 4. Export a plan using the exact site labels from that scored table. Add each required preservation constraint with `--protect`. The audit checks the stated criteria against existing predictions. Intake, transcript discovery, upstream scoring, and starting a new design run remain available through the normal CLI.
 5. Read the mismatch limit and searched reference in the saved results. In this version, MODAL-ASO asks Bowtie to allow up to two mismatches unless the request specifies another setting. The supported range is zero through three. Older runs can differ. Neither a reference search nor a supplied patient sequence covers all population variants. The scored rows identify the reference and say whether the predictor checked population variants.
 
+## Check predictions for a supplied list
+
+Use the input row numbers in the report to distinguish entries with the same name. The software links the result to its original `input_row_id`. For older results without this field, the name must identify a single row. A sequence match alone establishes no prediction.
+
+The **Prediction methods by input row** section identifies the predictor and the two sequence changes recorded by the scoring run. The first column corresponds to fields ending in `_deletion`. Check the method before interpreting this legacy label. It can mean a length-preserving N mask. The second column corresponds to `_replacement`. A missing method stays unspecified.
+
+The **Parameter filter** section shows which rows appeared in the filtered table. If you need the original measurements, inspect `scored_tiles.json` for the relevant transcript. The software retains these measurements for every submitted row, including rows excluded from `scored_tiles.constraint_filtered.json`. A retained row can still lack a usable prediction. If the tables disagree or cannot be reconciled, the report leaves filter membership unknown. The full evidence file preserves the source records.
+
 ## When a plan cannot check both protected sites
 
 For human SpliceTransformer runs, MODAL-ASO requests predictions at sites within 2,000 bases of each ASO midpoint. If two required sites in the same job lie more than 4,000 bases apart, no midpoint can reach both. At exactly 4,000 bases, one midpoint could reach both. Whether the program evaluates a candidate there depends on the rest of the plan.

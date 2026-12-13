@@ -9,6 +9,7 @@ import uuid
 from .input_rows import assessment_row_lookup
 from .sequence_orientation import preferred_binding_hits
 from .splice_prediction_records import METRICS, splice_prediction_records
+from .splice_method_report import filter_notes, prediction_method_notes
 from .report_values import VALUE_CSS, field_label, value_html
 
 
@@ -78,23 +79,30 @@ def splice_prediction_tables(rows):
     scoped = [(row, splice_prediction_records(row)) for row in rows]
     if not any(records for _, records in scoped):
         return []
-    lines = ['', '## Recorded splice predictions', '',
-             'These are computational perturbation deltas, not measured ASO activity. '
-             'Summary and individual site records have separate scope. Missing values remain unrecorded; '
-             'zero is a recorded prediction. Repeated records are retained and do not imply distinct junctions.', '']
+    lines = ['']
+    lines.extend(filter_notes(rows))
+    lines.extend(prediction_method_notes(
+        (number, row) for number, (row, records) in enumerate(scoped, 1)
+        if any(record['numeric_measurements'] for record in records)
+    ))
+    lines.extend(['## Recorded splice predictions', '',
+                  'Each delta is a predicted change. The columns marked first and second correspond to '
+                  'the saved `_deletion` and `_replacement` fields. See the method for each input row. '
+                  'A zero is a recorded prediction. Unavailable cells have no usable prediction. '
+                  'The table preserves repeated records for the same junction.', ''])
     metric_labels = {
-        'delta_acceptor_deletion': 'Acceptor Δ deletion',
-        'delta_acceptor_replacement': 'Acceptor Δ replacement',
-        'delta_donor_deletion': 'Donor Δ deletion',
-        'delta_donor_replacement': 'Donor Δ replacement',
-        'delta_inclusion_deletion': 'Inclusion proxy Δ deletion',
-        'delta_inclusion_replacement': 'Inclusion proxy Δ replacement',
+        'delta_acceptor_deletion': 'Acceptor Δ first',
+        'delta_acceptor_replacement': 'Acceptor Δ second',
+        'delta_donor_deletion': 'Donor Δ first',
+        'delta_donor_replacement': 'Donor Δ second',
+        'delta_inclusion_deletion': 'Inclusion proxy Δ first',
+        'delta_inclusion_replacement': 'Inclusion proxy Δ second',
     }
-    for row, records in scoped:
+    for input_number, (row, records) in enumerate(scoped, 1):
         if not records:
             continue
         anchor = 'row-' + str(row.get('input_row_id') or row.get('name'))
-        lines.extend(['', '### ' + str(row.get('name') or row.get('input_row_id') or 'ASO'), '',
+        lines.extend(['', f'### Row {input_number} · ' + str(row.get('name') or row.get('input_row_id') or 'ASO'), '',
                       evidence_link('Reference geometry and complete prediction records', anchor), ''])
         fields = [key for key in METRICS if any(key in record['numeric_measurements'] or
                   key in record['unrecorded_metric_fields'] for record in records)]
@@ -106,7 +114,7 @@ def splice_prediction_tables(rows):
             record_labels = [key + ': ' + str(identity[key]) for key in
                       ('label', 'primary_label', 'selected_label') if identity.get(key) is not None]
             values = ['Summary' if number == 0 else record['source_field'].split('.')[-1], '; '.join(record_labels) or None,
-                      identity.get('exon_index'), identity.get('reference_transcript_id') or identity.get('isoform_label'),
+                      identity.get('exon_index'), identity.get('reference_transcript_id') or identity.get('splice_reference_transcript') or identity.get('isoform_label'),
                       identity.get('reference_binding_status'),
                       identity.get('evaluation_status') or identity.get('splice_eval_status')]
             values += [record['numeric_measurements'].get(key) for key in fields]
