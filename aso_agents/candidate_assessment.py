@@ -255,14 +255,20 @@ def evidence_sort_key(row):
             screen.get("status") != "complete_within_declared_scope")
 
 
+def search_comparison_scope(row):
+    """One search definition for both the ordering and its report."""
+    screen = (row.get("candidate_assessment") or {}).get("off_target") or {}
+    return json.dumps([screen.get("mismatch_budget"),screen.get("unit"),screen.get("references_by_species"),
+                       screen.get("expression_tissue"),
+                       row.get("program_id"),row.get("ranking_scope") or row.get("job_id")], sort_keys=True)
+
+
 def rank_candidates(rows):
     """Preserve native scientific order between incomparable evidence cohorts."""
     groups = {}
     for index, row in enumerate(rows):
         screen = (row.get("candidate_assessment") or {}).get("off_target") or {}
-        key = json.dumps([screen.get("mismatch_budget"),screen.get("unit"),screen.get("references_by_species"),
-                          screen.get("expression_tissue"),
-                          row.get("program_id"),row.get("ranking_scope") or row.get("job_id")], sort_keys=True)
+        key = search_comparison_scope(row)
         activity = row.get("oligoai_evaluation") or {}
         if activity.get("required_mature_transcripts"):
             # Activity remains comparable when a whole cohort lacks screen data.
@@ -329,6 +335,8 @@ def _write_shortlist_csv(csv_path, records, shortlisted, *, review_status=None, 
     fields.extend(["chemistry_description", "chemistry_export_status", "molecule_specification"])
     if reference_limit:
         fields.append("product_reference_limit")
+    if any(record.get("provisional_order") for record in records):
+        fields.append("provisional_order")
     with csv_path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle,fieldnames=fields,extrasaction="ignore")
         writer.writeheader()
@@ -358,6 +366,8 @@ def write_assessment_artifacts(pool, selected, goal, directory, *, review=None):
         "scope":"native_hard_eligible_pool_before_final_panel_selection_and_explicit_motif_exclusions",
         "rows":pool}
     write_json(pool_path, payload)
+    from .provisional_order import provisional_order
+    order_notes = provisional_order(pool, shortlisted, review.get("status"))
     records = []
     for rank, row in enumerate(shortlisted, 1):
         a = row.get("candidate_assessment") or {}
@@ -380,7 +390,11 @@ def write_assessment_artifacts(pool, selected, goal, directory, *, review=None):
             reasons.append("Unavailable evidence: " + ", ".join(a["unavailable_evidence"]) + ".")
         from .shortlist_evidence import molecule_id
         recommendation = (review.get("recommendations") or {}).get(molecule_id(row)) or {}
+        order_note = order_notes.get(candidate_context_key(row))
+        if order_note:
+            reasons.insert(0, order_note["explanation"])
         records.append({"recommendation_order":rank,"antisense_5to3":row.get("synthesized_antisense_sequence"),
+            **({"provisional_order":order_note} if order_note else {}),
             "molecule_identity":molecule_key(row),"assessment":a,
             "molecule_specification":row.get("molecule_specification"),
             "reason":recommendation.get("why_chosen") or " ".join(reasons),

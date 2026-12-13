@@ -425,6 +425,9 @@ def project_run(run_dir, *, goal=None, kind='design', request=None):
     selected = read_record(_root_file(root,'recommended_shortlist.json'))
     generated = read_record(_root_file(root,'generated_aso_set.json'))
     panel = selected.get('records') or generated.get('rows') or []
+    review = selected.get('review') or generated.get('recommendation_review') or {}
+    provisional = review.get('status') in {'pending', 'skipped', 'unavailable'} or (
+        not review and selected.get('status') == 'provisional')
     from .report_activity import activity_index, activity_join_key
     activities = activity_index(generated.get('rows') or [], generated.get('oligoai_evaluation'))
     # Pool rows carry their own predictions. Pass the saved model identity with
@@ -574,6 +577,11 @@ def project_run(run_dir, *, goal=None, kind='design', request=None):
                                  activity=activities.get(activity_join_key(row),()))
                 if record:
                     record['recommendation'] = (chosen.get('recommendation_review') or {}) if rank is not None else {}
+                    if rank is not None and provisional:
+                        explanation = (chosen.get('provisional_order') or {}).get('explanation')
+                        if explanation:
+                            record['provisional_order_note'] = explanation
+                            record['selection_note'] = explanation
                     if record['recommendation']:
                         record['selection_note'] = record['recommendation']['why_chosen']
                     records.append(record)
@@ -639,7 +647,8 @@ def project_run(run_dir, *, goal=None, kind='design', request=None):
               'objective':_requested_objective(goal, root, request),
               'panel_label':'Recommended panel' if selected.get('records') else 'Selected panel',
               'scope':'Saved scored and assessed candidates; each binding record retains its design group.'}
-    review = selected.get('review') or generated.get('recommendation_review') or {}
+    if panel and provisional:
+        result['panel_label'] = 'Provisional panel'
     if panel and selected.get('product_reference_limit'):
         result['product_reference_limit'] = selected['product_reference_limit']
         result['panel_label'] = 'Exploratory panel'

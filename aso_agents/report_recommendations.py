@@ -51,7 +51,7 @@ def recommendations_html(data):
             parts.extend(['<li><div class="report-recommendation-heading"><strong>' + str(rank)
                 + '. <span class="report-sequence">' + esc(row['aso']) + '</span></strong>',
                 '<span class="report-sub">' + esc(row['chemistry']['label']) + '</span></div>',
-                '<p>' + esc(item.get('why_chosen') if completed else
+                '<p>' + esc(item.get('why_chosen') if completed else row.get('provisional_order_note') or
                     'Provisional ASO selected using the saved analysis ranking and panel constraints.') + '</p>',
                 '<details><summary>' + ('Why this ASO belongs in the panel' if completed else 'Recorded evidence') + '</summary>',
                 '<p><strong>Panel role:</strong> ' + esc(item.get('panel_role') if completed else 'Awaiting recommendation review') + '</p>',

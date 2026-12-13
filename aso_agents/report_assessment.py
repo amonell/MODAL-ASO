@@ -125,6 +125,10 @@ def render_shortlist_markdown(shortlist, pool_molecule_count, *, include_rationa
         introduction += [review['summary'], '', review.get('size_reason') or '', '']
     for record in records:
         item = record.get('recommendation_review') or {}
+        explanation = (record.get('provisional_order') or {}).get('explanation')
+        if include_rationale and not reviewed and explanation:
+            introduction += [f"## {record['recommendation_order']}. {record['antisense_5to3']}", '',
+                             explanation, '']
         if include_rationale and item and reviewed:
             introduction += [f"## {record['recommendation_order']}. {record['antisense_5to3']}", '',
                 item['why_chosen'], '', '**Tradeoff:** ' + item['tradeoff'], '',
