@@ -64,7 +64,11 @@ TOOL_SCHEMAS = {
     'compare_candidates': obj({'candidate_ids': IDS, 'field_ids': array(ATTRIBUTE, 12),
         'offset': INTEGER, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 32}}),
     'read_candidate_evidence': obj({'candidate_id': TEXT, 'page': INTEGER})}
-SUMMARY = {'type': 'string', 'minLength': 1, 'maxLength': 900}
+# This note stays with the internal decision. The report is written and
+# audited separately. Keep the complete rationale for the next reviewer.
+SUMMARY = {'type': 'string', 'minLength': 1,
+           'description': 'Explain the selection and uncertainty in one or two sentences. Aim for at most 900 characters.'}
+REVIEW_REASON = {'type': 'string', 'minLength': 1, 'maxLength': 900}
 FINDINGS = array({'type': 'string', 'maxLength': 600}, 8)
 COUNT = {'type': 'integer', 'minimum': 1, 'maximum': 128}
 SLICES = array({'anyOf': [obj({'set_id': TEXT, 'offset': INTEGER, size: COUNT})
@@ -375,9 +379,13 @@ def _session(phase, payload, index, directory, configuration):
         needs_queries = False
         minimum_needed = None
         schema = CHALLENGE_SCHEMA if phase == 'challenge' else FINAL_SCHEMA
-        errors = [error.message[:250] for error in Draft7Validator(schema).iter_errors(response)]
+        errors = ['At /' + '/'.join(map(str, error.absolute_path)) + ': '
+                  + str(error.validator) + ' requires ' + str(error.validator_value)[:160]
+                  for error in Draft7Validator(schema).iter_errors(response)]
         if errors:
             return errors
+        if not response['summary'].strip():
+            return ['Give a nonempty summary of the decision and its uncertainty.']
         slices = response.get('query_slices', response.get('additional_query_slices', []))
         try:
             ids = set(_response_ids(response, index))
@@ -519,7 +527,7 @@ def _session(phase, payload, index, directory, configuration):
             if sum('fill_to_distinct' in part for part in _slices(candidate)) > 1:
                 preview['member_origins'] = list(origins.values())
             approval = _call('membership_confirmation', preview,
-                obj({'approve': {'type': 'boolean'}, 'reason': SUMMARY}), lambda value: [],
+                obj({'approve': {'type': 'boolean'}, 'reason': REVIEW_REASON}), lambda value: [],
                 directory, configuration)
             if approval['approve']:
                 response = candidate
@@ -628,7 +636,7 @@ def _review_disputed_origins(preview, objection, index, directory, configuration
     row = obj({'candidate_id': TEXT, 'set_id': {'type': ['string', 'null']},
                'source_index': INTEGER, 'slice_index': {'type': ['integer', 'null'], 'minimum': 0}})
     schema = obj({'decision': {'type': 'string', 'enum': ['confirm_origins', 'uphold_objection']},
-                  'verified_origins': array(row), 'reason': SUMMARY})
+                  'verified_origins': array(row), 'reason': REVIEW_REASON})
     def check(value):
         if value['decision'] == 'confirm_origins':
             verified = value['verified_origins']
