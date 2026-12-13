@@ -71,6 +71,69 @@ def unclaimed_products(catalog, labels, current, selected, pending, confirmation
     return [row for tid, row in catalog.items() if tid.partition(".")[0] not in occupied]
 
 
+def _saved_replies(state):
+    """Read both generations of saved history without changing a saved answer."""
+    for name in ("clarification_qa_history", "clarification_history"):
+        history = state.get(name)
+        if not isinstance(history, list):
+            continue
+        for entry in history:
+            if not isinstance(entry, dict):
+                continue
+            answers = entry.get("answers")
+            if isinstance(answers, list):
+                yield from _round_replies(answers, entry.get("answer_source"))
+            else:
+                yield entry
+
+    current = state.get("clarification")
+    if isinstance(current, dict) and isinstance(current.get("last_answers"), list):
+        yield from _round_replies(current["last_answers"], current.get("answer_source"))
+
+
+def _round_replies(answers, source):
+    for item in answers:
+        if isinstance(item, dict):
+            # The host recorded the origin of this round independently of the answer text.
+            yield {**item, "answer_source": source} if source else item
+
+
+def _reply_key(item):
+    return str(item.get("question") or "").strip(), str(item.get("answer") or "").strip()
+
+
+def _controller_reply_keys(state):
+    """Older versions omitted the source when caching a copy of a controller reply."""
+    return {_reply_key(item) for item in _saved_replies(state) if item.get("answer_source") == "controller"}
+
+
+def preserve_reply_sources(state):
+    """Keep the source of older cache entries before replacing or aging out a round."""
+    cache = state.get("clarification_qa_history")
+    if not isinstance(cache, list):
+        return
+    generated = _controller_reply_keys(state)
+    for item in cache:
+        if isinstance(item, dict) and not item.get("answer_source") and _reply_key(item) in generated:
+            item["answer_source"] = "controller"
+
+
+def request_replies(state):
+    """Retain legacy history unless the same question and answer came from the controller.
+
+    An independently recorded caller can give the same answer. In that case only
+    the caller's own references and instructions can contribute to the request.
+    """
+    generated = _controller_reply_keys(state)
+    for item in _saved_replies(state):
+        key = _reply_key(item)
+        if not any(key):
+            continue
+        if key in generated and item.get("answer_source") not in ("external_user", "api"):
+            continue
+        yield key, item
+
+
 def match_caller_replies(questions, replies):
     """Return replies in display order, or no matches if any would be ambiguous.
 

@@ -1,3 +1,4 @@
+from aso_agents.clarification_identity import match_caller_replies, preserve_reply_sources, request_replies
 from aso_agents.report_inventories import EXPRESSION_FIELDS, collect_stage_inventories, comparison_rows
 from aso_agents.delimited_tables import csv_field_capacity, open_table
 from aso_agents.structured_model_output import load_model_json
@@ -13506,86 +13507,20 @@ def _clarification_evidence_refs(item: Any) -> List[str]:
 
 
 def _clarification_qa_history(state: Dict[str, Any]) -> List[Dict[str, Any]]:
-    qa_pairs: List[Dict[str, Any]] = []
-
-    def _append_pair(item: Any) -> None:
-        if not isinstance(item, dict):
-            return
-        question = str(item.get("question") or "").strip()
-        answer = str(item.get("answer") or "").strip()
-        if not question and not answer:
-            return
-        pair: Dict[str, Any] = {"question": question, "answer": answer}
-        if str(item.get("answer_source") or "") == "external_user":
+    pairs = {}
+    for key, item in request_replies(state):
+        pair = pairs.setdefault(key, {"question": key[0], "answer": key[1]})
+        if item.get("answer_source") == "external_user":
             pair["answer_source"] = "external_user"
-        request_effect = str(item.get("request_effect") or "").strip().lower()
-        if request_effect in {"augment", "replace", "close"}:
-            pair["request_effect"] = request_effect
-        evidence_refs = _clarification_evidence_refs(item)
-        if evidence_refs:
-            pair["evidence_refs"] = evidence_refs
-        qa_pairs.append(pair)
-
-    for history_key in ("clarification_qa_history", "clarification_history"):
-        history = state.get(history_key)
-        if not isinstance(history, list):
-            continue
-        for entry in history:
-            if not isinstance(entry, dict):
-                continue
-            answers = entry.get("answers")
-            if isinstance(answers, list):
-                for item in answers:
-                    if isinstance(item, dict) and entry.get("answer_source") == "external_user":
-                        _append_pair({**item, "answer_source": "external_user"})
-                    else:
-                        _append_pair(item)
-            else:
-                _append_pair(entry)
-
-    clarification = state.get("clarification") if isinstance(state.get("clarification"), dict) else {}
-    for entry in clarification.get("last_answers") if isinstance(clarification.get("last_answers"), list) else []:
-        _append_pair(entry)
-
-    deduped: List[Dict[str, Any]] = []
-    index_by_pair: Dict[Tuple[str, str], int] = {}
-    for entry in qa_pairs:
-        if not isinstance(entry, dict):
-            continue
-        question = str(entry.get("question") or "").strip()
-        answer = str(entry.get("answer") or "").strip()
-        key = (question, answer)
-        existing_index = index_by_pair.get(key)
-        if existing_index is not None:
-            merged_refs = list(
-                dict.fromkeys(
-                    _clarification_evidence_refs(deduped[existing_index])
-                    + _clarification_evidence_refs(entry)
-                )
-            )
-            if merged_refs:
-                deduped[existing_index]["evidence_refs"] = merged_refs
-            request_effect = str(entry.get("request_effect") or "").strip().lower()
-            if request_effect in {"augment", "replace", "close"}:
-                deduped[existing_index]["request_effect"] = request_effect
-            if entry.get("answer_source") == "external_user":
-                deduped[existing_index]["answer_source"] = "external_user"
-            continue
-        index_by_pair[key] = len(deduped)
-        normalized_entry: Dict[str, Any] = {
-            "question": question,
-            "answer": answer,
-        }
-        if entry.get("answer_source") == "external_user":
-            normalized_entry["answer_source"] = "external_user"
-        evidence_refs = _clarification_evidence_refs(entry)
-        if evidence_refs:
-            normalized_entry["evidence_refs"] = evidence_refs
-        request_effect = str(entry.get("request_effect") or "").strip().lower()
-        if request_effect in {"augment", "replace", "close"}:
-            normalized_entry["request_effect"] = request_effect
-        deduped.append(normalized_entry)
-    return deduped
+        elif item.get("answer_source") == "api":
+            pair.setdefault("answer_source", "api")
+        effect = str(item.get("request_effect") or "").strip().lower()
+        if effect in {"augment", "replace", "close"}:
+            pair["request_effect"] = effect
+        refs = _clarification_evidence_refs(item)
+        if refs:
+            pair["evidence_refs"] = list(dict.fromkeys(pair.get("evidence_refs", []) + refs))
+    return list(pairs.values())
 
 
 def _clarification_question_mentions_target_context(question: Any) -> bool:
@@ -24181,7 +24116,7 @@ def _goal_audit_evidence_sources(
             }
         )
     for index, entry in enumerate(qa_history or []):
-        if not isinstance(entry, dict):
+        if not isinstance(entry, dict) or entry.get("answer_source") == "controller":
             continue
         for field in ("question", "answer"):
             text = str(entry.get(field) or "").strip()
@@ -40593,27 +40528,6 @@ def _reference_clarification_answer_text(state: Dict[str, Any]) -> str:
             )
         ):
             chunks.append(answer)
-    clarification = state.get("clarification") if isinstance(state.get("clarification"), dict) else {}
-    for item in clarification.get("last_answers") or []:
-        if not isinstance(item, dict):
-            continue
-        question = str(item.get("question") or "").strip()
-        answer = str(item.get("answer") or "").strip()
-        text = f"{question}\n{answer}".strip().lower()
-        if any(
-            token in text
-            for token in (
-                "reference asset",
-                "download",
-                "openspliceai",
-                "splice-evaluation",
-                "splicetransformer",
-                "install splice",
-                "assets installed",
-                "ensembl species",
-            )
-        ):
-            chunks.append(answer)
     return "\n".join(chunk for chunk in chunks if chunk).strip()
 
 
@@ -41158,23 +41072,10 @@ def _request_text_with_clarification_history(
     embedded_history = _embedded_parent_clarification_text(raw_request)
     if embedded_history:
         parts.append(embedded_history if include_questions else _clarification_answers_only_text(embedded_history))
-    for history_key in ("clarification_qa_history", "clarification_history"):
-        history = state.get(history_key)
-        if not isinstance(history, list):
-            continue
-        for item in history:
-            if not isinstance(item, dict):
-                continue
-            if isinstance(item.get("answers"), list):
-                for answer_item in item.get("answers") or []:
-                    if isinstance(answer_item, dict):
-                        if include_questions:
-                            parts.append(str(answer_item.get("question") or ""))
-                        parts.append(str(answer_item.get("answer") or ""))
-            else:
-                if include_questions:
-                    parts.append(str(item.get("question") or ""))
-                parts.append(str(item.get("answer") or ""))
+    for item in _clarification_qa_history(state):
+        if include_questions:
+            parts.append(item["question"])
+        parts.append(item["answer"])
     return " ".join(part for part in parts if part)
 
 
@@ -48185,9 +48086,7 @@ def _resolved_target_consistency_review_payload(
 ) -> Dict[str, Any]:
     records = _compact_resolved_target_materialization_records(structured_goal)
     clarification_history = []
-    for item in state.get("clarification_qa_history") or []:
-        if not isinstance(item, dict):
-            continue
+    for item in _clarification_qa_history(state):
         clarification_history.append(
             {
                 "question": str(item.get("question") or "").strip(),
@@ -57448,32 +57347,26 @@ def submit_clarification_answers(
 
     pending_questions = state.get("pending_questions")
     pending_questions_list = pending_questions if isinstance(pending_questions, list) else []
-    if from_caller:
-        from .clarification_identity import match_caller_replies
+    if not pending_questions_list:
+        return {"status": "fatal_error", "error": "no_pending_clarification"}
+    normalized_answers = match_caller_replies(pending_questions_list, answers)
+    if not normalized_answers:
+        return {
+            "status": "needs_user_input",
+            "stop_reason": "clarification_answers_mismatch",
+            "pending_questions": pending_questions_list,
+            "progress": "Please supply one answer for each question currently displayed.",
+        }
+    for entry in normalized_answers:
+        refs = _clarification_evidence_refs(entry)
+        entry.pop("evidence_refs", None)
+        if refs:
+            entry["evidence_refs"] = refs
 
-        if not pending_questions_list:
-            return {"status": "fatal_error", "error": "no_pending_clarification"}
-        normalized_answers = match_caller_replies(pending_questions_list, answers)
-        if not normalized_answers:
-            return {
-                "status": "needs_user_input",
-                "stop_reason": "clarification_answers_mismatch",
-                "pending_questions": pending_questions_list,
-                "progress": "Please supply one answer for each question currently displayed.",
-            }
-        for entry in normalized_answers:
-            refs = _clarification_evidence_refs(entry)
-            entry.pop("evidence_refs", None)
-            if refs:
-                entry["evidence_refs"] = refs
-    else:
-        normalized_answers = _normalize_clarification_answers(answers, pending_questions_list)
-        if not normalized_answers:
-            return {"status": "fatal_error", "error": "no_answers_provided"}
-
-    # The caller's identity must survive recovery from the first saved
-    # checkpoint. A second write could mislabel an older or unrelated answer.
-    source = "external_user" if from_caller else "controller"
+    # The controller has no access to this function. A direct API invocation
+    # does not confirm an external user's choice for the resolution fast path.
+    preserve_reply_sources(state)
+    source = "external_user" if from_caller else "api"
     clarification["answer_source"] = source
     history = state.get("clarification_history")
     if not isinstance(history, list):
@@ -57582,6 +57475,25 @@ def apply_clarification_to_goal(
     pending_apply = bool(clarification.get("pending_apply"))
     answers = clarification.get("last_answers")
     normalized_answers = answers if isinstance(answers, list) else []
+    if clarification.get("answer_source") == "controller" and pending_apply:
+        # A saved run can predate the separation between asking and answering.
+        # Keep the round in the audit trail, but ask before applying anything.
+        questions = state.get("pending_questions") or [
+            item["question"].strip() for item in normalized_answers
+            if isinstance(item, dict) and isinstance(item.get("question"), str) and item["question"].strip()
+        ]
+        if not questions:
+            return {"status": "fatal_error", "error": "missing_original_clarification_question"}
+        clarification["pending_apply"] = False
+        if clarification.get("kind") == "isoform_scope":
+            clarification["isoform_scope_confirmed"] = False
+        state.update(status="needs_user_input", phase="awaiting_clarification", pending_questions=questions)
+        state.pop("pending_clarification_issue_summary", None)
+        state.pop("pending_clarification_restart_stage", None)
+        _event(state, state["phase"], "The model supplied the saved answer. Waiting for a caller reply.")
+        _save_state(state_path, state, snapshot_reason="clarification_reopened")
+        return {"status": "needs_user_input", "state_path": str(_state_path_to_obj(state_path)),
+                "needs_user_input": True, "pending_questions": questions}
     # Prior answers remain in the history for provenance. A new question
     # needs its own reply, including when tools arrive together in one turn.
     if not pending_apply and state.get("pending_questions"):
@@ -57662,7 +57574,7 @@ def apply_clarification_to_goal(
                 **deepcopy(item), "kind":selection_kind, "ts":_timestamp(),
                 "request_effect":"augment",
                 "answer_source":clarification.get("answer_source", "controller")})
-        context["payload"]["qa_history"] = deepcopy(state["clarification_qa_history"])
+        context["payload"]["qa_history"] = _clarification_qa_history(state)
         _save_goal_payload(run_dir, context["payload"], goal, final)
         clarification.update(pending_apply=False, applied_at=_timestamp(), applied_restart_stage=resume_stage)
         state.pop("pending_clarification_restart_stage", None)
@@ -57756,8 +57668,8 @@ def apply_clarification_to_goal(
                 else "augment"
             ),
         }
-        if clarification.get("answer_source") == "external_user":
-            history_entry["answer_source"] = "external_user"
+        if clarification.get("answer_source") in ("external_user", "api"):
+            history_entry["answer_source"] = clarification["answer_source"]
         evidence_refs = _clarification_evidence_refs(item)
         if evidence_refs:
             history_entry["evidence_refs"] = evidence_refs
@@ -57765,6 +57677,7 @@ def apply_clarification_to_goal(
     if len(qa_history) > 300:
         qa_history = qa_history[-300:]
     state["clarification_qa_history"] = qa_history
+    qa_history = _clarification_qa_history(state)
     if scope_decision == "close_out_of_scope":
         return _finish_intake_out_of_scope(
             state=state,
