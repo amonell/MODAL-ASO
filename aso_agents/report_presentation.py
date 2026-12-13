@@ -269,7 +269,9 @@ def artifact_href(path, root):
 PROVISIONAL_NOTICE = "**The listed candidates are provisional because recommendation review is incomplete.**"
 EXPLORATORY_NOTICE = ("**The two RNA products share a reference transcript. "
                       "The site scores cannot establish selective reduction.**")
-PANEL_NOTICES = {"Provisional panel": PROVISIONAL_NOTICE, "Exploratory panel": EXPLORATORY_NOTICE}
+PANEL_NOTICES = {"Provisional panel": PROVISIONAL_NOTICE, "Exploratory panel": EXPLORATORY_NOTICE,
+                 "Check the transcript assignments": "**Check the transcript assignments before ranking. "
+                 "The current references cannot distinguish the requested products.**"}
 
 
 def append_shortlist_section(markdown, source, report_dir):

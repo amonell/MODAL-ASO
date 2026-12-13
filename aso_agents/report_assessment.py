@@ -76,6 +76,11 @@ def _empty_shortlist(shortlist, pool_count, include_rationale):
     """Describe the saved outcome without implying there are rows to inspect."""
     lines = ['# Recommendation outcome' if include_rationale else '## Selection checks']
     review = shortlist.get('review') or {}
+    if shortlist.get('status') == 'reference_conflict':
+        if include_rationale:
+            lines[0] = '# Check the transcript assignments'
+        else:
+            lines.append((shortlist.get('product_reference_limit') or {}).get('message') or review.get('summary', ''))
     if include_rationale:
         lines.extend(review[key] for key in ('summary', 'size_reason') if review.get(key))
     if not isinstance(shortlist.get('records'), list):
@@ -83,7 +88,9 @@ def _empty_shortlist(shortlist, pool_count, include_rationale):
     elif shortlist.get('status') == 'awaiting_size_preference':
         lines.append('Choose a shortlist size to complete selection. The full assessed pool is available.')
     else:
-        if include_rationale and type(pool_count) is int and pool_count > 0:
+        if shortlist.get('status') == 'reference_conflict':
+            lines.append('No ASOs were selected.')
+        elif include_rationale and type(pool_count) is int and pool_count > 0:
             unit = 'ASO' if pool_count == 1 else 'ASOs'
             lines.append(f'The assessed pool contained {pool_count} eligible {unit}. No ASOs were selected.')
         elif include_rationale and pool_count == 0 and type(pool_count) is int:

@@ -424,6 +424,11 @@ def project_run(run_dir, *, goal=None, kind='design', request=None):
     pool = with_native_ranks(pool)
     selected = read_record(_root_file(root,'recommended_shortlist.json'))
     generated = read_record(_root_file(root,'generated_aso_set.json'))
+    # A saved empty list is an outcome. A previous generated export may
+    # predate the updated input, so its choices and verdict cannot fill it.
+    if selected.get('records') == []:
+        generated = {} if generated.get('rows') else {
+            key: value for key, value in generated.items() if key != 'recommendation_review'}
     panel = selected.get('records') or generated.get('rows') or []
     review = selected.get('review') or generated.get('recommendation_review') or {}
     provisional = review.get('status') in {'pending', 'skipped', 'unavailable'} or (
@@ -658,7 +663,7 @@ def project_run(run_dir, *, goal=None, kind='design', request=None):
             result['shortlist_exon_notes'] = notes
     result['recommendation_review'] = {key: review[key] for key in (
         'status', 'summary', 'size_reason', 'reviewer', 'eligible_molecule_count',
-        'reviewed_molecule_count', 'reviewed_binding_record_count', 'draft_molecule_count',
+        'reviewed_molecule_count', 'compared_molecule_count', 'reviewed_binding_record_count', 'draft_molecule_count',
         'provisional_molecule_count', 'draft_comparison', 'failure_code', 'failure_details',
         'review_strategy', 'review_coverage', 'selection_process') if key in review}
     from .report_approaches import project_approaches

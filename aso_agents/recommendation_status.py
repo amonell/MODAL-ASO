@@ -28,6 +28,9 @@ def review_notice(review: dict, count: int | None = None) -> str:
     status = review.get('status')
     if status in {None, 'completed', 'no_eligible_candidates'}:
         return ''
+    if status == 'reference_conflict':
+        return ('No panel was ranked. Check the transcript assignments. The references do not distinguish '
+                'the RNA to reduce from one requested for preservation. The report retains the assessed pool.')
     panel = (f' {count} provisional ASO{" is" if count == 1 else "s are"} available in the report.' if count else
              ' The report contains the available candidate evidence.')
     if status == 'skipped':
@@ -59,5 +62,5 @@ def completion_review(run_dir, artifacts=None) -> dict:
     records = payload.get('records')
     count = len(records) if isinstance(records, list) else None
     return {**{key: review[key] for key in ('status', 'failure_code', 'draft_molecule_count', 'draft_comparison',
-                'reviewed_molecule_count', 'eligible_molecule_count') if key in review},
+                'reviewed_molecule_count', 'eligible_molecule_count', 'compared_molecule_count') if key in review},
             'panel_count': count, 'completion_notice': review_notice(review, count)}

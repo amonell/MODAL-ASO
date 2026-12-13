@@ -411,8 +411,10 @@ def write_assessment_artifacts(pool, selected, goal, directory, *, review=None):
     minimum = goal.get("candidate_minimum")
     shortfall = max(0,minimum-len(records)) if type(minimum) is int else 0
     from .splice_priority_scope import product_reference_limit
-    limit = product_reference_limit(goal) if records else None
-    shortlist = {"version":VERSION,"status":("no_recommended_candidates" if not shortlisted and pool and review.get("status") == "completed"
+    blocked = review.get("status") == "reference_conflict" and not records
+    limit = product_reference_limit(goal) if records or blocked else None
+    shortlist = {"version":VERSION,"status":("reference_conflict" if blocked
+        else "no_recommended_candidates" if not shortlisted and pool and review.get("status") == "completed"
         else "no_eligible_candidates" if not shortlisted else "insufficient_eligible_candidates" if shortfall
         else "provisional" if limit or review.get('status') in {'pending', 'unavailable', 'skipped'} else "ready"),
         "review": review,
@@ -420,7 +422,8 @@ def write_assessment_artifacts(pool, selected, goal, directory, *, review=None):
             "motifs":"Only applicable or explicit user flags affect ordering; published flags never imply universal toxicity",
             "duplex_reference":"Descriptive reference proxy; never maximized as a potency score",
             "cryptic_splice_evidence":"Review flags with exact genomic scope; no validated biological cutoff is assumed"},
-        "selection_policy":("llm_evidence_review_with_checked_constraints" if review.get("status") == "completed"
+        "selection_policy":("awaiting_distinct_product_evidence" if blocked
+                            else "llm_evidence_review_with_checked_constraints" if review.get("status") == "completed"
                             else "hard_constraints_then_evidence_triage_with_explicit_objective_precedence"),
         "pool_artifact":str(pool_path),"pool_sha256":file_sha256(pool_path),
         "count":len(records),"requested_count":goal.get("candidate_limit"),"minimum_count_shortfall":shortfall,"records":records}

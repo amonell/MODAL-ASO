@@ -47,6 +47,21 @@ by the panel contract receive full review before publication. Material contrary
 evidence can reopen selection. Unproductive exploration expands into the existing
 full-library reviewer, with progress and saved receipts.
 
+If the model proposes no candidates, first check the review status. A
+`reference_conflict` means the RNA to reduce and one to preserve have the
+same transcript and exon boundaries in the supplied records. Every proposed
+change concerns a shared site. The software checks the current references,
+the requested programs and every eligible record before stopping automatic
+review for this reason. Inspect the assignments and the feature that separates
+the two products. Repeating the review with identical references cannot supply
+the missing distinction.
+
+In this case, the report gives the number compared and the number eligible.
+The full assessment remains available. No list is ranked and the requested
+minimum remains unmet. This outcome says nothing about whether an individual
+ASO would work. A request to review all eligible candidates still receives
+the full review.
+
 Query exploration applies above 128 eligible molecules or the normal comparison
 packet limit. Small libraries and all-eligible panel requests retain direct review.
 The full assessed library remains available throughout. Two fresh reviews can
