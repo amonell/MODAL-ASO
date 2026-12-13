@@ -5,6 +5,7 @@ from aso_agents.structured_model_output import load_model_json
 from aso_agents.model_defaults import DEFAULT_MODEL, RoleOutputLimit
 from aso_agents.provider_recovery import ProviderInterruption, interrupt, interruptible_turn
 from aso_agents.route_outcomes import primary_viability
+from aso_agents.route_request import ranker_context, response_evidence, response_summary, saved_request
 from aso_agents.paths import runs_root as managed_runs_root
 import csv
 import asyncio
@@ -6537,6 +6538,8 @@ def _compact_route_goal_for_report(goal: Any) -> Optional[Dict[str, Any]]:
         "primary_effect",
         "rationale",
         "ranking_confidence",
+        "ranking_option_count",
+        "ranking_evidence_basis",
         "ranking_model",
         "routing_selection_source",
         "observed_max_abs_delta",
@@ -9352,9 +9355,8 @@ def _build_route_ranker_payload(
     return {
         "gene_symbol": structured_goal.get("gene_symbol"),
         "gene_id": structured_goal.get("gene_id"),
-        "user_request": structured_goal.get("user_request") or structured_goal.get("request"),
+        **ranker_context(structured_goal, routing_job),
         "intent": structured_goal.get("intent"),
-        "job": deepcopy(routing_job),
         "isoform_objectives": {key: value for key, value in isoform_objectives.items() if value},
         "splice_site_plan": compact_splice_plan[:24],
         "strategy_analysis_excerpt": _routing_llm_excerpt(strategy_analysis.get("analysis")),
@@ -9491,7 +9493,7 @@ def _explicit_user_requested_rescue_ranked_routes(
                 "label": label,
                 "direction": direction,
                 "rationale": (
-                    "User-requested explicit target window retained for per-site audit as a low-confidence route. "
+                    "Fixed target window retained for per-site audit as a low-confidence route. "
                     + reason
                 )[:260],
                 "confidence": "low",
@@ -9634,7 +9636,7 @@ def _omitted_objective_route_entries(
         elif matched:
             rationale = f"Retained omitted route because it aligns with requested isoform shifts ({matched})."
         elif explicit_user_scope:
-            rationale = "Retained omitted explicit user-requested target window for per-site audit."
+            rationale = "Retained the fixed target window for per-site audit."
         else:
             rationale = "Retained omitted route because it is in the job candidate site set for a mixed isoform objective."
         annotated["ranking_rationale"] = rationale[:260]
@@ -9795,7 +9797,7 @@ def _rank_routing_entries_with_llm(
             llm_output["ranked_routes"] = rescued_ranked
             llm_output["ranking_summary"] = (
                 str(llm_output.get("ranking_summary") or "").strip()
-                or "Retained explicit user-requested route candidates as low-confidence per-site audit outputs."
+                or "Retained fixed target windows for review with low confidence."
             )
             llm_output.setdefault("excluded_routes", [])
             llm_output["explicit_user_requested_rescue_applied"] = True
@@ -9889,8 +9891,13 @@ def _rank_routing_entries_with_llm(
     for idx, entry in enumerate(ordered_entries, 1):
         entry["llm_route_rank"] = idx
         entry["ranking_model"] = ranking_model
+        entry["ranking_option_count"] = len(serialized_entries)
+        raw = str(entry.get("ranking_rationale") or "")
+        entry["ranking_rationale"] = response_evidence(entry, raw)
+        if entry["ranking_rationale"] != raw:
+            entry["ranking_evidence_basis"] = "site_attribution_unverified"
 
-    ranking_summary = str(llm_output.get("ranking_summary") or "").strip()
+    ranking_summary = response_summary(str(llm_output.get("ranking_summary") or "").strip())
     if strategy_priority_applied:
         ordered = ", ".join(strategy_priority[: min(4, len(strategy_priority))])
         ranking_summary = (
@@ -52997,6 +53004,8 @@ def _build_atomic_routing_plan(
             "primary_effect": primary_effect,
             "primary_targets": [primary_label],
             "rationale": str(target.get("ranking_rationale") or "").strip(),
+            "ranking_option_count": target.get("ranking_option_count"),
+            "ranking_evidence_basis": target.get("ranking_evidence_basis"),
             "ranking_confidence": str(target.get("ranking_confidence") or "").strip() or None,
             "ranking_model": str(target.get("ranking_model") or ranking_result.get("ranking_model") or ROUTE_RANKER_MODEL),
             "routing_selection_source": str(target.get("routing_selection_source") or "").strip() or None,
@@ -53225,6 +53234,7 @@ def tool_build_routing_plan(
             structured_goal=structured_goal,
             job=job,
         )
+        job_goal["_ranking_request"] = saved_request(run_dir, context)
         planning = _build_atomic_routing_plan(
             structured_goal=job_goal,
             scored_path=scored_path,

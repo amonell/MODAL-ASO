@@ -2529,6 +2529,8 @@ def _route_goal_rows(strategy_router: Dict[str, Any], run_root: Optional[Path], 
                 "opposite_delta": (None if goal.get("observed_support") == 0
                                    else goal.get("observed_opposite_max_delta")),
                 "confidence": goal.get("ranking_confidence"),
+                "ranking_option_count": goal.get("ranking_option_count"),
+                "ranking_evidence_basis": goal.get("ranking_evidence_basis"),
                 "csv_path": _relative_report_path(goal.get("csv_path") or goal.get("output_path"), run_root),
                 "rationale": goal.get("rationale"),
                 "empty_reason": empty_route_reason(goal),
@@ -3038,7 +3040,13 @@ def _build_design_output_summary_markdown(report_payload: Dict[str, Any]) -> str
         if first_has_candidates:
             rationale = _stringify(route_rows[0].get("rationale"))
             if rationale:
-                lines.extend(["", "### Why this predicted response ranked first", "", rationale])
+                options = route_rows[0].get("ranking_option_count")
+                heading = "Why this predicted response ranked first"
+                if type(options) is int and options == 1:
+                    heading = "Only one predicted response reached this ranking step"
+                elif route_rows[0].get("ranking_evidence_basis") == "site_attribution_unverified":
+                    heading = "Evidence for the first predicted response"
+                lines.extend(["", "### " + heading, "", rationale])
     else:
         lines.append(f"These ASOs are designed to occupy the requested sites in {gene} RNA. The tables show each sequence and its binding position.")
     lines.append("")

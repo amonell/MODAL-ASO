@@ -9472,7 +9472,8 @@ def test_route_ranker_rescues_explicit_user_window_when_llm_excludes_all(monkeyp
     assert "error" not in result
     assert result["ranked_entries"][0]["position"] == 100
     assert result["ranked_entries"][0]["ranking_confidence"] == "low"
-    assert "User-requested explicit target window" in result["ranked_entries"][0]["ranking_rationale"]
+    assert "Fixed target window" in result["ranked_entries"][0]["ranking_rationale"]
+    assert "User-requested" not in result["ranked_entries"][0]["ranking_rationale"]
     output = json.loads((tmp_path / "llm_route_ranking_output.json").read_text(encoding="utf-8"))
     assert output["explicit_user_requested_rescue_applied"] is True
 
