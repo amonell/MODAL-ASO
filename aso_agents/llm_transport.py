@@ -91,6 +91,13 @@ class TransportRetryPolicy:
             raise ValueError("transport retry delays must be finite, positive, and ordered")
         return policy
 
+    def final_provider_pause(self, delay: float, status: int | None, reason: str | None) -> bool:
+        """Let peers observe the last rate limit, even when this caller is done."""
+        return delay <= self.budget_seconds and (
+            status in {429, 529}
+            or reason in {"rate_limit_error", "rate_limit_exceeded", "provider_overloaded", "overloaded_error"}
+        )
+
     def delay(self, attempt: int, details: Mapping[str, Any]) -> float:
         headers = details.get("headers", {})
         hint = retry_after_seconds(headers)

@@ -801,7 +801,10 @@ def _create_response_once(payload: Mapping[str, Any], config: ProviderConfig) ->
                     retrying_reservation = True
                     if delay <= retry_policy.budget_seconds:
                         defer_resource(reservation_resource, delay)
-                elif retry_policy.retries and eligible and (will_retry or not retry_only):
+                elif retry_policy.retries and eligible and (
+                    will_retry or not retry_only
+                    or retry_policy.final_provider_pause(delay, details.get("status_code"), reason)
+                ):
                     defer_resource(resource_name, delay)
                 details.update({
                     "attempt": attempt + 1, "will_retry": will_retry,
@@ -936,7 +939,9 @@ def _create_response_once(payload: Mapping[str, Any], config: ProviderConfig) ->
                     attempt < retry_policy.retries
                     and (retry_wait if recover else time.monotonic() - retry_started) + delay <= retry_policy.budget_seconds
                 )
-                if resource_name and retry_policy.retries and (will_retry or not retry_only):
+                if resource_name and retry_policy.retries and (
+                    will_retry or not retry_only or retry_policy.final_provider_pause(delay, None, reason)
+                ):
                     defer_resource(resource_name, delay)
                 details.update({
                     "attempt": attempt + 1, "will_retry": will_retry,

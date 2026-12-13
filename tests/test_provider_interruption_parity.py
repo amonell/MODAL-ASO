@@ -386,3 +386,57 @@ def test_new_request_respects_another_workers_cooldown_before_reserving_funds(
     monkeypatch.setattr(provider, "resource_cooldown_seconds", lambda key: 0)
     provider.create_response(PAYLOAD, config)
     assert steps == [("reserve", vendor)]
+
+
+@pytest.mark.parametrize("failure", ["anthropic", "router_http", "router_body"])
+def test_exhausted_rate_limit_still_publishes_the_final_pause(failure, direct, monkeypatch):
+    """A new worker must see the final rate limit even if this caller cannot retry."""
+    from types import SimpleNamespace
+    from openai import RateLimitError
+
+    config, answers, calls = direct
+    monkeypatch.delenv("ASO_LLM_CALL_RESOURCE", raising=False)
+    if failure == "anthropic":
+        answers.extend([(429, {"type": "error", "error": {"type": "rate_limit_error", "message": "busy"}})] * 5)
+    else:
+        config = provider.get_provider_config({
+            "OPENROUTER_API_KEY": "test-only", "ASO_LLM_PROVIDER": "openrouter",
+            "OPENROUTER_ONLY_PROVIDERS": "fake/us", "OPENROUTER_PROVIDER_ORDER": "fake/us",
+        })
+
+        def create(**kwargs):
+            calls.append(kwargs)
+            error = {"code": "rate_limit_exceeded", "message": "busy"}
+            if failure == "router_body":
+                return {"status": "failed", "error": error, "output": []}
+            response = httpx.Response(429, json={"error": error},
+                                      request=httpx.Request("POST", "https://service.invalid"))
+            raise RateLimitError("busy", response=response, body=error)
+
+        monkeypatch.setattr(provider, "_get_client", lambda *_: SimpleNamespace(
+            responses=SimpleNamespace(create=create)))
+    pauses = []
+    monkeypatch.setattr(provider, "defer_resource", lambda name, delay: pauses.append((name, delay)))
+    with evaluation_trace({}) as trace, pytest.raises(ProviderInterruption):
+        provider.create_response(PAYLOAD, config)
+    assert len(calls) == 4
+    assert len(pauses) == len(calls)
+    assert len(set(name for name, _ in pauses)) == 1
+    assert not trace.calls[-1]["transport_details"]["will_retry"]
+    assert trace.calls[-1]["transport_details"]["cooldown_seconds"] == round(pauses[-1][1], 3)
+
+
+@pytest.mark.parametrize("status,reason,delay,expected", [
+    (429, None, 5, True),
+    (529, None, 5, True),
+    (200, "overloaded_error", 5, True),
+    (200, "rate_limit_error", 5, True),
+    (None, "rate_limit_exceeded", 5, True),
+    (None, "provider_overloaded", 5, True),
+    (400, "invalid_prompt", 5, False),
+    (None, "server_error", 5, False),
+    (429, "rate_limit_exceeded", 10000, False),
+])
+def test_final_pause_is_bounded_and_only_for_shared_provider_pressure(status, reason, delay, expected):
+    policy = provider.TransportRetryPolicy(retries=3, budget_seconds=600)
+    assert policy.final_provider_pause(delay, status, reason) is expected
