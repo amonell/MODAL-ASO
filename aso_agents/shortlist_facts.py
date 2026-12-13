@@ -181,6 +181,19 @@ def repair_scope(issues, field_reviews):
     return result
 
 
+def wording_draft(previous):
+    """Keep the original evidence visible and outside a prose editor's output."""
+    from copy import deepcopy
+
+    text = deepcopy(previous)
+    sources = []
+    for item in text['recommendations']:
+        sources.append({'candidate_id': item['candidate_id'],
+                        'evidence_paths': item.pop('evidence_paths'),
+                        'comparison_evidence': item.pop('comparison_evidence')})
+    return {'previous_draft': text, 'fixed_citations': sources}
+
+
 def focus_repair(request):
     """Narrow a retry only if all reported problems belong to specific requested entries."""
     errors = request.get('corrections_needed')
