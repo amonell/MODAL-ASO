@@ -9,6 +9,8 @@ import hashlib
 from itertools import groupby
 import json
 
+from .response_records import RECORD_ENCODING, compact_records, record_fields
+
 
 ENCODING = "lossless_shared_json_v1"
 SEGMENTED_ENCODING = "lossless_shared_json_v2"
@@ -168,7 +170,7 @@ def encode_response_context(payload, *, min_shared_bytes=_MIN_SHARED_BYTES, grou
 def decode_response_context(document):
     """Expand our local representation for diagnostics and round-trip checks."""
     version = document.get("context_encoding")
-    if version not in (ENCODING, SEGMENTED_ENCODING):
+    if version not in (ENCODING, SEGMENTED_ENCODING, RECORD_ENCODING):
         raise ValueError("Unknown response context encoding")
     shared = document["shared_values"]
 
@@ -187,7 +189,9 @@ def decode_response_context(document):
             if identifier in stack or identifier not in shared:
                 raise ValueError("Cyclic or missing evidence reference")
             return decode(shared[identifier], (*stack, identifier))
-        if version == SEGMENTED_ENCODING and set(value) == {"$concat"}:
+        if version == RECORD_ENCODING and set(value) == {"$record"}:
+            return {name: decode(cell, stack) for name, cell in record_fields(document, value["$record"])}
+        if version in (SEGMENTED_ENCODING, RECORD_ENCODING) and set(value) == {"$concat"}:
             parts = value["$concat"]
             if not isinstance(parts, list) or not parts:
                 raise ValueError("Evidence segments must be a nonempty list")
@@ -200,27 +204,38 @@ def decode_response_context(document):
         if set(value) == {"$table"}:
             table = value["$table"]
             columns = table["columns"]
+            common = table.get("common", {}) if version == RECORD_ENCODING else {}
+            if not isinstance(common, dict) or set(columns).intersection(common):
+                raise ValueError("Invalid or overlapping common table fields")
             if len(set(columns)) != len(columns):
                 raise ValueError("Duplicate evidence table columns")
             rows = []
             for row in table["rows"]:
                 if len(row) != len(columns):
                     raise ValueError("Evidence table width mismatch")
-                rows.append({key: decode(child, stack) for key, child in zip(columns, row)})
+                row_data = {key: decode(child, stack) for key, child in zip(columns, row)}
+                row_data.update({key: decode(child, stack) for key, child in common.items()})
+                rows.append(row_data)
             return rows
         return {key: decode(child, stack) for key, child in value.items()}
 
     return decode(document["context"])
 
 
-def render_response_context(payload, *, group_mixed=True):
+def render_response_context(payload, *, group_mixed=True, share_records=False):
     """Keep ordinary inputs plain and use sharing only when it saves context."""
     plain = _dump(payload)
-    reserved = isinstance(payload, dict) and payload.get("context_encoding") in (ENCODING, SEGMENTED_ENCODING)
+    reserved = isinstance(payload, dict) and payload.get("context_encoding") in (ENCODING, SEGMENTED_ENCODING, RECORD_ENCODING)
     if not reserved and len(plain.encode("utf-8")) < 24_000:
         return plain
-    encoded = _dump(encode_response_context(payload, group_mixed=group_mixed))
-    return encoded if reserved or len(encoded.encode("utf-8")) < len(plain.encode("utf-8")) else plain
+    document = encode_response_context(payload, group_mixed=group_mixed)
+    encoded = _dump(document)
+    best = encoded if reserved or len(encoded.encode("utf-8")) < len(plain.encode("utf-8")) else plain
+    if share_records and group_mixed and len(best.encode("utf-8")) >= 240_000:
+        compact = _dump(compact_records(document))
+        if len(compact.encode("utf-8")) * 10 <= len(best.encode("utf-8")) * 9:
+            return compact
+    return best
 
 
 def panel_reference_alignment_summary(row):

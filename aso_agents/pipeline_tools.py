@@ -19510,7 +19510,9 @@ async def _run_workbench_response_batch_once(payload: Dict[str, Any], *, artifac
 async def _compose_workbench_response_batch(payload: Dict[str, Any], *, archive=None, initial_response=None, initial_findings=None) -> Dict[str, Any]:
     from .response_artifacts import preserve_interrupted_review
     from .response_contracts import response_contract_errors
-    from .response_context import render_response_context
+    from functools import partial
+    from .response_context import render_response_context as render_context
+    render_response_context = partial(render_context, share_records=payload.get("task_type") == "evaluate_existing_aso_set")
     from .response_delivery import (evaluation_delivery_schema, normalize_evaluation_delivery,
                                     normalize_panel_ranking_rationales,
                                     normalize_structured_assessment_markdown)

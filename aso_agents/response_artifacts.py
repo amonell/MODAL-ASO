@@ -26,7 +26,7 @@ def write_json(path, value):
 def implementation_identity():
     directory = Path(__file__).parent
     names = ('pipeline_tools.py', 'response_artifacts.py', 'response_contracts.py',
-             'response_context.py', 'response_assembly.py', 'evaluation_response_audit.py',
+             'response_context.py', 'response_records.py', 'response_assembly.py', 'evaluation_response_audit.py',
              'evaluation_evidence.py', 'evaluation_report.py', 'workbench_response_agent.py',
              'llm_provider.py', 'report_recovery.py')
     return {name: hashlib.sha256((directory / name).read_bytes()).hexdigest() for name in names}

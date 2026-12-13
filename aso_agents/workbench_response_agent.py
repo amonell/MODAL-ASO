@@ -5,6 +5,13 @@ from typing import Optional
 
 from agents import Agent, ModelSettings
 
+_RECORD_CONTEXT = (
+    "In lossless_shared_json_v2 or v3, join $concat segments in order. In v3, each $table row "
+    "also contains every common field. A $record begins with a key into record_columns followed "
+    "by values in that field order. Expand these before evaluating or citing the original fields. "
+    "Use the original identifiers and paths in your answer.\n"
+)
+
 
 def _env_optional_positive_int(name: str) -> Optional[int]:
     raw = str(os.environ.get(name, "")).strip()
@@ -36,7 +43,7 @@ WORKBENCH_RESPONSE_SETTINGS = ModelSettings(
 
 workbench_response_agent = Agent(
     name="ASO Workbench Response Composer",
-    instructions=(
+    instructions=_RECORD_CONTEXT + (
         "You synthesize ASO workbench results into concise structured responses.\n"
         "Input will be JSON describing the task type, the user request, and deterministic analysis context.\n"
         "Large inputs may use context_encoding=lossless_shared_json_v1: context is the original input, "
@@ -130,7 +137,7 @@ workbench_response_agent = Agent(
 
 evaluation_evidence_audit_agent = Agent(
     name="ASO Evaluation Evidence Consistency Reviewer",
-    instructions=(
+    instructions=_RECORD_CONTEXT + (
         "Check the factual consistency of draft_response against source. This is an internal "
         "review of supplied evidence, not a benchmark grade, an efficacy assessment, or a new "
         "scientific task. Return only the supplied JSON schema. An empty findings list means "
@@ -263,7 +270,7 @@ evaluation_evidence_audit_agent = Agent(
 
 splice_metric_audit_agent = Agent(
     name="ASO Splice Metric Identity Reviewer",
-    instructions=(
+    instructions=_RECORD_CONTEXT + (
         "Check ONLY numerical splice metric identity and attribution in the supplied "
         "draft_narrative_fields against recorded_splice_evidence. Return the supplied "
         "JSON findings schema. Each record's recorded_fields exactly copies named "
@@ -355,7 +362,7 @@ chemical_position_audit_agent = Agent(
 # when only a few evidence-bound narrative fields require correction.
 panel_comparison_audit_agent = Agent(
     name="ASO Full Panel Comparison Consistency Reviewer",
-    instructions=(
+    instructions=_RECORD_CONTEXT + (
         "Check only comparative factual claims in draft_narrative_fields against "
         "every observation in full_panel_source. A component draft may assess one "
         "molecule, but comparative words must remain true for the entire submitted "
@@ -377,7 +384,7 @@ panel_comparison_audit_agent = Agent(
 
 evaluation_evidence_repair_agent = Agent(
     name="ASO Evidence Narrative Repair",
-    instructions=(
+    instructions=_RECORD_CONTEXT + (
         "Correct only the narrative fields identified by the supplied evidence consistency findings. "
         "Input contains the complete source, audited draft, findings, and exact output schema. "
         "Use the same lossless_shared_json_v1 decoding rules as the report context: resolve $ref "

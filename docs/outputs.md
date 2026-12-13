@@ -114,6 +114,12 @@ retains the measurements and exclusion reasons.
 
 Splice scores describe modeled changes at the evaluated junctions. OligoAI scores describe predicted in vitro inhibition under the reported dose, delivery and chemistry conditions. Reports separate these predictions from sequence matches, off-target evidence and experimental measurements.
 
+## Check the evidence sent for review
+
+Large reports for supplied panels can repeat the same fields across thousands of records. The run retains the full source. In a saved model request, `lossless_shared_json_v3` lists recurring fields once in `record_columns`. Each `$record` names its field list first, then gives the corresponding values in order. Every row of a `$table` includes that table's `common` fields. Different rows can still distinguish a missing field, a null value and a measured zero.
+
+To check an archived request, parse the JSON string in its `prompt` field. For a document with a supported `context_encoding`, call `aso_agents.response_context.decode_response_context(document)`. The expanded data contain the original observation IDs and citation paths. A document without an encoding already contains the data directly. Check an individual observation against the saved source for that part of the report.
+
 ## Resume a paused request
 
 When a run needs an answer, the terminal prints its state path. Resume with:
