@@ -197,7 +197,7 @@ def projected_facts(records, original_facts):
     result = {}
     for record in records:
         if record.get('kind') == 'fact_bundle':
-            result.update(dict(_leaves(record['value'], record['path'])))
+            result.update(_leaves(record['value'], record['path'], source_facts=original_facts))
             continue
         by_path[record['path']].append(record)
     for path, parts in by_path.items():
@@ -330,7 +330,8 @@ def audit_source_page(entry, payload, directory, configuration, call):
         complete = []
         for record in cited_records:
             if record.get('kind') == 'fact_bundle':
-                complete.extend(path for path, _ in _leaves(record['value'], record['path']))
+                complete.extend(path for path, _ in _leaves(
+                    record['value'], record['path'], source_facts=entry['facts']))
             elif 'kind' not in record:
                 complete.append(record['path'])
         sources = []

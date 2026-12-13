@@ -88,14 +88,22 @@ def fact_id(pointer):
     return 'f_' + digest(pointer)[:12]
 
 
-def _leaves(value, path=''):
+def _leaves(value, path='', *, source_facts=None):
+    # When expanding a bundle, stop at the original source keys. The catalog
+    # can store a digest, length and description together at a single pointer.
+    # Descending into that value invents three unresolvable citation paths.
+    if source_facts is not None and isinstance(value, (dict, list)) and path in source_facts:
+        original = source_facts[path]
+        if value is original or digest(value) == digest(original):
+            yield path, value
+            return
     if isinstance(value, dict) and value:
         for key, child in value.items():
             escaped = key.replace('~', '~0').replace('/', '~1')
-            yield from _leaves(child, path + '/' + escaped)
+            yield from _leaves(child, path + '/' + escaped, source_facts=source_facts)
     elif isinstance(value, list) and value and any(isinstance(v, dict) for v in value):
         for index, child in enumerate(value):
-            yield from _leaves(child, path + '/' + str(index))
+            yield from _leaves(child, path + '/' + str(index), source_facts=source_facts)
     else:
         yield path, value
 
