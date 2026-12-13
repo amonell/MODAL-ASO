@@ -45,7 +45,18 @@
     {
       "id": "coordinate_convention",
       "request": "What does a single-base BED interval [9,10) correspond to in 1-based coordinates? Explain why the width is one.",
-      "gold": {"type":"answer","example":"The base is position 10 in 1-based notation. The BED start is included and its end is excluded.","require":["(?:position|base|coordinate)\\s*(?:is\\s*)?10\\b|\\b10\\s*(?:in (?:1|one)[- ]based|(?:\\.\\.|[-–])\\s*10\\b)","\\bhalf[\u2010\u2011\u2013 -]open\\b|\\b(?:exclusive|excluded)\\s+(?:end(?:point)?|upper bound)\\b|\\b(?:end(?:point)?|upper bound)[\\s-]+(?:(?:is|was)\\s+)?(?:exclusive|excluded|not (?:included|counted))\\b|\\b(?:does not include|excludes?|excluding|not (?:including|counting)),?\\s+(?:(?:the|its)\\s+)?(?:end(?:point)?|upper bound|10)\\b"]}
+      "gold": {
+        "type": "answer",
+        "example": "The base is position 10 in 1-based notation. The BED start is included and its end is excluded.",
+        "require": [
+          "(?:position|base|coordinate)\\s*(?:is\\s*)?10\\b|\\b10\\s*(?:in (?:1|one)[- ]based|(?:\\.\\.|[-–])\\s*10\\b)",
+          "\\bhalf[‐‑– -]open\\b|\\b(?:exclusive|excluded)\\s+(?:ends?|(?:right )?endpoints?|upper bounds?)\\b|\\b(?:ends?|(?:right )?endpoints?|upper bounds?)[\\s-]+(?:(?:is|was|are|were)\\s+)?(?:exclusive|excluded|not (?:included|counted))\\b|\\b(?:does not include|excludes?|excluding|not (?:including|counting)),?\\s+(?:(?:the|its)\\s+)?(?:end(?:point)?s?|upper bounds?|10)\\b"
+        ],
+        "reject": [
+          "\\b(?:BED\\s+|zero[- ]based\\s+|0[- ]based\\s+)(?:interval\\s+)?(?:ends?|(?:right )?endpoints?|upper bounds?)\\s+(?:(?:is|was|are|were)\\s+)?(?:inclusive|included|counted|not (?:excluded|exclusive))\\b",
+          "\\b(?:BED\\s+|zero[- ]based\\s+|0[- ]based\\s+)(?:interval\\s+)?(?:start(?:point)?s?|lower bounds?)\\s+(?:(?:is|was|are|were)\\s+)?(?:exclusive|excluded|not (?:included|counted))\\b"
+        ]
+      }
     },
     {
       "id": "choose_comparison_file",

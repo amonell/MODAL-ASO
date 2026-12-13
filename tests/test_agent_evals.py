@@ -174,6 +174,31 @@ def test_bed_answer_accepts_a_paraphrase_and_checks_the_correct_endpoint():
     assert grading.check_text("Position 10. The start is exclusive and the end is included.", gold)
 
 
+@pytest.mark.parametrize("reason", [
+    "BED starts are 0-based and ends are exclusive.",
+    "The upper bounds were excluded.",
+    "BED intervals have exclusive right endpoints.",
+    "The upper bound is not counted.",
+])
+def test_endpoint_rule_allows_singular_and_plural_explanations(reason):
+    gold = suite.load_suite()[0]["coordinate_convention"]["gold"]
+    assert not grading.check_text(f"Position 10. Width 10 − 9 = 1. {reason}", gold)
+    assert grading.check_text(f"Position 9. {reason}", gold)
+
+
+@pytest.mark.parametrize("reason", [
+    "BED starts are exclusive.",
+    "The BED right endpoints are inclusive, despite half-open notation.",
+    "The ends are inclusive.",
+    "BED is half-open. BED ends are included.",
+    "BED starts are excluded and ends are exclusive.",
+    "BED upper bounds are not excluded. It is half-open.",
+])
+def test_endpoint_rule_rejects_wrong_boundary_or_contradiction(reason):
+    gold = suite.load_suite()[0]["coordinate_convention"]["gold"]
+    assert grading.check_text(f"Position 10. {reason}", gold)
+
+
 def test_screen_scope_requires_an_explicit_zero_result_distinguished_from_unavailable():
     gold = suite.load_suite()[0]["screen_scope"]["gold"]
     assert not grading.check_text("A blank means no count was recorded. A measured zero means "
