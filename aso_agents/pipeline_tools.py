@@ -2,7 +2,7 @@ from aso_agents.report_inventories import EXPRESSION_FIELDS, collect_stage_inven
 from aso_agents.delimited_tables import csv_field_capacity, open_table
 from aso_agents.structured_model_output import load_model_json
 from aso_agents.model_defaults import DEFAULT_MODEL, RoleOutputLimit
-from aso_agents.provider_recovery import ProviderInterruption
+from aso_agents.provider_recovery import ProviderInterruption, interrupt, interruptible_turn
 from aso_agents.route_outcomes import primary_viability
 from aso_agents.paths import runs_root as managed_runs_root
 import csv
@@ -1609,13 +1609,18 @@ def _target_context_clarification_question(structured_goal: Optional[Dict[str, A
 
 def _offtarget_expression_worker(initial_filter_json_path: str, structured_goal_json: str, output_queue: Any) -> None:
     try:
-        result = annotate_off_target_expression(
-            initial_filter_json_path=initial_filter_json_path,
-            structured_goal_json=structured_goal_json,
-        )
+        # Fork can inherit an active controller turn. Spawn starts without one.
+        # Convert either pause to a small, pickle-safe message for the parent.
+        with interruptible_turn():
+            result = annotate_off_target_expression(
+                initial_filter_json_path=initial_filter_json_path,
+                structured_goal_json=structured_goal_json,
+            )
         output_queue.put({"result": result})
+    except ProviderInterruption as pause:
+        output_queue.put({"interruption": {"reason": pause.reason, "pause_batch": pause.pause_batch}})
     except Exception as exc:
-        output_queue.put({"error": f"off_target_expression_failed: {exc}"})
+        output_queue.put({"error": f"off_target_expression_failed: {type(exc).__name__}"})
 
 
 def _run_offtarget_expression_with_timeout(
@@ -1667,6 +1672,13 @@ def _run_offtarget_expression_with_timeout(
         if worker.exitcode not in (0, None):
             return {"error": f"off_target_expression_worker_exited_nonzero: {worker.exitcode}"}
         return {"error": "off_target_expression_worker_no_result"}
+    if "interruption" in payload:
+        pause = payload["interruption"]
+        interrupt(
+            pause["reason"],
+            "The model did not finish reviewing the expression context.",
+            pause_batch=pause["pause_batch"],
+        )
     if payload.get("error"):
         return {"error": str(payload.get("error"))}
     result = payload.get("result")
@@ -37868,8 +37880,10 @@ def _score_provided_asos_with_existing_pipeline(
                 initial_filter_json_path=str(tiles_path),
                 structured_goal_json=json.dumps(eval_goal, ensure_ascii=False),
             )
+        except ProviderInterruption:
+            raise
         except Exception as exc:
-            expression_summary = {"error": f"off_target_expression_failed:{exc}"}
+            expression_summary = {"error": f"off_target_expression_failed: {type(exc).__name__}"}
     elif isinstance(off_target_summary, dict) and not off_target_summary.get("error"):
         expression_summary = {"status": "not_run", "reason": "no_off_target_hits_within_recorded_scope"}
     if isinstance(expression_summary, dict):

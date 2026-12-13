@@ -105,6 +105,10 @@ For streamed replies, the client waits for the final event before using any text
 
 An unresolved interruption returns `status=interrupted`, a reason, a state path and CLI exit code 75. After resolving the provider issue, use the path from that receipt to resume the last saved stage.
 
+If OpenRouter or Claude stops while the model is choosing the tissue or cell type, the run pauses. The parent process keeps the reason for the interruption, including any instruction to pause the batch. Use the same resume command as for other interrupted model calls.
+
+If the CELLxGENE Census itself is unreachable, the analysis can continue. The report marks off-target expression as unavailable. An unavailable measurement gives no evidence that expression was zero. The console shows a short notice and the run records the exception type without the request URL or a traceback.
+
 During safeguard review, each batch that yields verified decisions writes a checkpoint inside the current run. On resume, the reviewer checks the input, instructions, model, routing settings and reply digest, then validates the decisions again. A partially accepted batch can resume its correction request. The review audit marks reused turns and records a storage error if a checkpoint could not be written. Separate runs start with fresh reviews.
 
 ```bash

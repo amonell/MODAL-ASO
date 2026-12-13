@@ -102,6 +102,7 @@ from aso_agents.run_layout import canonical_run_path, ensure_run_parent, resolve
 from aso_agents.tiling_agent import emit_pipeline_config, collect_results_json
 from aso_agents.num_mismatch_agent import num_mismatch_agent
 from aso_agents.off_target_expression_agent import annotate_off_target_expression
+from aso_agents.provider_recovery import ProviderInterruption
 from aso_agents.parameter_constraints import (
     apply_parameter_constraints_to_goal,
     filter_tiles_json,
@@ -28431,8 +28432,10 @@ def _postprocess_gapmer_tiles(
             initial_filter_json_path=initial_tiles_path,
             structured_goal_json=json.dumps(structured_goal, ensure_ascii=False),
         )
+    except ProviderInterruption:
+        raise
     except Exception as exc:
-        expression_summary = {"error": f"off_target_expression_failed: {exc}"}
+        expression_summary = {"error": f"off_target_expression_failed: {type(exc).__name__}"}
     if isinstance(expression_summary, dict):
         gapmer_results.setdefault("initial_filtering", {})["off_target_expression"] = expression_summary
 
