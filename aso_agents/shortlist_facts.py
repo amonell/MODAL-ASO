@@ -354,20 +354,21 @@ def reference_error(catalog, candidate_id, pointer, reference_ids):
             'You can explain the gap in the supplied evidence without citing a missing measurement.')
 
 
-def resolve_citations(item, catalog, expand_reference, reference_ids):
+def resolve_citations(item, catalog, expand_reference, reference_ids, *, overview_links=None):
     """Expand all exact references together, or leave the unaccepted entry untouched."""
     owner = item['candidate_id']
     if owner not in catalog:
         return ['Use a selected candidate_id for every recommendation.']
     errors, evidence, comparisons = [], [], []
     for index, raw in enumerate(item['evidence_paths']):
-        pointer = expand_reference(raw)
+        pointer = expand_reference((overview_links or {}).get(owner, {}).get(raw, raw))
         problem = reference_error(catalog, owner, pointer, reference_ids)
         if problem:
             errors.append(f'{owner}/evidence_paths/{index}: {problem}')
         evidence.append(pointer)
     for index, ref in enumerate(item['comparison_evidence']):
-        pointer = expand_reference(ref['path'])
+        source = (overview_links or {}).get(ref['candidate_id'], {}).get(ref['path'], ref['path'])
+        pointer = expand_reference(source)
         problem = reference_error(catalog, ref['candidate_id'], pointer, reference_ids)
         if problem:
             errors.append(f'{owner}/comparison_evidence/{index}: {problem}')

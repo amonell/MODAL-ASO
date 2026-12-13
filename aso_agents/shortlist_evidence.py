@@ -245,8 +245,15 @@ def evidence_catalog(pool):
         entry['row_indices'].append(index)
         entry['eligible'] |= (row.get('candidate_assessment') or {}).get('selection_eligible') is True
         context = len(entry['row_indices']) - 1
-        from .candidate_export_evidence import export_context
+        from .candidate_export_evidence import export_context, primary_effect_index
         geometry = export_context(row)
+        effect = primary_effect_index(row)
+        if effect is not None:
+            effects = row['selected_effect_evidence']
+            label = effects[effect].get('label')
+            if (all(isinstance(item, dict) for item in effects)
+                    and sum(item.get('label') == label for item in effects) == 1):
+                entry.setdefault('overview_effect_indices', {})[str(context)] = effect
         from .shortlist_facts import binding_sources
         entry.setdefault('binding_sources', []).append(binding_sources(row, geometry, context))
         entry['coordinate_observations'].extend({'context': context, **item}

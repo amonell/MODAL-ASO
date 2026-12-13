@@ -20,6 +20,7 @@ from .artifact_io import write_json
 from .provider_recovery import ProviderInterruption, guard_provider_workers
 from .shortlist_timing import ReviewTiming, timed_component
 from .shortlist_citation_repair import INSTRUCTIONS as CITATION_INSTRUCTIONS, SourceCheck, apply_sources
+from .overview_sources import attach_overview_sources
 from .shortlist_facts import (apply_mismatch_findings, audit_reference_errors, count_edit_requirements,
     display_site_labels, focus_repair, has_fact_marker, merge_repair, missing_count_handles,
     recorded_site_labels, repeats_panel_text, wording_draft,
@@ -625,7 +626,11 @@ measurement tied to the requested outcome or a specific unresolved question.
 Leave unrelated counts in the supporting evidence.
 candidate_overviews summarizes the data using shorter labels. Take citations
 from the evidence table for the relevant member and context. Never construct a
-path from the overview labels. Missing and null values are unavailable. Cite a
+path from the overview labels. When overview_sources is present, use its cite
+value for the displayed field and the zero-based candidate index in available_for.
+The original path can support an exact copy displayed in the overview even if
+that field was omitted from a shorter comparison table. Use the ID of the
+original candidate for comparisons. Missing and null values are unavailable. Cite a
 recorded limitation when present. Leave absent measurements out of citations.
 When correcting an unsupported comparison, state the supported observation
 directly. Removing an inference gives no evidence for the opposite conclusion.
@@ -1634,6 +1639,7 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
         allowed = {e['id']: e for e in evidence_entries}
         phrases = verified_phrases(allowed, ids, binding_geometry)
         packet = compact_packet(evidence_entries, citation_numbers=True, include_overviews=True)
+        overview_links = attach_overview_sources(packet, allowed, MAX_PACKET_CHARACTERS)
         reference_paths = {key: path for fact in packet['facts'] for key, path in fact['paths'].items()}
         reference_ids = {path: key for key, path in reference_paths.items()}
         def expand_reference(path):
@@ -1704,7 +1710,8 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
                 if problem:
                     errors.append(field + ': ' + problem)
             for item in recommendations:
-                errors.extend(resolve_citations(item, allowed, expand_reference, reference_ids))
+                errors.extend(resolve_citations(item, allowed, expand_reference, reference_ids,
+                                                overview_links=overview_links))
             return errors
         payload = {'goal': context, 'selected_ids': ids, 'complete_panel': outline,
             'explanation_scope': _explanation_scope(outline, ids, batch_number, len(batches)),
@@ -1806,7 +1813,8 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
                         # earlier citations are prepended and duplicates removed.
                         errors = []
                         for item in patch['recommendations']:
-                            errors.extend(resolve_citations(deepcopy(item), allowed, expand_reference, reference_ids))
+                            errors.extend(resolve_citations(deepcopy(item), allowed, expand_reference, reference_ids,
+                                                            overview_links=overview_links))
                         if errors:
                             return errors
                     merged = merge(patch)
@@ -1828,6 +1836,7 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
                     repair_packet = {**packet, 'facts': [fact for fact in packet['facts'] if any(
                         cited == source or cited.startswith(source + '/') or source.startswith(cited + '/')
                         for source in fact['paths'].values() for cited in cited_paths)]}
+                    repair_packet.pop('overview_sources', None)
                 source_errors = audit_reference_errors(corrections, allowed, expand_reference, reference_ids)
                 draft_input = wording_draft(response) if wording_only else {'previous_draft': response}
                 patch = _call('repair', {**payload, 'evidence': repair_packet, **draft_input,
