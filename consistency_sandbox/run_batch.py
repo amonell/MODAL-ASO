@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import signal
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -13,7 +14,9 @@ from datetime import datetime, timezone
 
 SANDBOX = Path(__file__).resolve().parent
 REPO = SANDBOX.parent
-CASES = ("mef2c", "angpt2")
+PROMPTS = SANDBOX / "prompts"
+DEFAULT_CASES = ("mef2c", "angpt2")
+REPEAT_TIMEOUT_SECONDS = 20 * 60
 RUN_FLAGS = ("--mode", "agentic", "--agentic-max-steps", "120",
              "--router-max-steps", "25", "--router-log-tool-calls", "--raw-cli", "--no-stream-ui")
 RECORDED_SETTINGS = (
@@ -34,53 +37,160 @@ def read_prompt(path):
     return path.read_bytes().decode("utf-8")
 
 
+def exon_clarification_reply(question, prompt):
+    exon_numbers = r"\bexons?\s+(\d+)\b"
+    prompt_exons = list(dict.fromkeys(re.findall(exon_numbers, prompt, flags=re.IGNORECASE)))
+    asked_exons = re.findall(exon_numbers, question, flags=re.IGNORECASE)
+    if (not prompt_exons or not re.search(r"\bexons?\b", question, flags=re.IGNORECASE)
+            or not set(asked_exons) <= set(prompt_exons)):
+        return None
+    exons = list(dict.fromkeys(asked_exons)) or prompt_exons
+    transcript_id = r"ENST\d+(?:\.\d+)?"
+    numbering = re.search(rf"\b({transcript_id})\s+for exon numbering\b", prompt, re.IGNORECASE)
+    transcripts = list(dict.fromkeys(re.findall(transcript_id, prompt, flags=re.IGNORECASE)))
+    transcript = numbering[1] if numbering else transcripts[0] if len(transcripts) == 1 else None
+    reply = ", ".join(f"exon {number}" for number in exons).capitalize()
+    if transcript:
+        reply += f", using {transcript} for exon numbering"
+    reply += "."
+    for number in exons:
+        location = re.search(
+            rf"\bExon {number}\b[^.!?]*(?:GRCh\d+|hg\d+)\s+chr[\w]+:[\d,]+\s*[-–]\s*[\d,]+[^.!?]*",
+            prompt, flags=re.IGNORECASE,
+        )
+        if location:
+            reply += f" {location[0].strip()}."
+    return reply
+
+
+def run_repeat(command, run_dir, env):
+    result_path = run_dir / "result.json"
+    with (run_dir / "console.log").open("wb") as log:
+        with subprocess.Popen(
+            command, cwd=REPO, env=env, stdin=subprocess.DEVNULL,
+            stdout=log, stderr=subprocess.STDOUT, start_new_session=True,
+        ) as process:
+            try:
+                exit_code = process.wait(timeout=REPEAT_TIMEOUT_SECONDS)
+            except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
+                # The worker may be waiting on external tools in the same process group.
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                exit_code = process.wait()
+                if isinstance(exc, KeyboardInterrupt):
+                    raise
+                result = {
+                    "status": "fatal",
+                    "error": {
+                        "kind": "run_timeout",
+                        "timeout_seconds": REPEAT_TIMEOUT_SECONDS,
+                        "message": "Repeat exceeded the 20-minute wall-clock limit.",
+                    },
+                }
+                write_json(result_path, result)
+                return exit_code, result
+    result = json.loads(result_path.read_text(encoding="utf-8")) if result_path.exists() else {}
+    return exit_code, result
+
+
+class GapmerReportBlocked(SystemExit):
+    """Stop the worker before the controller can retry the blocked report."""
+
+
 def worker(run_dir, case, data_dir):
     sys.path.insert(0, str(REPO))
     from aso_agents.cli import _run
 
+    prompt = read_prompt(run_dir / "prompt.txt")
     reply_used = False
+    exon_reply_used = False
 
     def clarify(*, questions, context):
-        nonlocal reply_used
+        nonlocal reply_used, exon_reply_used
         question = questions[0] if len(questions) == 1 else ""
-        replay = (
+        replay_context = (
             case == "mef2c" and not reply_used
             and re.search(r"\b(tissue|cell type|disease model|broad baseline|biological context)\b",
                           question, flags=re.IGNORECASE)
             and not re.search(r"\b(transcript|genome build|assembly|coordinate|chemistry)\b",
                               question, flags=re.IGNORECASE)
         )
-        answer = read_prompt(run_dir / "reply.txt") if replay else None
-        reply_used = reply_used or bool(replay)
+        exon_replies = [exon_clarification_reply(question, prompt) for question in questions] if not exon_reply_used else []
+        answers = None
+        if replay_context:
+            answers = [{"question": question, "answer": read_prompt(run_dir / "reply.txt")}]
+            reply_used = True
+        elif exon_replies and all(exon_replies):
+            answers = [{"question": question, "answer": reply} for question, reply in zip(questions, exon_replies)]
+            exon_reply_used = True
         with (run_dir / "clarifications.jsonl").open("a", encoding="utf-8") as log:
-            log.write(json.dumps({"questions": questions, "context": context, "reply": answer},
+            log.write(json.dumps({"questions": questions, "context": context,
+                                  "reply": answers[0]["answer"] if answers else None,
+                                  "answers": answers},
                                  default=str) + "\n")
-        return [{"question": question, "answer": answer}] if answer is not None else None
+        return answers
 
     args = ["--output-dir", str(run_dir / "output"), *RUN_FLAGS]
     if data_dir:
         args.extend(["--data-dir", str(data_dir)])
-    return _run(
-        [*args, "--", read_prompt(run_dir / "prompt.txt")],
-        clarification_resolver=clarify,
-        result_callback=lambda result: write_json(run_dir / "result.json", result),
-    )
+    def stop_on_gapmer_report_block(event):
+        if event.get("type") != "tool_result" or event.get("tool") != "tool_build_report_payload":
+            return
+        result = event.get("result")
+        if (isinstance(result, dict) and result.get("status") == "blocked"
+                and result.get("error") == "design_execution_pending"
+                and result.get("requested_branches") == ["gapmer"]):
+            raise GapmerReportBlocked(result)
+
+    try:
+        return _run(
+            [*args, "--", prompt],
+            clarification_resolver=clarify,
+            result_callback=lambda result: write_json(run_dir / "result.json", result),
+            event_callback=stop_on_gapmer_report_block,
+        )
+    except GapmerReportBlocked as exc:
+        result = exc.code
+        write_json(run_dir / "result.json", {
+            "status": "fatal",
+            "state_path": result.get("state_path"),
+            "error": {
+                "kind": "gapmer_report_expectation",
+                "tool": "tool_build_report_payload",
+                "code": result["error"],
+                "requested_branches": result["requested_branches"],
+                "message": result.get("message"),
+            },
+        })
+        print("Report blocked: expected gapmer execution records.", flush=True)
+        return 1
 
 
 def main():
+    prompt_paths = {
+        path.stem: path for path in sorted(PROMPTS.glob("*.txt"))
+        if path.is_file() and not path.stem.endswith("_reply")
+    }
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--case", choices=CASES, action="append", help="Run only the specified cases")
+    parser.add_argument("--case", choices=tuple(prompt_paths), action="append",
+                        help="Run only the specified cases from the prompts folder")
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--data-dir", type=Path, help="Existing MODAL-ASO runtime data directory")
     parser.add_argument("--dry-run", action="store_true", help="Print the plan without starting MODAL-ASO")
     parser.add_argument("--worker", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
-    cases = tuple(dict.fromkeys(args.case or CASES))
+    cases = tuple(dict.fromkeys(args.case or DEFAULT_CASES))
     if args.repeats < 1:
         parser.error("--repeats must be positive")
     data_dir = args.data_dir.resolve() if args.data_dir else None
     if args.worker:
         return worker(args.worker, cases[0], data_dir)
+
+    for case in cases:
+        if case not in prompt_paths:
+            parser.error(f"missing prompt file for case {case!r}: {PROMPTS / (case + '.txt')}")
 
     batch_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     batch = SANDBOX / "captures" / batch_id
@@ -94,10 +204,12 @@ def main():
     if sys.platform != "linux":
         parser.error("run this script using the existing MODAL-ASO Python environment inside WSL2")
 
-    prompts = {case: read_prompt(SANDBOX / "prompts" / f"{case}.txt") for case in cases}
-    reply = read_prompt(SANDBOX / "prompts" / "mef2c_reply.txt") if "mef2c" in cases else None
+    prompts = {case: read_prompt(prompt_paths[case]) for case in cases}
+    reply = read_prompt(PROMPTS / "mef2c_reply.txt") if "mef2c" in cases else None
     env = os.environ.copy()
     env["MODAL_ASO_SKIP_RUNTIME_INSTALL"] = "1"
+    lock_root = env.get("ASO_RESOURCE_LOCK_ROOT", "").strip()
+    env["ASO_RESOURCE_LOCK_ROOT"] = lock_root or f"/tmp/modal-aso-resource-locks-{os.getuid()}"
     batch.mkdir(parents=True)
     revision = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO,
                               capture_output=True, text=True, check=True).stdout.strip()
@@ -107,6 +219,8 @@ def main():
         "batch_id": batch_id, "plan": plan, "git_revision": revision,
         "git_status": working_tree, "python": sys.executable, "python_version": platform.python_version(),
         "platform": platform.platform(), "run_flags": RUN_FLAGS, "data_dir": data_dir,
+        "resource_lock_root": env["ASO_RESOURCE_LOCK_ROOT"],
+        "repeat_timeout_seconds": REPEAT_TIMEOUT_SECONDS,
         "model_environment": {key: env[key] for key in RECORDED_SETTINGS if key in env},
     })
     incomplete = 0
@@ -124,19 +238,20 @@ def main():
             command.extend(["--data-dir", str(data_dir)])
         started = datetime.now(timezone.utc).isoformat()
         print(f"Running {case} repeat {repeat}: {run_dir}", flush=True)
-        with (run_dir / "console.log").open("wb") as log:
-            process = subprocess.run(command, cwd=REPO, env={**env, "TMPDIR": str(scratch)},
-                                     stdin=subprocess.DEVNULL,
-                                     stdout=log, stderr=subprocess.STDOUT)
-        result_path = run_dir / "result.json"
-        status = json.loads(result_path.read_text(encoding="utf-8")).get("status") if result_path.exists() else None
-        write_json(run_dir / "capture.json", {
+        exit_code, result = run_repeat(command, run_dir, {**env, "TMPDIR": str(scratch)})
+        status = result.get("status")
+        capture = {
             "case": case, "repeat": repeat, "started_at": started,
             "finished_at": datetime.now(timezone.utc).isoformat(),
-            "exit_code": process.returncode, "status": status,
-        })
-        incomplete += process.returncode != 0 or status not in {"run_complete", "completed"}
-        print(f"  {status or 'no result'} (exit {process.returncode})", flush=True)
+            "exit_code": exit_code, "status": status,
+        }
+        if result.get("error") is not None:
+            capture["error"] = result["error"]
+        write_json(run_dir / "capture.json", capture)
+        incomplete += exit_code != 0 or status not in {"run_complete", "completed"}
+        error = result.get("error")
+        detail = f" [{error['kind']}]" if isinstance(error, dict) and error.get("kind") else ""
+        print(f"  {status or 'no result'}{detail} (exit {exit_code})", flush=True)
     print(f"Captured {len(plan)} attempts; {incomplete} did not complete. {batch}")
     return int(incomplete > 0)
 

@@ -124,7 +124,10 @@ def require_oligoai():
         captured = getattr(exc, "stderr", None)
         if captured:
             lines = (captured.decode(errors="replace") if isinstance(captured, bytes) else str(captured)).strip().splitlines()
-            detail = lines[-1] if lines else "The isolated runtime did not provide an error detail."
+            detail = next(
+                (line for line in reversed(lines) if "Error:" in line),
+                lines[-1] if lines else "The isolated runtime did not provide an error detail.",
+            )
         elif isinstance(exc, subprocess.CalledProcessError):
             detail = f"The isolated runtime exited with status {exc.returncode}."
         else:

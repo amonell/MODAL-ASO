@@ -9,6 +9,35 @@ from aso_agents import shortlist_review as review
 from aso_agents.shortlist_evidence import evidence_catalog, molecule_id
 
 
+def test_rank_summary_retry_preserves_structured_ranking(monkeypatch, tmp_path):
+    ranking = {'ordered_ids': ['b', 'a'], 'preferred_ids': ['b'],
+               'suggested_size': 1, 'summary': 'x' * 925}
+    revised = 'The first candidate has the stronger evidence. The estimates remain uncertain.'
+    calls = []
+    checked = []
+
+    def model_call(kind, payload, schema):
+        calls.append(kind)
+        if kind == 'rank':
+            return ranking, []
+        assert kind == 'rank_summary'
+        assert payload['summary'] == ranking['summary']
+        assert set(schema['properties']) == {'summary'}
+        if calls.count('rank_summary') == 1:
+            return {'summary': 'x' * 901}, []
+        return {'summary': revised}, []
+
+    def check(response):
+        checked.append(response)
+        return []
+
+    monkeypatch.setattr(review, '_model_call', model_call)
+    result = review._call('rank', {}, review.RANK_SCHEMA, check, tmp_path, {})
+
+    assert result == {**ranking, 'summary': revised}
+    assert calls == ['rank', 'rank_summary', 'rank_summary']
+    assert checked == [result]
+
 def pool(count=7):
     return [{'synthesized_antisense_sequence': 'ACGTACGTACGT' + ''.join('ACGT'[(i//4**j)%4] for j in range(4)),
         'IDT': 'fixture-chemistry', 'sequence': 'ACGTACGTACGTACGT',
