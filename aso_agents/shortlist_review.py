@@ -1365,6 +1365,26 @@ def _rank_detailed(catalog, context, directory, configuration, *, total_molecule
     raise ReviewUnavailable('comparison_depth_exceeded')
 
 
+def _review_progress(directory, panel_orders, ids, phase):
+    """Display the positions being reviewed within the complete ordered shortlist."""
+    total = len(panel_orders)
+    if ids:
+        first, last = panel_orders[ids[0]], panel_orders[ids[-1]]
+        group = f'ASO {first}' if first == last else f'ASOs {first}–{last}'
+        action = 'Explaining the choice of' if phase == 'explaining' else 'Checking the evidence and rationale for'
+        message = f'{action} {group} of {total}.'
+    else:
+        action = 'Explaining' if phase == 'explaining' else 'Checking'
+        message = f'{action} why the shortlist is empty.'
+    _progress(directory, message, phase=phase, total=total)
+
+
+def _panel_text_errors(response):
+    if any(has_fact_marker(response[key]) for key in ('summary', 'size_reason')):
+        return ['Use plain prose for panel fields and verified facts in their own ASO entries.']
+    return []
+
+
 def _explanation_scope(outline, ids, batch_number, batch_count):
     return {'panel_count': len(outline), 'draft_ids': ids,
             'batch_number': batch_number, 'batch_count': batch_count}
@@ -1428,8 +1448,7 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
                for start in range(0, len(part), 16)] or [[]]
     for batch_number, batch in enumerate(batches, 1):
         ids = [e['id'] for e in batch]
-        _progress(directory, f'Writing evidence-based recommendations for {len(ids)} ASOs.',
-                  phase='explaining', total=len(selected_ids))
+        _review_progress(directory, panel_orders, ids, 'explaining')
         evidence_entries = list(batch)
         for key in [key for key in ranked_ids if key not in ids][:8]:
             proposed = evidence_entries + [catalog[key]]
@@ -1482,10 +1501,8 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
             return bool(targets) and all(target == targets[0] for target in targets)
         def explain_check(response, *, check_prose=True):
             recommendations = response['recommendations']
-            errors = []
+            errors = _panel_text_errors(response)
             for field in ('summary', 'size_reason'):
-                if has_fact_marker(response[field]):
-                    errors.append('Use plain prose for panel fields and verified facts in their own ASO entries.')
                 response[field] = _metric_labels(response[field])
             for item in recommendations:
                 errors.extend(render_phrases(item, phrases))
@@ -1778,8 +1795,7 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
                 return errors
             numeric_comparisons = _numeric_comparisons(
                 response['recommendations'], ids, allowed, number_at, comparable_coordinates)
-            _progress(directory, f'Checking the evidence and rationale for {len(ids)} proposed ASOs.',
-                      phase='auditing', total=len(selected_ids))
+            _review_progress(directory, panel_orders, ids, 'auditing')
             audit_parts = [ids[start:start + AUDIT_BATCH_MOLECULES]
                            for start in range(0, len(ids), AUDIT_BATCH_MOLECULES)] or [[]]
             def audit_part(index, part):
@@ -1924,7 +1940,8 @@ def _summarize_panel(notes, context, panel_count, directory, configuration):
             for _ in range(EDITORIAL_ROUNDS):
                 draft = _call('summarize', {**payload, 'corrections': corrections, 'previous_draft': draft},
                               SUMMARY_SCHEMA, lambda value: ['Use ordinary ASO labels in prose.']
-                              if any('aso_' in text for text in value.values()) else [], directory, configuration)
+                              if any('aso_' in text for text in value.values()) else _panel_text_errors(value),
+                              directory, configuration)
                 def summary_audit_check(value):
                     if value['supported'] != (not value['issues']):
                         return ['supported must agree with whether issues is empty.']
