@@ -148,7 +148,7 @@ A zero in a completed search means no matching off-target hits were found in the
 
 ### Search scope
 
-The species, reference and mismatch allowance determine which matches a search can find. A genomic search misses spliced junctions. A transcript search covers its catalog. Allowing more mismatches admits less exact matches, so a zero for exact matches can coexist with near matches. Check off_target_reference_coverage and Off_target_mismatch_budget. Counts alone cannot establish biological safety.
+The species and reference determine where the search looks. A genomic search misses spliced junctions. A transcript search covers its catalog. Off_target_mismatch_budget is the maximum number of mismatches allowed. When the maximum rises, exact matches still qualify and near matches can qualify too. In complete searches of the same reference with all other settings fixed, the exact count stays the same. A column for one mismatch counts only matches with exactly one difference. A total through one mismatch also includes exact matches. Check off_target_reference_coverage and the count unit. Counts alone cannot establish biological safety.
 
 ### Sequence roles
 
