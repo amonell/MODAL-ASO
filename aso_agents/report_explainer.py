@@ -1912,6 +1912,8 @@ def _build_transcript_context(structured_goal: Dict[str, Any], final_payload: Di
             continue
         seen_transcript_ids.add(transcript_id)
         match_info = entry.get("match_info") if isinstance(entry.get("match_info"), dict) else {}
+        from .transcript_choice import choice_text
+        planned = choice_text(entry.get("versioned_id") or transcript_id, match_info)
         parts = [f"{label}: {transcript_id}"]
         if match_info.get("method"):
             parts.append(f"method={match_info.get('method')}")
@@ -1923,7 +1925,7 @@ def _build_transcript_context(structured_goal: Dict[str, Any], final_payload: Di
                 "transcript_id": transcript_id,
                 "match_method": _stringify(match_info.get("method")),
                 "confidence": _stringify(match_info.get("confidence")),
-                "summary": "; ".join(parts),
+                "summary": planned or "; ".join(parts),
                 "exon_nomenclature_resolutions": entry.get("exon_nomenclature_resolutions") or (entry.get("metadata") or {}).get("exon_nomenclature_resolutions") or {},
                 "curated_exon_nomenclature": (entry.get("metadata") or {}).get("curated_exon_nomenclature") or {},
             }
@@ -2745,6 +2747,8 @@ def _build_design_output_summary_markdown(report_payload: Dict[str, Any]) -> str
         )
     if context:
         lines.append(f"Target context: {_clean_report_sentence(context)}.")
+    from .transcript_choice import choice_summary
+    lines.extend(choice_summary(meta))
     lines.extend(_shared_review_lines(strategy_router))
     for program in meta.get("design_programs") or []:
         choice = program.get("delegated_site_comparison") if isinstance(program, dict) else None

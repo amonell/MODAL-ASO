@@ -31,7 +31,11 @@ from pathlib import Path
 from aso_agents.reporting_contracts import generated_sequence_fields, exact_count_unit
 from aso_agents.ranking_contracts import gapmer_selection_key, gapmer_selection_order
 from aso_agents.splice_recommendations import recommendation_sort_key, report_recommendation_fields
-from aso_agents.transcript_metadata import resolved_transcript_metadata
+from aso_agents.transcript_metadata import reference_annotation_flags, resolved_transcript_metadata
+from aso_agents.transcript_choice import (
+    RequestedTranscriptUnavailable, choice_text, cross_reference_matches, default_basis,
+    existing_choice, genomic_span, locked_accession, provisional_listing_match, structure_matches_choice,
+)
 from aso_agents.splice_safeguards import DEFAULT_GUARD_TOLERANCE
 from aso_agents.cli_progress import TerminalProgress
 
@@ -15675,6 +15679,8 @@ def _summarize_isoform_transcripts(
             "strand": data.get("strand"),
             "exon_count": len(data.get("exons_tx") or []),
         }
+        if data.get("versioned_id"):
+            entry["versioned_id"] = data["versioned_id"]
         if data.get("exons_tx"):
             entry["exons_tx"] = data.get("exons_tx")
         if data.get("sites"):
@@ -15706,28 +15712,12 @@ def _select_default_splice_context_transcript(
 ) -> Optional[Dict[str, Any]]:
     if not isinstance(transcripts, list) or not transcripts:
         return None
-    for entry in transcripts:
-        if (
-            _is_default_splice_context_transcript_candidate(entry)
-            and (entry.get("is_mane_select") or entry.get("mane_select"))
-        ):
-            return entry
-    for entry in transcripts:
-        if _is_default_splice_context_transcript_candidate(entry) and entry.get("is_canonical"):
-            return entry
-    best: Optional[Dict[str, Any]] = None
-    best_len = -1
-    for entry in transcripts:
-        if not _is_default_splice_context_transcript_candidate(entry):
-            continue
-        try:
-            length_val = int(entry.get("length") or 0)
-        except Exception:
-            length_val = 0
-        if length_val > best_len:
-            best_len = length_val
-            best = entry
-    return best
+    eligible = [entry for entry in transcripts if _is_default_splice_context_transcript_candidate(entry)]
+    for priority in ("mane_select", "canonical"):
+        for entry in eligible:
+            if default_basis(entry) == priority:
+                return entry
+    return max(eligible, key=genomic_span, default=None)
 
 
 def _default_splice_context_candidate_order(
@@ -15773,9 +15763,9 @@ def _default_splice_context_candidate_order(
 
     remaining.sort(
         key=lambda entry: (
-            int(bool(entry.get("is_mane_select") or entry.get("mane_select"))),
-            int(bool(entry.get("is_canonical"))),
-            int(bool(entry.get("is_mane_plus_clinical"))),
+            int(reference_annotation_flags(entry)["is_mane_select"] is True),
+            int(reference_annotation_flags(entry)["is_canonical"] is True),
+            int(reference_annotation_flags(entry)["is_mane_plus_clinical"] is True),
             _int_value(entry, "protein_length_aa"),
             _int_value(entry, "cdna_length", "length"),
             _int_value(entry, "exon_count"),
@@ -15861,49 +15851,31 @@ def _select_locked_default_splice_context_transcript(
     *,
     species: str,
 ) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
-    transcript_lock = structured_goal.get("transcript_lock")
-    if not isinstance(transcript_lock, dict):
-        return None, None
-    lock_values: List[str] = []
-    for raw in (
-        transcript_lock.get("value"),
-        transcript_lock.get("transcript_id"),
-        transcript_lock.get("reference_accession"),
-    ):
-        text = str(raw or "").strip()
-        if text and text not in lock_values:
-            lock_values.append(text)
-    if not lock_values:
+    lock_value = locked_accession(structured_goal)
+    if not lock_value:
         return None, None
 
-    for lock_value in lock_values:
-        if not _looks_like_ensembl_transcript_accession(lock_value):
-            continue
+    if _looks_like_ensembl_transcript_accession(lock_value):
         selected = _find_transcript_by_id(transcripts, lock_value)
+        if selected is None:
+            selected = provisional_listing_match(transcripts, lock_value)
         if selected:
             return selected, {
                 "method": "transcript_lock",
                 "confidence": "user_locked",
-                "rationale": f"Used the user-locked transcript {lock_value} as the default splice context.",
+                "selection_basis": "supplied_id",
+                "requested_accession": lock_value,
+                "rationale": f"The request specified transcript {lock_value}.",
             }
 
-    for lock_value in lock_values:
-        if not _looks_like_refseq_transcript_accession(lock_value):
-            continue
-        external_match = None
-        try:
-            external_match = resolve_external_transcript_accession(
-                lock_value,
-                species=species,
-                candidate_transcripts=transcripts,
-            )
-        except EnsemblServiceError:
-            raise
-        except Exception as exc:
-            print(f"[warn] Failed to resolve locked transcript accession {lock_value}: {exc}")
-            external_match = None
-        if not isinstance(external_match, dict):
-            continue
+    if _looks_like_refseq_transcript_accession(lock_value):
+        external_match = resolve_external_transcript_accession(
+            lock_value,
+            species=species,
+            candidate_transcripts=transcripts,
+        )
+        if not cross_reference_matches(external_match, lock_value):
+            return None, None
         match_tid = external_match.get("transcript_id") or external_match.get("ensembl_transcript_id")
         selected = _find_transcript_by_id(transcripts, str(match_tid or ""))
         if selected:
@@ -15920,6 +15892,13 @@ def _select_locked_default_splice_context_transcript(
                 "confidence": confidence,
                 "rationale": rationale,
                 "reference_accession": lock_value,
+                "selection_basis": "supplied_cross_reference",
+                "requested_accession": lock_value,
+                "exact_accession_verified": (
+                    external_match.get("exact_accession_verified") is True
+                    or method == "local_gencode_refseq_xref" and external_match.get("requested_accession") == lock_value
+                    or str(external_match.get("matched_accession") or "").upper() == lock_value
+                ),
             }
 
     return None, None
@@ -16040,6 +16019,8 @@ def _ensure_default_splice_context(
     )
     isoform_transcripts: Dict[str, Dict[str, Any]] = deepcopy(existing_isoforms) if existing_isoforms else {}
     match_records: Dict[str, Dict[str, Any]] = {}
+    requested_id = locked_accession(structured_goal)
+    locked_default = bool(requested_id)
 
     if not isoform_transcripts:
         species = normalize_species(structured_goal.get("species"))
@@ -16050,17 +16031,24 @@ def _ensure_default_splice_context(
         try:
             tx_listing = _default_splice_context_transcript_listing(gene, species=species, gene_id=gene_id)
         except EnsemblServiceError as exc:
-            if str(structured_goal.get("transcript_policy") or "").strip().lower() == "user_locked":
+            if locked_default or str(structured_goal.get("transcript_policy") or "").strip().lower() == "user_locked":
                 raise
             print(f"[warn] Failed to list transcripts for default splice context: {exc}")
             return {}
         except Exception as exc:
+            if requested_id:
+                raise
             print(f"[warn] Failed to list transcripts for default splice context: {exc}")
             return {}
         if isinstance(tx_listing, dict) and tx_listing.get("error"):
+            if requested_id:
+                raise RuntimeError(f"Could not load the reference list for the requested transcript {requested_id}.")
             print(f"[warn] Transcript listing error for default splice context: {tx_listing.get('error')}")
             return {}
-        transcripts = tx_listing.get("transcripts") or []
+        transcripts = [
+            {**entry, "id": entry.get("id") or entry.get("transcript_id")}
+            for entry in tx_listing.get("transcripts") or [] if isinstance(entry, dict)
+        ]
         structures_by_id = (
             tx_listing.get("structures")
             if isinstance(tx_listing, dict) and isinstance(tx_listing.get("structures"), dict)
@@ -16072,21 +16060,22 @@ def _ensure_default_splice_context(
             species=species,
         )
         if selected_tx is None:
+            if requested_id:
+                raise RequestedTranscriptUnavailable(
+                    f"The requested transcript {requested_id} could not be verified in the reference list for {gene}."
+                )
             selected_tx = _select_default_splice_context_transcript(transcripts)
+            if not selected_tx:
+                return {}
             selection_record = {
                 "method": "default_splice_context",
                 "confidence": "resolver_inferred",
-                "rationale": (
-                    "No explicit isoform scope was provided; seeded a canonical transcript "
-                    "context for exploratory splice modulation."
-                ),
+                "selection_basis": default_basis(selected_tx),
             }
         if not isinstance(selected_tx, dict) or not selected_tx.get("id"):
             return {}
-        locked_default = (
-            isinstance(selection_record, dict)
-            and str(selection_record.get("confidence") or "").strip().lower() == "user_locked"
-        )
+        # A resolved external accession remains a user choice even when the
+        # confidence field describes the mapping between two catalogs.
         candidate_txs = (
             [selected_tx]
             if locked_default
@@ -16111,10 +16100,15 @@ def _ensure_default_splice_context(
                     raise
                 continue
             except Exception as exc:
+                if locked_default:
+                    raise
                 fetch_errors.append(f"{candidate_id}: {exc}")
                 continue
             if not isinstance(candidate_structure, dict) or not candidate_structure.get("exons_tx"):
                 fetch_errors.append(f"{candidate_id}: missing exons_tx")
+                continue
+            if not structure_matches_choice(candidate_structure, candidate_tx, requested_id):
+                fetch_errors.append(f"{candidate_id}: transcript identifier or version mismatch")
                 continue
             tx_id = candidate_id
             selected_tx = candidate_tx
@@ -16123,14 +16117,16 @@ def _ensure_default_splice_context(
                 selection_record = {
                     "method": "default_splice_context_fallback",
                     "confidence": "resolver_inferred",
-                    "rationale": (
-                        "The initially selected default transcript could not be fetched from Ensembl; "
-                        f"used alternate transcript {candidate_id} from the ranked transcript list."
-                    ),
+                    "selection_basis": "available_alternative",
+                    "initial_transcript": candidate_txs[0]["id"],
                     "failed_transcript_fetches": fetch_errors[:5],
                 }
             break
         if not tx_id or not structure:
+            if locked_default:
+                raise RequestedTranscriptUnavailable(
+                    f"Could not verify the identifier, version and exon structure of the requested transcript {requested_id}."
+                )
             if fetch_errors:
                 print(
                     "[warn] Failed to fetch any default splice-context transcript: "
@@ -16148,16 +16144,29 @@ def _ensure_default_splice_context(
             "chrom": structure.get("seq_region_name"),
             "strand": strand_char,
         }
-        match_records[tx_id] = selection_record or {
-            "method": "default_splice_context",
-            "confidence": "resolver_inferred",
-            "rationale": "Seeded a default transcript context for exploratory splice modulation.",
-        }
+        record = dict(selection_record or {})
+        identifier = isoform_transcripts[tx_id].get("versioned_id") or tx_id
+        reason = choice_text(identifier, record)
+        if reason:
+            record.setdefault("rationale", reason)
+        match_records[tx_id] = record
+        isoform_transcripts[tx_id]["match_info"] = deepcopy(record)
+        if record.get("selection_basis") == "supplied_cross_reference":
+            isoform_transcripts[tx_id]["metadata"]["reference_accession_resolution"] = {
+                "requested_accession": requested_id, "method": record["method"], "transcript_id": tx_id,
+                "exact_accession_verified": record["exact_accession_verified"],
+            }
 
     if not isoform_transcripts:
         return {}
 
-    default_isoform_label = next(iter(isoform_transcripts.keys()), "")
+    default_isoform_label = (
+        existing_choice(isoform_transcripts, requested_id) if existing_isoforms and requested_id
+        else next(iter(isoform_transcripts), "")
+    )
+    if existing_isoforms:
+        match_records = {label: deepcopy(item["match_info"]) for label, item in isoform_transcripts.items()
+                         if isinstance(item, dict) and isinstance(item.get("match_info"), dict)}
     _seed_default_splice_context_direction(structured_goal, default_isoform_label)
 
     structured_goal["isoform_transcripts"] = isoform_transcripts
@@ -16201,7 +16210,7 @@ def _ensure_default_splice_context(
         "isoform_transcripts": _summarize_isoform_transcripts(isoform_transcripts, match_records),
         "resolved_transcript_strategy": {
             "mode": "default_splice_context",
-            "source": "resolver_inferred",
+            "source": "user_locked" if locked_default else "resolver_inferred",
             "transcript_ids": sorted(
                 str(entry.get("transcript_id") or label)
                 for label, entry in isoform_transcripts.items()

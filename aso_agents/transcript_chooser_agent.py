@@ -1068,8 +1068,6 @@ def _resolve_local_external_transcript_accession(
 
     index = _load_local_refseq_transcript_index(species_key)
     mapped_ids = index.get(accession_upper)
-    if not mapped_ids and "." in accession_upper:
-        mapped_ids = index.get(accession_upper.split(".", 1)[0])
     if not mapped_ids:
         return None
     local_transcripts = _load_local_gtf_stable_id_index(species_key)
@@ -1196,28 +1194,13 @@ def resolve_external_transcript_accession(
         tid = str(tx.get("id") or tx.get("transcript_id") or "").strip()
         if tid:
             candidate_by_id[tid.split(".", 1)[0].upper()] = tx
-        for value in tx.values():
-            if isinstance(value, str) and value.strip().split(".", 1)[0].upper() == accession_text.split(".", 1)[0].upper():
-                if tid:
-                    return {
-                        "transcript_id": tid,
-                        "method": "candidate_metadata_xref",
-                        "confidence": "high",
-                        "rationale": f"External accession {accession_text} matched candidate transcript metadata.",
-                    }
-            elif isinstance(value, list):
-                for item in value:
-                    if isinstance(item, str) and item.strip().split(".", 1)[0].upper() == accession_text.split(".", 1)[0].upper():
-                        if tid:
-                            return {
-                                "transcript_id": tid,
-                                "method": "candidate_metadata_xref",
-                                "confidence": "high",
-                                "rationale": f"External accession {accession_text} matched candidate transcript metadata.",
-                            }
 
     if not _looks_like_external_transcript_accession(accession_text):
         return None
+    from .transcript_choice import candidate_accession_match, unique_accession_match
+    match = candidate_accession_match(accession_text, candidate_transcripts)
+    if match:
+        return match
 
     # An exact installed cross-reference is authoritative in live mode too.
     # Avoid an unnecessary remote dependency while retaining accession versions
@@ -1248,7 +1231,8 @@ def resolve_external_transcript_accession(
 
     names = [accession_text]
     base = accession_text.split(".", 1)[0]
-    if base and base != accession_text:
+    versioned_refseq = accession_text.upper().startswith(("NM_", "NR_", "XM_", "XR_")) and "." in accession_text
+    if base and base != accession_text and not versioned_refseq:
         names.append(base)
     seen_names: Set[str] = set()
     for name in names:
@@ -1265,6 +1249,7 @@ def resolve_external_transcript_accession(
         except Exception as exc:
             raise EnsemblServiceError(f"Ensembl REST xref lookup failed: {exc}") from exc
         rows = data if isinstance(data, list) else []
+        matches = {}
         for row in rows:
             if not isinstance(row, dict):
                 continue
@@ -1273,16 +1258,30 @@ def resolve_external_transcript_accession(
                 continue
             candidate = candidate_by_id.get(stable_id.upper())
             if not candidate_by_id or candidate:
-                return {
-                    "transcript_id": candidate.get("id") if candidate else stable_id,
+                if versioned_refseq:
+                    # A name search alone can return a different version.
+                    try:
+                        _, links = _get_ensembl_json(f"/xrefs/id/{stable_id}")
+                    except Exception as exc:
+                        raise EnsemblServiceError("Could not verify the RefSeq accession version.") from exc
+                    if not isinstance(links, list) or not any(
+                            isinstance(link, dict) and str(link.get("display_id") or "").strip().upper() == accession_text.upper()
+                            for link in links):
+                        continue
+                resolved_id = (candidate.get("id") or candidate.get("transcript_id")) if candidate else stable_id
+                matches[resolved_id] = {
+                    "transcript_id": resolved_id,
+                    **({"matched_accession": accession_text} if versioned_refseq else {}),
                     "method": "ensembl_xref",
                     "confidence": "high" if candidate else "medium",
                     "rationale": (
                         f"External accession {accession_text} resolved through Ensembl xrefs"
-                        f" to transcript {candidate.get('id') if candidate else stable_id}."
+                        f" to transcript {resolved_id}."
                     ),
                     "xref": row,
                 }
+        if matches:
+            return unique_accession_match(matches, "ensembl_xref")
     return None
 
 

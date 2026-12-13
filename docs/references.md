@@ -71,6 +71,14 @@ Import verifies the assembly and annotation, then links files into the managed d
 
 The source directory can be read-only. It must remain accessible while the links are in use. Keep the managed data directory writable for indexes, locks and installation records.
 
+## Which transcript did the program use?
+
+For an exploratory splice request that leaves the transcript open, the default lookup first checks for an eligible **MANE Select** transcript, then a transcript marked **canonical**. If neither flag is available, it uses the longest recorded genomic span, including introns. A tie goes to the first matching entry in the reference list. With no usable lengths or flags it starts with the first eligible transcript. If the first record lacks usable exon data, the report identifies the alternative used.
+
+Check the reference ID, version and selection reason in the design summary. The structured record stores the reason in `isoform_transcripts` under `match_info.selection_basis`. This rule describes annotation priority. Tissue abundance needs evidence for the specific transcript or junction.
+
+When you specify an Ensembl or RefSeq accession, include the version when it matters. The program checks the request against the available annotation. If a version cannot be verified, check the reference release or provide the corresponding annotation. A transcript that appears only in a variant description identifies the coordinate system. Specify the product to study separately.
+
 ## Checking assignments for several products
 
 When you name two products of the same gene and request different outcomes, the transcript mapper sees which product you want to increase, decrease or preserve. It distinguishes a proposed match from one already assigned. Each search and keyword check uses the details of the product being looked up.

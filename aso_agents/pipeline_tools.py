@@ -47229,11 +47229,22 @@ def tool_resolve_isoforms_and_sites(
     # splice plan. A plan built from candidate exons is not a transcript catalog.
     ensure_default_splice_context = getattr(runtime, "_ensure_default_splice_context", None)
     if callable(ensure_default_splice_context):
+        from .transcript_choice import RequestedTranscriptUnavailable
         try:
             default_splice_context = ensure_default_splice_context(
                 structured_goal,
                 final_payload,
                 user_request=str(state.get("request") or ""),
+            )
+        except RequestedTranscriptUnavailable as exc:
+            _save_goal_payload(run_dir, payload, structured_goal, final_payload)
+            return request_clarification(
+                state_path=state_path,
+                questions=[f"{exc} Which transcript identifier and version should I use?"],
+                reason=str(exc), clarification_kind="goal_intake", restart_stage="intake",
+                context="The selected reference must match the transcript specified in the request.",
+                why_this_matters="Exon numbering can differ between transcripts.",
+                recommendation="Check the identifier, version and annotation release, or supply a reference file.",
             )
         except Exception as exc:
             return _tool_failure(
