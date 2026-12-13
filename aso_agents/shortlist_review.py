@@ -1483,6 +1483,70 @@ def _numeric_comparisons(recommendations, ids, allowed, number_at, comparable_co
     return numeric_comparisons
 
 
+def _audit_draft(audit_parts, audit_part, entries, context, draft, directory, configuration):
+    """Share the existing worker allowance across field checks and individual source pages."""
+    from itertools import zip_longest
+    from .shortlist_paging import audit_source_page, source_audit_requests
+
+    if not entries and len(audit_parts) == 1:
+        return [audit_part(0, audit_parts[0])], []
+
+    def audit_page(entry, payload):
+        try:
+            return audit_source_page(entry, payload, directory, configuration, _call)
+        except ReviewUnavailable as exc:
+            exc.details['draft_molecule_count'] = len(draft['recommendations'])
+            raise
+
+    def jobs():
+        for index, part in enumerate(audit_parts):
+            yield (None, index), partial(audit_part, index, part)
+        # Interleave candidates. Limit the number of fully expanded source
+        # records held in memory even when the draft contains many members.
+        for start in range(0, len(entries), MAX_WORKERS):
+            group = entries[start:start + MAX_WORKERS]
+            streams = [source_audit_requests(entry, context, draft) for entry in group]
+            for pages in zip_longest(*streams):
+                for entry, page in zip(group, pages):
+                    if page is not None:
+                        yield (entry['id'], page['page']), partial(audit_page, entry, page)
+
+    remaining = jobs()
+    pending, completed = {}, {}
+    with ThreadPoolExecutor(max_workers=MAX_WORKERS) as executor:
+        with guard_provider_workers(pending):
+            while True:
+                while len(pending) < MAX_WORKERS:
+                    job = next(remaining, None)
+                    if job is None:
+                        break
+                    key, run = job
+                    pending[executor.submit(copy_context().run, run)] = key
+                if not pending:
+                    break
+                done, _ = wait(pending, return_when=FIRST_COMPLETED)
+                for future in done:
+                    completed[pending.pop(future)] = future.result()
+
+    fields = [completed.pop((None, index)) for index in range(len(audit_parts))]
+    expected = {(entry['id'], number) for entry in entries
+                for number in range(1, entry['evidence_review']['source_pages_reviewed'] + 1)}
+    if completed.keys() != expected:
+        raise ReviewUnavailable('source_audit_page_count_changed')
+    sources = []
+    for entry in entries:
+        # Never let provider completion order affect the draft or its receipt.
+        count = entry['evidence_review']['source_pages_reviewed']
+        findings, receipts = [], []
+        for number in range(1, count + 1):
+            issues, receipt = completed[entry['id'], number]
+            findings.extend(issues)
+            receipts.append(receipt)
+        sources.append((entry['id'], findings, {'draft_sha256': digest(draft),
+                        'source_pages_checked': count, 'passes': receipts}))
+    return fields, sources
+
+
 def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, configuration, *, ranking_review=(), reconsider=False):
     # A large explicitly requested panel gets bounded explanation/audit batches.
     # All selected identities remain available as a panel outline in each batch.
@@ -1878,27 +1942,10 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
             # Evidence selection must not hide counterevidence from the final
             # explanation audit. Visit every original page for selected large
             # molecules and feed exact offending source records into repairs.
-            from .shortlist_paging import audit_large_entry
             source_findings = []
-            source_ids = [key for key in ids if catalog[key].get('evidence_review')]
-            def audit_source(key):
-                try:
-                    findings, source_receipt = audit_large_entry(catalog[key], context, response,
-                        directory, configuration, _call)
-                except ReviewUnavailable as exc:
-                    exc.details['draft_molecule_count'] = len(response['recommendations'])
-                    raise
-                return key, findings, source_receipt
-            if len(audit_parts) + len(source_ids) > 1:
-                with ThreadPoolExecutor(max_workers=min(MAX_WORKERS, len(audit_parts) + len(source_ids))) as executor:
-                    field_futures = [executor.submit(copy_context().run, audit_part, index, part)
-                                     for index, part in enumerate(audit_parts)]
-                    source_futures = [executor.submit(copy_context().run, audit_source, key) for key in source_ids]
-                    with guard_provider_workers(field_futures + source_futures):
-                        audits = [future.result() for future in field_futures]
-                        source_results = [future.result() for future in source_futures]
-            else:
-                audits, source_results = [audit_part(0, audit_parts[0])], []
+            source_entries = [catalog[key] for key in ids if catalog[key].get('evidence_review')]
+            audits, source_results = _audit_draft(
+                audit_parts, audit_part, source_entries, context, response, directory, configuration)
             audit = {key: list({digest(item): item for part in audits for item in part[key]}.values())
                      for key in AUDIT_SCHEMA['properties']}
             for key, findings, source_receipt in source_results:

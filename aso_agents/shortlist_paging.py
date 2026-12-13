@@ -292,54 +292,60 @@ def needs_paging(entry, budget):
     return encoded_size(compact_packet([entry], include_overviews=True)) > budget
 
 
-def audit_large_entry(entry, context, draft, directory, configuration, call):
-    """Check final prose against every source page, including unselected facts."""
+def source_audit_requests(entry, context, draft):
+    """Each page checks the same frozen draft, independent of every other page."""
     records = bundle_fragments(evidence_fragments(entry['facts']))
     pages = evidence_pages(records)
-    findings, receipts = [], []
     candidate = next(item for item in draft['recommendations'] if item['candidate_id'] == entry['id'])
     for number, page in enumerate(pages, 1):
-        by_id = {record['id']: record for record in page}
-        payload = {'goal': context, 'candidate_id': entry['id'],
-                   'draft': {**candidate, 'summary': draft['summary'], 'size_reason': draft['size_reason']},
-                   'page': number, 'page_count': len(pages), 'record_count': len(page), 'records': page}
-        def check(response):
-            errors = []
-            if response['reviewed_count'] != len(page):
-                errors.append('Read and count every source record on this page.')
-            for issue in response['issues']:
-                ids = issue['record_ids']
-                if len(set(ids)) != len(ids) or not set(ids) <= set(by_id):
-                    errors.append('Cite unique record IDs from this source page for each correction.')
-            return errors
-        schema = deepcopy(AUDIT_SCHEMA)
-        schema['properties']['reviewed_count'] = {'type': 'integer', 'enum': [len(page)]}
-        response = call('evidence_audit', payload, schema, check, directory, configuration)
-        receipts.append({'input_sha256': digest(payload), 'reviewed_count': len(page),
-                         'issue_count': len(response['issues'])})
+        yield {'goal': context, 'candidate_id': entry['id'],
+               'draft': {**candidate, 'summary': draft['summary'], 'size_reason': draft['size_reason']},
+               'page': number, 'page_count': len(pages), 'record_count': len(page), 'records': page}
+
+
+def audit_source_page(entry, payload, directory, configuration, call):
+    """Validate citations against just this page, including unselected facts."""
+    page = payload['records']
+    by_id = {record['id']: record for record in page}
+
+    def check(response):
+        errors = []
+        if response['reviewed_count'] != len(page):
+            errors.append('Read and count every source record on this page.')
         for issue in response['issues']:
-            cited_records = [by_id[key] for key in issue['record_ids']]
-            # A complete value or a member of a complete bundle can support a
-            # direct edit. Partial records go through reconsideration and repair.
-            complete = []
-            for record in cited_records:
-                if record.get('kind') == 'fact_bundle':
-                    complete.extend(path for path, _ in _leaves(record['value'], record['path']))
-                elif 'kind' not in record:
-                    complete.append(record['path'])
-            sources = []
-            for path in issue.get('source_paths') or []:
-                try:
-                    if not any(path == root or path.startswith(root + '/') for root in complete):
-                        raise KeyError(path)
-                    fact_value(entry, path)
-                except KeyError:
-                    sources = []
-                    break
-                sources.append({'candidate_id': entry['id'], 'path': path})
-            findings.append({'candidate_id': 'panel' if issue['field'] in {'summary', 'size_reason'} else entry['id'],
-                             'source_molecule': entry['id'], 'field': issue['field'], 'problem': issue['problem'],
-                             'selection_impact': issue.get('selection_impact') or 'uncertain',
-                             'replacement': issue.get('replacement'), 'sources': sources,
-                             'superseded_sources': [], 'source_records': cited_records})
-    return findings, {'draft_sha256': digest(draft), 'source_pages_checked': len(pages), 'passes': receipts}
+            ids = issue['record_ids']
+            if len(set(ids)) != len(ids) or not set(ids) <= set(by_id):
+                errors.append('Cite unique record IDs from this source page for each correction.')
+        return errors
+    schema = deepcopy(AUDIT_SCHEMA)
+    schema['properties']['reviewed_count'] = {'type': 'integer', 'enum': [len(page)]}
+    response = call('evidence_audit', payload, schema, check, directory, configuration)
+    receipt = {'input_sha256': digest(payload), 'reviewed_count': len(page),
+               'issue_count': len(response['issues'])}
+    findings = []
+    for issue in response['issues']:
+        cited_records = [by_id[key] for key in issue['record_ids']]
+        # A complete value or a member of a complete bundle can support a
+        # direct edit. Partial records go through reconsideration and repair.
+        complete = []
+        for record in cited_records:
+            if record.get('kind') == 'fact_bundle':
+                complete.extend(path for path, _ in _leaves(record['value'], record['path']))
+            elif 'kind' not in record:
+                complete.append(record['path'])
+        sources = []
+        for path in issue.get('source_paths') or []:
+            try:
+                if not any(path == root or path.startswith(root + '/') for root in complete):
+                    raise KeyError(path)
+                fact_value(entry, path)
+            except KeyError:
+                sources = []
+                break
+            sources.append({'candidate_id': entry['id'], 'path': path})
+        findings.append({'candidate_id': 'panel' if issue['field'] in {'summary', 'size_reason'} else entry['id'],
+                         'source_molecule': entry['id'], 'field': issue['field'], 'problem': issue['problem'],
+                         'selection_impact': issue.get('selection_impact') or 'uncertain',
+                         'replacement': issue.get('replacement'), 'sources': sources,
+                         'superseded_sources': [], 'source_records': cited_records})
+    return findings, receipt
