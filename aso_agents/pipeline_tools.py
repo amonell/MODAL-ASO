@@ -1,4 +1,5 @@
 from aso_agents.clarification_identity import match_caller_replies, preserve_reply_sources, request_replies
+from aso_agents.tile_table import write_tile_table
 from aso_agents.report_inventories import EXPRESSION_FIELDS, collect_stage_inventories, comparison_rows
 from aso_agents.delimited_tables import csv_field_capacity, open_table
 from aso_agents.structured_model_output import load_model_json
@@ -5796,7 +5797,7 @@ def _filter_tiles_json_to_output(
             return {"error": f"tiles_json_read_failed: {exc}"}
         rows = payload.get("rows") if isinstance(payload, dict) and isinstance(payload.get("rows"), list) else []
         payload["rows"] = _dedupe_tile_rows(rows)
-        output_obj.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        write_tile_table(output_obj, payload)
         return {"path": str(output_obj), "row_count": len(payload["rows"]), "copied": True}
 
     try:
@@ -5807,7 +5808,7 @@ def _filter_tiles_json_to_output(
     if not rows:
         if allow_empty_subset:
             payload["rows"] = []
-            output_obj.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            write_tile_table(output_obj, payload)
             return {"path": str(output_obj), "row_count": 0, "empty_source": True}
         return {"error": "tiles_json_empty"}
 
@@ -5834,11 +5835,11 @@ def _filter_tiles_json_to_output(
     if not filtered_rows:
         if allow_empty_subset:
             payload["rows"] = []
-            output_obj.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            write_tile_table(output_obj, payload)
             return {"path": str(output_obj), "row_count": 0, "empty_subset": True}
         return {"error": "tile_subset_empty"}
     payload["rows"] = _dedupe_tile_rows(filtered_rows)
-    output_obj.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_tile_table(output_obj, payload)
     return {"path": str(output_obj), "row_count": len(payload["rows"])}
 
 
@@ -5896,7 +5897,7 @@ def _write_empty_tiles_json(
             notes.append(note)
 
     payload = {"schema": schema, "rows": []}
-    output_obj.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_tile_table(output_obj, payload)
     return {"path": str(output_obj), "row_count": 0}
 
 
@@ -5990,7 +5991,7 @@ def _merge_tiles_json_outputs(
     }
     output_obj = Path(output_path).expanduser()
     output_obj.parent.mkdir(parents=True, exist_ok=True)
-    output_obj.write_text(json.dumps(merged_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_tile_table(output_obj, merged_payload)
     return {"path": str(output_obj), "row_count": len(merged_rows)}
 
 
@@ -6244,7 +6245,7 @@ def _copy_offtarget_expression_annotations(
     target_payload["schema"] = target_schema
     target_payload["rows"] = target_rows
     try:
-        target_path.write_text(json.dumps(target_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        write_tile_table(target_path, target_payload)
     except Exception as exc:
         return {"status": "error", "error": f"json_write_failed: {exc}", "target_json_path": str(target_path)}
     return {"status": "updated", "target_json_path": str(target_path), "updated_rows": updated_rows}
@@ -37594,7 +37595,7 @@ def _write_provided_aso_tiles_json(
         },
         "rows": tile_rows,
     }
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_tile_table(path, payload)
     return path
 
 
@@ -37677,7 +37678,7 @@ def _enrich_exact_off_target_bins_for_tiles(tiles_json_path: str, count_scope=No
         for mm in (1, 2, 3):
             columns[f"Off_target_{mm}mm_count"] = "number"
     try:
-        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        write_tile_table(path, payload)
     except Exception as exc:
         return {"status": "error", "error": f"tiles_json_write_failed:{exc}"}
     return {"status": "complete", "updated_rows": updated}
@@ -50112,7 +50113,7 @@ def _annotate_tiles_json_rows(
     schema["columns"] = columns
     payload["schema"] = schema
     output_obj.parent.mkdir(parents=True, exist_ok=True)
-    output_obj.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_tile_table(output_obj, payload)
     return {"path": str(output_obj), "row_count": len([row for row in rows if isinstance(row, dict)])}
 
 
@@ -52246,8 +52247,7 @@ def _run_splice_eval_on_tiles_json(
 
     scored_path = os.path.join(os.path.dirname(initial_tiles_path), "scored_tiles.json")
     try:
-        with open(scored_path, "w", encoding="utf-8") as scored_handle:
-            json.dump(filtered_tiles, scored_handle, ensure_ascii=False, indent=2)
+        write_tile_table(scored_path, filtered_tiles)
     except Exception as exc:
         return {"error": f"write_scored_tiles_failed: {exc}"}
 
@@ -54277,7 +54277,7 @@ def _refresh_gapmer_species_risk_file(tiles_json_path: str, primary_species: str
     schema["columns"] = columns
     payload["schema"] = schema
     payload["rows"] = rows
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_tile_table(path, payload)
     return {"status": "complete", "row_count": len(rows), "path": str(path)}
 
 
@@ -54323,8 +54323,8 @@ def _prefilter_required_cross_species_rows(initial_tiles_path: str) -> Dict[str,
     eligible_payload["rows"] = passing_rows
     excluded_payload = deepcopy(payload)
     excluded_payload["rows"] = excluded_rows
-    eligible_path.write_text(json.dumps(eligible_payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    excluded_path.write_text(json.dumps(excluded_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_tile_table(eligible_path, eligible_payload)
+    write_tile_table(excluded_path, excluded_payload)
     return {
         "applied": True,
         "input_path": str(input_path),
@@ -54400,7 +54400,7 @@ def _annotate_gapmer_offtargets_by_species(
             for field in _SPECIES_OFFTARGET_FIELDS + _SPECIES_EXPRESSION_FIELDS:
                 row.pop(field, None)
         species_path = input_path.with_name(f"{input_path.stem}.{species_key}.offtargets.json")
-        species_path.write_text(json.dumps(species_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        write_tile_table(species_path, species_payload)
         species_goal = deepcopy(structured_goal)
         species_goal["species"] = species_key
         species_goal["gene_id"] = target.get("gene_id") or structured_goal.get("gene_id")
@@ -54491,7 +54491,7 @@ def _annotate_gapmer_offtargets_by_species(
     schema["columns"] = columns
     base_payload["schema"] = schema
     base_payload["rows"] = base_rows
-    input_path.write_text(json.dumps(base_payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    write_tile_table(input_path, base_payload)
     return {
         "requested_species": requested_species,
         "status_by_species": status_by_species,
@@ -55138,7 +55138,7 @@ def _apply_gapmer_constraints_to_result(
             input_path = Path(final_path)
             output_path = input_path.with_name(f"{input_path.stem}.cross_species_filtered{input_path.suffix or '.json'}")
             payload["rows"] = passing_rows
-            output_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            write_tile_table(output_path, payload)
             final_path = str(output_path)
             required_filter["output_path"] = final_path
         ranker = getattr(runtime, "_annotate_gapmer_selection_ranks", None)

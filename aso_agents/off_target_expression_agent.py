@@ -1,4 +1,5 @@
 from aso_agents.model_defaults import DEFAULT_SMALL_MODEL
+from aso_agents.tile_table import write_tile_table
 import json
 import hashlib
 import os
@@ -1678,8 +1679,7 @@ def _load_initial_filtering(path: str) -> Tuple[Dict[str, Any], List[Dict[str, A
 
 
 def _persist_updated_filtering(path: str, payload: Dict[str, Any]) -> None:
-    with open(path, "w", encoding="utf-8") as handle:
-        json.dump(payload, handle, ensure_ascii=False, indent=2)
+    write_tile_table(path, payload)
 
 
 @function_tool

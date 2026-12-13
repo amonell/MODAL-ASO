@@ -2,6 +2,7 @@
 """Lightweight CLI to run the goal intake agent and persist outputs under runs/."""
 
 from aso_agents.model_defaults import DEFAULT_MODEL, DEFAULT_SMALL_MODEL
+from aso_agents.tile_table import write_tile_table
 
 import argparse
 import asyncio
@@ -25044,8 +25045,7 @@ def _annotate_gapmer_off_targets(
     tiles.setdefault("schema", {})["columns"] = columns
 
     try:
-        with open(tiles_json_path, "w", encoding="utf-8") as handle:
-            json.dump(tiles, handle, ensure_ascii=False, indent=2)
+        write_tile_table(tiles_json_path, tiles)
     except Exception as exc:
         return {"error": f"off_target_json_write_failed: {exc}"}
 
@@ -26094,8 +26094,7 @@ def _annotate_gapmer_conservation(
     tiles["schema"] = schema
 
     try:
-        with open(tiles_json_path, "w", encoding="utf-8") as handle:
-            json.dump(tiles, handle, ensure_ascii=False, indent=2)
+        write_tile_table(tiles_json_path, tiles)
     except Exception as exc:
         return {"error": f"tiles_json_write_failed: {exc}"}
 
@@ -26701,8 +26700,7 @@ def _annotate_gapmer_cross_species_matches(
     schema["columns"] = columns
     tiles["schema"] = schema
     try:
-        with open(tiles_json_path, "w", encoding="utf-8") as handle:
-            json.dump(tiles, handle, ensure_ascii=False, indent=2)
+        write_tile_table(tiles_json_path, tiles)
     except Exception as exc:
         return {
             "error": f"tiles_json_write_failed:{exc}",
@@ -27055,8 +27053,7 @@ def _annotate_steric_cross_species_matches(
     schema["columns"] = columns
     tiles["schema"] = schema
     try:
-        with open(tiles_json_path, "w", encoding="utf-8") as handle:
-            json.dump(tiles, handle, ensure_ascii=False, indent=2)
+        write_tile_table(tiles_json_path, tiles)
     except Exception as exc:
         return {"error": f"tiles_json_write_failed:{exc}", "requested_species": species_keys}
     return {
@@ -27225,8 +27222,7 @@ def _annotate_gapmer_genomic_coords(
     tiles["schema"] = schema
 
     try:
-        with open(tiles_json_path, "w", encoding="utf-8") as handle:
-            json.dump(tiles, handle, ensure_ascii=False, indent=2)
+        write_tile_table(tiles_json_path, tiles)
     except Exception as exc:
         return {"error": f"tiles_json_write_failed: {exc}"}
 
@@ -27266,8 +27262,7 @@ def _strip_cdna_location_columns(tiles_json_path: str) -> Optional[Dict[str, Any
     tiles["rows"] = rows
 
     try:
-        with open(tiles_json_path, "w", encoding="utf-8") as handle:
-            json.dump(tiles, handle, ensure_ascii=False, indent=2)
+        write_tile_table(tiles_json_path, tiles)
     except Exception as exc:
         return {"error": f"tiles_json_write_failed: {exc}"}
 
@@ -27310,8 +27305,7 @@ def _write_tiles_json_payload(
         "rows": rows,
     }
     json_path = os.path.join(output_dir, "tiles.json")
-    with open(json_path, "w", encoding="utf-8") as handle:
-        json.dump(payload, handle, ensure_ascii=False, indent=2)
+    write_tile_table(json_path, payload)
     return {"json_path": json_path}
 
 
@@ -27435,8 +27429,7 @@ def _ensure_tiles_json_rnafold_annotations(tiles_json_path: str) -> Dict[str, An
     tiles["rows"] = rows
 
     try:
-        with open(tiles_json_path, "w", encoding="utf-8") as handle:
-            json.dump(tiles, handle, ensure_ascii=False, indent=2)
+        write_tile_table(tiles_json_path, tiles)
     except Exception as exc:
         return {"error": f"tiles_json_write_failed: {exc}"}
 
@@ -28624,8 +28617,7 @@ def _filter_tiles_json_by_regions(
     tiles["rows"] = filtered
     out_path = os.path.join(os.path.dirname(tiles_json_path), output_name)
     try:
-        with open(out_path, "w", encoding="utf-8") as handle:
-            json.dump(tiles, handle, ensure_ascii=False, indent=2)
+        write_tile_table(out_path, tiles)
     except Exception:
         return None
     return out_path
@@ -28834,8 +28826,7 @@ def _annotate_gapmer_uniqueness(
     new_path = str(scored_table_output_path(tiles_json_path, output_name))
     try:
         Path(new_path).parent.mkdir(parents=True, exist_ok=True)
-        with open(new_path, "w", encoding="utf-8") as handle:
-            json.dump(tiles, handle, ensure_ascii=False, indent=2)
+        write_tile_table(new_path, tiles)
     except Exception:
         return None
     return new_path
@@ -30173,8 +30164,7 @@ def _apply_initial_tiling_filters(tiles_json_path: str, constraints: Optional[Di
             "rows": sub_rows,
         }
         output_path = os.path.join(base_dir, filename)
-        with open(output_path, "w", encoding="utf-8") as subset_handle:
-            json.dump(subset_payload, subset_handle, ensure_ascii=False, indent=2)
+        write_tile_table(output_path, subset_payload)
         return output_path
 
     summary = {
