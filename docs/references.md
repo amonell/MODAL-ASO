@@ -71,6 +71,12 @@ Import verifies the assembly and annotation, then links files into the managed d
 
 The source directory can be read-only. It must remain accessible while the links are in use. Keep the managed data directory writable for indexes, locks and installation records.
 
+## Checking assignments for several products
+
+When you name two products of the same gene and request different outcomes, the transcript mapper sees which product you want to increase, decrease or preserve. It distinguishes a proposed match from one already assigned. Each search and keyword check uses the details of the product being looked up.
+
+If the mapper proposes the same accession for products with different requested outcomes, check the confirmation message. A common parent transcript can be appropriate. The accession alone does not tell the products apart. Verify the feature that distinguishes them, or supply the relevant transcript records. Approving a reference does not establish a selective effect.
+
 ## Supplied isoform files
 
 Name the requested isoform and provide its SnapGene or GenBank path in the request. Quote paths containing spaces. Each requested isoform outcome retains its own file binding; a file listed as an attachment alone does not replace that biological objective. Structured requests use `artifact_ref_path` on the corresponding isoform objective and primary-outcome target.

@@ -21,7 +21,10 @@ import time
 import textwrap
 import zipfile
 from copy import deepcopy
-from aso_agents.preservation_context import (preservation_resolution_objectives, preservation_reference_context, preserved_catalog_labels)
+from aso_agents.preservation_context import (
+    preservation_resolution_objectives, preservation_reference_context, preserved_catalog_labels,
+    product_goals, shared_accession_labels,
+)
 from dataclasses import replace as dataclass_replace
 from functools import lru_cache
 from pathlib import Path
@@ -32182,6 +32185,11 @@ def _resolve_isoform_transcripts(
                             f" via {method} lookup (confidence={confidence})."
                         )
             if candidate is None:
+                contrast = product_goals(
+                    resolution_objectives, isoform_label, isoform_transcripts, pending_confirmations,
+                )
+                if contrast:
+                    matching_objective = {**matching_objective, "product_goals": contrast}
                 match = auto_match_isoform_transcript(
                     gene,
                     isoform_label,
@@ -32209,6 +32217,16 @@ def _resolve_isoform_transcripts(
                     if match_tid:
                         candidate = _find_transcript_by_id(choices, str(match_tid))
                         if candidate:
+                            shared = shared_accession_labels(contrast, isoform_label, candidate["id"])
+                            if shared and method not in {"direct_id", "user_provided", "interactive", "delegated"}:
+                                requires_confirmation = True
+                                confidence = "unverified"
+                                rationale = (
+                                    f"The same transcript accession also appears for {', '.join(shared)}. "
+                                    "That accession alone cannot distinguish the requested products. "
+                                    "Check the feature that distinguishes them before relying on this choice. "
+                                    + str(rationale or "")
+                                ).strip()
                             print(
                                 f"Auto-matched isoform '{isoform_label}' to transcript {candidate['id']}"
                                 f" via {method} lookup (confidence={confidence})."
