@@ -12269,9 +12269,16 @@ def _build_request_envelope(
 def _normalize_request_envelope_embedded_parameter_constraints(
     request_envelope: Dict[str, Any],
     request_text: str,
+    *,
+    allow_binding_repair: bool = True,
 ) -> None:
     if not isinstance(request_envelope, dict):
         return
+
+    # A request may mirror the same goal in its top-level fields, defaults and
+    # tasks. Review each distinct input once in this invocation. Never share a
+    # result between requests, across a clarification, or after a retry.
+    reviewed_goals: Dict[str, Dict[str, Any]] = {}
 
     def _binding_sources_present(goal: Dict[str, Any]) -> bool:
         for field in ("rbp_binding", "mirna_binding", "motif_tiling", "region_constraints"):
@@ -12374,22 +12381,32 @@ def _normalize_request_envelope_embedded_parameter_constraints(
             goal_has_binding_scope = getattr(runtime, "_goal_has_binding_execution_scope", None)
             repair_binding = getattr(runtime, "_repair_binding_site_constraints_sync", None)
             if (
-                callable(goal_has_binding_scope)
+                allow_binding_repair
+                and callable(goal_has_binding_scope)
                 and callable(repair_binding)
                 and goal_has_binding_scope(normalized_goal)
                 and not _binding_sources_present(normalized_goal)
             ):
-                repaired_payload = repair_binding(
-                    request_text,
-                    {"status": "ready", "structured_goal": normalized_goal},
-                )
-                if (
-                    isinstance(repaired_payload, dict)
-                    and isinstance(repaired_payload.get("structured_goal"), dict)
-                ):
-                    normalized_goal = repaired_payload["structured_goal"]
-                    if callable(normalize_regions):
-                        normalize_regions(normalized_goal)
+                try:
+                    identity = json.dumps(normalized_goal, sort_keys=True, allow_nan=False)
+                except (TypeError, ValueError):
+                    identity = None
+                if identity is not None and identity in reviewed_goals:
+                    normalized_goal = deepcopy(reviewed_goals[identity])
+                else:
+                    repaired_payload = repair_binding(
+                        request_text,
+                        {"status": "ready", "structured_goal": normalized_goal},
+                    )
+                    if (
+                        isinstance(repaired_payload, dict)
+                        and isinstance(repaired_payload.get("structured_goal"), dict)
+                    ):
+                        normalized_goal = repaired_payload["structured_goal"]
+                        if callable(normalize_regions):
+                            normalize_regions(normalized_goal)
+                        if identity is not None:
+                            reviewed_goals[identity] = deepcopy(normalized_goal)
             container[key] = normalized_goal
         except Exception:
             container[key] = goal
@@ -14646,7 +14663,11 @@ def _save_goal_payload(
                 pass
             embedded_structured.pop("report_payload", None)
             request_envelope_to_write["structured_goal"] = embedded_structured
-        _normalize_request_envelope_embedded_parameter_constraints(request_envelope_to_write, request_text)
+        # Saving an already reviewed request must not start another model call
+        # or introduce an unreviewed edit while serializing the audit record.
+        _normalize_request_envelope_embedded_parameter_constraints(
+            request_envelope_to_write, request_text, allow_binding_repair=False,
+        )
         task_goal: Dict[str, Any] = {}
         single_design_task: Optional[Dict[str, Any]] = None
         tasks = request_envelope_to_write.get("tasks") if isinstance(request_envelope_to_write.get("tasks"), list) else []
