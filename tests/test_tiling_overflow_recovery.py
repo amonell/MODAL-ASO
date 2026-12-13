@@ -1,5 +1,6 @@
 """Overflow recovery must count every locus without expanding report previews."""
 import importlib.util
+import hashlib
 import io
 import json
 import gzip
@@ -26,6 +27,57 @@ def module(name):
 
 def sam(name, seq, pos, mm=0, flag=0, chrom='chr1'):
     return '\t'.join(map(str, [name, flag, chrom, pos, 0, f'{len(seq)}M', '*', 0, 0, seq, '*', f'NM:i:{mm}'])) + '\n'
+
+
+def test_duplicate_groups_after_many_other_labels_still_have_one_identity(tmp_path):
+    recovery = module('recover_overflow')
+    # Visit the same position under different labels, then repeat the first
+    # group after enough other groups to displace it from any small cache.
+    seq = 'AACCGGTA'
+    labels = [f'contig_{i}' for i in range(9000)]
+    records = [sam('q1', seq, 11, chrom=label) for label in labels]
+    records += [records[0], sam('q1', seq, 2, chrom=labels[0]),
+                sam('q1', seq, 11, 1, chrom=labels[0]),
+                sam('q2', seq, 11, chrom=labels[0]), records[0]]
+    with sqlite3.connect(tmp_path / 'hits.db') as db:
+        digest = recovery.aggregate_sam(iter(records), db, {'q1': seq, 'q2': seq}, 1)
+        assert digest == hashlib.sha256(''.join(records).encode()).hexdigest()
+    # Reopen the database. No process-local mapping may be needed to read it.
+    with sqlite3.connect(tmp_path / 'hits.db') as db:
+        first, = recovery.summarize(db, {'a': seq}, {seq: 'q1'}, 1, {}, 4)
+        second, = recovery.summarize(db, {'b': seq}, {seq: 'q2'}, 1, {}, 4)
+    assert first['exact_mapped_count'] == len(labels) + 1
+    assert first['exact_mapped_preview'] == [
+        'contig_0:2-9', 'contig_0:11-18', 'contig_1:11-18', 'contig_10:11-18']
+    assert first['metadata']['off_target_1mm_count'] == '1'
+    assert second['exact_mapped_count'] == 1
+    assert second['exact_mapped_preview'] == ['contig_0:11-18']
+
+
+def test_many_distinct_positions_do_not_repeat_names_in_the_working_database(tmp_path):
+    recovery = module('recover_overflow')
+    seq, n = 'AACCGGTA', 32000
+    # Compare physical page allocation against the original key on this SQLite
+    # build. Both stores see the same records in the same order.
+    def positions():
+        return (('q12345', i % 2, f'chr{10 + i % 7}', 1_000_000 + i) for i in range(n))
+
+    def allocated(db):
+        return db.execute('PRAGMA page_count').fetchone()[0]
+
+    with sqlite3.connect(tmp_path / 'plain.db') as plain, sqlite3.connect(tmp_path / 'compact.db') as compact:
+        for db in (plain, compact):
+            db.execute('PRAGMA page_size=4096')
+        plain.execute('CREATE TABLE hits (query TEXT, mm INTEGER, chrom TEXT, pos INTEGER, '
+                      'PRIMARY KEY(query, mm, chrom, pos)) WITHOUT ROWID')
+        plain.executemany('INSERT INTO hits VALUES (?, ?, ?, ?)', positions())
+        plain.commit()
+        records = (sam(q, seq, pos, mm, chrom=chrom) for q, mm, chrom, pos in positions())
+        recovery.aggregate_sam(records, compact, {'q12345': seq}, 1)
+        row, = recovery.summarize(compact, {'a': seq}, {seq: 'q12345'}, 1, {}, 3)
+        assert row['exact_mapped_count'] == n // 2
+        assert row['metadata']['off_target_1mm_count'] == str(n // 2)
+        assert allocated(compact) < allocated(plain) * 0.75
 
 
 def test_distinct_loci_reverse_strand_and_genes_beyond_preview(tmp_path):
