@@ -196,6 +196,90 @@ def bundle_fragments(records, limit=FRAGMENT_CHARACTERS):
     return [{'id': index, **record} for index, record in enumerate(result)]
 
 
+def _paired_slices(array, text, values, total, max_id):
+    """Fit both original ranges on the page without splitting a list element."""
+    n = len(values)
+    # Budget the largest possible indices, including the final record number.
+    header = {'id': max_id, 'path': array, 'value': [], 'kind': 'array_slice',
+              'start': n, 'stop': n, 'total': n,
+              'comma_joined_text': {'path': text, 'start': total, 'stop': total, 'total': total}}
+    capacity = FRAGMENT_CHARACTERS - encoded_size(header)
+    start = position = char_start = used = 0
+    slices = []
+
+    def flush(stop):
+        slices.append({**header, 'start': start, 'stop': stop, 'value': values[start:stop],
+                       'comma_joined_text': {**header['comma_joined_text'],
+                                             'start': char_start, 'stop': position}})
+
+    for index, item in enumerate(values):
+        cost = encoded_size(item)
+        if cost > capacity:
+            return []
+        if used and used + 1 + cost > capacity:
+            flush(index)
+            start, char_start, used = index, position, 0
+        used += cost + int(index != start)
+        position += len(item) + int(index + 1 < n)
+    flush(n)
+    return slices
+
+
+def review_fragments(facts):
+    """Share a long array with its exact comma-separated copy in the same context.
+
+    Each shared record names both source paths. No normalization, sorting,
+    fuzzy matching or implicit equivalence across contexts is allowed.
+    """
+    records = bundle_fragments(evidence_fragments(facts))
+    slices = defaultdict(list)
+    for record in records:
+        if record.get('kind') in ('array_slice', 'string_slice'):
+            slices[record['path']].append(record)
+    copies = defaultdict(list)
+    for path, parts in slices.items():
+        value = facts.get(path)
+        tokens = path.split('/', 3)
+        if (len(tokens) != 4 or tokens[:2] != ['', 'contexts'] or not tokens[2].isdigit()
+                or not isinstance(value, (str, list)) or parts[-1]['stop'] != len(value)
+                or sum(part['stop'] - part['start'] for part in parts) != len(value)):
+            continue
+        if isinstance(value, str) and ',' in value:
+            copies[tokens[2], value].append(path)
+        elif isinstance(value, list) and all(isinstance(x, str) and x and ',' not in x for x in value):
+            copies[tokens[2], ','.join(value)].append(path)
+    replace = {}
+    for (_, rendered), paths in copies.items():
+        if len(paths) != 2 or isinstance(facts[paths[0]], str) == isinstance(facts[paths[1]], str):
+            continue
+        text, array = paths if isinstance(facts[paths[0]], str) else reversed(paths)
+        shared = _paired_slices(array, text, facts[array], len(rendered), len(records))
+        original = slices[array] + slices[text]
+        if shared and len(shared) <= len(original) and encoded_size(shared) < encoded_size(original):
+            replace[paths[0]] = shared
+            replace[paths[1]] = []
+    if not replace:
+        return records
+    result = []
+    for record in records:
+        path = record['path']
+        if path in replace and record.get('kind') in ('array_slice', 'string_slice'):
+            result.extend(replace[path])
+            replace[path] = []
+        else:
+            result.append(record)
+    return [dict(r, id=i) for i, r in enumerate(result)]
+
+
+def _record_guide(records):
+    if not any('comma_joined_text' in r for r in records):
+        return {}
+    return {'record_guide': 'For comma_joined_text, read the array slice and the same items at the '
+            'second source path as one record. The text slice joins the items with commas and includes '
+            'a final comma when its stop is below its total. Its offsets count characters. '
+            'Check both paths. A partial list cannot establish absence.'}
+
+
 def projected_facts(records, original_facts):
     """Keep exact nominated facts; clearly label excerpts of bulk values."""
     by_path = defaultdict(list)
@@ -205,6 +289,14 @@ def projected_facts(records, original_facts):
             result.update(_leaves(record['value'], record['path'], source_facts=original_facts))
             continue
         by_path[record['path']].append(record)
+        if 'comma_joined_text' in record:
+            text = record['comma_joined_text']
+            value = ','.join(record['value']) + (',' if text['stop'] < text['total'] else '')
+            original = original_facts[text['path']]
+            if (len(original) != text['total'] or original[text['start']:text['stop']] != value
+                    or original_facts[record['path']][record['start']:record['stop']] != record['value']):
+                raise EvidencePagingError('joined_text_source_mismatch')
+            by_path[text['path']].append({**text, 'kind': 'string_slice', 'value': value})
     for path, parts in by_path.items():
         whole = next((part for part in parts if 'kind' not in part), None)
         if whole is not None:
@@ -236,7 +328,7 @@ def review_large_entry(entry, context, directory, configuration, call, *, page_l
     No model-authored measurements or explanations are introduced. The original
     facts remain authoritative for citation export and numeric validation.
     """
-    fragments = bundle_fragments(evidence_fragments(entry['facts']))
+    fragments = review_fragments(entry['facts'])
     pages = evidence_pages(fragments, page_limit)
     receipts = []
 
@@ -253,7 +345,7 @@ def review_large_entry(entry, context, directory, configuration, call, *, page_l
                    'review_scope': {'phase': phase, 'page': page_number, 'pages': page_count,
                                     'source_fact_count': len(entry['facts']),
                                     'source_fragment_count': len(fragments)},
-                   'selection_limit': limit, 'records': records}
+                   'selection_limit': limit, **_record_guide(records), 'records': records}
 
         def check(response):
             errors = []
@@ -324,11 +416,11 @@ def _audit_panel_context(key, draft, panel_numbers, explanation_scope):
 def source_audit_requests(entry, context, draft, *, panel_numbers=None, explanation_scope=None):
     """Each page checks the same frozen draft, independent of every other page."""
     scope = _audit_panel_context(entry['id'], draft, panel_numbers, explanation_scope)
-    records = bundle_fragments(evidence_fragments(entry['facts']))
+    records = review_fragments(entry['facts'])
     pages = evidence_pages(records)
     candidate = next(item for item in draft['recommendations'] if item['candidate_id'] == entry['id'])
     for number, page in enumerate(pages, 1):
-        yield {'goal': context, 'candidate_id': entry['id'], **scope,
+        yield {'goal': context, 'candidate_id': entry['id'], **scope, **_record_guide(page),
                'draft': {**candidate, 'summary': draft['summary'], 'size_reason': draft['size_reason']},
                'page': number, 'page_count': len(pages), 'record_count': len(page), 'records': page}
 
