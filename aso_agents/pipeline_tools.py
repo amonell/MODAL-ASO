@@ -31729,17 +31729,8 @@ def _v2_excel_should_flatten_dict(key: str, value: Any) -> bool:
 
 
 def _v2_excel_has_splice_delta(row: Dict[str, Any]) -> bool:
-    for key in (
-        "delta_inclusion_deletion",
-        "delta_inclusion_replacement",
-        "delta_deletion",
-        "delta_replacement",
-        "shared_context_delta",
-    ):
-        value = row.get(key)
-        if value not in (None, "", "NA", "N/A"):
-            return True
-    return False
+    from .splice_coverage import recorded_delta
+    return recorded_delta(row)
 
 
 def _v2_excel_expand_row(row: Dict[str, Any]) -> Dict[str, Any]:
@@ -37765,11 +37756,8 @@ def _splice_stage_from_scored_row(scored_row: Dict[str, Any]) -> Dict[str, Any]:
         return stage
     if status in {"failed", "error"}:
         return {"status": "fail", "reason_code": status}
-    if (
-        scored_row.get("delta_inclusion_deletion") is not None
-        or scored_row.get("delta_inclusion_replacement") is not None
-        or scored_row.get("delta_names") not in (None, "", [], {})
-    ):
+    from .splice_coverage import recorded_delta
+    if recorded_delta(scored_row):
         return {"status": "pass", "reason_code": "splice_eval_scored"}
     return {"status": "not_run"}
 
@@ -52013,9 +52001,11 @@ def _run_splice_eval_on_tiles_json(
 
     rows = filtered_tiles.get("rows") if isinstance(filtered_tiles.get("rows"), list) else []
     results = splicing_eval.get("results") if isinstance(splicing_eval.get("results"), list) else []
-    from .splice_coverage import align_results, measured_row
+    from .splice_coverage import measured_row, measured_site
+    from .splice_inputs import account_rows
+    from .splice_prediction_records import numeric_prediction
     try:
-        results = align_results(rows, results)
+        results = account_rows(rows, results)["results"]
     except ValueError as exc:
         return {"error": str(exc)}
     min_len = len(rows)
@@ -52023,7 +52013,7 @@ def _run_splice_eval_on_tiles_json(
         return {"error": "splice_eval_no_results"}
 
     def _fmt_float(value: Any) -> str:
-        if isinstance(value, (int, float)):
+        if numeric_prediction(value):
             return f"{float(value):.4f}"
         return "NA"
 
@@ -52032,8 +52022,13 @@ def _run_splice_eval_on_tiles_json(
     from .supplied_snv import SuppliedSNVs
     snvs = SuppliedSNVs(structured_goal.get("patient_reference"))
     for idx in range(min_len):
+        result_entry = results[idx]
+        if not isinstance(rows[idx], dict):
+            rows[idx] = {"row_index": idx + 1}
         row = rows[idx]
-        result_entry = results[idx] if isinstance(results[idx], dict) else {}
+        # A rerun must not inherit a previous skip, scoring method, or measurement.
+        for field in ("delta_names", "delta_deletion", "delta_replacement", "cryptic_splice_evidence"):
+            row.pop(field, None)
         delta_del = result_entry.get("delta_inclusion_deletion")
         delta_rep = result_entry.get("delta_inclusion_replacement")
         row["delta_inclusion_deletion"] = delta_del
@@ -52041,6 +52036,8 @@ def _run_splice_eval_on_tiles_json(
         for field in ("splice_eval_backend", "splice_eval_species", "splice_eval_model", "perturbation_model"):
             if splicing_eval.get(field) is not None:
                 row[field] = splicing_eval[field]
+            else:
+                row.pop(field, None)
         row["splice_reference_transcript"] = transcript_id
         row["splice_reference_scope"] = "supplied_patient_fasta" if patient_reference_fasta else "reference_assembly"
         row["supplied_variant_overlap"] = snvs.annotate(row)
@@ -52060,6 +52057,8 @@ def _run_splice_eval_on_tiles_json(
         ):
             if result_entry.get(key) not in (None, "", [], {}):
                 row[key] = result_entry.get(key)
+            else:
+                row.pop(key, None)
 
         site_deltas = result_entry.get("splice_site_deltas") if isinstance(result_entry.get("splice_site_deltas"), list) else []
         from .splice_recommendations import preserve_splice_site_evidence
@@ -52100,7 +52099,7 @@ def _run_splice_eval_on_tiles_json(
                 del_val = site_delta.get("delta_inclusion_deletion")
             if rep_val is None:
                 rep_val = site_delta.get("delta_inclusion_replacement")
-            if site_delta.get("evaluation_status") == "outside_evaluated_window":
+            if not measured_site(site_delta) or str(row.get("splice_eval_status") or "").startswith("skipped"):
                 del_val = rep_val = None
             delta_names.append(label)
             delta_del_values.append(_fmt_float(del_val))
