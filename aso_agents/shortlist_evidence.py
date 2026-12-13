@@ -320,6 +320,7 @@ def compact_packet(entries, *, citation_numbers=False, include_overviews=False):
     """
     entries = _comparison_entries(entries)
     ids = [entry['id'] for entry in entries]
+    positions = {key: index for index, key in enumerate(ids)}
     facts, reference_number = [], 0
     for group in _fact_groups(entries):
         values = group.pop('values')
@@ -328,6 +329,10 @@ def compact_packet(entries, *, citation_numbers=False, include_overviews=False):
             reference_number += 1
             paths['f_' + str(reference_number) if citation_numbers else fact_id(path)] = path
         group['paths'] = paths
+        # Keep the full vector aligned to ids. A null supplied by a source
+        # and a null filling an absent cell otherwise look identical.
+        if len(values) != len(ids):
+            group['available_for'] = [positions[key] for key in values]
         if len(values) == 1:
             facts.append({**group, 'values_in_id_order': [values.get(k) for k in ids]})
             continue
@@ -338,9 +343,7 @@ def compact_packet(entries, *, citation_numbers=False, include_overviews=False):
         common_ids = frequencies[common]
         if len(common_ids) > 1:
             fact = {**group, 'shared': json.loads(common),
-                'overrides': {str(ids.index(k)): v for k, v in values.items() if k not in common_ids}}
-            if len(values) != len(ids):
-                fact['available_for'] = [ids.index(k) for k in values]
+                'overrides': {str(positions[k]): v for k, v in values.items() if k not in common_ids}}
         else:
             fact = {**group, 'values_in_id_order': [values.get(k) for k in ids]}
         facts.append(fact)
@@ -348,10 +351,9 @@ def compact_packet(entries, *, citation_numbers=False, include_overviews=False):
                 {'id': entry['id'], 'antisense_5to3': entry['identity'][0], 'contexts': entry['overview']}
                 for entry in entries]} if include_overviews else {}), 'facts': facts,
             'reading_guide': 'paths maps short citation IDs to exact saved evidence paths. Cite the short IDs. '
-                'Shared values apply to all ASO IDs '
-                'unless available_for restricts them; overrides replace the shared value. '
-                'overrides and available_for use zero-based indices into ids. '
-                'values_in_id_order follows ids. Absent fields and null mean unavailable. '
+                'available_for lists zero-based positions in ids with a source field. If omitted, all have it. '
+                'values_in_id_order follows all ids. Each entry in overrides replaces shared at its zero-based position. '
+                'Null and absent values are unavailable. '
                 'contexts are separate saved binding/analysis records for the same physical molecule.'}
 
 
@@ -436,10 +438,6 @@ def screening_packet(entries, *, include_provenance=False, local_ids=True):
     facts = [{'paths': list(fact['paths'].values()),
               **{key: value for key, value in fact.items() if key != 'paths'}}
              for fact in packet['facts']]
-    for fact in facts:
-        available = [i for i, entry in enumerate(projected) if fact['paths'][0] in entry['facts']]
-        if len(available) != len(entries):
-            fact['available_for'] = available
     frequencies, originals = defaultdict(int), {}
 
     def cells(fact):
@@ -617,8 +615,9 @@ def indexed_packet(entries, *, packet=None):
             'fact_values. A node [value_key, child_fields] preserves both a scalar field and its children '
             'when their source types differ across ASOs. Resolve every path separately. '
             'Numeric child keys are array indices. A fact shared value applies to all IDs unless '
-            'available_for restricts it; overrides replace shared values. overrides and available_for '
-            'use zero-based indices into ids. values_in_id_order follows ids. Null is unavailable. '
+            'available_for restricts it. overrides and available_for use zero-based indices into ids. '
+            'Only listed positions have a source field when available_for is present. '
+            'values_in_id_order follows all ids. Null and absent values are unavailable. '
             'All original scientific values and source paths are retained.'}
 
 

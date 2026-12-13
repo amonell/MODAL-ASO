@@ -116,10 +116,40 @@ def test_sparse_values_in_a_shared_packet_do_not_fill_missing_observations():
              {"id": "b", "facts": {"/flag": False, "/other": "value"}}]
     packet = evidence.compact_packet(items, citation_numbers=True)
     assert packet["facts"] == [
-        {"paths": {"f_1": "/value"}, "values_in_id_order": [0, None]},
+        {"paths": {"f_1": "/value"}, "values_in_id_order": [0, None], "available_for": [0]},
         {"paths": {"f_2": "/flag"}, "shared": False, "overrides": {}},
-        {"paths": {"f_3": "/other"}, "values_in_id_order": [None, "value"]},
+        {"paths": {"f_3": "/other"}, "values_in_id_order": [None, "value"], "available_for": [1]},
     ]
+
+
+@pytest.mark.parametrize("numbered", [False, True])
+def test_explanation_packet_keeps_missing_distinct_from_explicit_null_and_zero(numbered):
+    # Sparse paths can share values, differ for every observed row, or only
+    # appear as one explicit null. The source mask is required in all cases.
+    items = [
+        {"id": "d", "facts": {"/one": None, "/variable": 0, "/shared": False, "/full": None}},
+        {"id": "b", "facts": {"/shared": False, "/full": True}},
+        {"id": "a", "facts": {"/variable": None, "/full": 0}},
+        {"id": "c", "facts": {"/variable": 2, "/shared": True, "/full": 0.0}},
+    ]
+    packet = evidence.compact_packet(items, citation_numbers=numbered)
+    assert packet["ids"] == ["d", "b", "a", "c"]
+    facts = {path: group for group in packet["facts"] for path in group["paths"].values()}
+    assert facts["/one"]["available_for"] == [0]
+    assert facts["/variable"]["available_for"] == [0, 2, 3]
+    assert facts["/variable"]["values_in_id_order"] == [0, None, None, 2]
+    assert facts["/shared"]["available_for"] == [0, 1, 3]
+    assert "available_for" not in facts["/full"]
+    for index, row in enumerate(items):
+        restored = {}
+        for path, fact in facts.items():
+            if index not in fact.get("available_for", range(len(items))):
+                continue
+            if "shared" in fact:
+                restored[path] = fact["overrides"].get(str(index), fact["shared"])
+            else:
+                restored[path] = fact["values_in_id_order"][index]
+        assert json.dumps(restored, sort_keys=True) == json.dumps(row["facts"], sort_keys=True)
 
 
 def test_individual_paging_uses_the_exact_serialized_size_and_review_view():
