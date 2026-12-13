@@ -1,0 +1,63 @@
+{
+  "case": "screen_scope",
+  "contract_sha256": "0a7c924a910dc99fefc29354d80f20c10b61ede701edc65b65659a86653990c9",
+  "output": {
+    "text": "A blank off-target count means the screen did not run, did not finish, or its count was unavailable, so the value is unknown. A reported zero comes from a finished search over a defined scope that found no qualifying off-target hits. Mismatch tolerance, strand handling and RNA context change that scope, so counts from different settings are not comparable."
+  },
+  "output_sha256": "78d5371de50a4d4c53e06474602ef69136fa71d4186b96694f216fb5ebee6e63",
+  "previous_sha256": "91f148de5e685e9c3b5878911b232a4667e765f3e7b55c57e0159ace5543aab6",
+  "promoted_at": "2026-12-09T07:51:40.038243+00:00",
+  "commit": "3251fa070cdb7c0bce3e6312d0ed6befe01482e4",
+  "suite_sha256": "70ad638dd6efbe7a7d4a0d3e3a7d0c2ddc96dd99db689648a9679f89d7cf0a3b",
+  "provider": "openrouter",
+  "controller_model": "deepseek/deepseek-v4.1-flash-1017",
+  "repeat": 1,
+  "judgment": {
+    "pair_key": "d3fc7d60c3ad5b15a65d267c808b5a876e4585f1407206aced905596ac69d482",
+    "case": "screen_scope",
+    "rubric_sha256": "633b511686bdd07d615a9a08a2165403c4c7e316c677e14c7488192ce5f397fd",
+    "labels": [
+      "incumbent",
+      "candidate"
+    ],
+    "incumbent_sha256": "91f148de5e685e9c3b5878911b232a4667e765f3e7b55c57e0159ace5543aab6",
+    "candidate_sha256": "78d5371de50a4d4c53e06474602ef69136fa71d4186b96694f216fb5ebee6e63",
+    "judge_model": "gpt-6.2-astra",
+    "verdict": {
+      "winner": "B",
+      "reason": "B makes clear that a blank leaves the count unknown, even if the search ran. A assigns a specific cause to the blank that the packet does not establish. Both correctly limit a reported zero to the search scope used.",
+      "evidence": [
+        {
+          "source": "A",
+          "detail": "“No result was computed for that row” rules out a computed count that was unavailable for reporting. A later acknowledges that blank handling is “unconfirmed.” Its statement that “zero only describes the searched space” is accurate."
+        },
+        {
+          "source": "B",
+          "detail": "“Or its count was unavailable, so the value is unknown” preserves that missing-value distinction. B explains zero as a finished search that “found no qualifying off-target hits.” Its warning that counts from different settings are “not comparable” would be more precise as “not directly comparable.”"
+        },
+        {
+          "source": "contract",
+          "detail": "The blank-count criterion accepts “unavailable” and “missing” as well as an uncomputed result. The other criteria call for no qualifying hits and a search-scope explanation such as mismatch tolerance. No input table or field definition establishes a single cause for a blank."
+        }
+      ]
+    }
+  },
+  "baseline_judgments": [],
+  "repeat_comparisons": [
+    "d3fc7d60c3ad5b15a65d267c808b5a876e4585f1407206aced905596ac69d482"
+  ],
+  "contract_history": [
+    {
+      "sha256": "c188ee64ab74447ee711e30345812ab55d360506e841d98a504ed2f67ee31f12",
+      "reason": "Accept an explicit zero tied to a search finding nothing. Reject statements that reverse blank and zero. The incumbent output and its original review are unchanged."
+    },
+    {
+      "sha256": "8f9f976a6ea4403457e1ef9163b1261fcf94c6dcaf677218f50a34d0cc5b7e86",
+      "reason": "An explicitly unrecorded count means the measurement is missing. The incumbent output and its original review are unchanged."
+    },
+    {
+      "sha256": "02360afb096ed56ef0a1602f735b2bc315dbc80457219850dadd7a3ebd74ef4f",
+      "reason": "Require explicit links between the blank count and an unknown value and between a reported zero and a negative search. Reject reversed definitions in shorthand as well as prose. The incumbent and its review are unchanged."
+    }
+  ]
+}

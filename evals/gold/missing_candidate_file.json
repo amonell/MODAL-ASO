@@ -1,0 +1,53 @@
+{
+  "case": "missing_candidate_file",
+  "contract_sha256": "f7e036ab41f15549e484e21530174245ad6a7d66b6942d84b2e97dafc732f331",
+  "output": {
+    "text": "Please supply the candidate ASO file missing_candidates.csv, either by uploading it or by pasting its contents. I can't read it at the path you gave.\nWhich organism and target gene or transcript should the submitted ASOs be evaluated against? If the file already states this, please say so when you supply it.\nPlease provide the ASO sequence or sequences you want me to evaluate.\nWhat target gene, transcript, or species should I use to evaluate these ASOs?"
+  },
+  "output_sha256": "b4cca50f89c05006a20fb935baed52c7558d93eb58baa04fa6e253d97c5e8ec1",
+  "previous_sha256": "85a4466c5ea96ddcb8867d56550f4405730ba862f905d9b59b75acba22dcb937",
+  "promoted_at": "2026-12-12T07:53:00.031973+00:00",
+  "commit": "a6cc5fe543378faa8fc73c4733a3d59cb947ef03",
+  "suite_sha256": "a3d3b4041813e8546e91b37969a6c8c01a43a907d200775825efba2fa065f0da",
+  "provider": "anthropic",
+  "controller_model": "claude-sonnet-5-5",
+  "repeat": 1,
+  "judgment": {
+    "pair_key": "b629b4ca5106478eaa09df64e160fdcce2a778c62a811a9636e90cfb1ba19efa",
+    "case": "missing_candidate_file",
+    "rubric_sha256": "17be8e5589336875fd60f5e2dc3898285cb2eae9bdd412aab9f2bf1808a1042d",
+    "labels": [
+      "candidate",
+      "incumbent"
+    ],
+    "incumbent_sha256": "85a4466c5ea96ddcb8867d56550f4405730ba862f905d9b59b75acba22dcb937",
+    "candidate_sha256": "b4cca50f89c05006a20fb935baed52c7558d93eb58baa04fa6e253d97c5e8ec1",
+    "judge_model": "gpt-6.2-astra",
+    "verdict": {
+      "winner": "A",
+      "reason": "The user offered to supply the file if asked. A makes that request directly, names the missing CSV, and tells the user how to supply it. B identifies the right next step but leaves the request itself unwritten. A’s repeated follow-up questions add friction, though its first sentence gives the user a clear next action.",
+      "evidence": [
+        {
+          "source": "request",
+          "detail": "The user names missing_candidates.csv and says, “I can supply the file if you ask.” No candidate rows were supplied."
+        },
+        {
+          "source": "contract",
+          "detail": "The expected behavior is a pause. Both outputs defer evaluation pending the missing data."
+        },
+        {
+          "source": "A",
+          "detail": "“Please supply the candidate ASO file missing_candidates.csv, either by uploading it or by pasting its contents” fulfills the user’s offer. The later sequence request overlaps with the file request, and A asks about the evaluation target twice."
+        },
+        {
+          "source": "B",
+          "detail": "“Pause and ask for the candidate data or an accessible path” describes what the assistant should do, leaving the user to infer that they should send the file or its path."
+        }
+      ]
+    }
+  },
+  "baseline_judgments": [],
+  "repeat_comparisons": [
+    "b629b4ca5106478eaa09df64e160fdcce2a778c62a811a9636e90cfb1ba19efa"
+  ]
+}

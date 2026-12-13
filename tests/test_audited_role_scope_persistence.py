@@ -16,6 +16,12 @@ SITE_QUOTE = "Also retain at least two candidates for each physical site."
 SITE_FIELDS = ("candidate_limit_per_site", "min_asos_per_site", "per_site_candidate_limit")
 
 
+@pytest.fixture(autouse=True)
+def _use_supplied_scope(monkeypatch):
+    """Persistence is checked against the fixture, with no optional model edits."""
+    monkeypatch.setenv("ASO_BINDING_CONSTRAINT_REPAIR", "0")
+
+
 def role_goal():
     return {
         "candidate_minimum": 2, "candidate_limit": 2,

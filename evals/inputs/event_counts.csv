@@ -1,0 +1,7 @@
+record,subject,visit,included,total
+P1,A,first,10,50
+P2,A,last,25,50
+P3,B,first,4,20
+P4,B,last,0,0
+P5,C,first,0,10
+P6,C,last,2,10

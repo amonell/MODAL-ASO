@@ -78,8 +78,9 @@ def test_save_goal_payload_writes_intake_under_artifacts(tmp_path: Path) -> None
 
 
 def test_save_goal_payload_synchronizes_complete_single_design_goal_in_composite_request(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch,
 ) -> None:
+    monkeypatch.setenv("ASO_BINDING_CONSTRAINT_REPAIR", "0")
     run_dir = tmp_path / "goal_composite"
     run_dir.mkdir()
     task_goal = {
@@ -145,8 +146,9 @@ def test_save_goal_payload_synchronizes_complete_single_design_goal_in_composite
 
 
 def test_save_goal_payload_does_not_restore_stale_fields_into_validated_goal(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch,
 ) -> None:
+    monkeypatch.setenv("ASO_BINDING_CONSTRAINT_REPAIR", "0")
     run_dir = tmp_path / "validated_goal"
     run_dir.mkdir()
     stale_goal = {

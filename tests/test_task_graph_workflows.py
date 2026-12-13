@@ -2948,6 +2948,7 @@ def test_goal_intake_clarification_defers_to_complete_verified_intake_restart(
     monkeypatch: Any,
     clarification_kind: str,
 ) -> None:
+    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: False)
     request_text = "Use an 18-nt steric design for the supplied target."
     envelope = {
         "schema_version": "v3",
@@ -10960,6 +10961,7 @@ def test_apply_transcript_confirmation_keeps_unasked_pending_items_clean(
     tmp_path: Path,
     monkeypatch: Any,
 ) -> None:
+    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: False)
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     pending_items = [
@@ -12655,7 +12657,8 @@ def test_orphan_blocked_task_pauses_for_clarification_without_api_call() -> None
     assert repair["questions"] == ["Should I skip rat MAPT or provide/download the missing rat references?"]
 
 
-def test_request_text_intervals_and_union_answer_clear_binding_coverage_block() -> None:
+def test_request_text_intervals_and_union_answer_clear_binding_coverage_block(monkeypatch: Any) -> None:
+    monkeypatch.setattr(run_goal_intake, "provider_credentials_available", lambda: False)
     request_text = (
         "Design 20mer target-site blocker ASOs for human CDKN1B 3' UTR in Human HEK293T cells in an "
         "in vitro CDKN1B/p27 mRNA and protein upregulation assay. Target these hg38 intervals and "
@@ -12825,7 +12828,8 @@ def test_request_text_intervals_override_inferred_binding_sources() -> None:
     assert task["context"]["region_constraints"] == task["context"]["structured_goal"]["region_constraints"]
 
 
-def test_mixed_genome_build_interval_request_blocks_before_design() -> None:
+def test_mixed_genome_build_interval_request_blocks_before_design(monkeypatch: Any) -> None:
+    monkeypatch.setattr(run_goal_intake, "provider_credentials_available", lambda: False)
     request_text = (
         "Design steric ASOs for human CDKN1B in HEK293T cells using hg19 "
         "chr12:12721208-12721253 for one regulatory site and hg38 "

@@ -1,0 +1,6 @@
+entry_id,sequence,reported_length,reported_gc_percent
+AX01,ACGTACGT,8,50
+BX02,GGCCAATT,8,75
+CX03,ATATAT,8,0
+DX04,GCGC,4,100
+EX05,acgtacgt,8,50

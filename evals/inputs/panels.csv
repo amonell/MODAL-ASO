@@ -1,0 +1,10 @@
+panel,member,review_order,source_rank,approach,review_status
+A,M01,1,7,alpha,reviewed
+A,M02,2,2,alpha,reviewed
+A,M03,3,5,beta,reviewed
+A,M04,4,1,beta,reviewed
+B,M02,1,2,alpha,reviewed
+B,M01,2,7,alpha,reviewed
+B,M05,3,9,gamma,reviewed
+C,M04,1,1,beta,provisional
+C,M06,2,4,gamma,provisional

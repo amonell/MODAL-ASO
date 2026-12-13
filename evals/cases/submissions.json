@@ -1,0 +1,35 @@
+{
+  "source": "Finite artificial reporter sequences and explicit exon maps. The answer keys follow exact reverse-complement matching and the supplied strand-specific coordinate map.",
+  "cases": [
+    {
+      "id": "submitted_probe_matches",
+      "request": "Evaluate the submitted probes in {input:submitted.csv} against the three artificial reporters in {input:reporter.fa}. Count all exact antisense binding intervals per submitted record across those references. Treat U as T and ignore case. Include zero matches and preserve both identical submissions. Write {output}, columns record, exact_intervals.",
+      "gold": {"type":"table","columns":["record","exact_intervals"],"rows":[["P01",2],["P02",1],["P03",0],["P04",2],["P05",2]]}
+    },
+    {
+      "id": "submitted_reference_coverage",
+      "request": "From {input:submitted.csv} and {input:reporter.fa}, report the number of distinct reporter transcripts carrying an exact antisense match for each submission. Count a transcript only once however many sites it contains. Treat U as T and ignore case. Save {output}, columns record, transcripts_matched.",
+      "gold": {"type":"table","columns":["record","transcripts_matched"],"rows":[["P01",2],["P02",1],["P03",0],["P04",2],["P05",1]]}
+    },
+    {
+      "id": "repeated_reporter_site",
+      "request": "Locate every exact antisense match for submitted P05 in {input:submitted.csv} on REPORTER_C.1 from {input:reporter.fa}. Return each transcript interval in 0-based half-open coordinates in {output}, columns transcript, start0, end0.",
+      "gold": {"type":"table","columns":["transcript","start0","end0"],"rows":[["REPORTER_C.1",0,5],["REPORTER_C.1",5,10]]}
+    },
+    {
+      "id": "sense_vs_antisense",
+      "request": "For P02 in {input:submitted.csv}, search REPORTER_A.1 in {input:reporter.fa} for both the as-written DNA string and its reverse complement. Report their exact occurrence counts separately in one row in {output}, columns direct_count, reverse_complement_count.",
+      "gold": {"type":"table","columns":["direct_count","reverse_complement_count"],"rows":[[0,1]]}
+    },
+    {
+      "id": "junction_projection_plus",
+      "request": "Use {input:reporter_map.csv} to project transcript interval [6,11) on PLUS.1 to genomic coordinates. Report separate 0-based half-open intervals in transcript order, without spanning the intron. Save {output}, columns block, contig, start0, end0; number blocks from 1.",
+      "gold": {"type":"table","columns":["block","contig","start0","end0"],"rows":[[1,"ctg3",106,108],[2,"ctg3",120,123]]}
+    },
+    {
+      "id": "junction_projection_minus",
+      "request": "Using {input:reporter_map.csv}, project [6,11) on MINUS.1 to the genome. Keep blocks in transcript order using block numbers from 1, with ascending half-open genomic coordinates in each block. Save {output}, columns block, contig, start0, end0.",
+      "gold": {"type":"table","columns":["block","contig","start0","end0"],"rows":[[1,"ctg4",220,222],[2,"ctg4",205,208]]}
+    }
+  ]
+}
