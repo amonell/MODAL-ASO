@@ -218,6 +218,15 @@ def reference_error(catalog, candidate_id, pointer, reference_ids):
                     'For an array, cite a recorded index.')
     else:
         if value is not None:
+            # The planner can suggest transcript groups before annotation lookup.
+            # Resolve the provenance flag in this exact context, including nested
+            # safeguard records and citations to an individual array element.
+            root, marker, tail = pointer.rpartition('/selected_transcript_context/')
+            if (marker and tail.split('/', 1)[0] not in {'scope', 'reference_verified', 'interpretation'}
+                    and catalog[candidate_id]['facts'].get(root + marker + 'reference_verified') is not True):
+                return ('This planner annotation is unverified. Cite checked reference scope for the '
+                        'annotated splice site. A claim about the full binding interval in mature RNA '
+                        'requires separate evidence for that interval.')
             return None
     handle = reference_ids.get(pointer)
     label = f'Cell {handle}' if handle else 'This cell'

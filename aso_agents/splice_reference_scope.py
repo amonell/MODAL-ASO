@@ -88,8 +88,16 @@ def splice_site_reference_scope(site, goal):
         status = "single_catalog_match"
     else:
         status = "specificity_unresolved"
-    description = f"{len(present)} matching transcripts among {len(compared)} inspected ({scope}); outside-catalog specificity unknown"
-    return {"scope": scope, "status": status, "compared_transcript_ids": sorted(compared),
+    description = (
+        f"The annotated splice site occurs in {len(present)} of {len(compared)} inspected transcripts. "
+        if compared else "No transcript could be checked for this annotated splice site. "
+    )
+    description += (
+        "Coverage outside this catalog remains unknown. A separate check is needed to determine "
+        "whether mature RNA contains the full ASO binding interval."
+    )
+    return {"scope": scope, "status": status, "membership_unit": "annotated_splice_site",
+            "compared_transcript_ids": sorted(compared),
             "present_in": sorted(present), "absent_in": sorted(compared - present),
             "unresolved_transcript_ids": sorted(unresolved), "complete_for_gene": False,
             "description": description}
@@ -139,7 +147,10 @@ def scoped_splice_evidence(payload, site, goal):
     context = {key: result.pop(key) for key in keys if key in result}
     context["scope"] = "selected_design_transcripts"
     context["reference_verified"] = False
-    context["interpretation"] = "Planner-supplied annotations; checked physical membership is in reference_scope."
+    context["interpretation"] = (
+        "These planner annotations are unverified. Use reference_scope to describe which inspected "
+        "transcripts share the annotated splice site."
+    )
     result["selected_transcript_context"] = context
     result["reference_scope"] = splice_site_reference_scope(site, goal)
     result.update(_objective_membership_risks(result['reference_scope'], goal))
