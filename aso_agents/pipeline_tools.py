@@ -360,6 +360,14 @@ request_completeness_review_agent = Agent(
 )
 
 _REFERENCE_IDENTITY_REVIEW_INSTRUCTIONS = (
+    "Distinguish the user's words from the plan. The field requested_target describes the "
+    "planned operation. A name or exclusion in a program, its notes or a clarification question "
+    "does not by itself establish who requested it. feature_name_mentions lists literal matches "
+    "in the request and numbered answers. Check meaning in context, including negation, shorthand, "
+    "and explicit confirmation of an earlier question. A match neither proves identity nor "
+    "authorizes a change. An empty list does not remove a requirement. Audit every material "
+    "claim in the plan, including claims the planner introduced. Explain any unverified proposal "
+    "as a problem with that proposal. Never attribute it to the user without supporting words. "
     "Separate an annotated ordinal from a biological exon name. Inspect supplied "
     "exon_nomenclature_resolutions: a source failure or unresolved mapping does not verify "
     "that the requested biological name equals an annotation index. An offset from an "
@@ -411,8 +419,8 @@ resolved_target_consistency_agent = Agent(
         "resolution is consistent when the user supplied no distinct feature-identity exclusion. "
         "However, a resolved ordinal alone does not prove compliance with a separate user exclusion "
         "or distinction when the supplied resolution evidence does not define the excluded feature "
-        "or its relation to the selected feature. Treat declared_program_target.notes as typed request "
-        "evidence scoped to that materialization record, and explicitly audit any identity, substitution, "
+        "or its relation to the selected feature. Treat declared_program_target.notes as proposed "
+        "constraints scoped to that materialization record, and explicitly audit any identity, substitution, "
         "nomenclature, or spatial exclusion stated there. Never use the selected feature as its own "
         "unstated reference point: ordinal equality cannot by itself prove that a selected feature is not "
         "an upstream, downstream, alternate, or substituted feature. "
@@ -473,7 +481,7 @@ resolved_target_consistency_verification_agent = Agent(
         "the selected feature itself as the unstated reference point that proves a separate relational "
         "exclusion, and do not resolve conflicting or underspecified identity evidence by silently "
         "choosing one statement to dominate. Such identity ambiguity is not_verified. Treat "
-        "declared_program_target.notes as typed request evidence scoped to its record and audit every "
+        "declared_program_target.notes as proposed constraints scoped to its record and audit every "
         "identity, substitution, nomenclature, or spatial exclusion stated there. Ordinal equality does "
         "not establish a separately asserted spatial or substitution relation. Return exactly one "
         "record_findings item for every supplied record_index, including records with no separate identity "
@@ -508,7 +516,7 @@ resolved_target_consistency_adjudication_agent = Agent(
         "evidence that the selected feature is not the excluded one. Do not treat compatible gene, "
         "transcript, and numeric-exon scope as distinct or contradictory identities. Do not audit window "
         "geometry, overlap policy, filtering, or ranking beyond confirming that the user-defined mapping "
-        "was preserved. Treat declared_program_target.notes as typed request evidence scoped to each record. "
+        "was preserved. Treat declared_program_target.notes as proposed constraints scoped to each record. "
         "A selected ordinal is not evidence that a separate spatial, substitution, alternate-feature, or "
         "nomenclature exclusion is satisfied. Classify each finding with requirement_kind and use only the "
         "resolved target's declared evidence_capabilities. Return exactly one record_findings item per supplied "
@@ -24380,6 +24388,12 @@ def _goal_audit_prompt(
         ]
         if is_focused_region_audit(audit_input):
             audit_input["region_scope_checks_required"] = region_audit_obligations(audit_input)
+    if semantic_audit and design_goal_locations:
+        from .feature_name_sources import draft_mentions
+
+        mentions = draft_mentions(audit_input)
+        if mentions:
+            audit_input["feature_name_mentions"] = mentions
     length_obligations = program_length_audit_obligations(audit_input)
     if length_obligations:
         audit_input["program_length_checks_required"] = length_obligations
@@ -48089,7 +48103,11 @@ def _resolved_target_consistency_review_payload(
                 "evidence_refs": _clarification_evidence_refs(item),
             }
         )
+    from .feature_name_sources import review_mentions
+
+    mentions = review_mentions(state.get("request"), clarification_history, records)
     return {
+        **({"feature_name_mentions": mentions} if mentions else {}),
         "request_evidence": {
             "original_request": str(state.get("request") or "").strip(),
             "clarification_history": clarification_history,
@@ -48245,6 +48263,8 @@ def _review_materialized_target_consistency(
             details={"run_dir": run_dir},
         )
 
+    from .feature_name_sources import feature_question_context
+
     _save_goal_payload(run_dir, payload, structured_goal, final_payload)
     return _block_v2_task_for_clarification(
         state=state,
@@ -48255,21 +48275,15 @@ def _review_materialized_target_consistency(
         questions=[TARGET_FEATURE_MAPPING_QUESTION],
         reason=reason,
         missing_fields=["target_feature_mapping_missing"],
-        artifacts={"resolved_target_consistency_review": deepcopy(review)},
+        artifacts={
+            "resolved_target_consistency_review": deepcopy(review),
+            "feature_name_mentions": deepcopy(review_payload.get("feature_name_mentions", {})),
+        },
         clarification_kind="target_feature_mapping",
         restart_stage="intake",
-        context=(
-            "The source-resolved target could not be verified against an explicit "
-            "feature-identity requirement or exclusion in the request evidence."
-        ),
-        why_this_matters=(
-            "Continuing could materialize a valid annotation that is not the feature "
-            "the user intended to target."
-        ),
-        recommendation=(
-            "Provide an exact positive feature mapping, interval and strand, or another "
-            "source-resolvable feature identifier."
-        ),
+        context=feature_question_context(review_payload, review),
+        why_this_matters="A valid location on the transcript can still refer to a different feature.",
+        recommendation="Confirm the intended location using the reference you want us to follow.",
     )
 
 
