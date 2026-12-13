@@ -1,5 +1,6 @@
 from aso_agents.clarification_identity import match_caller_replies, preserve_reply_sources, request_replies
 from aso_agents.tile_table import write_tile_table
+from aso_agents.table_merge import DistinctRows
 from aso_agents.report_inventories import EXPRESSION_FIELDS, collect_stage_inventories, comparison_rows
 from aso_agents.delimited_tables import csv_field_capacity, open_table
 from aso_agents.structured_model_output import load_model_json
@@ -5927,7 +5928,7 @@ def _merge_tiles_json_outputs(
     merged_columns: Dict[str, str] = {}
     primary_key = "id"
     table_name = "aso_tiles"
-    seen_rows: Set[str] = set()
+    seen_rows = DistinctRows()
 
     for idx, path in enumerate(unique_paths, start=1):
         path_obj = Path(path)
@@ -5962,14 +5963,8 @@ def _merge_tiles_json_outputs(
                     if row.get(field) in (None, ""):
                         row[field] = value
                     merged_columns.setdefault(field, "string")
-            try:
-                dedupe_key = json.dumps(row, sort_keys=True, default=str, ensure_ascii=False)
-            except Exception:
-                dedupe_key = str(row)
-            if dedupe_key in seen_rows:
-                continue
-            seen_rows.add(dedupe_key)
-            merged_rows.append(row)
+            if seen_rows.add(row):
+                merged_rows.append(row)
 
     if not merged_rows:
         empty_result = _write_empty_tiles_json(
@@ -54319,10 +54314,10 @@ def _prefilter_required_cross_species_rows(initial_tiles_path: str) -> Dict[str,
     excluded_rows = [row for row, passed in checked_rows if passed is False]
     eligible_path = input_path.with_name(f"{input_path.stem}.cross_species_eligible{input_path.suffix or '.json'}")
     excluded_path = input_path.with_name(f"{input_path.stem}.cross_species_excluded{input_path.suffix or '.json'}")
-    eligible_payload = deepcopy(payload)
-    eligible_payload["rows"] = passing_rows
-    excluded_payload = deepcopy(payload)
-    excluded_payload["rows"] = excluded_rows
+    # The writer does not mutate the metadata. Avoid copying the entire input
+    # table twice immediately before replacing its rows.
+    eligible_payload = {**payload, "rows": passing_rows}
+    excluded_payload = {**payload, "rows": excluded_rows}
     write_tile_table(eligible_path, eligible_payload)
     write_tile_table(excluded_path, excluded_payload)
     return {
