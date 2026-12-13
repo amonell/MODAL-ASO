@@ -240,7 +240,7 @@ def main(argv=None):
         parser.add_argument("--version", action="version", version=f"MODAL-ASO {__version__}")
         sub = parser.add_subparsers(dest="command")
         sub.add_parser("gui", help="Launch the optional local browser interface")
-        sub.add_parser("plan", help="Export, validate and replay a scored splice route offline")
+        sub.add_parser("plan", help="Audit a saved splice table offline with an editable plan")
         setup = sub.add_parser("setup", help="Install reusable tools, references and models")
         setup.add_argument("--data-dir", type=Path, help="Persistent data directory (saved for future sessions)")
         setup.add_argument("--species", nargs="+", choices=["human", "mouse"], default=["human"])
