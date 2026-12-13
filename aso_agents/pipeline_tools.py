@@ -74,7 +74,9 @@ from aso_agents.llm_provider import (
 )
 from aso_agents.off_target_expression_agent import annotate_off_target_expression
 from aso_agents.task_capabilities import EXPERIMENTAL_DATA_SCOPE
-from aso_agents.file_clarification import compact_validation, deferred_source_questions
+from aso_agents.file_clarification import (
+    INPUT_REASON, checked_input_question, compact_validation, deferred_source_questions, input_access_question,
+)
 from aso_agents.request_workbench_agent import (
     REGION_CONSTRAINT_AUDIT_INSTRUCTIONS,
     design_goal_synthesis_agent,
@@ -228,6 +230,8 @@ request_clarification_review_agent = Agent(
         "authoritative lookup of a user-supplied accession. Ask for all unsupported required choices "
         "together, without embedding an unsupported species/context assumption in the questions. "
         "For a task with unavailable_input_paths, first ask for the missing required inputs. "
+        "Use missing_field artifact_refs_unavailable and name each requested file or directory. "
+        "Explain what this run cannot access. Leave the cause open and offer upload or a readable path. "
         "Defer questions about facts those files may supply until the files can be inspected. "
         "Keep independent user choices and questions for other tasks. Never infer a missing fact. "
         "A standard gene, transcript, numeric exon, or annotated splice site is source-resolvable unless "
@@ -17107,7 +17111,10 @@ async def _review_request_clarifications_if_needed(
     deferred = deferred_source_questions(
         compact_execution_validation, str(request_evidence or ""), retained, clarification_requirements
     )
-    clarification_requirements = [item for i, item in enumerate(clarification_requirements) if i not in deferred]
+    clarification_requirements = [
+        checked_input_question(item, compact_execution_validation, str(request_evidence or ""))
+        for i, item in enumerate(clarification_requirements) if i not in deferred
+    ]
     filtered = deepcopy(planned)
     filtered_questions = _normalize_questions_input(
         retained + [item["question"] for item in clarification_requirements]
@@ -17116,8 +17123,8 @@ async def _review_request_clarifications_if_needed(
         filtered["status"] = "need_clarification"
         filtered["questions"] = filtered_questions
         filtered["clarification_requirements"] = clarification_requirements
-        review_reason = ("The required input must be available before its contents can be checked."
-                         if deferred else str(review.get("reason") or "").strip())
+        access_only = not retained and all(item["reason"] == INPUT_REASON for item in clarification_requirements)
+        review_reason = INPUT_REASON if deferred or access_only else str(review.get("reason") or "").strip()
         if review_reason:
             filtered["reason"] = review_reason
     elif not isinstance(filtered.get("request_envelope"), dict):
@@ -20260,25 +20267,7 @@ def _missing_candidate_tables(context: Dict[str, Any]) -> List[str]:
 
 
 def _missing_artifact_refs_question(missing_refs: Any = None) -> str:
-    refs = [str(item).strip() for item in (missing_refs or []) if str(item).strip()]
-    if refs and any(Path(ref).exists() for ref in refs):
-        return "Please provide readable files or directories for these inputs: " + ", ".join(refs) + "."
-    if refs:
-        shown_refs = refs[:3]
-        question = (
-            "The referenced artifact path does not exist locally: "
-            + "; ".join(shown_refs)
-        )
-        if len(refs) > len(shown_refs):
-            question += f"; and {len(refs) - len(shown_refs)} more"
-        question += (
-            ". Please provide a valid run directory, artifact file, or ASO set source."
-        )
-        return question
-    return (
-        "The referenced artifact path does not exist locally. Please provide a valid run directory, "
-        "artifact file, or ASO set source."
-    )
+    return input_access_question(missing_refs or [])
 
 
 _TEXT_ARTIFACT_SUFFIXES = {
@@ -38805,7 +38794,7 @@ def _prepare_v2_task_execution(
             return _block_v2_task_for_clarification(
                 state=state, state_path=state_path, tool_name=tool_name, run_dir=str(run_dir),
                 task_id=task_id, questions=[_missing_artifact_refs_question(missing)],
-                reason="A required input is missing. Provide its path to continue this analysis.",
+                reason=INPUT_REASON,
                 missing_fields=["artifact_refs_unavailable"], clarification_kind="artifact_input",
             )
     return {

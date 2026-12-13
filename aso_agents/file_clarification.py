@@ -41,6 +41,40 @@ def _mentions(text, path):
     return re.search(r"(?<![\w./-])" + re.escape(path) + r"(?![\w/-]|\.\w)", text)
 
 
+INPUT_REASON = "The required input must be available to this run before its contents can be checked."
+
+
+def input_access_question(paths):
+    """Report what this run could read without diagnosing the user's file system."""
+    labels = list(dict.fromkeys(str(path).strip() for path in paths if str(path).strip()))
+    subject = ", ".join(f'"{label}"' for label in labels) or "the required input"
+    action = ("upload the files or provide readable paths" if len(labels) > 1
+              else "upload a copy or provide a readable path")
+    return f"This run cannot access {subject}. Please {action}."
+
+
+def checked_input_question(item, validation, request):
+    """Only render an access issue tied to a named source the user provided."""
+    if item.get("missing_field") != "artifact_refs_unavailable":
+        return item
+    pending = dict.fromkeys(
+        path for task in validation["tasks"].values()
+        for path in task.get("unavailable_input_paths", []) if path and Path(path).name
+    )
+    matched = []
+    for path in pending:
+        name = Path(path).name
+        if not (_mentions(item["question"], path) or _mentions(item["question"], name)):
+            continue
+        if not _mentions(request, path):
+            return item
+        # An accessible file can have the same name as an inaccessible one.
+        matched.append(name if request.count(name) == 1 else path)
+    if not matched:
+        return item
+    return {**item, "question": input_access_question(matched), "reason": INPUT_REASON}
+
+
 def deferred_source_questions(validation, request, retained, additional):
     """Return the indices of reviewer additions to revisit after file intake.
 

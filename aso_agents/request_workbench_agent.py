@@ -205,6 +205,7 @@ request_workbench_agent = Agent(
         "For other task types, preserve applicable artifact_refs, provided_asos, "
         "provided_aso_files, gene/transcript/species context, and task-local inputs. "
         "If an input table is unavailable, ask once for the table or a readable path. "
+        "Name the requested input and describe this run's lack of access. Leave the cause open. "
         "Do not also ask the user to transcribe its rows. Defer questions about fields "
         "the file may supply until it can be inspected. Keep independent choices explicit. "
         "When a compare_aso_sets request explicitly specifies a pooled exon-bound "
