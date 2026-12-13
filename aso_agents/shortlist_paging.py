@@ -58,7 +58,12 @@ affinity. Do not flag absence from this page: other pages and comparisons contai
 the rest of the evidence. Read exact ranges of partial strings/arrays; a slice is
 not a whole measurement. Candidate fields are why_chosen, tradeoff and panel_role;
 summary and size_reason are shared panel fields. Return reviewed_count equal to
-the number of records. Every issue must name its field, explain the concrete
+the number of records. Use panel_numbers to resolve references such as "ASO 2".
+candidate_panel_order is this candidate's number in the full ranked list.
+Record IDs and the order of explanation_scope.draft_ids do not assign ASO numbers.
+The draft may cover just one batch. Check each claim against the member it
+describes. Check panel-wide statements against every relevant record on this page.
+Every issue must name its field, explain the concrete
 conflict briefly, and cite 1–3 supplied record IDs that establish it. Return an
 empty issues list when this page provides no concrete correction. Classify its
 selection_impact. A text_only finding needs the corrected field sentence and the
@@ -292,13 +297,38 @@ def needs_paging(entry, budget):
     return encoded_size(compact_packet([entry], include_overviews=True)) > budget
 
 
-def source_audit_requests(entry, context, draft):
+def _audit_panel_context(key, draft, panel_numbers, explanation_scope):
+    if panel_numbers is None and explanation_scope is None:
+        return {}
+    if not isinstance(panel_numbers, dict) or not isinstance(explanation_scope, dict):
+        raise EvidencePagingError('Source review requires panel numbers and an explanation scope together.')
+    count = len(panel_numbers)
+    draft_ids = explanation_scope.get('draft_ids')
+    submitted = [item['candidate_id'] for item in draft['recommendations']]
+    if (any(not isinstance(name, str) or not name or type(n) is not int
+            for name, n in panel_numbers.items())
+            or set(panel_numbers.values()) != set(range(1, count + 1))
+            or type(explanation_scope.get('panel_count')) is not int
+            or explanation_scope['panel_count'] != count):
+        raise EvidencePagingError('Source review has inconsistent panel numbers.')
+    if (not isinstance(draft_ids, list)
+            or not all(isinstance(item, str) for item in draft_ids)
+            or len(submitted) != len(draft_ids) or len(set(submitted)) != len(submitted)
+            or set(submitted) != set(draft_ids) or not set(submitted) <= panel_numbers.keys()
+            or key not in submitted):
+        raise EvidencePagingError('Source review has inconsistent panel membership.')
+    return {'panel_numbers': panel_numbers, 'candidate_panel_order': panel_numbers[key],
+            'explanation_scope': explanation_scope}
+
+
+def source_audit_requests(entry, context, draft, *, panel_numbers=None, explanation_scope=None):
     """Each page checks the same frozen draft, independent of every other page."""
+    scope = _audit_panel_context(entry['id'], draft, panel_numbers, explanation_scope)
     records = bundle_fragments(evidence_fragments(entry['facts']))
     pages = evidence_pages(records)
     candidate = next(item for item in draft['recommendations'] if item['candidate_id'] == entry['id'])
     for number, page in enumerate(pages, 1):
-        yield {'goal': context, 'candidate_id': entry['id'],
+        yield {'goal': context, 'candidate_id': entry['id'], **scope,
                'draft': {**candidate, 'summary': draft['summary'], 'size_reason': draft['size_reason']},
                'page': number, 'page_count': len(pages), 'record_count': len(page), 'records': page}
 

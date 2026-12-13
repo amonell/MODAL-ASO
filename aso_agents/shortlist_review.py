@@ -1512,7 +1512,8 @@ def _audit_assignment(review, index, part):
                 for i in range(0, len(part), AUDIT_SPLIT_SIZE)]
 
 
-def _audit_draft(audit_parts, audit_part, entries, context, draft, directory, configuration):
+def _audit_draft(audit_parts, audit_part, entries, context, draft, directory, configuration,
+                 *, panel_numbers=None, explanation_scope=None):
     """Share the existing worker allowance across field checks and individual source pages."""
     from itertools import zip_longest
     from .shortlist_paging import audit_source_page, source_audit_requests
@@ -1534,7 +1535,8 @@ def _audit_draft(audit_parts, audit_part, entries, context, draft, directory, co
         # records held in memory even when the draft contains many members.
         for start in range(0, len(entries), MAX_WORKERS):
             group = entries[start:start + MAX_WORKERS]
-            streams = [source_audit_requests(entry, context, draft) for entry in group]
+            streams = [source_audit_requests(entry, context, draft, panel_numbers=panel_numbers,
+                                             explanation_scope=explanation_scope) for entry in group]
             for pages in zip_longest(*streams):
                 for entry, page in zip(group, pages):
                     if page is not None:
@@ -1974,7 +1976,8 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
             source_findings = []
             source_entries = [catalog[key] for key in ids if catalog[key].get('evidence_review')]
             assignments, source_results = _audit_draft(
-                audit_parts, partial(_audit_assignment, audit_part), source_entries, context, response, directory, configuration)
+                audit_parts, partial(_audit_assignment, audit_part), source_entries, context, response,
+                directory, configuration, panel_numbers=panel_orders, explanation_scope=payload['explanation_scope'])
             audits = [audit for group in assignments for audit in group]
             audit = {key: list({digest(item): item for part in audits for item in part[key]}.values())
                      for key in AUDIT_SCHEMA['properties']}

@@ -22,6 +22,63 @@ def example():
     return entry, draft, pages
 
 
+def test_source_review_uses_display_numbers_across_batches_and_after_reordering(example):
+    entry, draft, _ = example
+    # The report writer can return recommendations in either order. A comparison
+    # reference can also point to someone outside the published selection.
+    draft['recommendations'][0]['why_chosen'] = 'ASO 3 complements ASO 1.'
+    draft['recommendations'][0]['comparison_evidence'] = [{'candidate_id': 'outside', 'path': '/info'}]
+    draft['recommendations'].append({'candidate_id': 'third', 'why_chosen': 'Another.'})
+    order = {'second': 1, 'third': 2, 'one': 3}
+    scope = {'panel_count': 3, 'draft_ids': ['third', 'one'], 'batch_number': 2, 'batch_count': 2}
+    goal = {'candidate_limit': 3, 'panel_numbers': {'one': 1}}
+    saved = deepcopy((entry, goal, draft, order, scope))
+    raw = list(source_audit_requests(entry, goal, draft))
+    pages = list(source_audit_requests(entry, goal, draft, panel_numbers=order, explanation_scope=scope))
+    assert (entry, goal, draft, order, scope) == saved
+    assert len(pages) == len(raw) >= 4
+    for before, page in zip(raw, pages):
+        assert page['candidate_panel_order'] == 3 and page['panel_numbers'] == order
+        assert page['panel_numbers']['second'] == 1 and 'outside' not in page['panel_numbers']
+        assert page['explanation_scope'] == scope
+        assert {k: page[k] for k in before} == before
+        assert digest(page) != digest(before)
+    new_order = {'one': 1, 'third': 2, 'second': 3}
+    new = next(source_audit_requests(entry, goal, draft, panel_numbers=new_order, explanation_scope=scope))
+    assert new['candidate_panel_order'] == 1 and digest(new) != digest(pages[0])
+    instructions = review._instructions('evidence_audit')
+    assert 'panel_numbers' in instructions and 'candidate_panel_order' in instructions
+
+
+@pytest.mark.parametrize('numbers, ids', [
+    ({'other': 1}, ['one']),
+    ({'one': 1, 'other': 1}, ['one']),
+    ({'one': 1, 'other': 3}, ['one']),
+    ({'one': True}, ['one']),
+    ({'one': 1, 'other': 2}, ['other']),
+])
+def test_inconsistent_display_numbers_stop_before_sending_source_pages(example, numbers, ids):
+    from aso_agents.shortlist_paging import EvidencePagingError
+    entry, draft, _ = example
+    scope = {'panel_count': len(numbers), 'draft_ids': ids, 'batch_number': 1, 'batch_count': 1}
+    with pytest.raises(EvidencePagingError, match='panel'):
+        next(source_audit_requests(entry, {}, draft, panel_numbers=numbers, explanation_scope=scope))
+
+
+def test_source_review_rejects_incomplete_panel_context_and_duplicate_members(example):
+    from aso_agents.shortlist_paging import EvidencePagingError
+    entry, draft, _ = example
+    scope = {'panel_count': 1, 'draft_ids': ['one'], 'batch_number': 1, 'batch_count': 1}
+    for kwargs in ({'panel_numbers': {'one': 1}}, {'explanation_scope': scope},
+                   {'panel_numbers': {'one': 1}, 'explanation_scope': {**scope, 'panel_count': 2}}):
+        with pytest.raises(EvidencePagingError, match='panel'):
+            next(source_audit_requests(entry, {}, draft, **kwargs))
+    draft['recommendations'] *= 2
+    with pytest.raises(EvidencePagingError, match='panel'):
+        next(source_audit_requests(entry, {}, draft, panel_numbers={'one': 1},
+                                   explanation_scope={**scope, 'draft_ids': ['one', 'one']}))
+
+
 def test_one_candidate_pages_share_field_workers_and_preserve_order(example, tmp_path, monkeypatch):
     entry, draft, pages = example
     before = deepcopy((entry, draft))

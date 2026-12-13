@@ -237,6 +237,14 @@ def test_oversized_records_finish_selection_explanation_and_audit(tmp_path, monk
     for kind, payload in calls:
         if 'evidence' in payload:
             assert encoded_size(payload['evidence']) <= review.MAX_PACKET_CHARACTERS
+        if kind == 'evidence_audit':
+            order = {key: n for n, key in enumerate(receipt['selected_ids'], 1)}
+            assert payload['panel_numbers'] == order
+            assert payload['candidate_panel_order'] == order[payload['candidate_id']]
+            assert payload['candidate_id'] in payload['explanation_scope']['draft_ids']
+            assert payload['explanation_scope']['panel_count'] == len(order)
+        elif kind == 'evidence':
+            assert 'panel_numbers' not in payload
     for item in receipt['recommendations'].values():
         assert item['evidence'][0]['value'] == 'complete_within_declared_scope'
         assert item['evidence'][0]['source_pointer'].startswith('/rows/')
