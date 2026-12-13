@@ -2,6 +2,7 @@
 from aso_agents.artifact_io import file_sha256, json_sha256
 from aso_agents.evaluation_response_audit import pointer_value
 from aso_agents.shortlist_evidence import citation, evidence_catalog
+from aso_agents.shortlist_facts import has_fact_marker
 from consistency_sandbox.compare_runs import read_object
 
 
@@ -19,8 +20,17 @@ def _resolve(pool, catalog, ref):
     return path, value, json_sha256(entry["identity"])
 
 
+def _check_text(record, *fields):
+    for field in fields:
+        value = record.get(field)
+        if isinstance(value, str) and has_fact_marker(value):
+            raise ValueError(f"Unresolved fact marker in {field}")
+
+
 def _member(pool, catalog, row):
     review = row["recommendation_review"]
+    _check_text(row, "reason", "tradeoff", "panel_role")
+    _check_text(review, "why_chosen", "tradeoff", "panel_role")
     owner = review["candidate_id"]
     member = json_sha256(row["molecule_identity"])
     if (member != json_sha256(catalog[owner]["identity"])
@@ -48,6 +58,10 @@ def verified_sources(path, panel):
         raise ValueError("Assessed pool digest differs from the reviewed shortlist")
     pool = read_object(path)
     try:
+        review = panel.get("review") or {}
+        _check_text(review, "summary", "size_reason")
+        for item in (review.get("recommendations") or {}).values():
+            _check_text(item, "why_chosen", "tradeoff", "panel_role")
         catalog = evidence_catalog(pool["rows"])
         evidence = [_member(pool, catalog, row) for row in panel["records"]]
     except (KeyError, IndexError, TypeError, AttributeError) as exc:

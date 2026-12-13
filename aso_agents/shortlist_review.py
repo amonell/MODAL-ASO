@@ -20,7 +20,7 @@ from .artifact_io import write_json
 from .provider_recovery import ProviderInterruption, guard_provider_workers
 from .shortlist_timing import ReviewTiming, timed_component
 from .shortlist_facts import (apply_mismatch_findings, audit_reference_errors, count_edit_requirements,
-    focus_repair, merge_repair, missing_count_handles,
+    focus_repair, has_fact_marker, merge_repair, missing_count_handles,
     mismatch_citation_findings, render_phrases, repair_scope, resolve_citations, sourced_audit_edit, verified_phrases)
 from .candidate_presentation import molecule_key
 from .splice_recommendations import finite_number
@@ -1484,7 +1484,7 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
             recommendations = response['recommendations']
             errors = []
             for field in ('summary', 'size_reason'):
-                if '[[' in response[field] or ']]' in response[field]:
+                if has_fact_marker(response[field]):
                     errors.append('Use plain prose for panel fields and verified facts in their own ASO entries.')
                 response[field] = _metric_labels(response[field])
             for item in recommendations:

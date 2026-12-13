@@ -592,3 +592,78 @@ def test_persistent_wording_problem_never_publishes_an_unchecked_draft(tmp_path,
     _, _, receipt = run(pool(3), tmp_path, {'candidate_limit': 2})
     assert receipt['status'] == 'unavailable'
     assert calls.count('repair') == review.ATTEMPTS and 'audit' not in calls
+
+
+def _phrase_example():
+    phrases = {
+        '[[F1]]': {'candidate_id': 'a', 'text': 'first fact',
+                   'sources': [{'candidate_id': 'a', 'path': '/one'}]},
+        '[[F10]]': {'candidate_id': 'a', 'text': 'second fact',
+                    'sources': [{'candidate_id': 'a', 'path': '/two'},
+                                {'candidate_id': 'b', 'path': '/other'}]},
+        '[[F2]]': {'candidate_id': 'b', 'text': 'foreign fact',
+                   'sources': [{'candidate_id': 'b', 'path': '/other'}]},
+    }
+    item = {'candidate_id': 'a', 'why_chosen': '[F1], then [[F10]].', 'tradeoff': '[F10].',
+            'panel_role': 'F1 score, [Fe], [1] and [FOXP1] are text.',
+            'evidence_paths': ['/prior'], 'comparison_evidence': []}
+    return item, phrases
+
+
+def test_single_brackets_use_the_same_verified_facts_and_citations_as_double_brackets():
+    from aso_agents.shortlist_facts import missing_count_handles
+    item, phrases = _phrase_example()
+    required = {'a': {'tradeoff': ['[[F10]]']}}
+    assert not missing_count_handles([item], required)
+    assert missing_count_handles([{**item, 'tradeoff': '[F10] and [[F10]]'}], required)
+    assert missing_count_handles([{**item, 'tradeoff': '[F1]'}], required)
+    canonical = {**item, 'why_chosen': '[[F1]], then [[F10]].', 'tradeoff': '[[F10]].'}
+    assert render_phrases(canonical, phrases) == []
+    assert render_phrases(item, phrases) == []
+    assert item == canonical
+    assert item['why_chosen'] == 'First fact, then second fact.'
+    assert item['tradeoff'] == 'Second fact.'
+    assert item['panel_role'] == 'F1 score, [Fe], [1] and [FOXP1] are text.'
+    assert item['comparison_evidence'] == [{'candidate_id': 'b', 'path': '/other'}]
+    assert set(item['evidence_paths']) == {'/prior', '/one', '/two'}
+    saved = deepcopy(item)
+    assert render_phrases(item, phrases) == []
+    assert item == saved
+
+
+@pytest.mark.parametrize('bad', ['[F2]', '[F3]', '[F01]', '[F1]]', '[[F1]', '[f1]', '[ F1 ]', '[F1', 'F1]', '[F1. ',
+                                 'x' * 445 + '[F1]'])
+def test_bad_short_handle_never_leaves_a_partial_edit(bad):
+    item, phrases = _phrase_example()
+    item['tradeoff'] = bad
+    before = deepcopy(item)
+    assert any('a/tradeoff' in error for error in render_phrases(item, phrases))
+    assert item == before
+
+
+def test_a_source_phrase_cannot_inject_another_fact():
+    item, phrases = _phrase_example()
+    phrases['[[F1]]']['text'] = 'label [F10]'
+    before = deepcopy(item)
+    assert render_phrases(item, phrases)
+    assert item == before
+
+
+@pytest.mark.parametrize('where', ['summary', 'size_reason'])
+def test_no_phrase_aliases_in_panel_text(tmp_path, monkeypatch, where):
+    drafts = []
+
+    def reviewer(kind, payload, schema):
+        result, metadata = model(kind, payload, schema)
+        if kind == 'explain':
+            drafts.append(deepcopy(payload))
+            if len(drafts) == 1:
+                result[where] += ' [F1].'
+        if kind == 'audit':
+            assert '[F1]' not in payload['draft'][where]
+        return result, metadata
+
+    monkeypatch.setattr(review, '_model_call', reviewer)
+    _, _, outcome = run(pool(2), tmp_path)
+    assert outcome['status'] == 'completed'
+    assert len(drafts) == 2 and 'plain prose' in ' '.join(drafts[1]['corrections_needed'])

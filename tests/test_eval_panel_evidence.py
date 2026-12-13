@@ -102,3 +102,22 @@ def test_existing_contract_remains_separate_from_an_archived_panel():
                 assert len(snapshot["cited_evidence"]) == len(snapshot["reviewed_panel"])
             else:
                 assert snapshot == {"output_contract": case["gold"]}
+
+
+@pytest.mark.parametrize("location", ["summary", "size_reason", "why_chosen", "tradeoff", "panel_role", "row", "copy"])
+def test_even_valid_citations_cannot_substitute_for_an_unrendered_explanation(evidence, location):
+    path, panel = evidence
+    panel["review"] = {}
+    row, = panel["records"]
+    item = row["recommendation_review"]
+    text = "Unresolved [F13]."
+    if location in {"summary", "size_reason"}:
+        panel["review"][location] = text
+    elif location == "row":
+        row["panel_role"] = text
+    elif location == "copy":
+        panel["review"]["recommendations"] = {item["candidate_id"]: {**item, "tradeoff": text}}
+    else:
+        row[{"why_chosen": "reason"}.get(location, location)] = item[location] = text
+    with pytest.raises(ValueError, match="Unresolved"):
+        panel_evidence.verified_sources(path, panel)

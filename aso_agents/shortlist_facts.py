@@ -1,5 +1,18 @@
 """Source-backed phrases for exact quantities in a recommendation."""
+import re
+
 from .shortlist_evidence import _leaves, fact_value
+
+
+def _canonical_handles(text):
+    """Treat a missing outer bracket pair as the same reference, never infer an ID."""
+    return re.sub(r'(?<!\[)\[(F[1-9][0-9]*)\](?!\])', r'[[\1]]', text)
+
+
+def has_fact_marker(text):
+    """Markers cannot survive in published prose, including in a source label."""
+    return ('[[' in text or ']]' in text or
+            bool(re.search(r'\[\s*[Ff]\s*[0-9]+(?:\s*\]|[.,;:!?]?\s*$)|\bF[0-9]+\]', text)))
 
 
 def binding_sources(row, geometry, context):
@@ -55,8 +68,8 @@ def verified_phrases(catalog, ids, geometry):
             label = next((member + name for name in ('label', 'constraint_label')
                           if entry['facts'].get(member + name) == observation['target_label']
                           and isinstance(observation['target_label'], str) and observation['target_label'].strip()
-                          and len(observation['target_label']) <= 100 and '[[' not in observation['target_label']
-                          and ']]' not in observation['target_label']), None)
+                          and len(observation['target_label']) <= 100
+                          and not has_fact_marker(observation['target_label'])), None)
             target = observation['target_label'] if label else 'the target'
             refs = [(key, path) for path in [*sources[ctx], member + 'genomic_segments_bed0_half_open']]
             if label:
@@ -110,7 +123,7 @@ def render_phrases(item, phrases):
     comparisons = list(item['comparison_evidence'])
     for field in ('why_chosen', 'tradeoff', 'panel_role'):
         location = f'{owner}/{field}'
-        value = item[field]
+        value = _canonical_handles(item[field])
         parts = value.split('[[')
         if ']]' in parts[0]:
             errors.append(f'{location} contains an unmatched closing fact marker.')
@@ -139,6 +152,8 @@ def render_phrases(item, phrases):
                 elif ref not in comparisons:
                     comparisons.append(dict(ref))
         rendered[field] = ''.join(output)
+        if has_fact_marker(rendered[field]):
+            errors.append(f'{location} contains an unresolved fact marker. Use an exact verified phrase or plain prose.')
         length = len(rendered[field])
         if length > 450:
             errors.append(f'{location} expands to {length} characters. Shorten it to 450 or fewer. '
@@ -300,7 +315,8 @@ def missing_count_handles(items, required):
     for item in items:
         owner = item['candidate_id']
         for field, handles in required.get(owner, {}).items():
-            invalid = [h for h in handles if item[field].count(h) != 1]
+            value = _canonical_handles(item[field])
+            invalid = [h for h in handles if value.count(h) != 1]
             if invalid:
                 errors.append(f'{owner}/{field}: use the verified count handles {", ".join(invalid)} exactly once '
                               'instead of retyping the numbers in the proposed correction.')
