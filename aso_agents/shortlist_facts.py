@@ -67,6 +67,55 @@ def binding_sources(row, geometry, context):
     return paths
 
 
+def _whole_count(value):
+    return (type(value) is int or (type(value) is float and value.is_integer())) and value >= 0
+
+
+def _genomic_counts(entry, screen, prefix):
+    """Keep all measured bins and the exact limits of one genomic search together."""
+    budget, counts = screen['mismatch_budget'], screen.get('counts_by_mismatch')
+    if (screen.get('unit') != 'loci' or budget not in range(4)
+            or not isinstance(counts, list) or len(counts) <= budget
+            or not all(_whole_count(v) for v in counts[:budget+1])
+            or any(v is not None for v in counts[budget+1:])):
+        return None
+    facts = entry['facts']
+    ref = prefix + 'references_by_species/'
+    species = {p[len(ref):].partition('/')[0] for p in facts if p.startswith(ref)}
+    if len(species) != 1:
+        return None
+    name, = species
+    ref += name + '/'
+    assembly = facts.get(ref + 'assembly')
+    if not isinstance(assembly, str) or not re.fullmatch('[A-Za-z0-9][A-Za-z0-9_.-]{0,39}', assembly):
+        return None
+    # Use the original assessment even when only a subset of its fields fit
+    # the comparison packet. Never infer search method or exclusions from unit.
+    required = {
+        prefix+'status': 'complete_within_declared_scope', prefix+'unit': 'loci',
+        prefix+'search_status': 'complete', prefix+'mismatch_budget': budget,
+        prefix+'species_statuses/'+name: 'complete',
+        ref+'species': name, ref+'assembly': assembly, ref+'mismatch_budget': budget,
+        ref+'mapping_mode': 'Bowtie ungapped genomic placements, both strands',
+        ref+'count_unit': 'genomic_loci', ref+'target_exclusion': 'intended genomic placement only',
+        ref+'junction_search': 'not performed by genomic tiling',
+    }
+    if (any(facts.get(p) != v or type(facts.get(p)) is not type(v) for p, v in required.items())
+            or facts.get(prefix+'incomplete_reasons')
+            or any(p.startswith(prefix+'species_statuses/') and p not in required for p in facts)
+            or facts.get(prefix+'counts_by_mismatch') != counts):
+        return None
+    quantities = [int(x) for x in counts[:budget+1]]
+    unit = 'locus' if quantities[0] == 1 else 'loci'
+    bins = [f'{quantities[0]} {unit} with an exact match']
+    bins.extend(f'{value} with {label}' for value, label in zip(
+        quantities[1:], ('one mismatch', 'two mismatches', 'three mismatches')))
+    series = bins[0] if len(bins) == 1 else ', '.join(bins[:-1]) + ' and ' + bins[-1]
+    phrase = (f'excluding the intended site, Bowtie found {series} '
+              f'(both strands of {assembly}, no gaps or exon junctions)')
+    return phrase, [prefix+f'counts_by_mismatch/{i}' for i in range(budget+1)] + list(required)
+
+
 def verified_phrases(catalog, ids, geometry):
     """Only offer phrases whose underlying values resolve on the original rows."""
     phrases = {}
@@ -128,8 +177,13 @@ def verified_phrases(catalog, ids, geometry):
         if screen.get('status') != 'complete_within_declared_scope' or type(budget) is not int or not units:
             continue
         prefix = '/contexts/0/candidate_assessment/off_target/'
+        scoped = _genomic_counts(entry, screen, prefix)
+        if scoped:
+            text, paths = scoped
+            add(key, text, [(key, path) for path in paths])
+            continue
         for mismatch, count in enumerate(screen.get('counts_by_mismatch') or []):
-            if (mismatch > budget or type(count) not in (int, float) or count < 0 or int(count) != count):
+            if mismatch > budget or not _whole_count(count):
                 continue
             how = ('with an exact sequence match' if mismatch == 0 else
                    'with exactly one mismatch' if mismatch == 1 else f'with exactly {mismatch} mismatches')

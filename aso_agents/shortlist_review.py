@@ -667,6 +667,9 @@ to the exact displayed phrase and adds its source citations automatically. Choos
 phrase whose candidate_id matches the entry, including in comparisons. To mention
 another ASO, give its panel number in prose and cite its candidate_id and exact
 source path in comparison_evidence. Keep its handles in its own entry.
+When one phrase gives every measured mismatch count and the limits of the
+search, use it once for the whole comparison. Keep the count unit. A genomic
+search alone cannot rule out matches across exon junctions or establish binding.
 Write the biological interpretation, purpose and limitation
 yourself. Panel summary and size_reason use ordinary prose.
 Each candidate field must fit 450 characters after verified phrases expand.
