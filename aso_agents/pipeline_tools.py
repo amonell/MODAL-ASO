@@ -57431,8 +57431,10 @@ def submit_clarification_answers(
     state_path: str,
     answers: List[Any],
     answer_summary: str = "",
+    *,
+    from_caller: bool = False,
 ) -> Dict[str, Any]:
-    """Record human clarification answers and stage them for explicit application."""
+    """Save the replies and their source together before any application or restart."""
     try:
         state = _load_state(state_path)
     except Exception as exc:
@@ -57446,14 +57448,33 @@ def submit_clarification_answers(
 
     pending_questions = state.get("pending_questions")
     pending_questions_list = pending_questions if isinstance(pending_questions, list) else []
-    normalized_answers = _normalize_clarification_answers(answers, pending_questions_list)
-    if not normalized_answers:
-        return {"status": "fatal_error", "error": "no_answers_provided"}
+    if from_caller:
+        from .clarification_identity import match_caller_replies
 
-    # Only the embedding runner can attest that a submission came from its
-    # caller. Retain the existing untrusted label for direct library calls.
-    clarification["answer_source"] = "controller"
+        if not pending_questions_list:
+            return {"status": "fatal_error", "error": "no_pending_clarification"}
+        normalized_answers = match_caller_replies(pending_questions_list, answers)
+        if not normalized_answers:
+            return {
+                "status": "needs_user_input",
+                "stop_reason": "clarification_answers_mismatch",
+                "pending_questions": pending_questions_list,
+                "progress": "Please supply one answer for each question currently displayed.",
+            }
+        for entry in normalized_answers:
+            refs = _clarification_evidence_refs(entry)
+            entry.pop("evidence_refs", None)
+            if refs:
+                entry["evidence_refs"] = refs
+    else:
+        normalized_answers = _normalize_clarification_answers(answers, pending_questions_list)
+        if not normalized_answers:
+            return {"status": "fatal_error", "error": "no_answers_provided"}
 
+    # The caller's identity must survive recovery from the first saved
+    # checkpoint. A second write could mislabel an older or unrelated answer.
+    source = "external_user" if from_caller else "controller"
+    clarification["answer_source"] = source
     history = state.get("clarification_history")
     if not isinstance(history, list):
         history = []
@@ -57465,7 +57486,7 @@ def submit_clarification_answers(
             "reason": clarification.get("reason") or "",
             "answers": normalized_answers,
             "summary": (answer_summary or "").strip(),
-            "answer_source": "controller",
+            "answer_source": source,
         }
     )
     if len(history) > 100:

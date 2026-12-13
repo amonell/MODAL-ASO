@@ -179,3 +179,84 @@ def test_a_stale_answer_tool_call_cannot_change_the_state(tmp_path, monkeypatch)
     controller = runtime._RunController(str(path))
     Runner._run_sync(controller.agent, "Review the file")
     assert json.loads(path.read_text()) == record
+
+
+def _submit(path, record, answers):
+    return runtime.run_agentic_pipeline(user_request=record["request"], existing_state_path=str(path),
+                                         clarification_answers=answers)
+
+
+@pytest.mark.parametrize("answers", [
+    [{"question": "Which worksheet?", "answer": "Sheet A"}, {"answer": "2"}],
+    [{"answer": "Column 4"}],
+    [{"answer": "Column 4"}, {"answer": "  "}],
+    [{"answer": "Column 4"}, {"answer": "2"}, {"answer": "new value"}],
+    [{"question": "Which row?", "answer": "2"}, {"question": "Which row?", "answer": "3"}],
+    [{"question": ["Which column contains the readings?"], "answer": "Column 4"}, {"answer": "2"}],
+])
+def test_external_submission_must_match_all_displayed_questions(tmp_path, monkeypatch, answers):
+    path = tmp_path / "run_state.json"
+    saved = state(path)
+    saved["pending_questions"].append("Which row?")
+    path.write_text(json.dumps(saved))
+    before = path.read_bytes()
+    monkeypatch.setattr(runtime, "_run_planned_next_action_once",
+                        lambda *a, **kw: pytest.fail("a mismatched reply must not advance the run"))
+    result = _submit(path, saved, answers)
+    assert result["status"] == "needs_user_input"
+    assert result["pending_questions"] == saved["pending_questions"]
+    assert result["stop_reason"] == "clarification_answers_mismatch"
+    assert path.read_bytes() == before
+    assert not (tmp_path / "state_snapshots").exists()
+
+
+def test_caller_cannot_resubmit_after_a_question_has_been_closed(tmp_path, monkeypatch):
+    path = tmp_path / "run_state.json"
+    saved = state(path, pending=False)
+    before = path.read_bytes()
+    monkeypatch.setattr(runtime, "_run_planned_next_action_once",
+                        lambda *a, **kw: pytest.fail("an unsolicited reply must not advance the run"))
+    result = _submit(path, saved, [{"answer": "Column 4"}])
+    assert result["error"]["details"]["error"] == "no_pending_clarification"
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("answers,values", [
+    ([{"question": "Which row?", "answer": "Row 2"},
+      {"question": "Which column contains the readings?", "answer": "Column 4"}], ["Column 4", "Row 2"]),
+    ([{"answer": "Column 4"}, {"answer": "Row 2"}], ["Column 4", "Row 2"]),
+    (["Column 4", "Row 2"], ["Column 4", "Row 2"]),
+    ([{"answer": "第二列"}, {"answer": "2"}], ["第二列", "2"]),
+    ([{"answer": '{"answer":"example"}'}, {"answer": "3"}], ['{"answer":"example"}', "3"]),
+])
+def test_external_answers_and_provenance_survive_snapshot_recovery(tmp_path, monkeypatch, answers, values):
+    path = tmp_path / "run_state.json"
+    saved = state(path)
+    saved["pending_questions"].append("Which row?")
+    path.write_text(json.dumps(saved))
+    monkeypatch.setattr(runtime, "_run_planned_next_action_once", lambda *a, **kw: {"status": "in_progress"})
+    result = _submit(path, saved, answers)
+    assert result["status"] == "in_progress"
+    current = json.loads(path.read_bytes())
+    original = json.loads(Path(current["last_snapshot_path"]).read_bytes())
+    for written in (original, current):
+        entry, = written["clarification_history"]
+        assert written["clarification"]["answer_source"] == entry["answer_source"] == "external_user"
+        assert [r["question"] for r in entry["answers"]] == saved["pending_questions"]
+        assert [r["answer"] for r in entry["answers"]] == values
+        assert written["pending_questions"] == []
+    path.write_bytes(b"{")
+    restored = pipeline_tools._load_state(str(path))
+    assert restored["clarification"]["answer_source"] == "external_user"
+    assert restored["clarification_history"] == current["clarification_history"]
+
+
+def test_external_evidence_stays_attached_to_the_right_question(tmp_path, monkeypatch):
+    path = tmp_path / "run_state.json"
+    saved = state(path)
+    monkeypatch.setattr(runtime, "_run_planned_next_action_once", lambda *a, **kw: {"status": "in_progress"})
+    caller = {"question": saved["pending_questions"][0], "answer": "Column 4", "evidence_refs": ["report.csv"]}
+    _submit(path, saved, [dict(caller, answer_source="controller")])
+    accepted = json.loads(path.read_bytes())["clarification_history"][-1]
+    assert accepted["answers"] == [caller]
+    assert accepted["answer_source"] == "external_user"

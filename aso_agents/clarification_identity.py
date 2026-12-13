@@ -71,6 +71,35 @@ def unclaimed_products(catalog, labels, current, selected, pending, confirmation
     return [row for tid, row in catalog.items() if tid.partition(".")[0] not in occupied]
 
 
+def match_caller_replies(questions, replies):
+    """Return replies in display order, or no matches if any would be ambiguous.
+
+    A reply without a label uses the position supplied by the caller. An
+    explicit label must identify the original question. Caller text is literal,
+    even when it resembles JSON or contains no Latin letters.
+    """
+    if not isinstance(questions, list) or not isinstance(replies, list) or len(questions) != len(replies):
+        return []
+    if not all(isinstance(q, str) and q.strip() for q in questions):
+        return []
+    pending = [q.strip() for q in questions]
+    matched = {}
+    for position, reply in enumerate(replies):
+        item = reply if isinstance(reply, dict) else {"answer": reply}
+        label = item.get("question", "")
+        text = item.get("answer")
+        if not isinstance(label, str) or not isinstance(text, str) or not text.strip():
+            return []
+        question = label.strip() or pending[position]
+        if question not in pending or question in matched:
+            return []
+        entry = {"question": question, "answer": text.strip()}
+        if "evidence_refs" in item:
+            entry["evidence_refs"] = item["evidence_refs"]
+        matched[question] = entry
+    return [matched[q] for q in pending]
+
+
 def clarification_round_key(result, answers):
     """Identify an answered decision in the current run without relying on generated explanations."""
     planning = result.get("planning") or {}

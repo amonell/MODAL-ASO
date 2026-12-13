@@ -745,9 +745,16 @@ def run_agentic_pipeline(
         submit_result = submit_clarification_answers(
             state_path=existing_state_path_resolved,
             answers=clarification_answers,
+            from_caller=True,
             answer_summary=(clarification_answer_summary or "").strip(),
         )
         submit_status = str(submit_result.get("status") or "").strip().lower()
+        if submit_status == "needs_user_input":
+            return {
+                **_infer_status_from_state(Path(existing_state_path_resolved)),
+                **submit_result,
+                "state_path": existing_state_path_resolved,
+            }
         if submit_status != "ok":
             return {
                 "status": "fatal",
@@ -755,30 +762,6 @@ def run_agentic_pipeline(
                     "kind": "clarification_submit_failed",
                     "details": submit_result,
                 },
-                "state_path": existing_state_path_resolved,
-            }
-        # This path is entered only with answers supplied by the embedding host.
-        def _mark_external_answers(state: Dict[str, Any]) -> None:
-            clarification = state.get("clarification")
-            if isinstance(clarification, dict):
-                clarification["answer_source"] = "external_user"
-            history = state.get("clarification_history")
-            if isinstance(history, list) and history and isinstance(history[-1], dict):
-                history[-1]["answer_source"] = "external_user"
-
-        _mutate_runner_state(
-            Path(existing_state_path_resolved),
-            "external_clarification_provenance",
-            _mark_external_answers,
-        )
-        try:
-            marked = _load_state(str(_live_state_path(existing_state_path_resolved)))
-        except Exception:
-            marked = {}
-        if (marked.get("clarification") or {}).get("answer_source") != "external_user":
-            return {
-                "status": "fatal",
-                "error": {"kind": "external_clarification_provenance_not_recorded"},
                 "state_path": existing_state_path_resolved,
             }
         if not clarification_answer_summary:
