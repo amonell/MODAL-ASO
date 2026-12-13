@@ -79,6 +79,13 @@ saved analysis and keeps the complete library accessible. If the review finds no
 defensible recommendation, it explains the empty panel. Missing measurements stay
 visible in the supporting evidence.
 
+When the model drafted a list before its explanation failed review, the report
+states whether its first choice matched the provisional first choice and how
+the lists overlap. The draft remains unapproved. Only a completed review can
+supply a recommendation order or explanation. Reopening a report checks the
+saved selection against the current constraints. If those checks fail, the
+provisional order is independent of the rejected ranking.
+
 **When a ranking explanation runs long.** A summary can contain up to 900
 characters. Before shortening it, the program checks the original ranking or
 nomination, including the membership, counts and applicable selection criteria.
