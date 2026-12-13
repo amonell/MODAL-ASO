@@ -1,4 +1,4 @@
-"""Explain the default splice reference using the evidence available at lookup."""
+"""Explain which splice reference was used and what led to that choice."""
 import re
 
 from .transcript_metadata import reference_annotation_flags
@@ -186,6 +186,60 @@ def default_basis(entry):
     return "catalog_order"
 
 
+_RULE_FIELDS = {
+    "is_canonical": "canonical status",
+    "is_mane_select": "MANE Select status",
+    "is_mane_plus_clinical": "MANE Plus Clinical status",
+    "biotype": "transcript type",
+    "display_name": "transcript name",
+    "refseq_product_name": "RefSeq product name",
+    "protein_length_aa": "protein length",
+    "cdna_length": "spliced transcript length",
+    "coding_bp_length": "coding sequence length",
+}
+
+
+def rule_choice(goal, identifier):
+    """A resolved description and a literal accession can share the same ID lock."""
+    lock = goal.get("transcript_lock")
+    if not isinstance(lock, dict) or lock.get("source") != "resolved_user_rule":
+        return None
+    locked = lock.get("value")
+    if (not isinstance(locked, str) or not isinstance(identifier, str)
+            or not _ACCESSION.fullmatch(identifier) or locked.partition(".")[0] != identifier.partition(".")[0]):
+        return None
+    rule = goal.get("transcript_rule_resolution")
+    rule = rule if isinstance(rule, dict) else {}
+    annotation = rule.get("annotation") or {}
+    plan = rule.get("plan") or {}
+    recorded = annotation.get("versioned_id") if isinstance(annotation, dict) else None
+    fields = plan.get("filters") if isinstance(plan, dict) else None
+    consistent = (
+        rule.get("status") == "resolved" and rule.get("rule") and rule["rule"] == lock.get("original_rule")
+        and rule.get("selected_transcript_id") == locked.partition(".")[0]
+        and all(value == recorded for value in (locked, identifier) if "." in value)
+        and isinstance(fields, dict) and not plan.get("unresolved_reason")
+        and (not recorded or isinstance(recorded, str) and recorded.partition(".")[0] == identifier.partition(".")[0])
+    )
+    info = {"method": "resolved_user_rule", "confidence": "user_locked",
+            "selection_basis": "requested_description" if consistent else "unverified_rule"}
+    if consistent:
+        info["checked_fields"] = [key for key in _RULE_FIELDS
+                                  if fields.get(key) is not None or key == plan.get("order_by")]
+    info["rationale"] = choice_text(identifier, info)
+    return info
+
+
+def reported_choice(goal, entry):
+    """Use the original rule when reading earlier files. Keep the saved entry untouched."""
+    info = entry.get("match_info") if isinstance(entry.get("match_info"), dict) else {}
+    metadata = entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
+    name = entry.get("versioned_id") or metadata.get("versioned_id") or entry.get("transcript_id") or entry.get("id")
+    if info.get("method") in (None, "user_provided_transcript_id", "transcript_lock", "resolved_user_rule"):
+        info = rule_choice(goal, name) or info
+    return name, info
+
+
 def choice_text(identifier, info):
     """Only render known rule names and identifiers, never raw lookup or provider errors."""
 
@@ -197,6 +251,16 @@ def choice_text(identifier, info):
     basis = info.get("selection_basis")
     first = info.get("initial_transcript")
     requested = info.get("requested_accession")
+    if basis == "requested_description":
+        checked = info.get("checked_fields")
+        fields = [value for key, value in _RULE_FIELDS.items() if isinstance(checked, list) and key in checked]
+        line = f"MODAL-ASO matched the requested description to transcript {identifier}."
+        if fields:
+            criteria = ", ".join(fields[:-1]) + " and " + fields[-1] if len(fields) > 1 else fields[0]
+            line += f" It checked {criteria} in the reference records."
+        return line
+    if basis == "unverified_rule":
+        return f"MODAL-ASO used transcript {identifier}. The saved records do not verify how it matched the request."
     if basis == "supplied_id":
         if not safe(requested):
             return ""
@@ -232,11 +296,9 @@ def choice_summary(goal):
     lines = []
     used_default = False
     for entry in entries.values():
-        if not isinstance(entry, dict) or not isinstance(entry.get("match_info"), dict):
+        if not isinstance(entry, dict):
             continue
-        info = entry["match_info"]
-        metadata = entry.get("metadata") if isinstance(entry.get("metadata"), dict) else {}
-        name = entry.get("versioned_id") or metadata.get("versioned_id") or entry.get("transcript_id")
+        name, info = reported_choice(goal, entry)
         line = choice_text(name, info)
         if line and line not in lines:
             lines.append(line)

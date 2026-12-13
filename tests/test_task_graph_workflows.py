@@ -10225,7 +10225,8 @@ def test_resolve_isoforms_leaves_other_isoform_bucket_unresolved_without_confirm
     assert aggregate_keys <= set(goal["aggregate_isoform_classes"])
 
 
-def test_user_locked_transcript_anchors_aggregate_exon_objective(monkeypatch) -> None:
+@pytest.mark.parametrize("from_rule", [False, True])
+def test_user_locked_transcript_anchors_aggregate_exon_objective(monkeypatch, from_rule) -> None:
     transcript_id = "ENST00000000001"
     locked_id = f"{transcript_id}.12"
     transcripts = [
@@ -10299,6 +10300,14 @@ def test_user_locked_transcript_anchors_aggregate_exon_objective(monkeypatch) ->
     goal["exon_index"] = 4
     final_payload = deepcopy(goal)
 
+    if from_rule:
+        goal["transcript_lock"].update(source="resolved_user_rule", original_rule="canonical transcript")
+        goal["transcript_rule_resolution"] = {
+            "status": "resolved", "rule": "canonical transcript", "rule_quote": "Use the canonical transcript.",
+            "selected_transcript_id": transcript_id, "annotation": {"versioned_id": locked_id},
+            "plan": {"filters": {"is_canonical": True}},
+        }
+    initial_lock = dict(goal["transcript_lock"])
     result = run_goal_intake._resolve_isoform_transcripts(
         goal,
         final_payload,
@@ -10306,19 +10315,15 @@ def test_user_locked_transcript_anchors_aggregate_exon_objective(monkeypatch) ->
     )
 
     assert result["isoform_transcripts"][locked_id]["transcript_id"] == transcript_id
-    assert (
-        result["isoform_transcripts"][locked_id]["match_info"]["method"]
-        == "user_provided_transcript_id"
-    )
+    info = result["isoform_transcripts"][locked_id]["match_info"]
+    assert info["method"] == ("resolved_user_rule" if from_rule else "user_provided_transcript_id")
+    if from_rule:
+        assert "description" in info["rationale"] and "user-supplied" not in str(info)
+        assert info["selection_basis"] == "requested_description"
+    assert goal["transcript_lock"] == initial_lock
     assert result["splice_site_plan"]
     assert {entry["exon_indices"][locked_id] for entry in result["splice_site_plan"]} == {
         4
-    }
-    assert goal["transcript_lock"] == {
-        "kind": "explicit_id",
-        "value": locked_id,
-        "version": 12,
-        "source": "user_request",
     }
 
 

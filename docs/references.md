@@ -73,6 +73,8 @@ The source directory can be read-only. It must remain accessible while the links
 
 ## Which transcript did the program use?
 
+If you describe a transcript, MODAL-ASO can select an accession by checking the reference annotations. The summary identifies the transcript and lists the fields it checked. The saved selection basis is `requested_description`. A transcript ID in the completed plan can therefore come from the software. If you also ask to use that transcript’s exon numbering, the software carries the verified reference through design and evaluation for the exons you named. A separate accession or a conflicting exon location still needs its own check.
+
 For an exploratory splice request that leaves the transcript open, the default lookup first checks for an eligible **MANE Select** transcript, then a transcript marked **canonical**. If neither flag is available, it uses the longest recorded genomic span, including introns. A tie goes to the first matching entry in the reference list. With no usable lengths or flags it starts with the first eligible transcript. If the first record lacks usable exon data, the report identifies the alternative used.
 
 Check the reference ID, version and selection reason in the design summary. The structured record stores the reason in `isoform_transcripts` under `match_info.selection_basis`. This rule describes annotation priority. Tissue abundance needs evidence for the specific transcript or junction.

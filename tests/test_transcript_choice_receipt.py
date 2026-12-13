@@ -127,6 +127,109 @@ def test_correct_version_reported_as_a_request_not_a_default(sources):
     assert g["transcript_lock"]["value"] == A
 
 
+def described_transcript():
+    data = goal(A)
+    description = "canonical protein-coding transcript"
+    data["transcript_lock"].update(source="resolved_user_rule", original_rule=description)
+    data["transcript_rule_resolution"] = dict(
+        status="resolved",
+        rule=description,
+        rule_quote="Use the " + description + ".",
+        selected_transcript_id=A,
+        annotation={"id": A, "versioned_id": A + ".3"},
+        plan={"filters": {"is_canonical": True, "biotype": "protein_coding"}, "order_by": None},
+    )
+    return data
+
+
+def test_named_rule_identifies_the_software_as_the_source_of_the_accession(sources):
+    g = described_transcript()
+    payload = {}
+    result = intake._ensure_default_splice_context(g, payload)
+    entry = result["isoform_transcripts"][A]
+    info = entry["match_info"]
+    assert info["method"] == "resolved_user_rule"
+    assert info["selection_basis"] == "requested_description"
+    assert "requested_accession" not in info
+    assert entry["transcript_id"] == A
+    assert payload["isoform_transcripts"][A]["match_info"] == info
+    assert entry["exons_tx"] == sources["structures"][A]["exons_tx"]
+    assert "description" in info["rationale"] and A + ".3" in info["rationale"]
+
+
+@pytest.mark.parametrize(
+    "old_record",
+    [
+        None,
+        {"method": "user_provided_transcript_id"},
+        {"method": "transcript_lock", "selection_basis": "supplied_id", "requested_accession": A},
+    ],
+)
+def test_saved_rule_reaches_both_reports_without_rewriting_history(old_record):
+    g = described_transcript()
+    entry = {"transcript_id": A, "versioned_id": A + ".3"}
+    if old_record:
+        entry["match_info"] = deepcopy(old_record)
+    g["isoform_transcripts"] = {A: entry}
+    before = deepcopy(g)
+    context = report_explainer._build_transcript_context(
+        g, {"isoform_transcripts": g["isoform_transcripts"]}
+    )
+    lines = report_explainer._build_design_output_summary_markdown(
+        {"structured_goal": g, "tiling": {"count": 2}}
+    )
+    assert g == before
+    for text in (lines, context["items"][0]["summary"]):
+        assert A + ".3" in text and "description" in text and "canonical" in text
+        assert "request specified transcript" not in text and "user_provided_transcript_id" not in text
+    assert "tissue" in lines
+
+
+def test_an_unrelated_accession_or_unverified_rule_cannot_borrow_a_description():
+    from aso_agents.transcript_choice import choice_summary
+
+    data = described_transcript()
+    data["isoform_transcripts"] = {
+        B: {
+            "transcript_id": B,
+            "match_info": {
+                "method": "transcript_lock",
+                "selection_basis": "supplied_id",
+                "requested_accession": B,
+            },
+        }
+    }
+    assert choice_summary(data) == [f"The request specified transcript {B}."]
+    data["isoform_transcripts"] = {
+        A: {
+            "transcript_id": A,
+            "versioned_id": A + ".9",
+            "match_info": {"method": "user_provided_transcript_id"},
+        }
+    }
+    assert all(
+        "canonical" not in text and "specified transcript" not in text for text in choice_summary(data)
+    )
+    data["isoform_transcripts"][A]["versioned_id"] = A + ".3"
+    data["transcript_rule_resolution"]["plan"]["filters"]["<unsafe>"] = "private value"
+    data["transcript_rule_resolution"]["rule_quote"] = "private value"
+    text = " ".join(choice_summary(data))
+    assert A + ".3" in text and "<unsafe>" not in text and "private value" not in text
+
+
+@pytest.mark.parametrize(
+    "plan", [None, [], {"filters": 42}, {"filters": {}, "unresolved_reason": "ambiguous"}]
+)
+def test_unusable_selection_plan_does_not_create_a_literal_user_request(plan):
+    from aso_agents.transcript_choice import choice_summary
+
+    data = described_transcript()
+    data["transcript_rule_resolution"]["plan"] = plan
+    data["isoform_transcripts"] = {A: {"transcript_id": A, "versioned_id": A + ".3"}}
+    reason = choice_summary(data)[0]
+    assert "do not verify" in reason and "request specified" not in reason
+
+
 @pytest.mark.parametrize(
     "issue",
     [

@@ -35,7 +35,7 @@ from aso_agents.splice_recommendations import recommendation_sort_key, report_re
 from aso_agents.transcript_metadata import reference_annotation_flags, resolved_transcript_metadata
 from aso_agents.transcript_choice import (
     RequestedTranscriptUnavailable, choice_text, cross_reference_matches, default_basis,
-    existing_choice, genomic_span, locked_accession, provisional_listing_match, structure_matches_choice,
+    existing_choice, genomic_span, locked_accession, provisional_listing_match, rule_choice, structure_matches_choice,
 )
 from aso_agents.splice_safeguards import DEFAULT_GUARD_TOLERANCE
 from aso_agents.cli_progress import TerminalProgress
@@ -15861,7 +15861,7 @@ def _select_locked_default_splice_context_transcript(
         if selected is None:
             selected = provisional_listing_match(transcripts, lock_value)
         if selected:
-            return selected, {
+            return selected, rule_choice(structured_goal, selected.get("versioned_id") or lock_value) or {
                 "method": "transcript_lock",
                 "confidence": "user_locked",
                 "selection_basis": "supplied_id",
@@ -16147,6 +16147,8 @@ def _ensure_default_splice_context(
         }
         record = dict(selection_record or {})
         identifier = isoform_transcripts[tx_id].get("versioned_id") or tx_id
+        if record.get("method") == "resolved_user_rule":
+            record = rule_choice(structured_goal, identifier) or record
         reason = choice_text(identifier, record)
         if reason:
             record.setdefault("rationale", reason)
@@ -31682,6 +31684,11 @@ def _resolve_isoform_transcripts(
         }
         if note:
             match_info["note"] = note
+        if method == "user_provided_transcript_id":
+            identifier = isoform_transcripts[isoform_label].get("versioned_id") or tx_id
+            resolved = rule_choice(structured_goal, identifier)
+            if resolved:
+                match_info = {**resolved, "requested_label": isoform_label}
         match_records[isoform_label] = match_info
         recognized_isoforms.add(isoform_label)
         return True

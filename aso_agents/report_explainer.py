@@ -1911,9 +1911,9 @@ def _build_transcript_context(structured_goal: Dict[str, Any], final_payload: Di
         if transcript_id in seen_transcript_ids:
             continue
         seen_transcript_ids.add(transcript_id)
-        match_info = entry.get("match_info") if isinstance(entry.get("match_info"), dict) else {}
-        from .transcript_choice import choice_text
-        planned = choice_text(entry.get("versioned_id") or transcript_id, match_info)
+        from .transcript_choice import choice_text, reported_choice
+        name, match_info = reported_choice(structured_goal, entry)
+        planned = choice_text(name or transcript_id, match_info)
         parts = [f"{label}: {transcript_id}"]
         if match_info.get("method"):
             parts.append(f"method={match_info.get('method')}")
