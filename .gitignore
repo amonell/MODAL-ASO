@@ -27,6 +27,3 @@ htmlcov/
 /.runtime/
 *.log
 .DS_Store
-
-test_lookups/
-consistency_sandbox/

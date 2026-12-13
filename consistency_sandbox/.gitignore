@@ -1,2 +1,4 @@
-/og_responses/
 /captures/
+/prompts/
+activate_5090.sh
+test_pytorch_runtime.py

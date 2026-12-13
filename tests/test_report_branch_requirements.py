@@ -67,6 +67,36 @@ def test_missing_gapmer_execution_remains_blocked_despite_correct_branch_scope()
     assert unexecuted_design_branches(goal, branches) == ["gapmer"]
 
 
+@pytest.mark.parametrize(("summary", "expect_gapmer"), [
+    (None, False),
+    ({"goals": [{"count": 2}]}, False),
+    ({"goals": [{"count": 0}]}, True),
+    ({"goals": [{"count": 0}], "error": "executor_step_errors"}, False),
+    ({"goals": [{}]}, False),
+])
+def test_planning_and_reporting_share_conditional_gapmer_requirement(
+    monkeypatch, tmp_path, summary, expect_gapmer,
+):
+    goal = {
+        "intent": "knockdown",
+        "design_programs": [
+            {"modality": "steric", "intent": "knockdown"},
+            {"modality": "gapmer", "intent": "knockdown", "execution_policy": {
+                "role": "fallback", "activation_condition": "no_viable_primary_routes",
+            }},
+        ],
+    }
+    final = {"strategy_routing": summary}
+    monkeypatch.setattr(pipeline, "_goal_payload_context", lambda _: {
+        "structured_goal": goal, "final_payload": final,
+    })
+    assert pipeline._resolve_intent_knockdown(str(tmp_path)) is expect_gapmer
+    branches = pipeline._build_branch_outcomes_for_report(goal, final, str(tmp_path))
+    assert ("gapmer" in unexecuted_design_branches(goal, branches)) is expect_gapmer
+    policy = pipeline._routing_policy_from_goal(goal, summary)
+    assert policy["conditional_fallback"]["activated"] is expect_gapmer
+
+
 @pytest.mark.parametrize("tool_name", ["tool_build_report_payload", "tool_write_markdown_report"])
 @pytest.mark.parametrize("mixed_request", [False, True])
 def test_report_admission_agrees_with_explicit_program_scope(monkeypatch, tmp_path, tool_name, mixed_request):
@@ -91,3 +121,26 @@ def test_report_admission_agrees_with_explicit_program_scope(monkeypatch, tmp_pa
         assert result["requested_branches"] == ["steric"]
     else:
         assert result["status"] == "ok"
+
+
+def test_steric_only_knockdown_passes_report_gate(monkeypatch, tmp_path):
+    goal = {"intent": "knockdown", "design_programs": [
+        {"modality": "steric", "intent": "knockdown"},
+    ]}
+    final = {"tiling_results": {"row_count": 2}, "run_splice_eval": True}
+    context = {"structured_goal": goal, "final_payload": final}
+    monkeypatch.setattr(pipeline, "_goal_payload_context", lambda _: context)
+    monkeypatch.setattr(pipeline, "_load_goal_context_from_run_dir", lambda _: context)
+    monkeypatch.setattr(pipeline, "_load_state", lambda _: {"run_dir": str(tmp_path)})
+    monkeypatch.setattr(pipeline, "_reject_disallowed_tool_call", lambda **_: None)
+    monkeypatch.setattr(pipeline, "_mark_last_tool", lambda *_: None)
+    monkeypatch.setattr(pipeline, "_relocate_agentic_state_into_run_dir", lambda state, path, run: path)
+
+    assert not pipeline._resolve_intent_knockdown(str(tmp_path))
+    assert set(pipeline._build_branch_outcomes_for_report(goal, final)) == {"steric"}
+    result = pipeline._prepare_execution_stage(
+        state_path=str(tmp_path / "state.json"), tool_name="tool_build_report_payload",
+        stage_name="report", force_rerun=False, issue_summary="",
+        invalidation_stage="report", invalidation_default_summary="",
+    )
+    assert result["status"] == "ok"

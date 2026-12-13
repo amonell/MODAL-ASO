@@ -9615,11 +9615,7 @@ def test_route_ranker_rejects_contextual_route_opposite_exon_inclusion_direction
     monkeypatch.setattr(
         pipeline_tools,
         "rank_route_candidates_with_llm",
-        lambda payload: {
-            "ranking_summary": "No valid candidates.",
-            "ranked_routes": [],
-            "excluded_routes": [],
-        },
+        lambda payload: pytest.fail("Conflicting routes must be excluded before model ranking."),
     )
 
     result = pipeline_tools._rank_routing_entries_with_llm(
@@ -9650,7 +9646,7 @@ def test_route_ranker_rejects_contextual_route_opposite_exon_inclusion_direction
         debug_dir=str(tmp_path),
     )
 
-    assert result["error"] == "router_llm_ranking_no_serializable_candidates"
+    assert result == {"ranked_entries": [], "all_routes_conflict": True}
 
 
 def test_observed_routes_do_not_flip_contextual_exon_inclusion_site_to_decrease(

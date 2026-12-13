@@ -2969,6 +2969,8 @@ def _program_is_conditional_gapmer_fallback(program: Any) -> bool:
         == "no_viable_primary_routes"
     ):
         return True
+    if execution_policy:
+        return False
     text = " ".join(
         str(program.get(key) or "")
         for key in (
@@ -2982,9 +2984,6 @@ def _program_is_conditional_gapmer_fallback(program: Any) -> bool:
         )
     ).lower()
     if "fallback" in text:
-        return True
-    priority = _coerce_positive_int(program.get("priority"))
-    if priority is not None and priority > 1 and "primary" not in text:
         return True
     return bool("if" in text and "splice" in text and "viable" in text)
 
@@ -3047,17 +3046,20 @@ def _routing_policy_from_goal(
     policy: Dict[str, Any] = {"primary_modality": primary_modality}
     fallback_modality = _program_modality(fallback_program)
     if fallback_modality:
+        activated = _route_summary_supports_gapmer_fallback(route_summary)
         viable_primary_routes = _route_summary_has_viable_steric_candidates(
             route_summary
         )
         policy["conditional_fallback"] = {
             "modality": fallback_modality,
             "activation_condition": "no_viable_primary_routes",
-            "activated": not viable_primary_routes,
+            "activated": activated,
             "activation_reason": (
                 "no_viable_primary_routes"
-                if not viable_primary_routes
+                if activated
                 else "viable_primary_routes_available"
+                if viable_primary_routes
+                else "primary_route_viability_unresolved"
             ),
         }
     return policy
@@ -3092,39 +3094,41 @@ def _route_summary_has_viable_steric_candidates(summary: Any) -> bool:
     return False
 
 
-def _run_has_viable_steric_routes(run_dir: str) -> bool:
-    run_path = Path(run_dir).expanduser()
-    summary_path = _run_path(run_path, "strategy_router_summary.json")
-    if summary_path.exists():
-        try:
-            summary = json.loads(summary_path.read_text(encoding="utf-8"))
-        except Exception:
-            summary = {}
-        if _route_summary_has_viable_steric_candidates(summary):
-            return True
-    routes_dir = _run_path(run_path, "strategy_routes")
-    if routes_dir.exists():
-        for csv_path in routes_dir.glob("*.route.csv"):
-            try:
-                with csv_path.open(newline="", encoding="utf-8") as handle:
-                    reader = csv.reader(handle)
-                    next(reader, None)
-                    if next(reader, None) is not None:
-                        return True
-            except Exception:
-                continue
-    return False
-
-
-def _run_attempted_steric_routing(run_dir: str) -> bool:
-    run_path = Path(run_dir).expanduser()
-    return bool(_run_path(run_path, "strategy_router_summary.json").exists() or any(_run_path(run_path, "strategy_routes").glob("*.route.csv")))
-
-
-def _run_needs_conditional_gapmer_fallback(run_dir: str) -> bool:
-    if not _run_attempted_steric_routing(run_dir):
+def _route_summary_supports_gapmer_fallback(summary: Any) -> bool:
+    if not isinstance(summary, dict) or summary.get("error") or summary.get("executor_errors"):
         return False
-    return not _run_has_viable_steric_routes(run_dir)
+    if summary.get("status") in {"error", "failed", "blocked", "in_progress"}:
+        return False
+    if _routing_executor_errors(summary.get("steps") or []):
+        return False
+    goals = summary.get("goals")
+    return (
+        isinstance(goals, list) and bool(goals)
+        and all(isinstance(goal, dict) and not goal.get("error") and goal.get("count") == 0 for goal in goals)
+        and not _route_summary_has_viable_steric_candidates(summary)
+    )
+
+
+def _gapmer_branch_required(
+    structured_goal: Dict[str, Any], final_payload: Dict[str, Any], run_dir: Optional[str] = None,
+) -> bool:
+    if _effective_gapmer_design_programs(structured_goal):
+        if not _gapmer_programs_are_conditional_fallback_only(structured_goal):
+            return True
+        summary = final_payload.get("strategy_routing")
+        if summary is None and run_dir:
+            summary_path = _run_path(Path(run_dir), "strategy_router_summary.json")
+            try:
+                summary = json.loads(summary_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return False
+        return _route_summary_supports_gapmer_fallback(summary)
+    if _design_programs(structured_goal):
+        return False
+    return (
+        _coerce_bool((structured_goal.get("junction_gapmers") or {}).get("enabled")) is True
+        or str(structured_goal.get("intent") or "").strip().lower() == "knockdown"
+    )
 
 
 def _synthesize_splice_switch_gapmer_programs(
@@ -6739,6 +6743,7 @@ def _empty_design_branch_status(jobs: List[Dict[str, Any]], *, constraints_exhau
 def _build_branch_outcomes_for_report(
     structured_goal: Dict[str, Any],
     final_payload: Dict[str, Any],
+    run_dir: Optional[str] = None,
 ) -> Dict[str, Dict[str, Any]]:
     outcomes: Dict[str, Dict[str, Any]] = {}
 
@@ -6759,13 +6764,9 @@ def _build_branch_outcomes_for_report(
             )
         )
     )
-    gapmer_requested = bool(
-        gapmer_jobs
-        or _effective_gapmer_design_programs(structured_goal)
-        or _splice_switch_gapmer_support_policy(structured_goal, _design_programs(structured_goal)).get("enabled")
-        or str(structured_goal.get("intent") or "").strip().lower() == "knockdown"
-        or _coerce_bool((structured_goal.get("junction_gapmers") or {}).get("enabled"))
-    )
+    gapmer_requested = _gapmer_branch_required(structured_goal, final_payload, run_dir)
+    if gapmer_jobs and not _design_programs(structured_goal):
+        gapmer_requested = True
 
     if steric_requested:
         steric_all_empty = bool(steric_jobs) and all(
@@ -6881,6 +6882,13 @@ def _build_branch_outcomes_for_report(
             if gapmer_skipped_summary:
                 outcome["reason"] = gapmer_skipped_summary + " Remaining gapmer jobs still produced outputs."
             outcomes["gapmer"] = outcome
+
+    if not gapmer_requested and _gapmer_programs_are_conditional_fallback_only(structured_goal):
+        outcomes["gapmer"] = {
+            "requested": False,
+            "status": "skipped",
+            "reason": "The conditional gapmer fallback was not activated.",
+        }
 
     materialized = final_payload.get("materialized_region_constraints") or structured_goal.get("materialized_region_constraints") or {}
     for modality, outcome in outcomes.items():
@@ -7007,7 +7015,7 @@ def _build_report_payload_manifest(
         structured_goal.get("splice_strategy_analysis") if isinstance(structured_goal, dict) else {}
     )
     strategy_routing = _compact_strategy_routing_for_report(final_payload.get("strategy_routing"))
-    branch_outcomes = _build_branch_outcomes_for_report(structured_goal, final_payload)
+    branch_outcomes = _build_branch_outcomes_for_report(structured_goal, final_payload, run_dir)
     pipeline_alerts = _collect_report_pipeline_alerts(structured_goal, final_payload)
     reference_skip = final_payload.get("reference_preflight_skip") if isinstance(final_payload, dict) else None
     if isinstance(reference_skip, dict):
@@ -9695,9 +9703,16 @@ def _rank_routing_entries_with_llm(
     ranking_model = get_provider_config().resolve_model(ROUTE_RANKER_MODEL)
     serialized_entries: List[Dict[str, Any]] = []
     entry_lookup: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    conflicting_count = 0
     for entry in routing_entries:
         serialized = _serialize_routing_candidate_for_llm(entry, runtime=runtime, structured_goal=structured_goal)
         if not isinstance(serialized, dict):
+            if (
+                _routing_candidate_label(entry, runtime)
+                and _routing_candidate_direction(entry)
+                and _route_isoform_alignment(entry, structured_goal).get("status") == "conflicting"
+            ):
+                conflicting_count += 1
             continue
         key = (str(serialized.get("label") or "").strip(), str(serialized.get("direction") or "").strip().lower())
         if not key[0] or key[1] not in {"increase", "decrease"} or key in entry_lookup:
@@ -9705,6 +9720,8 @@ def _rank_routing_entries_with_llm(
         serialized_entries.append(serialized)
         entry_lookup[key] = dict(entry)
     if not serialized_entries:
+        if routing_entries and conflicting_count == len(routing_entries):
+            return {"ranked_entries": [], "all_routes_conflict": True}
         return {"error": "router_llm_ranking_no_serializable_candidates"}
 
     payload = _build_route_ranker_payload(
@@ -29938,7 +29955,7 @@ def _build_v2_generated_design_artifacts(run_dir: str, *, review_recommendations
         require_resolved_exon_identities(structured_goal)
         _save_goal_payload(run_dir, context.get('payload') or {}, structured_goal, final_payload)
     candidate_rows = _collect_generated_candidate_rows(run_dir, structured_goal=structured_goal)
-    branches = _build_branch_outcomes_for_report(structured_goal, final_payload)
+    branches = _build_branch_outcomes_for_report(structured_goal, final_payload, run_dir)
     completed_empty = bool(branches) and all(
         branch.get("status") in {"no_candidates_after_constraints", "no_candidates_found"}
         for branch in branches.values() if branch.get("requested"))
@@ -39818,7 +39835,7 @@ def _extract_pipeline_integrity(
         summary["blocking_errors"].append("tiling_failed")
 
     from aso_agents.design_delivery import design_delivery
-    branches = _build_branch_outcomes_for_report(structured_goal, final_payload)
+    branches = _build_branch_outcomes_for_report(structured_goal, final_payload, run_dir)
     if has_design_task and not any(branch.get("requested") for branch in branches.values()):
         summary["blocking_errors"].append("design_branch_contract_missing")
     if any(branch.get("requested") for branch in branches.values()):
@@ -40024,19 +40041,7 @@ def _resolve_run_splice_router(run_dir: str) -> bool:
 
 def _resolve_intent_knockdown(run_dir: str) -> bool:
     context = _goal_payload_context(run_dir)
-    structured_goal = context["structured_goal"]
-    if _coerce_bool((structured_goal.get("junction_gapmers") or {}).get("enabled")) is True:
-        return True
-    gapmer_programs = _effective_gapmer_design_programs(structured_goal)
-    if gapmer_programs:
-        has_steric_primary = bool(_design_programs(structured_goal, "steric") or _has_splice_objective_signal(structured_goal))
-        if has_steric_primary and _gapmer_programs_are_conditional_fallback_only(structured_goal):
-            return _run_needs_conditional_gapmer_fallback(run_dir)
-        return True
-    if _splice_switch_gapmer_support_policy(structured_goal, _design_programs(structured_goal)).get("enabled"):
-        return True
-    intent = str(structured_goal.get("intent") or "").strip().lower()
-    return intent == "knockdown"
+    return _gapmer_branch_required(context["structured_goal"], context["final_payload"], run_dir)
 
 
 def _resolve_intent_steric(run_dir: str) -> bool:
@@ -43753,7 +43758,7 @@ def _prepare_execution_stage(
         context = _load_goal_context_from_run_dir(run_dir)
         from .design_delivery import unexecuted_design_branches
         pending = unexecuted_design_branches(context["structured_goal"],
-            _build_branch_outcomes_for_report(context["structured_goal"], context["final_payload"]))
+            _build_branch_outcomes_for_report(context["structured_goal"], context["final_payload"], run_dir))
         if pending:
             return {"status": "blocked", "error": "design_execution_pending", "state_path": state_path,
                     "requested_branches": pending,
@@ -53054,7 +53059,7 @@ def _build_atomic_routing_plan(
             "ranking_output_path": ranking_result.get("output_path"),
         }
     ranked_entries = ranking_result.get("ranked_entries") if isinstance(ranking_result.get("ranked_entries"), list) else []
-    if not ranked_entries:
+    if not ranked_entries and not ranking_result.get("all_routes_conflict"):
         return {"error": "router_llm_ranking_empty", "output_dir": output_dir, "scored_tiles_path": scored_path}
 
     steps: List[Dict[str, Any]] = []
@@ -53371,6 +53376,8 @@ def tool_build_routing_plan(
                     "reason": str(planning.get("error")),
                     "scored_tiles_path": scored_path,
                 }
+                if planning.get("route_audits"):
+                    job_result["strategy_routing"]["route_audits"] = planning["route_audits"]
                 continue
             return _tool_failure(
                 state=state,
