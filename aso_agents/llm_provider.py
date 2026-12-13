@@ -12,7 +12,7 @@ import re
 import secrets
 import threading
 import time
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
@@ -20,6 +20,7 @@ from typing import Any, Literal
 from openai import OpenAI, Timeout
 
 from aso_agents.evaluation_cost import generation_budget
+from aso_agents.provider_progress import capacity_rejection, concurrent_turn
 from aso_agents.model_defaults import (
     DEFAULT_ANTHROPIC_MODEL, DEFAULT_MODEL, DEFAULT_SMALL_MODEL, DEFAULT_OPENROUTER_MODEL, DEFAULT_PROVIDER,
     RoleOutputLimit, provider_retry_count, uses_deepseek,
@@ -660,6 +661,21 @@ def create_response(
 
 
 def _create_response_once(payload: Mapping[str, Any], config: ProviderConfig) -> dict[str, Any]:
+    prepared, attribution = prepare_responses_payload(payload, config)
+    model = attribution["resolved_model"]
+    managed = uses_deepseek(config.name, model) or config.name == "anthropic"
+    # Keep independently configured accounts, models, routes and cost plans apart.
+    lane = nullcontext()
+    if managed and config.max_retries is None and "ASO_LLM_TRANSPORT_RETRIES" not in os.environ:
+        routing = (prepared.get("extra_body") or {}).get("provider")
+        key = (_client_cache_key(config), model, json.dumps(routing, sort_keys=True),
+               os.environ.get("ASO_EVAL_BUDGET_FILE"), os.environ.get("ASO_LLM_CALL_RESOURCE"))
+        lane = concurrent_turn(key)
+    with lane as peers:
+        return _dispatch_prepared_response(payload, config, prepared, attribution, peers)
+
+
+def _dispatch_prepared_response(payload, resolved_config, prepared, attribution, peers):
 
     from aso_agents.telemetry import (
         begin_llm_call,
@@ -668,8 +684,6 @@ def _create_response_once(payload: Mapping[str, Any], config: ProviderConfig) ->
         instrument_openrouter_request,
     )
 
-    resolved_config = config
-    prepared, attribution = prepare_responses_payload(payload, resolved_config)
     deepseek = uses_deepseek(resolved_config.name, prepared["model"])
     claude = resolved_config.name == "anthropic"
     recover = deepseek or claude
@@ -729,7 +743,10 @@ def _create_response_once(payload: Mapping[str, Any], config: ProviderConfig) ->
     retrying_reservation = False
     adjusted_context = compact_retry = False
     retry_wait = 0.0
-    for attempt in range(max(retry_policy.retries, int(automatic_reservation_retry)) + 1):
+    ordinary_retries = max(retry_policy.retries, int(automatic_reservation_retry))
+    rate_rejections = capacity_rejections = 0
+    # Only the conditional recovery below may reach the last iteration.
+    for attempt in range(ordinary_retries + 1 + int(peers is not None)):
         # A route may have narrowed after a provider fault. Use cached endpoint
         # metadata for the remaining routes and retain any stricter user cap.
         context = set_output_allowance(client, prepared) if deepseek else None
@@ -743,7 +760,10 @@ def _create_response_once(payload: Mapping[str, Any], config: ProviderConfig) ->
             and (not retry_only or retry_started is not None or resource_cooldown_seconds(resource_name) > 0)
         )
         admission = acquire_resource(resource_name) if admit_route else nullcontext()
-        with reservation, admission, generation_budget(resolved_config.name, attribution["resolved_model"]) as hold:
+        with ExitStack() as permits:
+            permits.enter_context(reservation)
+            permits.enter_context(admission)
+            hold = permits.enter_context(generation_budget(resolved_config.name, attribution["resolved_model"]))
             pending_call = begin_llm_call(attribution)
             call_prepared = copy.deepcopy(prepared)
             instrument_openrouter_request(call_prepared, pending_call)
@@ -809,11 +829,28 @@ def _create_response_once(payload: Mapping[str, Any], config: ProviderConfig) ->
                     or retry_policy.final_provider_pause(delay, details.get("status_code"), reason)
                 ):
                     defer_resource(resource_name, delay)
+                # Require a series of HTTP rate or overload rejections. Never
+                # extend a partial stream, mixed failure or answered turn here.
+                if (eligible and details.get("status_code") in {429, 529}
+                        and reason not in REJECTION_CODES | LENGTH_CODES
+                        and details.get("headers", {}).get("x-should-retry") != "false"):
+                    rate_rejections += 1
+                    capacity_rejections += int(capacity_rejection(resolved_config.name, details))
+                if (peers is not None and not will_retry and attempt == ordinary_retries
+                        and rate_rejections == attempt + 1):
+                    # The cooldown is already published. Free every admission
+                    # slot while waiting. An unknown bill stays reserved.
+                    permits.close()
+                    mode = peers.recovery(delay, retry_policy.budget_seconds - retry_wait,
+                                          capacity_only=capacity_rejections == rate_rejections)
+                    if mode:
+                        details["recovery"] = mode
+                        will_retry = True
                 details.update({
                     "attempt": attempt + 1, "will_retry": will_retry,
                     "cooldown_seconds": round(delay, 3) if eligible else 0.0,
                 })
-                if will_retry and hint is None and not claude:
+                if will_retry and hint is None and not claude and not details.get("recovery"):
                     details["excluded_providers_for_retry"] = avoid_failed_provider(prepared, details)
                 fail_llm_call(
                     pending_call,

@@ -84,6 +84,10 @@ def configuration_preview(settings, base=None):
             "Network timeout (seconds)": config.request_timeout_seconds or timeout,
             "SDK retries": sdk_retries,
             "Transport retries": transport,
+            "Extra attempt after provider recovery": (
+                "Once after parallel recovery or repeated upstream overload"
+                if managed and config.max_retries is None and "ASO_LLM_TRANSPORT_RETRIES" not in env
+                else "Off"),
             "Provider routing": config.provider_preferences,
             "Role settings from environment": {key: value for key, value in env.items()
                 if key.startswith("ASO_") and key.endswith(("_MODEL", "_REASONING_EFFORT"))}}
