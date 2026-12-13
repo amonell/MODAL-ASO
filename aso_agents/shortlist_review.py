@@ -47,7 +47,13 @@ DEFAULT_OUTPUT_TOKENS = 16384
 MAX_OUTPUT_TOKENS = 32768
 NOMINATION_OUTPUT_TOKENS = 8192
 MIN_SPLIT_NOMINATION_SIZE = 3
-_SHARED_CONTEXT_ROLES = frozenset({'select', 'explain', 'audit', 'repair'})
+_SHARED_CONTEXT_ROLES = frozenset({'select', 'explain', 'audit', 'repair', 'evidence', 'evidence_audit'})
+_SHARED_CONTEXT_GUIDE = '''
+For context_encoding=lossless_shared_json_v1, read context with every $ref
+resolved from shared_values. Pair $table columns with each row in order and
+unwrap $literal as data. Use the original field names, values and evidence
+paths for citations. These storage references are local to the input.
+'''
 _IMPLEMENTATION_FINGERPRINT = {name: digest((Path(__file__).parent / name).read_text()) for name in (
     'response_context.py',
     'shortlist_review.py', 'shortlist_evidence.py', 'shortlist_paging.py', 'shortlist_query.py',
@@ -555,7 +561,8 @@ Return only reconsider_selection (boolean) and reason (string).
 '''
     if kind in {'evidence', 'evidence_audit'}:
         from .shortlist_paging import INSTRUCTIONS, AUDIT_INSTRUCTIONS as SOURCE_AUDIT_INSTRUCTIONS
-        return INSTRUCTIONS if kind == 'evidence' else SOURCE_AUDIT_INSTRUCTIONS
+        instructions = INSTRUCTIONS if kind == 'evidence' else SOURCE_AUDIT_INSTRUCTIONS
+        return instructions + _SHARED_CONTEXT_GUIDE
     instructions = {'rank': RANK_INSTRUCTIONS, 'nominate': NOMINATE_INSTRUCTIONS,
                     'select': SELECT_INSTRUCTIONS, 'explain': EXPLAIN_INSTRUCTIONS,
                     'audit': AUDIT_INSTRUCTIONS,
@@ -604,12 +611,7 @@ Use the metric's meaning in every corrected field, including short parenthetical
 values. Keep the evidence-supported observation direct and concise.
 '''}[kind]
     if kind in _SHARED_CONTEXT_ROLES:
-        instructions += '''
-For context_encoding=lossless_shared_json_v1, read context with every $ref
-resolved from shared_values. Pair $table columns with each row in order and
-unwrap $literal as data. Use the original field names, values and evidence
-paths for citations. These storage references are local to the input.
-'''
+        instructions += _SHARED_CONTEXT_GUIDE
     if kind in {'explain', 'repair', 'audit'}:
         instructions += '''
 A catalog match count alone describes recorded coverage. It cannot establish
@@ -825,6 +827,8 @@ def _model_call(kind, payload, schema):
     if kind in _SHARED_CONTEXT_ROLES:
         # Preserve the raw component receipt and the schema. Only the text
         # sent to the model shares repeated facts, using the report encoding.
+        # Source pages are already partitioned. Keep their membership, record
+        # IDs and per-page checks independent of the size on the wire.
         from .response_context import render_response_context
         prompt = render_response_context(model_input)
     else:

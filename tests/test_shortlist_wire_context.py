@@ -7,10 +7,69 @@ import pytest
 
 from agents import Runner
 from aso_agents import shortlist_review as review
+from aso_agents import shortlist_paging as paging
 from aso_agents.response_context import ENCODING, decode_response_context
 from aso_agents.shortlist_evidence import compact_screening_rows
 
 REAL_MODEL_CALL = review._model_call
+
+
+@pytest.mark.parametrize("kind", ["evidence", "evidence_audit"])
+@pytest.mark.parametrize("provider", ["anthropic", "openrouter"])
+@pytest.mark.parametrize("large", [False, True])
+def test_source_pages_retain_every_record_and_their_original_coordinates(
+        kind, provider, large, monkeypatch):
+    sent = []
+
+    def reply(agent, input, **kwargs):
+        sent.append((agent.instructions, input))
+        return SimpleNamespace(final_output="{}", responses=[])
+
+    monkeypatch.setattr(Runner, "_run_sync", reply)
+    monkeypatch.setenv("ASO_LLM_PROVIDER", provider)
+    monkeypatch.setenv("OPENROUTER_MODEL", "deepseek/deepseek-v4.1-flash-1017")
+    monkeypatch.setenv("ANTHROPIC_MODEL", "claude-sonnet-5-5")
+    records = [
+        {"id": 100 + i, "path": f"/contexts/3/name~1x/~0/{i}", "kind": "fact_bundle",
+         "value": {"source": "Original record α\t" * 14, "measured": [None, 0, False][i % 3]}}
+        for i in range(180 if large else 3)
+    ]
+    records.extend([
+        {"id": 345, "path": "/contexts/4/description", "kind": "string_slice",
+         "start": 30, "stop": 34, "total": 35, "value": "test"},
+        {"id": 347, "path": "/contexts/5", "kind": "value", "value": {"$ref": "#/shared_values/E00001"}},
+    ])
+    data = {"goal": {"request": "Check every record"}, "records": records}
+    if kind == "evidence":
+        data.update(molecule={"id": "A"}, selection_limit=3,
+                    review_scope={"phase": "source", "page": 2, "pages": 3})
+        schema = deepcopy(paging.SCHEMA)
+    else:
+        data.update(candidate_id="A", draft={"why_chosen": "Check record 100."},
+                    page=2, page_count=3, record_count=len(records))
+        schema = deepcopy(paging.AUDIT_SCHEMA)
+    schema["properties"]["reviewed_count"] = {"type": "integer", "enum": [len(records)]}
+    payload = {**data, "output_schema": schema, "_generation_token_budget": 8192}
+    original = deepcopy(payload)
+    REAL_MODEL_CALL(kind, payload, schema)
+    assert payload == original
+    (instructions, message), = sent
+    assert instructions == review._request_instructions(kind, payload)
+    plain = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    doc = json.loads(message)
+    if large:
+        assert ENCODING in instructions and "$table" in instructions and "$literal" in instructions
+        assert len(message.encode()) < len(plain.encode()) // 2
+        doc = decode_response_context(doc)
+    else:
+        assert "context_encoding" not in doc
+    wire_schema = doc.pop("output_schema")
+    assert wire_schema["properties"]["reviewed_count"] == {"type": "integer", "enum": [len(records)]}
+    if kind == "evidence_audit":
+        assert "selection_impact" in wire_schema["properties"]["issues"]["items"]["required"]
+    assert json.dumps(doc, sort_keys=True) == json.dumps(data, sort_keys=True)
+    assert [record["id"] for record in doc["records"]] == [record["id"] for record in records]
+    assert "_generation_token_budget" not in doc
 
 
 @pytest.mark.parametrize("kind", ["select", "explain", "repair", "audit"])
