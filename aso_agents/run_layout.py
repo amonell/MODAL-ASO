@@ -92,6 +92,7 @@ DESIGN_DIR_NAMES = frozenset(
 DESIGN_FILE_NAMES = frozenset(
     {
         "strategy_router_summary.json",
+        "preservation_windows.json",
         "steric_regions.bed",
         "tiling_config.json",
         "splice_site_comparisons.csv",

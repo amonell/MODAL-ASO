@@ -59,6 +59,14 @@ The second result still counts three rows with a measured primary site. It conta
 4. Export a plan using the exact site labels from that scored table. Add each required preservation constraint with `--protect`. The audit checks the stated criteria against existing predictions. Intake, transcript discovery, upstream scoring, and starting a new design run remain available through the normal CLI.
 5. Read the mismatch limit and searched reference in the saved results. In this version, MODAL-ASO asks Bowtie to allow up to two mismatches unless the request specifies another setting. The supported range is zero through three. Older runs can differ. Neither a reference search nor a supplied patient sequence covers all population variants. The scored rows identify the reference and say whether the predictor checked population variants.
 
+## When a plan cannot check both protected sites
+
+For human SpliceTransformer runs, MODAL-ASO requests predictions at sites within 2,000 bases of each ASO midpoint. If two required sites in the same job lie more than 4,000 bases apart, no midpoint can reach both. At exactly 4,000 bases, one midpoint could reach both. Whether the program evaluates a candidate there depends on the rest of the plan.
+
+Before generating candidates, MODAL-ASO checks that each of the two sites has one matching position, chromosome and strand in the reference and prediction inputs. If their windows cannot overlap, the program warns the user and saves the two site labels and the distance in `artifacts/design/preservation_windows.json`. It keeps the requested protections in place. A final report with no qualifying candidates can explain this conflict when the recorded checks confirm that every candidate meeting the requested splice effect lacked a required prediction.
+
+Check that the selected transcripts and the sites to preserve match the request. If they do, the current run cannot establish preservation at both sites. Missing predictions do not tell you how an ASO affects either transcript. A plan without this warning can still lack some predictions.
+
 ## Check that every input received a result
 
 The splice tool reads the `rows` array in `tiles.json`. Each row needs `chrom`, `start` (zero-based), `end` (exclusive), `strand` and a sequence spanning the interval. You can also supply a `name`. Native tables may record the target strand in `Sequence`. Use `antisense`, `aso_sequence` or `five_prime_antisense` for the 5′ to 3′ antisense strand.

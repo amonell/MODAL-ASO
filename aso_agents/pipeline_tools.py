@@ -50479,6 +50479,13 @@ def tool_run_steric_tiling(
             details={"run_dir": run_dir},
         )
 
+    from .preservation_window import plan_conflicts, record_warnings
+    window_conflicts = plan_conflicts(
+        structured_goal, _steric_jobs_requiring_splice_router(final_payload, structured_goal),
+        scope_job=_goal_for_routing_job, effective_plan=_effective_routing_splice_site_plan,
+        runtime=_goal_runtime_module(),
+    )
+    record_warnings(run_dir, window_conflicts)
     emitted = _emit_steric_group_tiling_configs(
         run_dir=run_dir,
         structured_goal=structured_goal,

@@ -3027,6 +3027,10 @@ def _build_design_output_summary_markdown(report_payload: Dict[str, Any]) -> str
             lines.append("Cross-species sequence matches contribute to the requested prioritization. Candidates can remain eligible when species references are unavailable.")
     elif no_splice_panel:
         lines.append(no_panel_reason(strategy_router))
+        from .preservation_window import confirmed_window_messages
+        windows = _run_artifact_json(run_root, "preservation_windows.json")
+        for message in confirmed_window_messages(windows, strategy_router):
+            lines.extend(["", message])
     elif route_rows:
         lines.append(
             f"The splicing model groups {gene} ASOs by their predicted effect on splice-site use. Each group lists the ASO binding sites and the affected splice site."
