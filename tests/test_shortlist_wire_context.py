@@ -196,3 +196,38 @@ def test_rechecking_a_changed_draft_keeps_the_same_source_text_first(provider, l
     first, second = sent
     assert first != second
     assert first.split('"draft":')[0] == second.split('"draft":')[0]
+
+
+@pytest.mark.parametrize("provider", ["anthropic", "openrouter"])
+def test_same_goal_starts_pages_with_different_record_shapes(monkeypatch, provider):
+    from aso_agents.response_context import SEGMENTED_ENCODING, render_response_context
+
+    sent = []
+
+    def reply(agent, input, **kwargs):
+        sent.append(input)
+        return SimpleNamespace(final_output="{}", responses=[])
+
+    monkeypatch.setattr(Runner, "_run_sync", reply)
+    monkeypatch.setenv("ASO_LLM_PROVIDER", provider)
+    monkeypatch.setenv("OPENROUTER_MODEL", "deepseek/deepseek-v4.1-flash-1017")
+    monkeypatch.setenv("ANTHROPIC_MODEL", "claude-sonnet-5-5")
+    goal = {"request": "Review these data. " * 180, "marker": {"$ref": "literal"}}
+    versions = []
+    for n in (1, 2):
+        rows = [{"id": i, "path": f"/contexts/0/{i}", "value": "record " * 50} for i in range(100)]
+        if n == 2:
+            rows[-1]["other"] = [None, False, 0]
+        payload = {"goal": goal, "molecule": {"id": str(n)}, "records": rows,
+                   "review_scope": {"phase": "source", "page": n, "pages": 2},
+                   "output_schema": deepcopy(paging.SCHEMA)}
+        before = deepcopy(payload)
+        REAL_MODEL_CALL("evidence", payload, paging.SCHEMA)
+        doc = json.loads(sent[-1])
+        versions.append(doc["context_encoding"])
+        assert decode_response_context(doc) == before == payload
+        assert len(sent[-1].encode()) == len(render_response_context(before).encode())
+        assert '"molecule":' in sent[-1]
+    assert versions == [ENCODING, SEGMENTED_ENCODING]
+    first, second = sent
+    assert first.split('"molecule":')[0] == second.split('"molecule":')[0]

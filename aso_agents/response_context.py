@@ -222,13 +222,17 @@ def decode_response_context(document):
     return decode(document["context"])
 
 
-def render_response_context(payload, *, group_mixed=True, share_records=False):
+def render_response_context(payload, *, group_mixed=True, share_records=False, context_first=False):
     """Keep ordinary inputs plain and use sharing only when it saves context."""
     plain = _dump(payload)
     reserved = isinstance(payload, dict) and payload.get("context_encoding") in (ENCODING, SEGMENTED_ENCODING, RECORD_ENCODING)
     if not reserved and len(plain.encode("utf-8")) < 24_000:
         return plain
     document = encode_response_context(payload, group_mixed=group_mixed)
+    if context_first:
+        # Pages for the same request can switch encoding when the columns
+        # change. Keep the user's goal before the page-specific format tag.
+        document = {"context": document["context"], **document}
     encoded = _dump(document)
     best = encoded if reserved or len(encoded.encode("utf-8")) < len(plain.encode("utf-8")) else plain
     if share_records and group_mixed and len(best.encode("utf-8")) >= 240_000:

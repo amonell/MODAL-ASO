@@ -879,7 +879,7 @@ def _model_call(kind, payload, schema):
         # Source pages are already partitioned. Keep their membership, record
         # IDs and per-page checks independent of the size on the wire.
         from .response_context import render_response_context
-        prompt = render_response_context(model_input)
+        prompt = render_response_context(model_input, context_first=(kind == 'evidence'))
     else:
         prompt = json.dumps(model_input, ensure_ascii=False, separators=(',', ':'))
     result = Runner._run_sync(agent, input=prompt, max_steps=1)
