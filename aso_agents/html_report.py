@@ -1838,8 +1838,8 @@ def render_goal_intake_html(report_payload: Dict[str, Any]) -> str:
           return "";
         }
         return text
-          .replace(/\s*\(evidence_refs:\s*\[[\s\S]*?\]\)\s*/gi, "")
-          .replace(/\s+/g, " ")
+          .replace(/\\s*\\(evidence_refs:\\s*\\[[\\s\\S]*?\\]\\)\\s*/gi, "")
+          .replace(/\\s+/g, " ")
           .trim();
       }
 
@@ -2160,7 +2160,7 @@ def render_goal_intake_html(report_payload: Dict[str, Any]) -> str:
       }
 
       function workflowTextLines(text, maxChars, maxLines) {
-        const clean = String(text || "").replace(/\s+/g, " ").trim();
+        const clean = String(text || "").replace(/\\s+/g, " ").trim();
         if (!clean) return [];
         const words = clean.split(" ");
         const lines = [];

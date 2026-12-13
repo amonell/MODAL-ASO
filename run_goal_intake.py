@@ -11357,14 +11357,14 @@ const markerMap = {{}};
                 html = html.replace(/^## (.+)$/gm, '<h2>$1</h2>');
                 html = html.replace(/^# (.+)$/gm, '<h1>$1</h1>');
                 // Bold and italic
-                html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-                html = html.replace(/\*(.+?)\*/g, '<em>$1</em>');
+                html = html.replace(/\\*\\*(.+?)\\*\\*/g, '<strong>$1</strong>');
+                html = html.replace(/\\*(.+?)\\*/g, '<em>$1</em>');
                 // Code blocks
-                html = html.replace(/```([\s\S]*?)```/g, '<pre><code>$1</code></pre>');
+                html = html.replace(/```([\\s\\S]*?)```/g, '<pre><code>$1</code></pre>');
                 html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
                 // Lists
                 html = html.replace(/^- (.+)$/gm, '<li>$1</li>');
-                html = html.replace(/^(\d+)[\.\)] (.+)$/gm, '<li>$2</li>');
+                html = html.replace(/^(\\d+)[\\.\\)] (.+)$/gm, '<li>$2</li>');
                 // Wrap consecutive li in ul
                 html = html.replace(/(<li>.*<\\/li>\\n?)+/g, function(match) {{ return '<ul>' + match + '</ul>'; }});
                 // Paragraphs (lines not already wrapped)
