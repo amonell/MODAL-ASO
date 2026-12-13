@@ -12,7 +12,7 @@ import html
 import re
 import ast
 
-from .report_presentation import PROVISIONAL_NOTICE, TABLE_CSS, markdown_html
+from .report_presentation import PANEL_NOTICES, TABLE_CSS, markdown_html
 from .report_values import (
     FIELD_LABELS, VALUE_CSS, VALUE_LABELS, field_label, identity_key,
     parse_collection, readable_prose, value_html,
@@ -155,6 +155,7 @@ HEADING_LABELS = {
     "translation-start evidence for the selected panel": "Binding near the start codon",
     "recommended shortlist": "Selection checks for each ASO",
     "provisional panel": "Provisional ASOs and their checks",
+    "exploratory panel": "Exploratory ASOs and their checks",
     "source search evidence": "Binding-site datasets",
     "protected-transcript sequence discrimination": "Matches to the isoform to preserve",
 }
@@ -203,6 +204,7 @@ EVIDENCE_HEADINGS = {
     "suggested follow-up": "The report's proposed next steps, with their original scope and qualifications.",
     "recommended shortlist": "Selection order, off-target checks and sequence features to review.",
     "provisional panel": "Saved ASOs awaiting a completed recommendation review.",
+    "exploratory panel": "These site scores cannot distinguish the requested products.",
     "translation-start evidence for the selected panel": "Where each ASO binds relative to the start of the coding sequence.",
     "protected-transcript sequence discrimination": "Sequence matches and mismatches in the transcript the design aims to preserve.",
 }
@@ -581,7 +583,7 @@ def _group_design_evidence(evidence, sections):
     """Keep one path to the panel, its rationale, and the wider search."""
     if not any(sections[item[0]]['heading'].casefold() == 'selected physical panel' for item in evidence):
         return evidence
-    rationale = {'practical interpretation', 'physical chemistry', 'recommended shortlist', 'provisional panel',
+    rationale = {'practical interpretation', 'physical chemistry', 'recommended shortlist', 'provisional panel', 'exploratory panel',
                  'predicted splice-response candidate sets', 'oligoai gapmer efficacy prediction',
                  'translation-start evidence for the selected panel', 'protected-transcript sequence discrimination'}
     alternatives = {'top normal-ranking candidates', 'top allele-specific candidates',
@@ -609,13 +611,18 @@ def readable_markdown_html(markdown, report_dir=None, *, include_tools=True, hea
     # Generated introductions can be collapsed. Keep the status above the
     # explorer even when opening a legacy report without a front notice.
     review_notice = ''
-    if sections and any(s['level'] == 2 and s['heading'] == 'Provisional panel' for s in sections):
+    notices = [notice for title, notice in PANEL_NOTICES.items()
+               if any(s['level'] == 2 and s['heading'] == title for s in sections)]
+    if notices:
         first = sections[0]
-        if PROVISIONAL_NOTICE in first['lines']:
-            first['lines'].remove(PROVISIONAL_NOTICE)
-            review_notice = PROVISIONAL_NOTICE
-        elif first['heading'] == 'Run Output Summary':
-            review_notice = PROVISIONAL_NOTICE
+        shown = []
+        for notice in notices:
+            if notice in first['lines']:
+                first['lines'].remove(notice)
+                shown.append(notice)
+            elif first['heading'] == 'Run Output Summary':
+                shown.append(notice)
+        review_notice = '\n\n'.join(shown)
     from .report_orientation import build_orientation, orientation_html
     orientation_data = build_orientation(sections, context)
     visible, details, evidence, intro, downloads = [], [], [], [], []

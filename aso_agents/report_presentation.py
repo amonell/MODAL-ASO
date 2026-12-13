@@ -267,18 +267,23 @@ def artifact_href(path, root):
 
 
 PROVISIONAL_NOTICE = "**The listed candidates are provisional because recommendation review is incomplete.**"
+EXPLORATORY_NOTICE = ("**The two RNA products share a reference transcript. "
+                      "The site scores cannot establish selective reduction.**")
+PANEL_NOTICES = {"Provisional panel": PROVISIONAL_NOTICE, "Exploratory panel": EXPLORATORY_NOTICE}
 
 
 def append_shortlist_section(markdown, source, report_dir):
     """Introduce provisional status before discussing predictions or displaying candidates."""
     section = read_markdown_fragment(source, report_dir, as_section=True)
-    if section.partition("\n")[0].strip() == "## Provisional panel":
+    title = section.partition("\n")[0].strip()
+    notice = PANEL_NOTICES.get(title[3:]) if title.startswith("## ") else None
+    if notice:
         lines = markdown.splitlines(keepends=True)
         at = int(bool(lines and lines[0].startswith("# ")))
         if at < len(lines) and lines[at].startswith("Output folder:"):
             at += 1
         front = "".join(lines[:at]).rstrip("\r\n")
-        markdown = ((front + "\n\n" if front else "") + PROVISIONAL_NOTICE
+        markdown = ((front + "\n\n" if front else "") + notice
                     + "\n\n" + "".join(lines[at:]).lstrip("\r\n"))
     return markdown + "\n\n" + section
 

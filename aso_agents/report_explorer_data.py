@@ -640,6 +640,9 @@ def project_run(run_dir, *, goal=None, kind='design', request=None):
               'panel_label':'Recommended panel' if selected.get('records') else 'Selected panel',
               'scope':'Saved scored and assessed candidates; each binding record retains its design group.'}
     review = selected.get('review') or generated.get('recommendation_review') or {}
+    if panel and selected.get('product_reference_limit'):
+        result['product_reference_limit'] = selected['product_reference_limit']
+        result['panel_label'] = 'Exploratory panel'
     if review and panel:
         from .report_exon_names import shortlist_exon_notes
         if notes := shortlist_exon_notes(goal):

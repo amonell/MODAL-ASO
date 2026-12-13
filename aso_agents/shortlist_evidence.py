@@ -708,6 +708,11 @@ def review_context(goal):
     result['selected_references'] = references
     from .preservation import routing_conflicts
     conflicts = routing_conflicts(goal, {})
+    from .splice_priority_scope import product_reference_limit
+    if limit := product_reference_limit(goal):
+        result['product_reference_limit'] = limit
+        if limit['message'] not in conflicts:
+            conflicts.append(limit['message'])
     if conflicts:
         result['unresolved_site_selection'] = conflicts
     from .exon_nomenclature_context import exon_review_context

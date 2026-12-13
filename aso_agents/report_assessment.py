@@ -15,6 +15,7 @@ EVIDENCE_LABELS = {
     'target_RNA_accessibility': 'prediction of how exposed the target RNA site is',
     'splice_safeguard_measurements': 'predictions for the protected splice sites',
     'splice_safeguard_review': 'biological review of the splice safeguards',
+    'distinct_product_references': 'a reference feature that distinguishes the requested RNA products',
 }
 
 
@@ -117,6 +118,9 @@ def render_shortlist_markdown(shortlist, pool_molecule_count, *, include_rationa
     reviewed = review.get('status') in {None, 'completed'}
     from .report_exon_names import shortlist_exon_notes
     introduction = [line for note in shortlist_exon_notes(goal) for line in (note, '')]
+    limit = shortlist.get('product_reference_limit')
+    if limit:
+        introduction += [limit['message'], '']
     if include_rationale and review.get('summary'):
         introduction += [review['summary'], '', review.get('size_reason') or '', '']
     for record in records:
@@ -125,10 +129,11 @@ def render_shortlist_markdown(shortlist, pool_molecule_count, *, include_rationa
             introduction += [f"## {record['recommendation_order']}. {record['antisense_5to3']}", '',
                 item['why_chosen'], '', '**Tradeoff:** ' + item['tradeoff'], '',
                 '**Panel role:** ' + item['panel_role'], '']
-    title = '# Recommended shortlist' if reviewed else '# Provisional panel'
+    title = '# Provisional panel' if not reviewed else '# Exploratory panel' if limit else '# Recommended shortlist'
+    scope = 'exploratory' if limit else 'recommended' if reviewed else 'provisional'
     lines = [title if include_rationale else '## Selection checks', '', *introduction,
         (f'{len(records)} distinct molecules selected; {pool_molecule_count} in the assessed eligible pool.'
-         if include_rationale else f'Checks for {len(records)} {"recommended" if reviewed else "provisional"} ASO{"s" if len(records) != 1 else ""}.'), '',
+         if include_rationale else f'Checks for {len(records)} {scope} ASO{"s" if len(records) != 1 else ""}.'), '',
         'This table gives the selection checks for the ASOs in panel order. Evidence gaps name the checks still missing.', '',
         'Off-targets are other sequences an ASO may also bind.' + (' Splice safeguards check whether predicted changes at protected splice sites stay within the specified limits.' if guarded else ''), '',
         'Motif flags identify short sequence patterns. Each flag names its study context; its relevance depends on the ASO chemistry.', '',

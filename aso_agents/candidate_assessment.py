@@ -169,6 +169,8 @@ def off_target_evidence(row):
 
 
 def assess_candidates(rows, goal):
+    from .splice_priority_scope import product_reference_limit
+    reference_limit = product_reference_limit(goal)
     result = []
     for original in rows:
         row = deepcopy(original)
@@ -212,6 +214,9 @@ def assess_candidates(rows, goal):
             missing.append('splice_safeguard_review')
         exploratory = native_status in {"opposing_predictions", "no_directional_support",
             "mixed_or_partial_predictions", "incomplete_prediction_evidence"} or guard_status in {"failed", "unmeasured"}
+        if reference_limit:
+            missing.append("distinct_product_references")
+            exploratory = True
         row["candidate_assessment"] = {"version":VERSION, "motifs":motifs,
             "splice_safeguards":{"status":guard_status, "priority":deepcopy(guard_priority),
                 "reports":deepcopy(row.get("safeguard_report") or []),
@@ -312,7 +317,7 @@ def _shortlist_chemistry(row, record):
             "chemistry_export_status": status, "molecule_specification": molecule}
 
 
-def _write_shortlist_csv(csv_path, records, shortlisted, *, review_status=None):
+def _write_shortlist_csv(csv_path, records, shortlisted, *, review_status=None, reference_limit=None):
     """Append chemistry to the existing columns without changing the saved JSON or rank."""
     fields = ["recommendation_order","antisense_5to3","native_rank","native_rank_basis","native_rank_scope",
               "recommendation_rank_components","chrom","start","end","strand","coordinate_system","binding_intervals_1based",
@@ -322,11 +327,15 @@ def _write_shortlist_csv(csv_path, records, shortlisted, *, review_status=None):
               "off_target_counts","motif_flags","cryptic_splice_evidence","safeguard_status","safeguard_report","reference_tm_c","reference_delta_g_kcal_mol","thermodynamic_status","reason","panel_role","tradeoff","recommendation_review"]
     fields.append("recommendation_review_status")
     fields.extend(["chemistry_description", "chemistry_export_status", "molecule_specification"])
+    if reference_limit:
+        fields.append("product_reference_limit")
     with csv_path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle,fieldnames=fields,extrasaction="ignore")
         writer.writeheader()
         for record, row in zip(records, shortlisted, strict=True):
             exported = {**record, **_shortlist_chemistry(row, record), "recommendation_review_status": review_status}
+            if reference_limit:
+                exported["product_reference_limit"] = reference_limit["message"]
             writer.writerow({k:json.dumps(v) if isinstance(v,(list,dict)) else v for k,v in exported.items()})
 
 
@@ -387,9 +396,11 @@ def write_assessment_artifacts(pool, selected, goal, directory, *, review=None):
             "thermodynamic_status":thermo.get("status"),"recommendation_status":a.get("recommendation_status")})
     minimum = goal.get("candidate_minimum")
     shortfall = max(0,minimum-len(records)) if type(minimum) is int else 0
+    from .splice_priority_scope import product_reference_limit
+    limit = product_reference_limit(goal) if records else None
     shortlist = {"version":VERSION,"status":("no_recommended_candidates" if not shortlisted and pool and review.get("status") == "completed"
         else "no_eligible_candidates" if not shortlisted else "insufficient_eligible_candidates" if shortfall
-        else "provisional" if review.get('status') in {'pending', 'unavailable', 'skipped'} else "ready"),
+        else "provisional" if limit or review.get('status') in {'pending', 'unavailable', 'skipped'} else "ready"),
         "review": review,
         "ranking_use":{"off_target":"Comparable search scopes, count units and tissue evidence only",
             "motifs":"Only applicable or explicit user flags affect ordering; published flags never imply universal toxicity",
@@ -399,8 +410,10 @@ def write_assessment_artifacts(pool, selected, goal, directory, *, review=None):
                             else "hard_constraints_then_evidence_triage_with_explicit_objective_precedence"),
         "pool_artifact":str(pool_path),"pool_sha256":file_sha256(pool_path),
         "count":len(records),"requested_count":goal.get("candidate_limit"),"minimum_count_shortfall":shortfall,"records":records}
+    if limit:
+        shortlist["product_reference_limit"] = limit
     write_json(shortlist_path, shortlist)
-    _write_shortlist_csv(csv_path, records, shortlisted, review_status=review.get("status"))
+    _write_shortlist_csv(csv_path, records, shortlisted, review_status=review.get("status"), reference_limit=limit)
     from .report_assessment import render_shortlist_markdown
     md_path.write_text(render_shortlist_markdown(shortlist, payload['pool_molecule_count'], goal=goal))
     return {**({"recommendation_review_json": review["receipt_path"]} if review.get("receipt_path") else {}),

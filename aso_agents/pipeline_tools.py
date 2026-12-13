@@ -47276,14 +47276,17 @@ def tool_resolve_isoforms_and_sites(
         state_path=state_path,
     )
     _save_goal_payload(run_dir, payload, structured_goal, final_payload)
+    from .splice_priority_scope import product_reference_limit
+    limit = product_reference_limit(structured_goal)
     return _promote_atomic_status(
         state_path=state_path,
         tool_name="tool_resolve_isoforms_and_sites",
         status="resolution_ready",
         phase="resolution_ready",
-        message="Transcript/isoform resolution completed.",
+        message=limit["message"] if limit else "Transcript/isoform resolution completed.",
         snapshot_reason="tool_resolve_isoforms_complete",
         extra={
+            **({"product_reference_limit": limit} if limit else {}),
             "isoform_count": len(structured_goal.get("isoform_transcripts") or {})
             if isinstance(structured_goal.get("isoform_transcripts"), dict)
             else 0,
