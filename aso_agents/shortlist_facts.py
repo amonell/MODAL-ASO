@@ -243,6 +243,8 @@ def reference_error(catalog, candidate_id, pointer, reference_ids):
     except KeyError:
         if pointer not in reference_ids:
             return (f'Use the exact supplied path or short citation ID for {candidate_id}. '
+                    'Keys in candidate_overviews can differ from the original paths. '
+                    'Cite the saved evidence for a limitation and omit references to missing values. '
                     'For an array, cite a recorded index.')
     else:
         if value is not None:

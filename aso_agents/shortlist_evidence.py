@@ -193,6 +193,43 @@ def panel_binding_geometry(catalog, selected_ids):
     return result
 
 
+def _overview_fields(record, *names):
+    """Project a saved object without inventing nulls or empty lists for absent fields."""
+    if not isinstance(record, dict):
+        return None
+    return {name: record[name] for name in names if name in record}
+
+
+def _context_overview(row, geometry, context):
+    assessment = row.get('candidate_assessment') or {}
+    summary = {'context': context,
+               'binding_and_objective': {k: v for k, v in geometry.items() if v is not None},
+               **_overview_fields(row, 'length', 'gc_fraction'),
+               **_overview_fields(assessment, 'native_prediction', 'motifs', 'unavailable_evidence')}
+    for source, key, label in ((row, 'exon_identity_evidence', 'exon_identity'),
+                               (row, 'source_modality', 'modality'),
+                               (assessment, 'recommendation_status', 'evidence_status')):
+        if key in source:
+            summary[label] = source[key]
+    if 'off_target' in assessment:
+        summary['off_target'] = _overview_fields(assessment['off_target'], 'status', 'mismatch_budget',
+            'counts_by_mismatch', 'unit', 'expression_weighted_risk', 'expression_tissue',
+            'incomplete_reasons', 'species_statuses')
+    if 'splice_safeguards' in assessment:
+        summary['splice_safeguards'] = _overview_fields(assessment['splice_safeguards'], 'status', 'priority')
+    if 'oligoai_evaluation' in row:
+        activity = _overview_fields(row['oligoai_evaluation'], 'status', 'conditions',
+            'required_mature_transcripts', 'missing_mature_references', 'minimum_predicted_inhibition_percent',
+            'predicted_inhibition_percent_by_species', 'activity_rank', 'minimum_target_unpaired_probability',
+            'other_gene_counts_by_species', 'contexts')
+        if activity and isinstance(activity.get('contexts'), list):
+            activity['contexts'] = [_overview_fields(item, 'transcript_id', 'label', 'species', 'assembly',
+                'kind', 'status', 'context_basis', 'predicted_inhibition_percent', 'flank_padding_nt',
+                'masked_flank_nt', 'binding_interval_bed0_half_open') for item in activity['contexts']]
+        summary['activity'] = activity
+    return summary
+
+
 def evidence_catalog(pool):
     """Include all saved fields; hash bulk sequences and local file locations.
 
@@ -209,37 +246,12 @@ def evidence_catalog(pool):
         entry['eligible'] |= (row.get('candidate_assessment') or {}).get('selection_eligible') is True
         context = len(entry['row_indices']) - 1
         from .candidate_export_evidence import export_context
-        assessment = row.get('candidate_assessment') or {}
-        activity = row.get('oligoai_evaluation') or {}
         geometry = export_context(row)
         from .shortlist_facts import binding_sources
         entry.setdefault('binding_sources', []).append(binding_sources(row, geometry, context))
         entry['coordinate_observations'].extend({'context': context, **item}
             for item in coordinate_observations(row, geometry))
-        entry['overview'].append({'context': context,
-            'binding_and_objective': {k: v for k, v in geometry.items() if v is not None},
-            'exon_identity': row.get('exon_identity_evidence'),
-            'length': row.get('length'), 'modality': row.get('source_modality'),
-            'gc_fraction': row.get('gc_fraction'),
-            'evidence_status': assessment.get('recommendation_status'),
-            'native_prediction': assessment.get('native_prediction'),
-            'off_target': {k: v for k, v in (assessment.get('off_target') or {}).items() if k in {
-                'status', 'mismatch_budget', 'counts_by_mismatch', 'unit', 'expression_weighted_risk',
-                'expression_tissue', 'incomplete_reasons', 'species_statuses'}},
-            'motifs': assessment.get('motifs'),
-            'splice_safeguards': {k: v for k, v in (assessment.get('splice_safeguards') or {}).items()
-                                  if k in {'status', 'priority'}},
-            'unavailable_evidence': assessment.get('unavailable_evidence'),
-            'activity': {'status': activity.get('status'), 'conditions': activity.get('conditions'),
-                **{k: activity[k] for k in ('required_mature_transcripts', 'missing_mature_references',
-                    'minimum_predicted_inhibition_percent', 'predicted_inhibition_percent_by_species',
-                    'activity_rank', 'minimum_target_unpaired_probability', 'other_gene_counts_by_species')
-                   if k in activity},
-                'contexts': [{k: v for k, v in item.items() if k in {
-                    'transcript_id', 'label', 'species', 'assembly', 'kind', 'status',
-                    'context_basis', 'predicted_inhibition_percent', 'flank_padding_nt',
-                    'masked_flank_nt', 'binding_interval_bed0_half_open'}}
-                    for item in activity.get('contexts') or []]}})
+        entry['overview'].append(_context_overview(row, geometry, context))
         for path, value in _leaves(row):
             pointer = sys.intern(f'/contexts/{context}' + path)
             if isinstance(value, str) and (value.startswith('/') and len(value) > 100

@@ -620,6 +620,12 @@ same-gene coverage to requested coverage or preservation. A transcript used
 for numbering supplies no such preference. For each tradeoff, identify a
 measurement tied to the requested outcome or a specific unresolved question.
 Leave unrelated counts in the supporting evidence.
+candidate_overviews summarizes the data using shorter labels. Take citations
+from the evidence table for the relevant member and context. Never construct a
+path from the overview labels. Missing and null values are unavailable. Cite a
+recorded limitation when present. Leave absent measurements out of citations.
+When correcting an unsupported comparison, state the supported observation
+directly. Removing an inference gives no evidence for the opposite conclusion.
 complete_panel is the entire selection in rank order. Count requirements and
 size_reason apply to that selection. explanation_scope lists the members of
 the current draft. A split draft covers only its assigned members and the host
