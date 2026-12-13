@@ -19,6 +19,20 @@ class ExplorationExhausted(ValueError):
         self.details = details or {}
 
 
+class _DistinctCountShortfall(ValueError):
+    """The result is valid, but it cannot supply the requested distinct total."""
+
+    def __init__(self, number, set_id, previous, available, reached, target):
+        added = reached - previous
+        self.repeats = available - added
+        super().__init__(
+            f'Slice {number} from {set_id} reached {reached} distinct members out of {target} requested. '
+            f'It started with {previous} earlier picks. Of {available} available rows after the offset, '
+            f'there were {self.repeats} repeats and {added} new members. '
+            'Choose a different approved result, offset or total. Check the required minimum and maximum.'
+        )
+
+
 def obj(properties):
     return {'type': 'object', 'properties': properties, 'required': list(properties), 'additionalProperties': False}
 
@@ -388,9 +402,10 @@ def _session(phase, payload, index, directory, configuration):
         except (KeyError, ValueError, TypeError) as exc:
             raise ExplorationExhausted('A saved evidence query could not be replayed.') from exc
     def check(response):
-        nonlocal needs_queries, minimum_needed
+        nonlocal needs_queries, minimum_needed, overlap_shortfall
         needs_queries = False
         minimum_needed = None
+        overlap_shortfall = False
         schema = CHALLENGE_SCHEMA if phase == 'challenge' else FINAL_SCHEMA
         errors = ['At /' + '/'.join(map(str, error.absolute_path)) + ': '
                   + str(error.validator) + ' requires ' + str(error.validator_value)[:160]
@@ -402,6 +417,9 @@ def _session(phase, payload, index, directory, configuration):
         slices = response.get('query_slices', response.get('additional_query_slices', []))
         try:
             ids = set(_response_ids(response, index))
+        except _DistinctCountShortfall as exc:
+            overlap_shortfall = exc.repeats > 0
+            return [str(exc)]
         except ValueError as exc:
             return [str(exc)]
         for set_id in response.get('basis_set_ids', []):
@@ -478,14 +496,17 @@ def _session(phase, payload, index, directory, configuration):
                 errors.append('strategy_supported must agree with blocking_issues. Put ordinary measurement gaps in caveats.')
         return errors
     needs_queries, minimum_needed = False, None
+    overlap_shortfall = False
     if (reusable and previous.get('status') == 'accepted'
             and previous.get('response_sha256') == digest(previous.get('response'))
             and not check(previous['response'])
-            and (phase == 'explore' or not _uses_fill(previous['response']) or
+            and (phase == 'explore' or (not _uses_fill(previous['response']) and not previous.get('overlap_correction')) or
                  previous.get('approved_membership_sha256') == digest(_response_ids(previous['response'], index)))):
         return previous['response']
     correction, previous_decision = [], None
     allow_final_correction = False
+    resolving_overlap = False
+    previous_overlap = False
     declined = None
     for attempt in range(3):
         if attempt == 2 and not allow_final_correction:
@@ -525,7 +546,7 @@ def _session(phase, payload, index, directory, configuration):
             response = candidate
             state['membership_review_phase'] = 'challenge'
             state['submitted_decision'] = previous_submission
-        elif not correction and _uses_fill(candidate):
+        elif not correction and (_uses_fill(candidate) or (resolving_overlap and candidate['strategy_supported'])):
             from .shortlist_review import _call
             origins = _member_origins(candidate, index)
             members = list(origins)
@@ -537,13 +558,15 @@ def _session(phase, payload, index, directory, configuration):
                 'changed_member_evidence': screening_packet(list(project(index,
                     [key for key in members if key not in before], candidate['attribute_ids']).values()),
                     local_ids=False) if set(members) - set(before) else None}
-            if sum('fill_to_distinct' in part for part in _slices(candidate)) > 1:
+            if resolving_overlap or sum('fill_to_distinct' in part for part in _slices(candidate)) > 1:
                 preview['member_origins'] = list(origins.values())
             approval = _call('membership_confirmation', preview,
                 obj({'approve': {'type': 'boolean'}, 'reason': REVIEW_REASON}), lambda value: [],
                 directory, configuration)
             if approval['approve']:
                 response = candidate
+                if resolving_overlap:
+                    state['overlap_correction'] = True
                 state['approved_membership_sha256'] = digest(members)
             else:
                 correction = ['The reviewer declined this exact comparison membership: ' + approval['reason']]
@@ -553,11 +576,19 @@ def _session(phase, payload, index, directory, configuration):
             # One last bounded turn can repair a malformed replacement query or
             # the first usable decision after truncation. The same evidence,
             # independence and membership checks apply to every attempt.
-            allow_final_correction = ((previous_decision is None and not needs_queries
+            # A revised, independent replacement may reveal overlap for the
+            # first time. Give the reviewer the exact arithmetic in a final
+            # tool-free turn. Never silently shrink or extend the selection.
+            resolving_overlap = (
+                phase == 'challenge' and overlap_shortfall and not previous_overlap and not needs_queries
+                and response['strategy_supported'] and any(not item['keep'] for item in response['filter_decisions'])
+            )
+            allow_final_correction = (resolving_overlap or (previous_decision is None and not needs_queries
                 and _can_finalize_from_observations(phase, records)) or
                 (phase == 'challenge' and needs_queries and isinstance(response, dict) and response.get('strategy_supported')
                  and any(not item['keep'] for item in response['filter_decisions'])
                  and any(r['tool'] == 'filter_candidates' and r.get('outcome') == 'error' for r in records)))
+        previous_overlap = overlap_shortfall
         previous_decision = response
         state['attempts'].append({'response': response, 'validation_errors': correction,
             'model_metadata': metadata, 'elapsed_seconds': time.monotonic()-started})
@@ -623,6 +654,7 @@ def _member_origins(response, index):
                                  f'and a valid offset within the {len(ordered)} stored results.')
             previous_total = target
             end = len(ordered)
+        earlier = len(members)
         for source_index in range(offset, end):
             if target is not None and len(members) == target:
                 break
@@ -630,8 +662,7 @@ def _member_origins(response, index):
             members.setdefault(key, {'candidate_id': key, 'set_id': item['set_id'],
                                      'source_index': source_index, 'slice_index': position})
         if target is not None and len(members) < target:
-            raise ValueError(f'Slice {position + 1} reached {len(members)} distinct members out of {target} requested. '
-                             'Choose another approved slice, offset or total for this step.')
+            raise _DistinctCountShortfall(position + 1, item['set_id'], earlier, end - offset, len(members), target)
     return members
 
 
