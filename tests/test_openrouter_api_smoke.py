@@ -8,13 +8,16 @@ from aso_agents.llm_provider import get_provider_config
 from scripts import check_llm_provider
 
 
-pytestmark = pytest.mark.skipif(
-    not check_llm_provider.openrouter_smoke_ready(os.environ),
-    reason=(
-        "Set ASO_LLM_PROVIDER=openrouter, ASO_RUN_OPENROUTER_SMOKE=1, and a real "
-        "OPENROUTER_API_KEY to run OpenRouter API smoke tests."
+pytestmark = [
+    pytest.mark.provider_smoke("ASO_RUN_OPENROUTER_SMOKE"),
+    pytest.mark.skipif(
+        not check_llm_provider.openrouter_smoke_ready(os.environ),
+        reason=(
+            "Set ASO_LLM_PROVIDER=openrouter, ASO_RUN_OPENROUTER_SMOKE=1, and a real "
+            "OPENROUTER_API_KEY to run OpenRouter API smoke tests."
+        ),
     ),
-)
+]
 
 
 @pytest.mark.parametrize(

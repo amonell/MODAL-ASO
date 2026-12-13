@@ -269,7 +269,10 @@ def test_live_smoke_skip_reason_names_selected_provider_credential(
     monkeypatch.delenv(flag, raising=False)
 
     module = _load_script(path, f"smoke_skip_{path.stem}_{provider}")
-    mark = module.pytestmark.mark
+    marks = {marker.mark.name: marker.mark for marker in module.pytestmark}
+    assert marks["provider_smoke"].args == (flag,)
+    mark = marks["skipif"]
+    assert mark.args == (True,)
     reason = str(mark.kwargs.get("reason") or "")
 
     assert _CREDENTIAL_NAMES[provider] in reason

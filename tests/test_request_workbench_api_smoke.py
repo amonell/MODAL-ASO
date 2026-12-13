@@ -21,14 +21,17 @@ _REAL_PROVIDER_CREDENTIAL = (
     provider_credentials_available()
     and _PROVIDER_CONFIG.api_key.strip().lower() != "test-only"
 )
-pytestmark = pytest.mark.skipif(
-    os.environ.get("ASO_RUN_API_SMOKE") != "1"
-    or not _REAL_PROVIDER_CREDENTIAL,
-    reason=(
-        "Set ASO_RUN_API_SMOKE=1 with a real selected-provider credential to run API smoke tests. "
-        f"{provider_credential_help()}"
+pytestmark = [
+    pytest.mark.provider_smoke("ASO_RUN_API_SMOKE"),
+    pytest.mark.skipif(
+        os.environ.get("ASO_RUN_API_SMOKE") != "1"
+        or not _REAL_PROVIDER_CREDENTIAL,
+        reason=(
+            "Set ASO_RUN_API_SMOKE=1 with a real selected-provider credential to run API smoke tests. "
+            f"{provider_credential_help()}"
+        ),
     ),
-)
+]
 
 
 SMOKE_CASES: list[dict[str, Any]] = [

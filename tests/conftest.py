@@ -30,6 +30,27 @@ os.environ.setdefault(_TEST_CREDENTIAL_NAMES[selected_provider_name()], "test-on
 
 
 @pytest.fixture(autouse=True)
+def _isolate_provider_transport(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Never send an SDK request from an ordinary test, even with keys in the shell."""
+    import httpx
+
+    smoke = request.node.get_closest_marker("provider_smoke")
+    if smoke and os.environ.get(smoke.args[0]) == "1":
+        return
+
+    def block(*args, **kwargs):
+        # pytest.fail also escapes SDK retries and broad application fallbacks.
+        # Omit credentials, URLs and payloads from the failure message.
+        pytest.fail("Unmocked HTTPX request in an offline test. Use httpx.MockTransport.", pytrace=False)
+
+    async def block_async(*args, **kwargs):
+        block()
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", block)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", block_async)
+
+
+@pytest.fixture(autouse=True)
 def _offline_safeguard_review(monkeypatch):
     """Ordinary tests exercise the declared fallback; review tests supply responses."""
     from aso_agents import safeguard_review
