@@ -4280,6 +4280,7 @@ def _derive_exploratory_steric_programs(
         site_entries=site_entries,
         base_program=base_program,
     )
+    matches_before_site_type = len(site_entries)
     requested_site_kind = _infer_design_program_site_kind(base_program) if isinstance(base_program, dict) else ""
     if requested_site_kind in {"acceptor", "donor"}:
         site_entries = [
@@ -4294,8 +4295,15 @@ def _derive_exploratory_steric_programs(
             base_program,
         )
         if identities and all_site_entries:
+            directions = _program_isoform_abundance_directions(structured_goal, base_program)
+            issue = ("conflicting_directions" if len(directions) > 1 else
+                     "no_matching_site_type" if matches_before_site_type else "no_matching_entry")
             return [], {
                 "status": "unresolved_named_route_scope",
+                "mapping_issue": issue,
+                "sites_considered": len(all_site_entries),
+                "matches_before_site_type": matches_before_site_type,
+                "label": str((base_program or {}).get("label") or "").strip() or None,
                 "source": source_name or "splice_context",
                 "program_id": str((base_program or {}).get("program_id") or "").strip()
                 or None,
@@ -48820,39 +48828,14 @@ def tool_derive_exploratory_steric_regions(
                 details={"run_dir": run_dir},
             )
 
-        affected_program_ids = list(
-            dict.fromkeys(
-                str(item.get(key) or "").strip()
-                for item in unresolved_named_routes + route_collisions
-                for key in (
-                    "program_id",
-                    "left_program_id",
-                    "right_program_id",
-                )
-                if str(item.get(key) or "").strip()
-            )
-        )
-        scope_text = (
-            ", ".join(affected_program_ids)
-            if affected_program_ids
-            else "the named splice-modulation routes"
-        )
+        from .route_clarification import describe_mapping_problem
+
         return _block_v2_task_for_clarification(
             state=state,
             state_path=state_path,
             tool_name="tool_derive_exploratory_steric_regions",
             run_dir=run_dir,
             task_id=task_id,
-            questions=[
-                "Please map each named splice-modulation route to its exact "
-                "transcript or isoform identity, intended abundance direction, "
-                "and acceptor or donor anchor. The resolved evidence does not "
-                f"support distinct route-specific anchors for {scope_text}."
-            ],
-            reason=(
-                "Named splice routes could not be materialized independently "
-                "without losing route identity or collapsing opposing effects."
-            ),
             missing_fields=[
                 "context.structured_goal.splice_isoform_objectives",
                 "context.structured_goal.design_programs",
@@ -48860,18 +48843,7 @@ def tool_derive_exploratory_steric_regions(
             artifacts={"splice_route_integrity_review": route_integrity_review},
             clarification_kind="isoform_transcript_scope",
             restart_stage="intake",
-            context=(
-                "Each named splice-modulation branch must remain tied to its own "
-                "biological identity and realized splice anchor."
-            ),
-            why_this_matters=(
-                "Executing opposing biological routes against the same inferred "
-                "anchor would produce a misleading design comparison."
-            ),
-            recommendation=(
-                "Supply exact transcript identifiers when available and state which "
-                "resolved splice anchor belongs to each intended direction."
-            ),
+            **describe_mapping_problem(unresolved_named_routes, route_collisions),
         )
 
     _save_goal_payload(run_dir, payload, structured_goal, final_payload)
