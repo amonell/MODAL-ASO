@@ -21,7 +21,7 @@ from .provider_recovery import ProviderInterruption, guard_provider_workers
 from .shortlist_timing import ReviewTiming, timed_component
 from .shortlist_facts import (apply_mismatch_findings, audit_reference_errors, count_edit_requirements,
     display_site_labels, focus_repair, has_fact_marker, merge_repair, missing_count_handles,
-    recorded_site_labels, wording_draft,
+    recorded_site_labels, repeats_panel_text, wording_draft,
     mismatch_citation_findings, render_phrases, repair_scope, resolve_citations, sourced_audit_edit, verified_phrases)
 from .candidate_presentation import molecule_key
 from .splice_recommendations import finite_number
@@ -1015,7 +1015,7 @@ def _call(kind, payload, schema, check, directory, configuration):
                 errors = _validate(revision, schema, lambda _: [])
                 if not errors:
                     try:
-                        response = merge_repair(response, revision, ids)
+                        response = merge_repair(response, revision, ids, previous_draft=focused.get('previous_draft'))
                     except ValueError as exc:
                         errors = [str(exc)]
                     else:
@@ -1752,9 +1752,14 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
                     return {**{field: patch[field] if field in repair_fields.get('panel', []) else response[field]
                                for field in ('summary', 'size_reason')}, 'recommendations': merged}
                 def patch_check(patch):
-                    for field in ('summary', 'size_reason'):
-                        if patch[field] is not None:
-                            patch[field] = _metric_labels(patch[field])
+                    # Compare unchanged text before any normalization. The merge
+                    # reads only explicitly requested fields from this reply.
+                    if not repair_panel and not repeats_panel_text(patch, response):
+                        return ['Use null for summary and size_reason when repair_panel is false.']
+                    for field in repair_fields.get('panel', []):
+                        if patch[field] is None:
+                            return [f'Supply the requested panel field {field}.']
+                        patch[field] = _metric_labels(patch[field])
                     for item in patch['recommendations']:
                         for field in ('why_chosen', 'tradeoff', 'panel_role'):
                             item[field] = _metric_labels(item[field])
@@ -1765,8 +1770,6 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
                     actual = [r['candidate_id'] for r in patch['recommendations']]
                     if len(actual) != len(repair_ids) or set(actual) != repair_ids:
                         return ['Return each requested repair_candidate_id exactly once, and no other candidate.']
-                    if any((patch[key] is not None) != repair_panel for key in ('summary', 'size_reason')):
-                        return ['Supply panel text exactly when repair_panel is true; otherwise use null.']
                     missing = missing_count_handles(patch['recommendations'], required_counts)
                     if missing:
                         return missing

@@ -246,7 +246,14 @@ def focus_repair(request):
                            'The other entries remain fixed. The complete draft will be checked again.'}
 
 
-def merge_repair(previous, revision, requested):
+def repeats_panel_text(revision, *drafts):
+    """Allow null or an exact echo of fixed text. Never use the echo as an edit."""
+    return all(revision[field] is None or any(draft and revision[field] == draft.get(field)
+                                              for draft in drafts)
+               for field in ('summary', 'size_reason'))
+
+
+def merge_repair(previous, revision, requested, *, previous_draft=None):
     """Validate the identity of replacements before rechecking the complete response."""
     from copy import deepcopy
 
@@ -254,7 +261,7 @@ def merge_repair(previous, revision, requested):
     updates = {row['candidate_id']: row for row in entries}
     if len(updates) != len(entries) or set(updates) != set(requested):
         raise ValueError('Return each requested repair_candidate_id exactly once and no others.')
-    if revision['summary'] is not None or revision['size_reason'] is not None:
+    if not repeats_panel_text(revision, previous, previous_draft):
         raise ValueError('A targeted correction requires null panel fields.')
     return deepcopy({**previous, 'recommendations': [
         updates.get(row['candidate_id'], row) for row in previous['recommendations']]})
