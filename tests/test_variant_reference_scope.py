@@ -25,6 +25,151 @@ def splice_goal(notation):
 
 
 @pytest.mark.parametrize(
+    "field",
+    [
+        "reference_accession",
+        "transcript_id",
+        "target_transcript_id",
+        "ensembl_transcript_id",
+        "transcript",
+    ],
+)
+@pytest.mark.parametrize("source", ["user_request", "explicit_request_text", None])
+def test_named_product_cannot_inherit_a_coordinate_as_its_identity(field, source):
+    accession = "ENST00000000123.5" if field == "ensembl_transcript_id" else "NM_123456.1"
+    variant = accession + ":c.12G>A"
+    goal = splice_goal(variant)
+    goal["splice_isoform_objectives"][0][field] = accession
+    if source:
+        goal.update(
+            transcript_lock={"value": accession, "source": source}, transcript_policy="user_locked"
+        )
+    goal["patient_variant"]["reference_accession"] = accession
+    goal["splice_isoform_objectives"].append(
+        {**objective(), "isoform_label": "second", "transcript_id": "ENST00000000987"}
+    )
+    context = {**deepcopy(goal), "structured_goal": deepcopy(goal)}
+    env = {**deepcopy(context), "tasks": [{"task_id": "design", "context": deepcopy(context)}]}
+    request = "Study the alternative product. Variant is " + variant + ". Select a reference."
+    result = intake._normalize_intake_output({**context, "request_envelope": env}, request)
+    for container in [
+        result,
+        result["request_envelope"],
+        result["request_envelope"]["tasks"][0]["context"],
+    ]:
+        for scope in [container, container["structured_goal"]]:
+            assert scope["splice_isoform_objectives"] == [
+                objective(),
+                goal["splice_isoform_objectives"][1],
+            ]
+            assert scope["patient_variant"] == goal["patient_variant"]
+            assert "transcript_lock" not in scope
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"objective_scope": "specific_transcript"},
+        {"objective_scope": "aggregate_class"},
+        {"objective_scope": "default_exon_context"},
+        {"isoform_label": "NM_123456.1"},
+        {"junction_changes": [{"action": "increase"}]},
+        {"artifact_ref_path": "supplied.dna"},
+        {"snapgene_path": "supplied.dna"},
+        {"isoform_label": ""},
+        {"objective_scope": None},
+    ],
+)
+def test_coordinate_guard_preserves_other_reference_roles(extra):
+    variant = "NM_123456.1:c.12G>A"
+    goal = splice_goal(variant)
+    goal["splice_isoform_objectives"][0].update({"transcript_id": "NM_123456.1", **extra})
+    expected = deepcopy(goal)
+    intake._remove_unquoted_user_transcript_lock(goal, "Variant " + variant)
+    assert goal == expected
+
+
+@pytest.mark.parametrize("supplied", ["clarification_answer", "explicit_splice_target", "model_choice"])
+def test_separate_structured_reference_survives_product_guard(supplied):
+    variant = "NM_123456.1:c.12G>A"
+    goal = splice_goal(variant)
+    goal["transcript_lock"] = {"value": "NM_123456.1", "source": supplied}
+    goal["splice_isoform_objectives"][0]["reference_accession"] = "NM_123456.1"
+    expected = deepcopy(goal)
+    intake._remove_unquoted_user_transcript_lock(goal, "Variant " + variant)
+    assert goal == expected
+
+
+def test_only_the_unconfirmed_version_of_a_named_product_is_unbound():
+    variant = "NM_123456.1:c.12G>A"
+    goal = splice_goal(variant)
+    goal["splice_isoform_objectives"] = [
+        {**objective(), "transcript_id": accession}
+        for accession in ("NM_123456", "NM_123456.1", "NM_123456.2")
+    ]
+    intake._remove_unquoted_user_transcript_lock(
+        goal, "Study " + variant + ". Use NM_123456.2 for design."
+    )
+    assert [o.get("transcript_id") for o in goal["splice_isoform_objectives"]] == [
+        "NM_123456",
+        None,
+        "NM_123456.2",
+    ]
+    explicit = splice_goal(variant)
+    explicit["splice_isoform_objectives"][0]["transcript_id"] = "NM_123456.1"
+    intake._remove_unquoted_user_transcript_lock(
+        explicit, "Study " + variant + ". Use NM_123456.1 for design."
+    )
+    assert explicit["splice_isoform_objectives"][0]["transcript_id"] == "NM_123456.1"
+
+
+def test_removing_a_coordinate_copy_keeps_provenance_for_confirmed_products():
+    goal = splice_goal("NM_123456.1:c.12G>A")
+    goal["splice_isoform_objectives"] = [
+        {**objective(), "isoform_label": label, "transcript_id": "NM_123456.1"}
+        for label in ("named", "confirmed")
+    ]
+    goal["isoform_transcript_confirmations"] = [
+        {"isoform_label": "confirmed", "transcript_id": "NM_123456.1", "decision": "accept"}
+    ]
+    intake._remove_unquoted_user_transcript_lock(goal, "Variant NM_123456.1:c.12G>A")
+    assert [o.get("transcript_id") for o in goal["splice_isoform_objectives"]] == [None, "NM_123456.1"]
+
+
+@pytest.mark.parametrize("identifier", ["NM_123456.1", "ENST00000000123.5"])
+def test_product_matching_is_reached_when_only_a_coordinate_was_supplied(monkeypatch, identifier):
+    text = "Choose a reference for the alternative product. Variant " + identifier + ":c.12G>A."
+    source = splice_goal(identifier + ":c.12G>A")
+    source["splice_isoform_objectives"][0]["transcript_id"] = identifier
+    source["transcript_lock"] = {"source": "user_request", "value": identifier, "kind": "explicit_id"}
+    source["transcript_policy"] = "user_locked"
+    result = intake._normalize_intake_output({"structured_goal": source}, text)
+    choices = [{"id": "ENST00000000123", "version": 5}, {"id": "ENST00000000987", "version": 2}]
+    monkeypatch.setattr(intake, "list_transcripts", lambda **kw: {"transcripts": choices})
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Coordinate alone bypassed matching by product name")
+
+    monkeypatch.setattr(intake, "resolve_external_transcript_accession", unexpected)
+    monkeypatch.setattr(intake, "_fetch_transcript_structure", unexpected)
+
+    class ReachedMatching(BaseException):
+        pass
+
+    def match(gene, label, options, **kw):
+        assert gene == "GENE" and label == "alternative product"
+        assert options == choices
+        assert "transcript_id" not in kw["objective"]
+        raise ReachedMatching()
+
+    monkeypatch.setattr(intake, "auto_match_isoform_transcript", match)
+    with pytest.raises(ReachedMatching):
+        intake._resolve_isoform_transcripts(
+            result["structured_goal"], result, allow_interactive=False, user_request=text
+        )
+
+
+@pytest.mark.parametrize(
     "identifier,annotation",
     [
         ("NM_000211.7", ":c.12C>G"),

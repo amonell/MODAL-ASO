@@ -57,6 +57,8 @@ A transcript accession in a variant description identifies the reference used to
 
 Check `patient_variant` in the saved goal for the original notation, reference accession, resolved transcript and supporting record. Check `transcript_lock` for a separate design choice. If a variant mapping fails, the program reports the unresolved mapping. Choosing another design transcript cannot repair that mapping. If the reference service returns an Ensembl ID without a version, the coordinate record distinguishes an ID match from version verification.
 
+When the user names a product and gives a variant, MODAL-ASO checks the product name against the transcript annotations. An accession copied solely from the variant cannot bypass that check. A separately identified transcript, a supplied record or a confirmed choice can define a product directly.
+
 Compare the transcript identifiers and exon boundaries of each product. Two product names can point to the same underlying record. Scores for shared sites cannot establish which product would respond. In that case, check the product definitions before interpreting the ranking.
 
 ## Who chose the site?

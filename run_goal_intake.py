@@ -1917,6 +1917,12 @@ def _remove_unquoted_user_transcript_lock(
 ) -> bool:
     if not isinstance(structured_goal, dict):
         return False
+    from aso_agents.transcript_mentions import clear_coordinate_product_ids, user_reference_mentioned
+    clear_coordinate_product_ids(structured_goal, request_text)
+    if isinstance(final_payload, dict):
+        clear_coordinate_product_ids(final_payload, request_text)
+        if isinstance(final_payload.get("structured_goal"), dict):
+            clear_coordinate_product_ids(final_payload["structured_goal"], request_text)
     existing_lock = structured_goal.get("transcript_lock")
     if isinstance(existing_lock, dict) and str(existing_lock.get("source") or "") in {
         "user_request", "explicit_request_text",
@@ -1926,7 +1932,6 @@ def _remove_unquoted_user_transcript_lock(
         # inferred accession as a user command and then exclude the resolved
         # reference catalog. A coordinate prefix alone identifies the record
         # used to describe the variant, without choosing a design transcript.
-        from aso_agents.transcript_mentions import user_reference_mentioned
         accession = str(existing_lock.get("value") or "").strip()
         if accession and not user_reference_mentioned(accession, request_text):
             structured_goal.pop("transcript_lock", None)

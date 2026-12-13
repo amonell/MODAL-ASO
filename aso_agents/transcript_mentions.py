@@ -32,6 +32,69 @@ def user_reference_mentioned(accession, text):
     return False
 
 
+def clear_coordinate_product_ids(goal, request):
+    """Keep an annotation prefix out of a named product's transcript lookup.
+
+    A product may be named without a transcript. A coordinate copied into
+    that objective would short-circuit matching even without a global lock.
+    Process only the model's named-product fields at intake. Concrete
+    transcripts, structural references and previously confirmed choices
+    have independent meanings.
+    """
+    objectives = goal.get("splice_isoform_objectives")
+    if not isinstance(objectives, list) or not objectives:
+        return
+    text = str(request or "")
+    coordinate_ids = " ".join(match["accession"] for match in _COORDINATE.finditer(text))
+    if not coordinate_ids:
+        return
+    lock = goal.get("transcript_lock")
+    if (
+        isinstance(lock, dict)
+        and lock.get("value")
+        and lock.get("source")
+        not in {
+            "user_request",
+            "explicit_request_text",
+        }
+    ):
+        return
+    confirmations = goal.get("isoform_transcript_confirmations")
+    for objective in objectives:
+        if not isinstance(objective, dict) or objective.get("objective_scope") != "specific_isoform":
+            continue
+        label = str(objective.get("isoform_label") or "").strip()
+        if (
+            not label
+            or _MENTION.search(label)
+            or any(
+                objective.get(key) for key in ("junction_changes", "snapgene_path", "artifact_ref_path")
+            )
+        ):
+            continue
+        if isinstance(confirmations, list) and any(
+            isinstance(choice, dict)
+            and choice.get("isoform_label") == label
+            and choice.get("transcript_id")
+            for choice in confirmations
+        ):
+            continue
+        for key in (
+            "transcript_id",
+            "ensembl_transcript_id",
+            "target_transcript_id",
+            "reference_accession",
+            "transcript",
+        ):
+            value = str(objective.get(key) or "").strip()
+            if (
+                _MENTION.fullmatch(value)
+                and user_reference_mentioned(value, coordinate_ids)
+                and not user_reference_mentioned(value, text)
+            ):
+                objective.pop(key)
+
+
 def unique_reference(accessions):
     """Never break a tie between explicitly different versions by their order in prose."""
     bases = {ref.partition(".")[0].casefold() for ref in accessions}
