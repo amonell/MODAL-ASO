@@ -3,6 +3,47 @@ from copy import deepcopy
 from .splice_safeguards import DEFAULT_GUARD_TOLERANCE
 
 
+def partition_primary_routes(entries, protected_sites, *, label_for, direction_for):
+    """Exclude direct suppression before review, without altering the full monitoring plan."""
+    available, excluded, seen = [], [], set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        label, direction = label_for(entry), direction_for(entry)
+        if not label or direction not in {'increase', 'decrease'} or (label, direction) in seen:
+            continue
+        seen.add((label, direction))
+        if direction == 'decrease' and label in protected_sites:
+            excluded.append({'label': label, 'direction': direction,
+                             'reason': 'Direct suppression of an annotated junction used by an explicitly preserved transcript.',
+                             'reference_evidence': protected_sites[label]})
+        else:
+            available.append(entry)
+    return available, excluded
+
+
+def preservation_conflict_message(count):
+    subject = 'The proposed site belongs' if count == 1 else f'All {count} proposed sites belong'
+    return (f'No site was selected for suppression. {subject} to transcripts you asked to preserve. '
+            'Check the transcript assignments and whether the measured '
+            'sites distinguish the requested RNA products.')
+
+
+def routing_conflicts(goal, final):
+    """Show the same job-specific notices for a skipped plan and a partly usable one."""
+    messages = []
+    for source in (goal, final):
+        if not isinstance(source, dict):
+            continue
+        routing = source.get('strategy_routing_skipped') or source.get('strategy_routing_plan')
+        notes = routing.get('preservation_conflicts') if isinstance(routing, dict) else None
+        if isinstance(notes, list):
+            for message in notes:
+                if isinstance(message, str) and message.strip() and message.strip() not in messages:
+                    messages.append(message.strip())
+    return messages
+
+
 def required_routing_safeguards(safeguards, protected_labels, *, default_tolerance=DEFAULT_GUARD_TOLERANCE):
     """Complete both directions of explicit preservation without shrinking caps."""
     result = deepcopy(safeguards)

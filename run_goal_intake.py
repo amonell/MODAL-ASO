@@ -13230,6 +13230,7 @@ def _build_safeguard_candidates_by_target(
     measured_site_labels: Optional[Set[str]] = None,
     *,
     review_checkpoint_directory: Optional[str] = None,
+    review_primary_labels: Optional[Set[str]] = None,
 ) -> Dict[str, List[Dict[str, Any]]]:
     """Bind derived guards to reference objectives, not an optional cache.
 
@@ -13237,6 +13238,8 @@ def _build_safeguard_candidates_by_target(
     Nearby reference junctions remain guards even if measurement is unavailable.
     Existing guards remain visible even when their measurements are missing.
     Explicit numeric policy is carried through separately from derived direction.
+    Restrict only the primary actions. Every original site remains available as
+    a safeguard on the surviving actions.
     """
     mapping: Dict[str, List[Dict[str, Any]]] = {}
     if not splice_plan:
@@ -13356,7 +13359,7 @@ def _build_safeguard_candidates_by_target(
         if not isinstance(site, dict):
             continue
         label = _canonical_site_label(site)
-        if not label:
+        if not label or (review_primary_labels is not None and label not in review_primary_labels):
             continue
         primary_entry = {**site, **(candidate_by_label.get(label) or {}), "label": label}
         mapping[label] = []
@@ -17852,12 +17855,20 @@ def _run_splice_strategy_routing(
     if not isinstance(splice_plan, list) or not splice_plan:
         return None
 
+    from aso_agents.preservation import (partition_primary_routes, preservation_conflict_message,
+                                         required_routing_safeguards)
+    protected_sites, protected_labels = _routing_preservation_context(structured_goal, splice_plan)
+    targets, excluded_preservation_routes = partition_primary_routes(
+        splice_plan, protected_sites, label_for=_canonical_site_label,
+        direction_for=lambda site: str(site.get("delta_direction") or "").strip().lower(),
+    )
     safeguard_candidates = structured_goal.get("safeguard_candidates")
     safeguard_candidates_by_target = _build_safeguard_candidates_by_target(
         splice_plan,
         safeguard_candidates if isinstance(safeguard_candidates, list) else [],
         structured_goal=structured_goal,
         measured_site_labels=_measured_safeguard_site_labels(scored_path),
+        review_primary_labels={_canonical_site_label(target) for target in targets},
     )
 
     requested_binding_limit = _extract_requested_binding_limit(structured_goal)
@@ -17872,28 +17883,9 @@ def _run_splice_strategy_routing(
 
     steps: List[Dict[str, Any]] = []
     rank = 1
-    seen_targets: Set[Tuple[str, str]] = set()
-    from aso_agents.preservation import required_routing_safeguards
-    protected_sites, protected_labels = _routing_preservation_context(structured_goal, splice_plan)
-    excluded_preservation_routes = []
-
-    for target in splice_plan:
-        if not isinstance(target, dict):
-            continue
+    for target in targets:
         primary_label = _canonical_site_label(target)
         primary_direction = str(target.get("delta_direction") or "").strip().lower()
-        if not primary_label or primary_direction not in {"increase", "decrease"}:
-            continue
-
-        target_key = (primary_label, primary_direction)
-        if target_key in seen_targets:
-            continue
-        seen_targets.add(target_key)
-        if primary_direction == "decrease" and primary_label in protected_sites:
-            excluded_preservation_routes.append({"label": primary_label, "direction": primary_direction,
-                "reason": "Direct suppression of an annotated junction used by an explicitly preserved transcript.",
-                "reference_evidence": protected_sites[primary_label]})
-            continue
 
         safeguards = _default_safeguards_from_candidates(
             safeguard_candidates_by_target.get(primary_label, []),
@@ -17980,6 +17972,8 @@ def _run_splice_strategy_routing(
             "error": "router_no_directional_targets",
             "output_dir": output_dir,
             "scored_tiles_path": scored_path,
+            **({"message": preservation_conflict_message(len(excluded_preservation_routes))}
+               if excluded_preservation_routes else {}),
             "excluded_preservation_routes": excluded_preservation_routes,
             "route_audits": route_audits,
         }

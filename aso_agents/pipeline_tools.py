@@ -6673,6 +6673,8 @@ def _collect_report_pipeline_alerts(structured_goal: Dict[str, Any], final_paylo
                 alert_text = str(alert or "").strip()
                 if alert_text and alert_text not in alerts:
                     alerts.append(alert_text)
+    from .preservation import routing_conflicts
+    alerts.extend(note for note in routing_conflicts(structured_goal, final_payload) if note not in alerts)
     for modality in ("steric", "gapmer"):
         for job in _get_design_jobs(final_payload, modality):
             if not isinstance(job, dict):
@@ -7000,6 +7002,8 @@ def _build_report_payload_manifest(
     strategy_routing = _compact_strategy_routing_for_report(final_payload.get("strategy_routing"))
     branch_outcomes = _build_branch_outcomes_for_report(structured_goal, final_payload)
     pipeline_alerts = _collect_report_pipeline_alerts(structured_goal, final_payload)
+    from .preservation import routing_conflicts
+    conflicts = routing_conflicts(structured_goal, final_payload)
     reference_skip = final_payload.get("reference_preflight_skip") if isinstance(final_payload, dict) else None
     if isinstance(reference_skip, dict):
         skipped_species = ", ".join(
@@ -7034,6 +7038,7 @@ def _build_report_payload_manifest(
             else None
         ),
         "pipeline_alerts": pipeline_alerts,
+        **({"preservation_conflicts": conflicts} if conflicts else {}),
         "chemistry": final_payload.get("chemistry"),
         "chemistry_profiles": final_payload.get("chemistry_profiles"),
         "splicing": splicing,
@@ -52827,6 +52832,14 @@ def _build_atomic_routing_plan(
         debug_dir = str(_write_run_path(run_dir, "strategy_router_debug"))
     os.makedirs(debug_dir, exist_ok=True)
 
+    from .preservation import (partition_primary_routes, preservation_conflict_message,
+                               required_routing_safeguards)
+    protected_sites, protected_labels = runtime._routing_preservation_context(structured_goal, splice_plan)
+    eligible_entries, excluded_preservation_routes = partition_primary_routes(
+        routing_entries, protected_sites,
+        label_for=lambda entry: _routing_candidate_label(entry, runtime),
+        direction_for=_routing_candidate_direction,
+    )
     safeguard_candidates = structured_goal.get("safeguard_candidates")
     safeguard_candidates_by_target = runtime._build_safeguard_candidates_by_target(
         splice_plan,
@@ -52834,6 +52847,7 @@ def _build_atomic_routing_plan(
         structured_goal=structured_goal,
         measured_site_labels=runtime._measured_safeguard_site_labels(scored_path),
         review_checkpoint_directory=str(_write_run_path(run_dir, 'strategy_router_debug', 'safeguard_review')),
+        review_primary_labels={_routing_candidate_label(entry, runtime) for entry in eligible_entries},
     )
     requested_binding_limit = runtime._extract_requested_binding_limit(structured_goal)
     requested_gc_min, requested_gc_max = runtime._extract_requested_gc_bounds(structured_goal)
@@ -52847,11 +52861,15 @@ def _build_atomic_routing_plan(
         ),
     )
     max_steps = max(1, int(flags.get("router_max_steps", 25) or 25))
-    ranking_result = _rank_routing_entries_with_llm(
-        structured_goal=structured_goal,
-        routing_entries=routing_entries,
-        debug_dir=debug_dir,
-    )
+    # A suppressed junction cannot be a primary action when its transcript must
+    # be preserved. Keep it in the measurements, safeguards and exclusion audit.
+    ranking_result = {}
+    if eligible_entries:
+        ranking_result = _rank_routing_entries_with_llm(
+            structured_goal=structured_goal,
+            routing_entries=eligible_entries,
+            debug_dir=debug_dir,
+        )
     if ranking_result.get("error"):
         return {
             "error": str(ranking_result.get("error")),
@@ -52862,15 +52880,12 @@ def _build_atomic_routing_plan(
             "ranking_output_path": ranking_result.get("output_path"),
         }
     ranked_entries = ranking_result.get("ranked_entries") if isinstance(ranking_result.get("ranked_entries"), list) else []
-    if not ranked_entries:
+    if eligible_entries and not ranked_entries:
         return {"error": "router_llm_ranking_empty", "output_dir": output_dir, "scored_tiles_path": scored_path}
 
     steps: List[Dict[str, Any]] = []
     rank = 1
     seen_targets: Set[Tuple[str, str]] = set()
-    from .preservation import required_routing_safeguards
-    protected_sites, protected_labels = runtime._routing_preservation_context(structured_goal, splice_plan)
-    excluded_preservation_routes = []
     for target in ranked_entries:
         if not isinstance(target, dict):
             continue
@@ -52883,9 +52898,6 @@ def _build_atomic_routing_plan(
             continue
         seen_targets.add(target_key)
         if primary_direction == "decrease" and primary_label in protected_sites:
-            excluded_preservation_routes.append({"label":primary_label, "direction":primary_direction,
-                "reason":"Direct suppression of an annotated junction used by an explicitly preserved transcript.",
-                "reference_evidence":protected_sites[primary_label]})
             continue
         safeguards = runtime._default_safeguards_from_candidates(
             safeguard_candidates_by_target.get(primary_label, []),
@@ -53011,6 +53023,9 @@ def _build_atomic_routing_plan(
 
     if not steps:
         return {"error": "router_no_directional_targets", "output_dir": output_dir, "scored_tiles_path": scored_path,
+                "excluded_preservation_routes": excluded_preservation_routes,
+                **({"message": preservation_conflict_message(len(excluded_preservation_routes))}
+                   if excluded_preservation_routes and not eligible_entries else {}),
                 "route_audits": route_audits}
 
     planner_plan: Dict[str, Any] = {
@@ -53138,6 +53153,7 @@ def tool_build_routing_plan(
 
     routing_jobs: List[Dict[str, Any]] = []
     aggregate_plans: List[Dict[str, Any]] = []
+    preservation_conflicts: List[str] = []
     for job in router_jobs:
         job_id = str(job.get("job_id") or "").strip()
         if not job_id:
@@ -53181,6 +53197,12 @@ def tool_build_routing_plan(
                     "reason": str(planning.get("error")),
                     "scored_tiles_path": scored_path,
                 }
+                for field in ("route_audits", "excluded_preservation_routes", "message"):
+                    if planning.get(field):
+                        job_result["strategy_routing"][field] = deepcopy(planning[field])
+                if planning.get("message") and planning.get("excluded_preservation_routes"):
+                    label = str(job.get("label") or job_id).strip()
+                    preservation_conflicts.append(f"{label}. {planning['message']}")
                 continue
             return _tool_failure(
                 state=state,
@@ -53236,9 +53258,13 @@ def tool_build_routing_plan(
         skip_payload = {
             "skipped": True,
             "reason": "router_no_directional_targets",
-            "message": "No splice-mod steric jobs produced local routing targets.",
+            "message": "No intervention site was selected for any of the planned jobs.",
             "job_count": len(router_jobs),
         }
+        if preservation_conflicts:
+            skip_payload["preservation_conflicts"] = preservation_conflicts
+        for source in (final_payload, structured_goal):
+            source.pop("strategy_routing_plan", None)
         final_payload["strategy_routing_skipped"] = skip_payload
         structured_goal["strategy_routing_skipped"] = skip_payload
         _save_goal_payload(run_dir, payload, structured_goal, final_payload)
@@ -53250,8 +53276,8 @@ def tool_build_routing_plan(
             status="routing_ready",
             phase="routing_ready",
             snapshot_reason="tool_routing_plan_no_directional_targets",
-            message="No splice-mod steric jobs produced local routing targets; skipping atomic routing plan.",
-            extra={"skipped": True},
+            message=" ".join([skip_payload["message"], *preservation_conflicts]),
+            extra=deepcopy(skip_payload),
         )
 
     totals = _routing_jobs_totals(routing_jobs)
@@ -53270,11 +53296,14 @@ def tool_build_routing_plan(
     }
     state["routing"] = routing_state
     from .ranking_contracts import scoped_strategy_routing_plan
+    for source in (final_payload, structured_goal):
+        source.pop("strategy_routing_skipped", None)
     final_payload["strategy_routing_plan"] = scoped_strategy_routing_plan({
         "mode": "per_job",
         "jobs": aggregate_plans,
         "job_count": totals["total_jobs"],
         "goal_count": totals["total_steps"],
+        **({"preservation_conflicts": preservation_conflicts} if preservation_conflicts else {}),
     })
     structured_goal["strategy_routing_plan"] = final_payload["strategy_routing_plan"]
     _save_goal_payload(run_dir, payload, structured_goal, final_payload)

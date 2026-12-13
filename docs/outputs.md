@@ -104,6 +104,14 @@ Published sequence motifs are context-dependent flags; explicit user motif exclu
 
 ## Predictions
 
+If you ask to preserve a transcript, MODAL-ASO excludes direct suppression
+of its annotated junctions before requesting a model review. Those junctions
+remain in the required checks for other proposed actions. If this excludes
+every proposed site for a job, the report names the affected job and explains
+why no site was selected. Check the transcript assignments and whether the
+measured sites distinguish the RNA products you named. The saved route audit
+retains the measurements and exclusion reasons.
+
 Splice scores describe modeled changes at the evaluated junctions. OligoAI scores describe predicted in vitro inhibition under the reported dose, delivery and chemistry conditions. Reports separate these predictions from sequence matches, off-target evidence and experimental measurements.
 
 ## Resume a paused request

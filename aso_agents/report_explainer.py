@@ -1710,6 +1710,18 @@ def _summary_first_markdown(markdown: str) -> str:
 
 
 def render_report_markdown(explainer: Dict[str, Any], report_payload: Dict[str, Any]) -> str:
+    markdown = _render_report_body(explainer, report_payload)
+    conflicts = report_payload.get("preservation_conflicts") if isinstance(report_payload, dict) else None
+    if isinstance(conflicts, list):
+        missing = ["- " + " ".join(note.splitlines()) for note in conflicts
+                   if isinstance(note, str) and note.strip() and note not in markdown]
+        if missing:
+            first, _, body = markdown.partition("\n")
+            markdown = "\n".join([first, "", *missing, "", body])
+    return markdown
+
+
+def _render_report_body(explainer: Dict[str, Any], report_payload: Dict[str, Any]) -> str:
     deterministic_summary = _build_design_output_summary_markdown(report_payload)
     if deterministic_summary:
         from .reference_provenance import reference_markdown

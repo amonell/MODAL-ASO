@@ -3968,7 +3968,8 @@ def _collect_alerts(
         if not isinstance(values, list):
             continue
         for value in values:
-            text = _stringify(value)
+            # The final sentence often explains what is missing or what to check.
+            text = value.strip() if isinstance(value, str) else _stringify(value)
             if text and text not in alerts:
                 alerts.append(text)
     from .expression_report import expression_warnings
