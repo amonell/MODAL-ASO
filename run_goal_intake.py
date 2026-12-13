@@ -1924,11 +1924,11 @@ def _remove_unquoted_user_transcript_lock(
         # A user-authored lock requires the accession in the actual request.
         # Intake may choose a public transcript but must not recast a model-
         # inferred accession as a user command and then exclude the resolved
-        # reference catalog. Compare accession identity without version so a
-        # user-supplied unversioned ID can resolve to an annotated version.
+        # reference catalog. A coordinate prefix alone identifies the record
+        # used to describe the variant, without choosing a design transcript.
+        from aso_agents.transcript_mentions import user_reference_mentioned
         accession = str(existing_lock.get("value") or "").strip()
-        base_accession = accession.split(".", 1)[0].casefold()
-        if base_accession and base_accession not in str(request_text or "").casefold():
+        if accession and not user_reference_mentioned(accession, request_text):
             structured_goal.pop("transcript_lock", None)
             if str(structured_goal.get("transcript_policy") or "").strip() == "user_locked":
                 structured_goal.pop("transcript_policy", None)
@@ -1951,19 +1951,12 @@ def _apply_explicit_transcript_lock_from_request_text(
     existing_lock = structured_goal.get("transcript_lock")
     if isinstance(existing_lock, dict) and str(existing_lock.get("value") or "").strip():
         return False
-    accessions = _extract_explicit_transcript_accessions_from_text(request_text)
-    unique = []
-    seen: Set[str] = set()
-    for accession in accessions:
-        key = accession.split(".", 1)[0].upper()
-        if key in seen:
-            continue
-        seen.add(key)
-        unique.append(accession)
-    if len(unique) != 1:
+    from aso_agents.transcript_mentions import unique_reference, without_coordinate_prefixes
+    accessions = _extract_explicit_transcript_accessions_from_text(without_coordinate_prefixes(request_text))
+    accession = unique_reference(accessions)
+    if not accession:
         return False
 
-    accession = unique[0]
     kind = "reference_accession" if _looks_like_refseq_transcript_accession(accession) else "explicit_id"
     lock = {
         "kind": kind,
@@ -5725,7 +5718,7 @@ def _matching_refseq_transcript_from_vep(
     accession_text = str(accession or "").strip()
     if not accession_text:
         return None
-    accession_base, separator, accession_version = accession_text.partition(".")
+    from aso_agents.transcript_mentions import matches_refseq_record
     for transcript_id in transcript_ids:
         tx = str(transcript_id or "").strip().split(".", 1)[0]
         if not tx:
@@ -5738,15 +5731,7 @@ def _matching_refseq_transcript_from_vep(
         for row in rows if isinstance(rows, list) else []:
             if not isinstance(row, dict):
                 continue
-            display_id = str(row.get("display_id") or "").strip()
-            primary_id = str(row.get("primary_id") or "").strip()
-            display_base, display_separator, display_version = display_id.partition(".")
-            if accession_base.upper() not in {
-                display_base.upper(),
-                primary_id.split(".", 1)[0].upper(),
-            }:
-                continue
-            if separator and display_separator and accession_version != display_version:
+            if not matches_refseq_record(accession_text, row):
                 continue
             return {
                 "transcript_id": tx,
@@ -5937,8 +5922,15 @@ def _resolve_patient_variant_context(
             if item.get(key) not in (None, "", [], {})
         }
 
+    from aso_agents.transcript_mentions import annotation_reference, consequence_for_coordinate, unique_reference
+    coordinate_reference = annotation_reference(notation)
     reference_accession = str(patient_variant.get("reference_accession") or "").strip()
-    if not reference_accession:
+    if _looks_like_refseq_transcript_accession(coordinate_reference):
+        reference_accession = unique_reference([coordinate_reference, reference_accession or coordinate_reference])
+        if not reference_accession:
+            return {"status": "unresolved", "reason": "patient_variant_transcript_mapping_unresolved",
+                    "source_url": url}
+    if not reference_accession and not coordinate_reference:
         lock = structured_goal.get("transcript_lock")
         if isinstance(lock, dict) and str(lock.get("kind") or "").strip() == "reference_accession":
             reference_accession = str(lock.get("value") or "").strip()
@@ -5947,25 +5939,29 @@ def _resolve_patient_variant_context(
         if reference_accession
         else None
     )
-    preferred_transcript_id = ""
+    coordinate_resolution = {}
+    if _looks_like_ensembl_transcript_accession(coordinate_reference):
+        coordinate_resolution = consequence_for_coordinate(coordinate_reference, transcript_evidence)
+        if not coordinate_resolution:
+            return {"status": "unresolved", "reason": "patient_variant_transcript_mapping_unresolved",
+                    "source_url": url}
+    preferred_transcript_id = coordinate_resolution.get("transcript_id", "")
     if isinstance(accession_resolution, dict):
         resolved_transcript_id = str(accession_resolution.get("transcript_id") or "").strip()
         if resolved_transcript_id:
+            if preferred_transcript_id and resolved_transcript_id.split(".", 1)[0] != preferred_transcript_id:
+                return {"status": "unresolved", "reason": "patient_variant_transcript_mapping_unresolved",
+                        "source_url": url}
             preferred_transcript_id = resolved_transcript_id.split(".", 1)[0]
             # Resolution supplies an alias for variant coordinates. Preserve
             # the requested reference/version used by programs and file bindings.
             # Its authoritative alias remains in patient_variant.resolution.
-            existing_lock = structured_goal.get("transcript_lock") or {}
-            if not existing_lock.get("value"):
-                structured_goal["transcript_policy"] = "user_locked"
-                structured_goal["transcript_lock"] = {
-                    "kind": "reference_accession", "value": reference_accession,
-                    "source": "patient_variant_reference",
-                }
             patient_variant["reference_accession"] = reference_accession
             patient_variant["transcript_id"] = resolved_transcript_id
 
-    if not preferred_transcript_id:
+    # The requested design reference and the variant can concern different
+    # transcripts. Never substitute a design or canonical ID for a failed mapping.
+    if not preferred_transcript_id and not coordinate_reference:
         transcript_lock = structured_goal.get("transcript_lock")
         if isinstance(transcript_lock, dict):
             lock_kind = str(transcript_lock.get("kind") or "").strip().lower()
@@ -5974,7 +5970,7 @@ def _resolve_patient_variant_context(
                 preferred_transcript_id = lock_value
 
     canonical_resolution: Dict[str, Any] = {}
-    if not preferred_transcript_id:
+    if not preferred_transcript_id and not coordinate_reference:
         canonical_url = (
             f"https://rest.ensembl.org/lookup/id/{quote(gene_id, safe='_-')}"
         )
@@ -6036,6 +6032,8 @@ def _resolve_patient_variant_context(
         resolution["hgvs_query_resolution"] = deepcopy(hgvs_query_resolution)
     if isinstance(accession_resolution, dict):
         resolution["reference_accession_resolution"] = deepcopy(accession_resolution)
+    if coordinate_resolution:
+        resolution["transcript_resolution"] = coordinate_resolution
     elif canonical_resolution:
         resolution["transcript_resolution"] = deepcopy(canonical_resolution)
     patient_variant["resolution"] = resolution
@@ -6046,7 +6044,7 @@ def _resolve_patient_variant_context(
         final_payload["patient_variant"] = deepcopy(patient_variant)
         final_payload["gene_id"] = gene_id
         final_payload["gene_symbol"] = gene_symbol
-        if isinstance(accession_resolution, dict):
+        if isinstance(accession_resolution, dict) and structured_goal.get("transcript_lock"):
             final_payload["transcript_policy"] = structured_goal.get("transcript_policy")
             final_payload["transcript_lock"] = deepcopy(structured_goal.get("transcript_lock"))
     return deepcopy(resolution)
@@ -31899,6 +31897,9 @@ def _resolve_isoform_transcripts(
         == "user_locked"
         and locked_transcript_kind == "explicit_id"
         and locked_transcript
+        # RefSeq accessions use the external mapping and verification path.
+        # Comparing them directly with Ensembl IDs creates spurious missing records.
+        and not _looks_like_external_accession(locked_transcript)
     ):
         locked_base = locked_transcript.partition(".")[0]
         resolution_label = locked_transcript
