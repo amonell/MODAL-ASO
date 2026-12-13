@@ -166,6 +166,19 @@ Each review invocation that starts work writes a timing receipt under
 The summary gives completion counts, median end-to-end time for completed reviews,
 the slowest completed review and the number completed in under five minutes.
 
+Use `by_input_and_reviewer` to compare repeats of one library with the same
+model and settings. The input identifier includes the review implementation,
+goal and library. Changing any of these or a reviewer setting starts a new
+group. The top-level `groups` combines all supplied directories by attempt
+type. A combined median can hide a slower library.
+
+Check `completed` against `attempts` before quoting a median. For instance,
+if two of three reviews finished, the median describes those two reviews.
+The status counts and the individual receipts retain the third attempt.
+The five-minute count includes completed reviews taking less than 300 seconds.
+For each stage, `completed_using_stage` gives the number of completed reviews
+that contributed to its median. A stage that was never used has no median.
+
 Filtering, independent challenge, ranking, explanation and evidence audits each have
 a wall time when used. Overlapping components within a stage count once. Other wall
 time includes local preparation and selection outside the measured components.
