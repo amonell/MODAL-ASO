@@ -34,7 +34,7 @@ def request(text, field="tradeoff"):
         "repair_fields": {"panel" if panel else "one": [field]},
         "_generation_token_budget": 4000,
         "previous_response": response,
-        "corrections_needed": [path + ": " + editor.connector_issue(text)],
+        "corrections_needed": [path + ": " + editor.connector_issue(text, summary=field == "summary")],
     }
 
 
@@ -75,9 +75,10 @@ def test_only_flagged_sentence_leaves_editor_and_numbers_are_explicit():
     )
     assert "context" in packet["sentences"][0]
     assert editor.retry(request("The field covers 8 records, not outcomes.", "summary"))
-    assert not editor.retry(
+    limited = editor.retry(
         request("There are 3 tests. The field covers 8 records, not outcomes.", "summary")
     )
+    assert limited["summary_only"] and limited["sentences"][0]["maximum_sentences"] == 1
 
 
 def test_reject_expansion_beyond_remaining_space():

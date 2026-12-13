@@ -396,6 +396,7 @@ WORDING_PATCH_SCHEMA = _object({
 SENTENCE_SCHEMA = _object({'edits': _array(_object({
     'edit_id': _text(20), 'observation': _text(900), 'limitation': _text(900)
 }), minItems=1)})
+SUMMARY_TEXT_SCHEMA = _object({'text': _text(900)})
 SUMMARY_SCHEMA = _object({'summary': _text(900), 'size_reason': _text(500)})
 SUMMARY_AUDIT_SCHEMA = _object({'supported': {'type': 'boolean'},
                                'issues': _array(_text(700))})
@@ -480,10 +481,8 @@ def _prose_issue(text, *, summary=False, context=None):
         if (word != (context or {}).get('gene_symbol') and len(parts) > 1 and not accession
                 and all(part.isalnum() for part in parts)):
             return 'Replace internal field names and status codes with their plain biological meaning; retain the recorded values.'
-    sentence_ends = sum(character in '.!?' and (index + 1 == len(text) or text[index + 1].isspace())
-                        for index, character in enumerate(text))
-    if summary and (len(text.split()) > 60 or sentence_ends > 2):
-        return 'Use at most two sentences and 60 words for the panel summary.'
+    if summary and (len(text.split()) > 60 or sentence_edit.sentence_count(text) > 2):
+        return sentence_edit.SUMMARY_LIMIT
     if 'null' in {word.strip('.,;:()') for word in lower.split()}:
         return 'Describe the missing measurement as unavailable; omit the storage value null.'
     if any(term in lower for term in ('selection rank', 'native rank', 'original rank')):
@@ -503,7 +502,7 @@ def _prose_issue(text, *, summary=False, context=None):
     if any(marker in lower for marker in ('donor@', 'acceptor@')):
         return ('Use the recorded biological splice-site name, or write its position in words. '
                 'Keep internal site identifiers out of the explanation.')
-    if problem := sentence_edit.connector_issue(text):
+    if problem := sentence_edit.connector_issue(text, summary=summary):
         return problem
     if any(word.strip('.,;:()').endswith('-mm') and word.strip('.,;:()')[:-3].isdigit()
            for word in lower.split()):
@@ -531,8 +530,10 @@ entry per repair_candidate_id, with candidate_id, why_chosen, tradeoff and
 panel_role. Keep unaffected statements unchanged. Return both panel fields as
 null unless repair_panel is true. Only the fields named in repair_fields change.
 The program retains fixed_citations. Leave all citations out of the response.
-For a flagged connector, replace it with a sentence break and state the
-scope or missing evidence directly. Keep the complete limitation visible.
+State the scope or missing evidence directly and retain the full limitation.
+Omit flagged connectors. The whole panel summary must fit two sentences and
+60 words. Within that limit, combine the observation and limitation in one
+sentence when needed. Keep the separate size_reason within 500 characters.
 Use only the facts already supported for that entry. Preserve the original
 scope and uncertainty of every claim. Distinguish predictions from measurements.
 Describe each observation and limitation directly. Use ASO numbers in prose.
@@ -827,7 +828,7 @@ def _decode_reply(result):
 
 def _request_instructions(kind, payload):
     if kind == 'repair' and payload.get('repair_mode') == 'sentence':
-        return sentence_edit.INSTRUCTIONS
+        return sentence_edit.SUMMARY_INSTRUCTIONS if payload.get('summary_only') else sentence_edit.INSTRUCTIONS
     if kind == 'repair' and payload.get('repair_mode') == 'citations':
         return CITATION_INSTRUCTIONS
     if kind == 'repair' and payload.get('repair_mode') == 'wording':
@@ -934,6 +935,15 @@ def _validate(response, schema, check):
     errors = []
     for error in Draft7Validator(schema).iter_errors(response):
         message = 'At /' + '/'.join(str(part) for part in error.absolute_path) + ': '
+        # In a partial text edit an unchanged panel field may be null. For a
+        # supplied string, report its actual limit instead of both schemas.
+        if (error.validator == 'anyOf' and isinstance(error.instance, str)
+                and schema in (PATCH_SCHEMA, WORDING_PATCH_SCHEMA)
+                and list(error.absolute_path) in (['summary'], ['size_reason'])):
+            length = next((part for part in error.context if part.validator == 'maxLength'), None)
+            if length is not None:
+                errors.append(message + f'maxLength requires {length.validator_value}')
+                continue
         if (error.validator == 'enum' and type(error.instance) is int and len(error.absolute_path) >= 2
                 and error.absolute_path[-2] in ('record_ids', 'selected_ids')
                 and all(type(key) is int for key in error.validator_value)):
@@ -992,7 +1002,8 @@ def _call(kind, payload, schema, check, directory, configuration):
     """Repair boundedly; only verified successful components are reused."""
     key = digest({'version': VERSION, 'kind': kind, 'payload': payload,
                   'configuration': configuration, 'schema': schema,
-                  **({'sentence_retry': [sentence_edit.INSTRUCTIONS, SENTENCE_SCHEMA]}
+                  **({'sentence_retry': [sentence_edit.INSTRUCTIONS, SENTENCE_SCHEMA,
+                                          sentence_edit.SUMMARY_INSTRUCTIONS, SUMMARY_TEXT_SCHEMA]}
                      if kind == 'repair' and schema == WORDING_PATCH_SCHEMA else {}),
                   'instructions': _request_instructions(kind, payload)})
     path = Path(directory) / 'recommendation_review' / 'components' / (key + '.json')
@@ -1110,10 +1121,11 @@ def _call(kind, payload, schema, check, directory, configuration):
                         errors = _validate(response, schema, check)
                         record['response'] = response
             elif edit:
-                edit['output_schema'] = SENTENCE_SCHEMA
-                changes, metadata = _model_call(kind, edit, SENTENCE_SCHEMA)
+                edit_schema = SUMMARY_TEXT_SCHEMA if edit.get('summary_only') else SENTENCE_SCHEMA
+                edit['output_schema'] = edit_schema
+                changes, metadata = _model_call(kind, edit, edit_schema)
                 record = {'sentence_revision': changes}
-                errors = _validate(changes, SENTENCE_SCHEMA, lambda _: [])
+                errors = _validate(changes, edit_schema, lambda _: [])
                 if not errors:
                     try:
                         revised = sentence_edit.apply_edits(response, edit, changes)
@@ -1180,7 +1192,7 @@ def _call(kind, payload, schema, check, directory, configuration):
                                 instructions_sha256=digest(CITATION_INSTRUCTIONS))
         elif edit:
             attempts[-1].update(revision='sentence', sentence_request=edit,
-                                instructions_sha256=digest(sentence_edit.INSTRUCTIONS))
+                                instructions_sha256=digest(_request_instructions(kind, edit)))
         attempts[-1]['elapsed_seconds'] = round(time.monotonic() - started, 3)
         receipt = {'key': key, 'kind': kind, 'configuration': configuration,
                    'instructions_sha256': digest(_request_instructions(kind, payload)),
