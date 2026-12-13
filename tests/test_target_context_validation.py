@@ -144,6 +144,10 @@ def test_goal_schema_accepts_specific_target_context(monkeypatch: Any, tmp_path:
 def test_goal_schema_reconciles_single_task_field_before_required_check(
     monkeypatch: Any, tmp_path: Path,
 ) -> None:
+    # This checks reconciliation of an existing field. Keep provider-assisted
+    # repair from filling the field that the deterministic merge must supply.
+    import run_goal_intake
+    monkeypatch.setattr(run_goal_intake, "_repair_binding_site_constraints_sync", lambda _, payload: payload)
     state_path, run_dir = _seed_goal_state(tmp_path, "general human baseline")
     goal_path = resolve_run_path(run_dir, "goal_intake.json")
     payload = json.loads(goal_path.read_text())
@@ -303,6 +307,7 @@ def test_apply_clarification_updates_placeholder_design_task_context(
     tmp_path: Path,
     monkeypatch: Any,
 ) -> None:
+    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: False)
     question = (
         "Please provide the biological target context for this ASO design (human CDKN1B): "
         "tissue and/or cell type, plus disease/model/experimental system if relevant. "
@@ -411,7 +416,8 @@ def test_apply_clarification_updates_placeholder_design_task_context(
     assert pipeline_tools._request_validation_summary(saved_envelope)["blocked_task_ids"] == []
 
 
-def test_apply_generic_clarification_clears_answered_pending_questions(tmp_path: Path) -> None:
+def test_apply_generic_clarification_clears_answered_pending_questions(tmp_path: Path, monkeypatch: Any) -> None:
+    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: False)
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     question = "What should count as a separate site?"
@@ -450,7 +456,8 @@ def test_apply_generic_clarification_clears_answered_pending_questions(tmp_path:
     ]
 
 
-def test_transcript_scope_clarification_returns_named_outcomes_to_semantic_intake(tmp_path: Path) -> None:
+def test_transcript_scope_clarification_returns_named_outcomes_to_semantic_intake(tmp_path: Path, monkeypatch: Any) -> None:
+    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: False)
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     structured_goal = {
@@ -505,7 +512,8 @@ def test_transcript_scope_clarification_returns_named_outcomes_to_semantic_intak
         {"question": question, "answer": answer, "request_effect": "augment"}]
 
 
-def test_transcript_scope_clarification_preserves_all_other_isoforms_for_semantic_intake(tmp_path: Path) -> None:
+def test_transcript_scope_clarification_preserves_all_other_isoforms_for_semantic_intake(tmp_path: Path, monkeypatch: Any) -> None:
+    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: False)
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     structured_goal = {
