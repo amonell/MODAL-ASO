@@ -12,7 +12,7 @@ import math
 from pathlib import Path
 import re
 
-from .candidate_presentation import molecule_key
+from .candidate_presentation import distinct_in_order, molecule_key
 
 VERSION = "candidate-assessment/2"
 IUPAC = {**dict(zip("ACGT", "ACGT")), "R":"AG", "Y":"CT", "S":"GC", "W":"AT",
@@ -312,7 +312,7 @@ def _shortlist_chemistry(row, record):
             "chemistry_export_status": status, "molecule_specification": molecule}
 
 
-def _write_shortlist_csv(csv_path, records, shortlisted):
+def _write_shortlist_csv(csv_path, records, shortlisted, *, review_status=None):
     """Append chemistry to the existing columns without changing the saved JSON or rank."""
     fields = ["recommendation_order","antisense_5to3","native_rank","native_rank_basis","native_rank_scope",
               "recommendation_rank_components","chrom","start","end","strand","coordinate_system","binding_intervals_1based",
@@ -320,12 +320,13 @@ def _write_shortlist_csv(csv_path, records, shortlisted):
               "primary_objective_delta_deletion","primary_objective_delta_replacement","primary_objective_directional_mean",
               "binding_contexts","recommendation_status","off_target_status",
               "off_target_counts","motif_flags","cryptic_splice_evidence","safeguard_status","safeguard_report","reference_tm_c","reference_delta_g_kcal_mol","thermodynamic_status","reason","panel_role","tradeoff","recommendation_review"]
+    fields.append("recommendation_review_status")
     fields.extend(["chemistry_description", "chemistry_export_status", "molecule_specification"])
     with csv_path.open("w", encoding="utf-8", newline="") as handle:
         writer = csv.DictWriter(handle,fieldnames=fields,extrasaction="ignore")
         writer.writeheader()
         for record, row in zip(records, shortlisted, strict=True):
-            exported = {**record, **_shortlist_chemistry(row, record)}
+            exported = {**record, **_shortlist_chemistry(row, record), "recommendation_review_status": review_status}
             writer.writerow({k:json.dumps(v) if isinstance(v,(list,dict)) else v for k,v in exported.items()})
 
 
@@ -342,12 +343,7 @@ def write_assessment_artifacts(pool, selected, goal, directory, *, review=None):
         contexts_by_molecule.setdefault(molecule_key(member), []).append(export_context(member))
     pool_path, shortlist_path = directory / "candidate_assessments.json", directory / "recommended_shortlist.json"
     csv_path, md_path = directory / "recommended_shortlist.csv", directory / "recommended_shortlist.md"
-    seen, shortlisted = set(), []
-    for row in selected:
-        identity = molecule_key(row)
-        if identity not in seen:
-            seen.add(identity)
-            shortlisted.append(row)
+    shortlisted = distinct_in_order(selected)
     review = review or {}
     payload = {"version":VERSION,"pool_row_count":len(pool),"pool_molecule_count":len({molecule_key(r) for r in pool}),
         "scope":"native_hard_eligible_pool_before_final_panel_selection_and_explicit_motif_exclusions",
@@ -404,7 +400,7 @@ def write_assessment_artifacts(pool, selected, goal, directory, *, review=None):
         "pool_artifact":str(pool_path),"pool_sha256":file_sha256(pool_path),
         "count":len(records),"requested_count":goal.get("candidate_limit"),"minimum_count_shortfall":shortfall,"records":records}
     write_json(shortlist_path, shortlist)
-    _write_shortlist_csv(csv_path, records, shortlisted)
+    _write_shortlist_csv(csv_path, records, shortlisted, review_status=review.get("status"))
     from .report_assessment import render_shortlist_markdown
     md_path.write_text(render_shortlist_markdown(shortlist, payload['pool_molecule_count'], goal=goal))
     return {**({"recommendation_review_json": review["receipt_path"]} if review.get("receipt_path") else {}),

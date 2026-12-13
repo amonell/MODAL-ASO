@@ -80,6 +80,14 @@ The `artifacts/candidates/` directory includes `candidate_assessments.json` (the
 
 Shortlists include genomic coordinates, producing programs and jobs, response-site predictions and the recorded rank with its scope. Junction-spanning ASOs retain every binding segment. Named rank components accompany the original ranking vectors for compatibility. `design_qualification.json` records filter thresholds from execution receipts, including inclusive or exclusive GC bounds where recorded. Older runs retain an explicit unavailable status for missing receipts.
 
+To read the ranking in a new export, check these columns in `design_panel.csv` and `recommended_shortlist.csv`.
+
+- `recommendation_order` gives the position on the saved shortlist, starting at 1. The panel can show one molecule in several contexts. Those rows share its position.
+- `recommendation_review_status` tells you whether the model finished reviewing that list. For `pending`, `unavailable` or `skipped`, treat the order as provisional. A completed review does not establish experimental activity.
+- `native_rank` describes the original ordering within a source group. It can be blank even when the shortlist has a first choice. The panel's `candidate` number identifies a row.
+
+For an older export that lacks the shortlist position, read `recommendation_order` in the original `recommended_shortlist.csv`. Check the review status in `recommended_shortlist.json`. Match entries by sequence and chemistry.
+
 The ranked `recommended_shortlist.csv` includes `chemistry_description`, `chemistry_export_status` and the full saved `molecule_specification` as JSON. Use the specification to distinguish molecules with identical letters and different chemistry. The CSV checks each specification against its own selected row. A status of `vendor_notation_unsupported` retains the chemistry even when the software lacks a supplier ordering format. With `unavailable`, `inconsistent` or `chemistry_unspecified`, the two chemistry fields stay blank. Inspect the underlying records before using that entry. Older exports can lack these columns.
 
 An exact requested count sets both a minimum and a maximum. A minimum-only request sets the required minimum. Global totals and independently requested per-site bounds retain their own scope. When the panel size is unspecified, the review chooses and explains a compact count while preserving required minimums and region coverage. An all-eligible request includes every eligible molecule. The complete assessed library stays available alongside the panel.

@@ -84,8 +84,13 @@ def ordered_rows(rows, rank_field="selection_rank"):
 
 
 def distinct_ranked_rows(rows):
+    return distinct_in_order(ordered_rows(rows))
+
+
+def distinct_in_order(rows):
+    """Keep the first occurrence of each molecule in the supplied order."""
     result, seen = [], set()
-    for row in ordered_rows(rows):
+    for row in rows:
         key = molecule_key(row)
         if key not in seen:
             result.append(row)

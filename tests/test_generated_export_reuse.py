@@ -1,4 +1,5 @@
 """Exercise the actual exporter from a clean run and invalidate changed evidence."""
+import csv
 import json
 from pathlib import Path
 
@@ -30,6 +31,19 @@ def run(tmp_path, monkeypatch):
         return original(root, **kwargs)
     monkeypatch.setattr(pipeline, '_build_v2_generated_design_artifacts', build)
     return tmp_path, context, path, rows, builds
+
+
+def test_pending_export_preserves_the_selected_order_in_both_downloads(run):
+    root, *_ = run
+    artifacts = pipeline._emit_v2_generated_design_artifacts(str(root))
+    saved = json.loads(Path(artifacts["recommended_shortlist_json"]).read_text())
+    expected = {r["antisense_5to3"]: str(r["recommendation_order"]) for r in saved["records"]}
+    assert saved["status"] == "provisional" and len(expected) == 2
+    for name in ("design_panel_csv", "recommended_shortlist_csv"):
+        with Path(artifacts[name]).open(newline="") as stream:
+            rows = list(csv.DictReader(stream))
+        assert all(r["recommendation_review_status"] == "pending" for r in rows)
+        assert {r["antisense_5to3"]: r["recommendation_order"] for r in rows} == expected
 
 
 def test_unchanged_export_reuses_verified_outputs_after_publication(run):
