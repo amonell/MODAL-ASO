@@ -63,7 +63,10 @@ sequence PLUS chemistry; its several placements or routes are evidence contexts.
 Reason about intended biological effects, support in each requested junction,
 relevant safeguard directions, off-target scope/completion, same-gene isoforms,
 expression context, applicable motifs, conservation, accessibility, and activity
-when recorded. Check deletion and replacement perturbations separately, including
+when recorded. When unresolved_site_selection is present, carry that limitation
+into the report. Separate exploratory comparisons from a supported intervention.
+Identical reference structures cannot establish that two products respond
+differently. Check deletion and replacement perturbations separately, including
 opposing signs. Respect OligoAI dose, delivery, transcript, species and chemistry
 coverage; compare predictions under comparable conditions. Missing evidence stays
 unknown. For conserved gapmer knockdown in all requested species, compare the

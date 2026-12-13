@@ -35,6 +35,11 @@ def routing_conflicts(goal, final):
     for source in (goal, final):
         if not isinstance(source, dict):
             continue
+        priority = source.get('splice_strategy_analysis_error')
+        if isinstance(priority, dict) and priority.get('status') in {'no_eligible_sites', 'invalid_priorities'}:
+            note = priority.get('message')
+            if isinstance(note, str) and note.strip() and note.strip() not in messages:
+                messages.append(note.strip())
         routing = source.get('strategy_routing_skipped') or source.get('strategy_routing_plan')
         notes = routing.get('preservation_conflicts') if isinstance(routing, dict) else None
         if isinstance(notes, list):

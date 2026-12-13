@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from aso_agents.model_defaults import DEFAULT_MODEL
+from aso_agents.splice_priority_scope import allowed_directions, priority_errors
 
 import json
 from typing import Any, Dict, List, Optional, Tuple, Set
@@ -175,8 +176,8 @@ _target_identifier_agent = Agent(
         "Output JSON: {\"targets\": [{\"label\": string, \"site_kind\": \"acceptor\"|\"donor\", \"chrom\": string, \"position\": int|null, \"isoforms_present\": [string], \"isoforms_absent\": [string], \"desired_direction\": \"increase\"|\"decrease\", \"coupled_with\": [string], \"rationale\": string}], \"notes\": string?}.\n"
         "Return only a JSON object. Do not include markdown fences or prose.\n"
         "Rules:\n"
-        "- Emit at least one target entry for every steric_site_candidate. When a junction applies to multiple isoforms, create separate entries per isoform/direction pair (use recommended_directions when provided).\n"
-        "- Set the label field to canonical_label (e.g., 'donor@156138607') exactly as provided. If canonical_label is null, fall back to label_hint without modification.\n"
+        "- Use every site in permitted_site_directions and only the directions listed for that site. Address any correction in the input. When a junction applies to multiple isoforms, create separate entries per isoform/direction pair (use recommended_directions when provided).\n"
+        "- Copy the label from steric_site_candidates only. Use canonical_label exactly as provided. If it is null, fall back to label_hint without modification.\n"
         "- Copy site_kind, chrom, position, isoforms_present, and isoforms_absent from the candidate. Maintain coupled_with ONLY to reference the paired junction for the same isoform/direction.\n"
         "- desired_direction is an optimization hypothesis, not a predicted biological outcome. Prefer recommended_directions; if none are supplied, align with the explicit isoform or exon objectives. Context/fallback sites may be explored, but their rationale must state when the desired isoform consequence is unestablished.\n"
         "- Shared boundaries and delta_per_isoform encode anatomy and requested outcomes. They do not establish selective conversion between isoforms or reduction of an isoform that also contains the boundary. Require separate directional evidence before asserting that effect; otherwise describe an exploratory hypothesis with unresolved direction. A site elsewhere in the gene is not the requested alternative exon merely because its annotation ordinal matches a clinical exon label.\n"
@@ -203,7 +204,7 @@ _target_ranker_agent = Agent(
         "Output JSON: {\"ranked_targets\": [{\"rank\": int, \"bundle\": [{\"label\": string, \"desired_direction\": string}], \"primary_effect\": string, \"rationale\": string, \"confidence\": \"high\"|\"medium\"|\"low\"}], \"notes\": string?}.\n"
         "Return only a JSON object. Do not include markdown fences or prose.\n"
         "Guidelines:\n"
-        "- Emit exactly one target per canonical label; never combine multiple junctions in the same bundle.\n"
+        "- Emit exactly one target for each label in permitted_site_directions. Keep a permitted direction and address any correction in the input. Never combine multiple junctions in the same bundle.\n"
         "- Rank strictly by descending net_leverage (higher pathogenic_gain minus beneficial_penalty first). Use beneficial_penalty as the primary tie-breaker (fewer collateral isoforms first); if still tied, prefer targets affecting fewer terminal_donor_isoforms, then fall back to original target order.\n"
         "- Demote (never drop) any target whose metadata shows conflict_between_objectives or shared_with_beneficial; keep them as late-ranked fallbacks with rationales that acknowledge the trade-off, still respecting the net_leverage ordering.\n"
         "- Copy labels verbatim, reuse the desired_direction from the targets, keep rationale <=160 characters, and avoid new terminology."
@@ -215,36 +216,33 @@ _target_ranker_agent = Agent(
 )
 
 
+class InvalidPriorities(ValueError):
+    """Keep rejected attempts for diagnosis without presenting them as a plan."""
+    def __init__(self, errors, traces):
+        self.traces = traces
+        super().__init__("Unresolved splice priority after correction. " + errors[0])
+
+
+def _checked_priorities(agent, payload, permitted, traces, *, ranking):
+    """Let the originating agent correct invalid choices once. Never guess a substitute."""
+    key = "ranked_targets" if ranking else "targets"
+    packet = {**payload, "permitted_site_directions": {k: sorted(v) for k, v in permitted.items()}}
+    for _ in range(2):
+        reply = _call_agent_json(agent, packet, max_steps=6, traces=traces)
+        errors = priority_errors(reply.get(key), permitted, ranking=ranking)
+        if not errors:
+            return reply[key]
+        traces.append({"kind": "priority_validation", "agent": agent.name, "issues": errors})
+        packet = {**packet, "correction": errors}
+    raise InvalidPriorities(errors, traces)
+
+
 def generate_splice_strategy_report(
     context_prompt: str,
     context_data: Dict[str, Any],
 ) -> Tuple[str, List[Dict[str, Any]]]:
     """Run the splice strategy agent pipeline and return the Markdown report plus execution trace."""
     diagnostic_trace: List[Dict[str, Any]] = []
-
-    targets = _call_agent_json(
-        _target_identifier_agent,
-        {"context": context_prompt},
-        max_steps=6,
-        traces=diagnostic_trace,
-    )
-
-    target_direction_map: Dict[str, Set[str]] = {}
-    for target_entry in targets.get("targets", []) or []:
-        if not isinstance(target_entry, dict):
-            continue
-        label = str(target_entry.get("label") or "").strip()
-        direction = str(target_entry.get("desired_direction") or "").strip().lower()
-        if not label or direction not in {"increase", "decrease", "neutral"}:
-            continue
-        target_direction_map.setdefault(label, set()).add(direction)
-
-    ranked = _call_agent_json(
-        _target_ranker_agent,
-        {"context": context_prompt, "targets": targets.get("targets", [])},
-        max_steps=6,
-        traces=diagnostic_trace,
-    )
 
     candidate_map: Dict[str, Dict[str, Any]] = {}
     for entry in context_data.get("steric_site_candidates", []) or []:
@@ -253,9 +251,24 @@ def generate_splice_strategy_report(
         key = entry.get("canonical_label") or entry.get("label_hint")
         if not key:
             continue
+        if str(key) in candidate_map:
+            raise ValueError("Ambiguous reference-bound splice label: " + str(key))
         candidate_map[str(key)] = entry
 
-    ranked_targets = ranked.get("ranked_targets", []) or []
+    if not candidate_map:
+        raise ValueError("No eligible splice priorities to rank.")
+    targets = _checked_priorities(
+        _target_identifier_agent, {"context": context_prompt},
+        {key: allowed_directions(item) for key, item in candidate_map.items()},
+        diagnostic_trace, ranking=False,
+    )
+    target_direction_map: Dict[str, Set[str]] = {}
+    for target in targets:
+        target_direction_map.setdefault(target["label"], set()).add(target["desired_direction"])
+    ranked_targets = _checked_priorities(
+        _target_ranker_agent, {"context": context_prompt, "targets": targets},
+        target_direction_map, diagnostic_trace, ranking=True,
+    )
 
     bond_map: Dict[str, Dict[str, Any]] = {}
     for site in context_data.get("splice_site_plan") or []:
@@ -326,11 +339,11 @@ def generate_splice_strategy_report(
         entry["safeguards"] = safeguards
 
     from .splice_plan_report import render_splice_plan
-    output = render_splice_plan(context_data, ranked.get("ranked_targets", []))
+    output = render_splice_plan(context_data, ranked_targets)
     diagnostic_trace.append({
         "kind": "reference_bound_plan_rendering",
         "method": "typed_objectives_priorities_and_reference_scope",
-        "ranked_targets": ranked.get("ranked_targets", []),
+        "ranked_targets": ranked_targets,
         "scope": "Planning directions are not ASO-effect evidence; unvalidated narrative claims are not promoted.",
         "final_output": output,
     })

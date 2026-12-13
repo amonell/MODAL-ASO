@@ -651,6 +651,10 @@ def review_context(goal):
             if k in {'versioned_id', 'species', 'assembly_name', 'is_canonical', 'is_mane_select',
                      'curated_exon_nomenclature', 'exon_nomenclature_resolutions'}}
     result['selected_references'] = references
+    from .preservation import routing_conflicts
+    conflicts = routing_conflicts(goal, {})
+    if conflicts:
+        result['unresolved_site_selection'] = conflicts
     from .exon_nomenclature_context import exon_review_context
     result['exon_identity'] = exon_review_context(goal)
     return result

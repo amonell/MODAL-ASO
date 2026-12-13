@@ -17390,6 +17390,15 @@ def _generate_splice_strategy_analysis(
     beneficial_set: Set[str] = set(increase_isoforms) | protected_set
     pathogenic_set: Set[str] = set(decrease_isoforms)
 
+    from aso_agents.splice_priority_scope import eligible_priorities, no_priorities, unresolved_product_pair
+    conflict = unresolved_product_pair(
+        structured_goal, isoform_transcripts, splice_plan,
+        decrease_isoforms, increase_isoforms, protected_set,
+    )
+    if conflict:
+        structured_goal["safeguard_candidates"] = []
+        return conflict
+
     from aso_agents.splice_reference_scope import splice_site_reference_scope
     agent_trace: List[Dict[str, Any]] = []
     candidate_entries: List[Dict[str, Any]] = []
@@ -17606,6 +17615,12 @@ def _generate_splice_strategy_analysis(
     if isinstance(structured_goal, dict):
         structured_goal["safeguard_candidates"] = safeguard_candidates
 
+    from aso_agents.preservation import protected_junctions
+    protected = protected_junctions({**(structured_goal or {}), "isoform_transcripts": isoform_transcripts})
+    candidate_entries = eligible_priorities(candidate_entries, protected)
+    if not candidate_entries:
+        return no_priorities(agent_trace)
+
     analysis_context = {
         "gene_symbol": structured_goal.get("gene_symbol") if isinstance(structured_goal, dict) else None,
         "desired_effect": structured_goal.get("desired_effect") if isinstance(structured_goal, dict) else None,
@@ -17631,12 +17646,13 @@ def _generate_splice_strategy_analysis(
     }
 
     try:
-        context_json = json.dumps(analysis_context, ensure_ascii=False, indent=2)
+        context_json = json.dumps(analysis_context, ensure_ascii=False, separators=(",", ":"))
     except Exception as exc:
         return {"error": f"analysis_context_serialization_failed: {exc}"}
 
     analysis_prompt = (
-        "Deliberate carefully about the splice modulation strategy before answering. Think hard. "
+        "Only steric_site_candidates contains eligible priorities. Other site lists document reference context "
+        "and monitoring obligations. Never promote a site from those lists to a priority. "
         "Focus on which exon junctions (acceptor or donor) should be modulated to satisfy all or part of the user objectives, "
         "highlight why they are compelling, and acknowledge every viable backup option drawn from steric_site_candidates. "
         "Preservation constraints are not requests to increase an isoform. Assess every protected reference and the shared/unique feature evidence explicitly. "
@@ -17649,14 +17665,18 @@ def _generate_splice_strategy_analysis(
         "treated as proof of biological nomenclature or silently replaced by an ordinal. "
         "Always refer to donor and acceptor junctions using the 'donor@<position>' or 'acceptor@<position>' format.\n\n"
         "Context for analysis:\n"
-        f"{context_json}\n\n"
-        "Think step by step, then respond with natural language (no JSON) summarizing the recommended junctions, "
-        "referencing exon indices and isoform labels."
+        f"{context_json}"
     )
 
+    from aso_agents.splice_strategy_agent import InvalidPriorities
     try:
         analysis_text, strategy_trace = generate_splice_strategy_report(analysis_prompt, analysis_context)
         analysis_text = analysis_text.strip()
+    except InvalidPriorities as exc:
+        return {"error": "invalid_splice_priorities", "status": "invalid_priorities",
+                "message": "The model could not supply a valid list of splice-site priorities. "
+                           "The rejected list was withheld from the plan.",
+                "agent_trace": agent_trace + exc.traces}
     except Exception as exc:
         return {"error": f"analysis_failed: {exc}"}
 
