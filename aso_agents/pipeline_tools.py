@@ -716,7 +716,7 @@ _TOOL_TRANSITIONS: Dict[str, List[str]] = {
         "request_clarification",
         "restart_from_stage",
     ],
-    "request_clarification": ["submit_clarification_answers"],
+    "request_clarification": [],
     "submit_clarification_answers": ["apply_clarification_to_goal"],
     "apply_clarification_to_goal": [
         "restart_from_stage",
@@ -807,7 +807,6 @@ _DEFAULT_ALLOWED_NEXT_TOOLS: List[str] = [
     "inspect_run_outputs",
     "evaluate_step_output",
     "request_clarification",
-    "submit_clarification_answers",
     "apply_clarification_to_goal",
     "restart_from_stage",
 ]
@@ -42373,13 +42372,11 @@ def _derive_next_actions(state: Dict[str, Any]) -> Dict[str, Any]:
     elif pending_questions:
         terminal_status = "needs_user_input"
         stop_reason = "pending_clarification_questions"
-        allowed_next_tools = ["submit_clarification_answers"]
         if pending_clarification_request:
             clarification_request = pending_clarification_request
     elif status in {"needs_user_input", "awaiting_user_input"}:
         terminal_status = "needs_user_input"
         stop_reason = "needs_user_input"
-        allowed_next_tools = ["submit_clarification_answers"]
         if pending_clarification_request:
             clarification_request = pending_clarification_request
     elif status == "completed":
@@ -42992,6 +42989,8 @@ def _derive_next_actions(state: Dict[str, Any]) -> Dict[str, Any]:
 
     reported_runnable_task_ids = list(runnable_task_ids)
     if terminal_status in {"needs_user_input", "out_of_scope"}:
+        # The runner records any reply before the controller resumes.
+        allowed_next_tools = []
         next_actions = []
         reported_runnable_task_ids = []
         state["active_task_ids"] = []
@@ -57428,7 +57427,6 @@ def request_clarification(
     }
 
 
-@function_tool
 def submit_clarification_answers(
     state_path: str,
     answers: List[Any],
@@ -57452,8 +57450,8 @@ def submit_clarification_answers(
     if not normalized_answers:
         return {"status": "fatal_error", "error": "no_answers_provided"}
 
-    # A tool-submitted answer has no trusted external-user provenance. The
-    # embedding runner marks the one submission it received from its host.
+    # Only the embedding runner can attest that a submission came from its
+    # caller. Retain the existing untrusted label for direct library calls.
     clarification["answer_source"] = "controller"
 
     history = state.get("clarification_history")
@@ -57563,7 +57561,14 @@ def apply_clarification_to_goal(
     pending_apply = bool(clarification.get("pending_apply"))
     answers = clarification.get("last_answers")
     normalized_answers = answers if isinstance(answers, list) else []
-    if not pending_apply and not normalized_answers:
+    # Prior answers remain in the history for provenance. A new question
+    # needs its own reply, including when tools arrive together in one turn.
+    if not pending_apply and state.get("pending_questions"):
+        return {
+            "status": "needs_user_input", "state_path": str(_state_path_to_obj(state_path)),
+            "needs_user_input": True, "pending_questions": state["pending_questions"],
+        }
+    if not normalized_answers:
         return {"status": "fatal_error", "error": "no_pending_clarification_application"}
 
     selection_kind = clarification.get("kind")

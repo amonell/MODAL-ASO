@@ -43,7 +43,6 @@ from .pipeline_tools import (
     tool_validate_goal_schema,
     tool_write_aux_exports,
     tool_write_markdown_report,
-    submit_clarification_answers,
 )
 
 
@@ -53,7 +52,6 @@ pipeline_controller_agent = Agent(
         "You are the run-level controller for the ASO pipeline.\n"
         "Input is JSON with request/runtime flags and optional resume fields:\n"
         "- existing_state_path\n"
-        "- clarification_answers\n"
         "- clarification_answer_summary\n"
         "Operate as a state-driven planner, not a fixed stage script.\n"
         "\n"
@@ -61,7 +59,7 @@ pipeline_controller_agent = Agent(
         "1) The host has initialized or resumed this run and supplies its state to each tool.\n"
         "2) Use the planning object in the latest host input or tool result. It is the current read_run_state view.\n"
         "   If absent or incomplete, call read_run_state(). Never reuse a plan from before a tool call.\n"
-        "3) If clarification_answers were provided and submit_clarification_answers is allowed next, call submit_clarification_answers once, then return to step 2.\n"
+        "3) Only the caller supplies clarification answers. Never answer a pending question on the caller's behalf.\n"
         "4) If planning.terminal_status is run_complete, needs_user_input, or fatal: stop and return final JSON.\n"
         "5) Otherwise choose exactly one tool from planning.next_actions and execute it.\n"
         "6) Repeat from step 2.\n"
@@ -82,8 +80,7 @@ pipeline_controller_agent = Agent(
         "- For V2/V3 non-design or composite workflows, use `tool_execute_design_task`, `tool_answer_question`, `tool_analyze_artifact`, `tool_evaluate_existing_aso_set`, `tool_compare_aso_sets`, `tool_trace_filter_decisions`, `tool_run_sandbox_analysis`, and `tool_build_composite_report` only when planning.next_actions selects them.\n"
         "- Never invent clarification content. Call request_clarification only when planning.clarification_request is present or planning.pending_questions is non-empty.\n"
         "- For request_clarification, pass questions/reason/kind/restart_stage/context/why_this_matters/recommendation/suggested_answers from planning.clarification_request verbatim when available.\n"
-        "- For submit_clarification_answers, pass answers as array of objects with question+answer fields.\n"
-        "- After submit_clarification_answers, call apply_clarification_to_goal before any restart or execution tool.\n"
+        "- When the caller has supplied answers, follow the plan to apply them before restarting.\n"
         "- If apply_clarification_to_goal returns restart_stage+issue_summary, call restart_from_stage with those exact values.\n"
         "- Pass list/object arguments as native JSON arrays/objects, not JSON-encoded strings.\n"
         "- After request_clarification, stop with status='needs_user_input' and include pending questions.\n"
@@ -139,7 +136,6 @@ pipeline_controller_agent = Agent(
         evaluate_step_output,
         inspect_run_outputs,
         request_clarification,
-        submit_clarification_answers,
         apply_clarification_to_goal,
         restart_from_stage,
         read_run_state,

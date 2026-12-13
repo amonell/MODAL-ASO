@@ -269,7 +269,7 @@ class _RunController:
         self.path = _live_state_path(state_path)
         self.agent = copy(pipeline_controller_agent)
         self.agent.tools = [self._bind(tool) for tool in pipeline_controller_agent.tools]
-        self.agent.final_output_from_tool = self._verified_completion
+        self.agent.final_output_from_tool = self._verified_terminal
 
     def planning_context(self) -> Dict[str, Any]:
         """Use the public controller view of the current state, never the raw run file."""
@@ -285,15 +285,36 @@ class _RunController:
             return {}
         return {"planning": view["planning"], "controller_state": view.get("state")}
 
-    def _verified_completion(self, name: str, result: Any) -> Optional[str]:
-        """End only after this controller's finalizer and saved checks agree."""
-        if (name != "finalize_run_state" or not isinstance(result, dict)
-                or result.get("status") != "ok" or result.get("terminal_status") != "run_complete"):
+    def _verified_terminal(self, name: str, result: Any) -> Optional[str]:
+        """Return a saved question to the caller or a verified final result."""
+        if not isinstance(result, dict) or result.get("status") not in ("ok", "needs_user_input"):
+            return None
+        plan = result.get("planning")
+        asking = (
+            result.get("needs_user_input") is True or result.get("status") == "needs_user_input"
+            or (isinstance(plan, dict) and plan.get("terminal_status") == "needs_user_input")
+        )
+        completed = (
+            name == "finalize_run_state" and result.get("status") == "ok"
+            and result.get("terminal_status") == "run_complete"
+        )
+        if not (asking or completed):
             return None
         path = _live_state_path(self.path)
         if _canonical_state_path(result.get("state_path")) != str(path):
             return None
         saved = _infer_status_from_state(path)
+        if asking:
+            # A tool can pause one part of a composite request while other
+            # tasks remain runnable. Only the saved run-level plan can stop it.
+            if (saved.get("status") != "needs_user_input" or not saved.get("pending_questions")
+                    or (saved.get("planning") or {}).get("terminal_status") != "needs_user_input"):
+                return None
+            return json.dumps({
+                "status": "needs_user_input", "terminal_status": "needs_user_input",
+                "state_path": str(path), "pending_questions": saved["pending_questions"],
+                "stop_reason": saved["planning"].get("stop_reason"),
+            }, ensure_ascii=False)
         integrity = saved.get("integrity")
         if (saved.get("status") != "run_complete" or saved.get("state_status") != "completed"
                 or saved.get("state_phase") != "pipeline_complete" or saved.get("pending_questions")
@@ -737,8 +758,6 @@ def run_agentic_pipeline(
                 "state_path": existing_state_path_resolved,
             }
         # This path is entered only with answers supplied by the embedding host.
-        # Controller tool calls use submit_clarification_answers directly and
-        # must not acquire user-evidence provenance by answering themselves.
         def _mark_external_answers(state: Dict[str, Any]) -> None:
             clarification = state.get("clarification")
             if isinstance(clarification, dict):
@@ -762,8 +781,6 @@ def run_agentic_pipeline(
                 "error": {"kind": "external_clarification_provenance_not_recorded"},
                 "state_path": existing_state_path_resolved,
             }
-        # Prevent the controller from re-submitting the same answers.
-        clarification_answers = None
         if not clarification_answer_summary:
             clarification_answer_summary = "Clarification answers were pre-applied by runner."
 
@@ -781,8 +798,6 @@ def run_agentic_pipeline(
     }
     if existing_state_path_resolved:
         controller_input["existing_state_path"] = existing_state_path_resolved
-    if isinstance(clarification_answers, list) and clarification_answers:
-        controller_input["clarification_answers"] = clarification_answers
     if clarification_answer_summary:
         controller_input["clarification_answer_summary"] = clarification_answer_summary
 
