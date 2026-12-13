@@ -91,6 +91,7 @@ def test_unrelated_or_ambiguous_task_cannot_inherit_global_evidence():
 
 
 def test_native_fast_path_updates_canonical_child_preseed(monkeypatch, tmp_path):
+    monkeypatch.setenv("ASO_BINDING_CONSTRAINT_REPAIR", "0")
     goal = {'gene_symbol': 'GENE1', 'species': 'human', 'target_context': 'cells',
             'intent': 'binding', **draft()['structured_goal']}
     envelope = p._build_request_envelope(request_text=REQUEST, request_id='obligations', structured_goal=goal)

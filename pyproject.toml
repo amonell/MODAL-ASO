@@ -80,6 +80,7 @@ python-preference = "only-managed"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
+    "provider_smoke(flag): allow SDK network access in an explicitly enabled provider smoke test",
     "real_bowtie_runtime: exercise the real Bowtie 1 installer helper",
     "real_runtime: exercise the real Bowtie 1 / Snakemake installer helpers",
 ]
