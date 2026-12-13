@@ -71,6 +71,54 @@ def _whole_count(value):
     return (type(value) is int or (type(value) is float and value.is_integer())) and value >= 0
 
 
+def flat_binding_coordinates(entry, chrom, strand, start, end):
+    """Relate a single source row to the inclusive interval actually exported.
+
+    The native tile columns use BED0 unless explicitly declared otherwise.
+    Do not infer a convention from the sequence length or an apparent offset.
+    """
+    sources = entry.get('binding_sources', [])
+    if len(sources) != 1 or len(sources[0]) not in (4, 5):
+        return None
+    facts = entry['facts']
+    prefix = '/contexts/0/'
+    roots = (prefix, prefix + 'source_annotations/')
+    if not all(path in facts and path.rpartition('/')[0] + '/' in roots for path in sources[0]):
+        return None
+    chrom_path, left, right = sources[0][-3:]
+    names = tuple(path.rsplit('/', 1)[-1] for path in (chrom_path, left, right))
+    if tuple(name.lower() for name in names) != ('chrom', 'start', 'end'):
+        return None
+
+    def recorded(*names):
+        for root in roots:
+            for name in names:
+                if root + name in facts:
+                    yield facts[root + name]
+
+    systems = list(recorded('coordinate_system', 'genomic_coordinate_system'))
+    if systems and all(s in ('1based_inclusive', 'genomic_1based_inclusive') for s in systems):
+        label, lo = 'one_based_inclusive', start
+    elif (all(s in ('bed0_half_open', '0based_half_open', 'genomic_0based_half_open') for s in systems)
+          and (systems or names == ('Chrom', 'Start', 'End'))):
+        label, lo = 'bed0_half_open', start - 1
+    else:
+        return None
+
+    def matches(value, expected):
+        if isinstance(value, str):
+            return value.strip() == str(expected)
+        return _whole_count(value) and value == expected
+
+    if (any(value != chrom for value in recorded('Chrom', 'chrom'))
+            or any(value != strand for value in recorded('Strand', 'strand', 'Genomic_strand'))
+            or any(not matches(value, lo) for value in recorded('Start', 'start'))
+            or any(not matches(value, end) for value in recorded('End', 'end'))):
+        return None
+    return {'fields': [left.removeprefix(prefix), right.removeprefix(prefix)],
+            label: [lo, end], 'width_bp': end - start + 1}
+
+
 def _genomic_counts(entry, screen, prefix):
     """Keep all measured bins and the exact limits of one genomic search together."""
     budget, counts = screen['mismatch_budget'], screen.get('counts_by_mismatch')

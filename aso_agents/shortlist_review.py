@@ -832,7 +832,17 @@ def _request_instructions(kind, payload):
         return CITATION_INSTRUCTIONS
     if kind == 'repair' and payload.get('repair_mode') == 'wording':
         return _instructions('wording')
-    return _instructions(kind)
+    instructions = _instructions(kind)
+    if kind in {'explain', 'repair', 'audit'} and any(
+            entry.get('source_coordinates') for entry in (payload.get('binding_geometry') or {}).values()):
+        instructions += '''
+In binding_geometry, source_coordinates labels the original fields for one
+placement. BED0 half-open width is end - start. One-based inclusive width is
+end - start + 1. Only the start increases by one when converting BED0 to
+inclusive. Compare the covered bases. Cite the original fields. Check any
+remaining disagreement against the evidence for that entry.
+'''
+    return instructions
 
 
 def _model_call(kind, payload, schema):

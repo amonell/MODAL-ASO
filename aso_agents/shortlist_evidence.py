@@ -159,6 +159,7 @@ def coordinate_observations(row, geometry):
 
 def panel_binding_geometry(catalog, selected_ids):
     """Measure genomic start and end distances along the transcribed strand."""
+    from .shortlist_facts import flat_binding_coordinates
     anchors, result = {}, {}
     for order, key in enumerate(selected_ids, 1):
         placements = set()
@@ -190,6 +191,9 @@ def panel_binding_geometry(catalog, selected_ids):
             'start_shift_genomic_bp': start_shift, 'end_shift_genomic_bp': end_shift,
             'start_direction_from_anchor': 'upstream' if start_shift < 0 else 'downstream' if start_shift > 0 else 'aligned',
             'end_direction_from_anchor': 'upstream' if end_shift < 0 else 'downstream' if end_shift > 0 else 'aligned'}
+        source = flat_binding_coordinates(catalog[key], chrom, strand, start, end)
+        if source:
+            result[key]['source_coordinates'] = source
     return result
 
 
