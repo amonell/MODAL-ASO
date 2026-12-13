@@ -4,6 +4,32 @@ import re
 from .shortlist_evidence import _leaves, fact_value
 
 
+_SITE_SOURCE = re.compile(
+    r'/contexts/[0-9]+/(?:site_label|route_label|'
+    r'(?:selected_effect_evidence|safeguard_report|candidate_assessment/splice_safeguards/reports)/[0-9]+/label|'
+    r'source_annotations/splice_site_deltas/[0-9]+/(?:canonical_label|display_label))')
+_SITE_TOKEN = re.compile(r"(?:^|(?<=[\s(\[\"']))(donor|acceptor)@([1-9][0-9]*)(?=$|\s|[.,;:!?\"')\]](?!\w))")
+
+
+def recorded_site_labels(entry):
+    """Use only the exact named sites supplied in this molecule's source fields."""
+    return {value for path, value in entry['facts'].items()
+            if isinstance(value, str) and '@' in value and _SITE_TOKEN.fullmatch(value)
+            and _SITE_SOURCE.fullmatch(path)}
+
+
+def display_site_labels(text, labels, limit):
+    """Format standalone recorded labels in prose. Leave unrecognized forms for review."""
+    if not labels or '@' not in text:
+        return text
+    def replace(match):
+        if match.group() not in labels:
+            return match.group()
+        return f'{match[1]} (position {match[2]})'
+    rendered = _SITE_TOKEN.sub(replace, text)
+    return rendered if len(rendered) <= limit else text
+
+
 def _canonical_handles(text):
     """Treat a missing outer bracket pair as the same reference, never infer an ID."""
     return re.sub(r'(?<!\[)\[(F[1-9][0-9]*)\](?!\])', r'[[\1]]', text)

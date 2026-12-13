@@ -20,7 +20,8 @@ from .artifact_io import write_json
 from .provider_recovery import ProviderInterruption, guard_provider_workers
 from .shortlist_timing import ReviewTiming, timed_component
 from .shortlist_facts import (apply_mismatch_findings, audit_reference_errors, count_edit_requirements,
-    focus_repair, has_fact_marker, merge_repair, missing_count_handles, wording_draft,
+    display_site_labels, focus_repair, has_fact_marker, merge_repair, missing_count_handles,
+    recorded_site_labels, wording_draft,
     mismatch_citation_findings, render_phrases, repair_scope, resolve_citations, sourced_audit_edit, verified_phrases)
 from .candidate_presentation import molecule_key
 from .splice_recommendations import finite_number
@@ -1647,15 +1648,20 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
                     return False
                 targets.append((observation['target_interval_bed0_half_open'], observation['target_strand']))
             return bool(targets) and all(target == targets[0] for target in targets)
+        # Format site notation before the prose checks. Only the audit can
+        # decide whether the draft's interpretation of that site is supported.
+        site_labels = {key: recorded_site_labels(catalog[key]) for key in ids}
+        panel_labels = set().union(*site_labels.values())
         def explain_check(response, *, check_prose=True):
             recommendations = response['recommendations']
             errors = _panel_text_errors(response)
-            for field in ('summary', 'size_reason'):
-                response[field] = _metric_labels(response[field])
+            for field, limit in (('summary', 900), ('size_reason', 500)):
+                response[field] = display_site_labels(_metric_labels(response[field]), panel_labels, limit)
             for item in recommendations:
                 errors.extend(render_phrases(item, phrases))
                 for field in ('why_chosen', 'tradeoff', 'panel_role'):
-                    item[field] = _metric_labels(item[field])
+                    item[field] = display_site_labels(_metric_labels(item[field]),
+                                                      site_labels.get(item['candidate_id']), 450)
             actual = [r['candidate_id'] for r in recommendations]
             if len(actual) != len(ids) or set(actual) != set(ids):
                 errors.append('Explain each selected ID exactly once.')
