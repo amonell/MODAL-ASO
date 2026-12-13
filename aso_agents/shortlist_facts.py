@@ -287,7 +287,9 @@ def focus_repair(request):
             or not affected.issubset(fields)):
         return None
     entries = previous.get('recommendations') or []
-    if len(entries) != len(ids) or {row['candidate_id'] for row in entries} != set(ids):
+    if (not isinstance(entries, list) or len(entries) != len(ids)
+            or not all(isinstance(row, dict) and isinstance(row.get('candidate_id'), str) for row in entries)
+            or {row['candidate_id'] for row in entries} != set(ids)):
         return None
     return {**request, 'repair_candidate_ids': [key for key in ids if key in affected],
             'repair_fields': {key: fields[key] for key in ids if key in affected},

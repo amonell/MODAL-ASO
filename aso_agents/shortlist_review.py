@@ -19,6 +19,7 @@ import time
 from .artifact_io import write_json
 from .provider_recovery import ProviderInterruption, guard_provider_workers
 from .shortlist_timing import ReviewTiming, timed_component
+from .shortlist_citation_repair import INSTRUCTIONS as CITATION_INSTRUCTIONS, SourceCheck, apply_sources
 from .shortlist_facts import (apply_mismatch_findings, audit_reference_errors, count_edit_requirements,
     display_site_labels, focus_repair, has_fact_marker, merge_repair, missing_count_handles,
     recorded_site_labels, repeats_panel_text, wording_draft,
@@ -599,7 +600,8 @@ is supported; otherwise list the specific corrections needed. Return required JS
                     'repair': EXPLAIN_INSTRUCTIONS + '''
 Repair the previous_draft using review_corrections. Return only corrected candidate
 entries named by repair_candidate_ids. Preserve their unaffected observations and
-citations. Supply summary and size_reason only when repair_panel is true; otherwise
+citations. Cite an exact value, not a group of measurements.
+Supply summary and size_reason only when repair_panel is true; otherwise
 both must be null. The host preserves all other recommendations exactly. Make the
 smallest factual correction that resolves the issues; avoid introducing new claims.
 Use checked_field_observations to replace the specific unsupported statements.
@@ -791,6 +793,8 @@ def _decode_reply(result):
 
 
 def _request_instructions(kind, payload):
+    if kind == 'repair' and payload.get('repair_mode') == 'citations':
+        return CITATION_INSTRUCTIONS
     if kind == 'repair' and payload.get('repair_mode') == 'wording':
         return _instructions('wording')
     return _instructions(kind)
@@ -999,7 +1003,8 @@ def _call(kind, payload, schema, check, directory, configuration):
         request = {**payload, 'output_schema': schema, '_generation_token_budget': budget}
         if errors:
             request.update(corrections_needed=errors, previous_response=response)
-        focused = focus_repair(request) if kind == 'repair' else None
+        source_request = check.retry(request) if kind == 'repair' and isinstance(check, SourceCheck) else None
+        focused = focus_repair(request) if kind == 'repair' and not source_request else None
         try:
             if revising:
                 request = {'summary': fixed_rank['summary'], 'output_schema': RANK_SUMMARY_SCHEMA,
@@ -1014,6 +1019,19 @@ def _call(kind, payload, schema, check, directory, configuration):
                     errors = _validate(response, schema, check)
                     record['response'] = response
                     fixed_rank = None
+            elif source_request:
+                source_schema = source_request['output_schema']
+                choices, metadata = _model_call(kind, source_request, source_schema)
+                record = {'choices': choices}
+                errors = _validate(choices, source_schema, lambda _: [])
+                if not errors:
+                    try:
+                        response = apply_sources(response, source_request, choices)
+                    except ValueError as exc:
+                        errors = [str(exc)]
+                    else:
+                        errors = _validate(response, schema, check)
+                        record['response'] = response
             elif focused:
                 revision, metadata = _model_call(kind, focused, schema)
                 ids = focused['repair_candidate_ids']
@@ -1066,6 +1084,9 @@ def _call(kind, payload, schema, check, directory, configuration):
                 errors = ['The previous generation reached its token allowance. Complete the required JSON concisely.']
         if revising:
             attempts[-1].update(revision='summary', instructions_sha256=digest(_instructions('rank_summary')))
+        elif source_request:
+            attempts[-1].update(revision='citations', citation_request=source_request,
+                                instructions_sha256=digest(CITATION_INSTRUCTIONS))
         attempts[-1]['elapsed_seconds'] = round(time.monotonic() - started, 3)
         receipt = {'key': key, 'kind': kind, 'configuration': configuration,
                    'instructions_sha256': digest(_request_instructions(kind, payload)),
@@ -1817,7 +1838,9 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
                     'checked_field_observations': [item for item in audit['field_reviews'] if not item['supported']],
                     'numeric_comparisons': numeric_comparisons,
                     'repair_fields': repair_fields, 'repair_panel': repair_panel},
-                    WORDING_PATCH_SCHEMA if wording_only else PATCH_SCHEMA, patch_check, directory, configuration)
+                    WORDING_PATCH_SCHEMA if wording_only else PATCH_SCHEMA,
+                    patch_check if wording_only else SourceCheck(patch_check, allowed, expand_reference, reference_ids),
+                    directory, configuration)
                 response = merge(patch)
                 # Expand short citation IDs after merging with preserved evidence.
                 explain_check(response)
