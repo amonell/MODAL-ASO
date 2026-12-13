@@ -828,6 +828,8 @@ def _model_call(kind, payload, schema):
             return [replace_ids(child) for child in value]
         return _replace_identifiers(value, aliases) if isinstance(value, str) else value
     wire_payload = replace_ids(payload) if kind == 'rank' else payload
+    if kind == 'repair' and payload.get('repair_mode') == 'sentence':
+        wire_payload = sentence_edit.editor_payload(payload)
     if kind in {'audit', 'evidence_audit'}:
         # New auditors provide a disposition for every finding. Legacy
         # unclassified findings take the conservative repair path on replay.
@@ -940,6 +942,8 @@ def _call(kind, payload, schema, check, directory, configuration):
     """Repair boundedly; only verified successful components are reused."""
     key = digest({'version': VERSION, 'kind': kind, 'payload': payload,
                   'configuration': configuration, 'schema': schema,
+                  **({'sentence_retry': [sentence_edit.INSTRUCTIONS, SENTENCE_SCHEMA]}
+                     if kind == 'repair' and schema == WORDING_PATCH_SCHEMA else {}),
                   'instructions': _request_instructions(kind, payload)})
     path = Path(directory) / 'recommendation_review' / 'components' / (key + '.json')
     previous = _read(path)

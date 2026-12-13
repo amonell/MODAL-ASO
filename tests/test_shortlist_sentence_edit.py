@@ -44,7 +44,7 @@ def change(
     return {"edit_id": f"s{index}", "observation": observation, "limitation": limitation}
 
 
-@pytest.mark.parametrize("field", ["summary", "size_reason", "why_chosen", "tradeoff", "panel_role"])
+@pytest.mark.parametrize("field", ["size_reason", "why_chosen", "tradeoff", "panel_role"])
 def test_span_roundtrip_only_requested_field(field):
     original = "The value is 1.2. The report covers the interval, not activity. Details follow."
     first = request(original, field)
@@ -61,6 +61,33 @@ def test_span_roundtrip_only_requested_field(field):
     ] = "The value is 1.2. The report covers the interval. It leaves activity unresolved. Details follow."
     assert updated == expected
     assert first == frozen
+
+
+def test_only_flagged_sentence_leaves_editor_and_numbers_are_explicit():
+    data = request("There are 3 tests. The field covers 8 records, not outcomes. Index 5 follows.")
+    packet = editor.retry(data)
+    (item,) = editor.editor_payload(packet)["sentences"]
+    assert item == dict(
+        edit_id="s0",
+        sentence="The field covers 8 records, not outcomes.",
+        numbers_in_order=["8"],
+        maximum_characters=450 - len("There are 3 tests.  Index 5 follows."),
+    )
+    assert "context" in packet["sentences"][0]
+    assert editor.retry(request("The field covers 8 records, not outcomes.", "summary"))
+    assert not editor.retry(
+        request("There are 3 tests. The field covers 8 records, not outcomes.", "summary")
+    )
+
+
+def test_reject_expansion_beyond_remaining_space():
+    data = request("X" * 360 + ". The field covers tests, not outcomes.")
+    packet = editor.retry(data)
+    assert packet["sentences"][0]["maximum_characters"] == 88
+    with pytest.raises(ValueError, match="space remaining"):
+        editor.apply_edits(
+            data["previous_response"], packet, {"edits": [change(observation="X" * 100 + ".")]}
+        )
 
 
 def test_offsets_reversed_multiple_sentences_and_unordered_edits():

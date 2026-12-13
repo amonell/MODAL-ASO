@@ -182,7 +182,8 @@ offline. New installations generate their own index from their run's evidence.
 
 If an otherwise valid wording edit repeats a flagged connector, the next
 attempt asks for the observation and the limitation in separate sentences.
-It includes the affected field for context. The software applies the edit
+The editor receives the original sentence, its numbers in order and the
+space left in the field. Surrounding text stays local. The software applies the edit
 only at the recorded character positions and checks the numbers in order.
 The surrounding text, citation list, ranking and measurements stay fixed.
 The full draft still needs to pass the evidence review. A provider pause
