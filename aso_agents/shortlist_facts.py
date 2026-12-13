@@ -475,6 +475,47 @@ def reference_error(catalog, candidate_id, pointer, reference_ids):
             'You can explain the gap in the supplied evidence without citing a missing measurement.')
 
 
+def _exact_match_sources(entry, paths):
+    """Show which genes the original screen annotated alongside each cited exact count.
+
+    A locus can overlap multiple genes. Copy only the same row's own annotation,
+    never infer a name or a number of genes from the count or another panel member.
+    Keep the paths in the draft so the evidence audit sees the added sources too.
+    """
+    facts = entry['facts']
+    for path in paths:
+        match = re.fullmatch(r'(/contexts/[0-9]+/)candidate_assessment/off_target/counts_by_mismatch(?:/0)?', path)
+        if not match:
+            continue
+        root = match[1]
+        screen = root + 'candidate_assessment/off_target/'
+        counts = facts.get(screen + 'counts_by_mismatch')
+        if (not isinstance(counts, list) or not counts or not _whole_count(counts[0]) or not counts[0]
+                or facts.get(screen + 'status') != 'complete_within_declared_scope'
+                or facts.get(screen + 'search_status') != 'complete' or facts.get(screen + 'incomplete_reasons')):
+            continue
+        direct = root + 'source_annotations/Off_target_0mm_genes'
+        grouped = root + 'source_annotations/Off_target_genes_by_mismatch/0mm'
+        if direct in paths or grouped in paths:
+            continue
+        # Some imports retain the original comma-delimited export and the
+        # array. If both are present they must describe the same annotations.
+        sources = {}
+        for source in (direct, grouped):
+            value = facts.get(source)
+            if value is None:
+                continue
+            names = value.split(',') if isinstance(value, str) else value
+            if (not isinstance(names, list) or not names or any(
+                    not isinstance(n, str) or n.strip().lower() in ('', '.', 'na', 'n/a', 'nan', 'none', 'null')
+                    for n in names)):
+                break
+            sources[source] = frozenset(n.strip() for n in names)
+        else:
+            if len(set(sources.values())) == 1:
+                yield next(iter(sources))
+
+
 def resolve_citations(item, catalog, expand_reference, reference_ids, *, overview_links=None):
     """Expand all exact references together, or leave the unaccepted entry untouched."""
     owner = item['candidate_id']
@@ -495,7 +536,8 @@ def resolve_citations(item, catalog, expand_reference, reference_ids, *, overvie
             errors.append(f'{owner}/comparison_evidence/{index}: {problem}')
         comparisons.append({**ref, 'path': pointer})
     if not errors:
-        item.update(evidence_paths=list(dict.fromkeys(evidence)), comparison_evidence=comparisons)
+        matched = _exact_match_sources(catalog[owner], evidence)
+        item.update(evidence_paths=list(dict.fromkeys([*evidence, *matched])), comparison_evidence=comparisons)
     return errors
 
 
