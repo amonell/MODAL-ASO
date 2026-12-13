@@ -15,8 +15,9 @@ class Tile(NamedTuple):
     length: int
 
 
-# Only explicit antisense aliases. A target sequence or a 3' to 5' string
-# describes a different quantity. Neither can stand in for this field.
+# Generic Sequence in a native tile can be the binding strand. Other names
+# below identify the antisense strand. A target context may be much longer
+# than the interval, so target_sequence is not a substitute for either.
 _BASE_NAMES = (
     "sequence",
     "seq",
@@ -27,6 +28,7 @@ _BASE_NAMES = (
     "asoseq",
     "antisensesequence",
     "antisenseseq",
+    "synthesizedantisensesequence",
 )
 _DIRECTIONS = (
     "",
@@ -46,6 +48,7 @@ _SEQUENCE_HEADERS = {
     for direction in _DIRECTIONS
     for label in (direction + name, name + direction)
 }
+_BASE_PAIRS = str.maketrans("ACGTRYMKWSBDHVN", "TGCAYRKMWSVHDBN")
 
 
 def _name(row):
@@ -88,21 +91,56 @@ def _strand(value):
     raise ValueError("Missing or invalid strand. Specify + or -.")
 
 
-def _sequence_length(row):
-    sequences = set()
+def _sequence_length(row, span):
+    """Check the span. The predictors use neither string as reference sequence."""
+    tile, antisense = set(), set()
     for key, value in row.items():
         header = re.sub(r"[\s_'’′-]+", "", str(key).lower())
         if header not in _SEQUENCE_HEADERS or value is None:
             continue
-        if not isinstance(value, str) or re.search(r"\s", value.strip()):
-            raise ValueError("Provide the antisense sequence as a single string without spaces.")
-        if value.strip():
-            sequences.add(value.strip().upper())
-    if not sequences:
-        raise ValueError("Missing antisense sequence. Use the sequence field.")
-    if len(sequences) != 1:
-        raise ValueError("Conflicting antisense sequence fields. Supply one consistent sequence.")
-    return len(sequences.pop())
+        if not isinstance(value, str):
+            raise ValueError("Provide the sequence as a string.")
+        sequence = value.strip().upper().replace("U", "T")
+        if not sequence:
+            continue
+        if not re.fullmatch(r"[ACGTRYMKWSBDHVN]+", sequence):
+            raise ValueError(
+                "Use plain nucleotide letters for the sequence and put chemistry in a separate field."
+            )
+        if len(sequence) != span:
+            raise ValueError(
+                f"Sequence length {len(sequence)} differs from end minus start ({span}). "
+                "Use a zero-based start and an exclusive end."
+            )
+        group = tile if header in {"sequence", "seq"} else antisense
+        group.add(sequence)
+    if not tile and not antisense:
+        raise ValueError("Missing sequence. Use the sequence or antisense field.")
+    if len(antisense) > 1 or len(tile) > 1:
+        raise ValueError("Conflicting sequence fields for the same strand.")
+    if tile and antisense:
+        left, right = next(iter(tile)), next(iter(antisense))
+        roles = {
+            str(value).lower().strip()
+            for key, value in row.items()
+            if str(key).lower() in {"sequence_role", "declared_sequence_role"}
+        }
+        same = left == right and not roles.intersection(
+            {
+                "target_site_sequence",
+                "target_binding_sequence",
+                "target",
+            }
+        )
+        opposite = (
+            not roles.intersection({"antisense_oligo_sequence", "antisense", "aso"})
+            and left == right.translate(_BASE_PAIRS)[::-1]
+        )
+        if not (same or opposite):
+            raise ValueError(
+                "Conflicting tile and antisense sequence fields. Check strand and sequence_role."
+            )
+    return span
 
 
 def skipped(index, name, reason, status="skipped_invalid_input"):
@@ -128,14 +166,9 @@ def prepare_rows(rows):
             start = int(_field(row, ("start", "chromstart"), _coordinate))
             end = int(_field(row, ("end", "chromend"), _coordinate))
             strand = _field(row, ("strand",), _strand)
-            length = _sequence_length(row)
             if end <= start:
                 raise ValueError("End must be greater than start.")
-            if length != end - start:
-                raise ValueError(
-                    f"Sequence length {length} differs from end minus start ({end - start}). "
-                    "Use a zero-based start and an exclusive end."
-                )
+            length = _sequence_length(row, end - start)
             valid.append(Tile(index, name, chrom, start, end, strand, length))
         except ValueError as exc:
             rejected.append(skipped(index, name, str(exc)))

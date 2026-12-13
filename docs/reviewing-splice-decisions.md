@@ -61,7 +61,9 @@ The second result still counts three rows with a measured primary site. It conta
 
 ## Check that every input received a result
 
-The splice tool reads the `rows` array in `tiles.json`. Each row needs `chrom`, `start` (zero-based), `end` (exclusive), `strand` and `sequence` (the antisense string written 5′ to 3′). You can also supply a `name`. The interval length must equal the number of letters in the sequence. The tool accepts equivalent headings such as `seq`, `aso_sequence` and `five_prime_antisense`. Conflicting copies or a target sequence alone leave the row unscored.
+The splice tool reads the `rows` array in `tiles.json`. Each row needs `chrom`, `start` (zero-based), `end` (exclusive), `strand` and a sequence spanning the interval. You can also supply a `name`. Native tables may record the target strand in `Sequence`. Use `antisense`, `aso_sequence` or `five_prime_antisense` for the 5′ to 3′ antisense strand.
+
+When both strands appear, `sequence_role` can identify the native column as `target_site_sequence` or `antisense_oligo_sequence`. Without a role, the tool accepts identical strings or exact reverse complements for checking length. Multiple antisense columns must agree. A separate `target_sequence` field may include extra context and cannot replace the sequence spanning the interval.
 
 For a returned table, `count` is the number of inputs. It equals `evaluated_count` plus `skipped_count`. Check `row_index` against the original order, starting at 1. For skipped rows, read `splice_eval_skip_reason`. A missing result and an empty set of model values both remain unmeasured. A measured zero counts as a prediction. For a partially scored row, check each site's `evaluation_status` before interpreting the result.
 

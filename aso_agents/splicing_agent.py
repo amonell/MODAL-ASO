@@ -868,8 +868,9 @@ def evaluate_splice_shifts_on_tiles(
     Inputs:
       - tiles_json_path: absolute path to tiles.json produced by tiling agent (collect_results_json)
         Each row contains chrom, start (zero-based), end (exclusive), strand,
-        sequence (5' antisense) and optionally name. Length must equal end minus start.
-        Use one consistent sequence even when supplying more than one column.
+        sequence (native tile) or antisense (5' to 3'), and optionally name.
+        Every supplied sequence must span exactly end minus start bases. If both
+        fields are present, specify sequence_role when the strand is known.
       - transcript_id: Ensembl transcript stable ID
       - structured_goal_json: JSON string with at least { intent: 'splice_modulation', exon_label: int }
       - ref_fasta_path: absolute path to hg38 fasta (defaults to repo copy)

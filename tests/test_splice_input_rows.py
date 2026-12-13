@@ -93,12 +93,44 @@ def test_sequence_aliases_have_the_same_meaning(heading):
     assert original == row(**{heading: "ACGT"})
 
 
+def test_tile_and_antisense_can_describe_opposite_strands_of_the_same_interval():
+    from aso_agents.splice_inputs import prepare_rows
+
+    native = row(
+        Sequence="AAGG", synthesized_antisense_sequence="CCUU", sequence_role="target_site_sequence"
+    )
+    exported = row(sequence="AAGG", five_prime_antisense="CCTT", aso_sequence="CCUU")
+    tiles, errors = prepare_rows([native, exported])
+    assert not errors and [tile.length for tile in tiles] == [4, 4]
+    assert native["Sequence"] == "AAGG" and exported["five_prime_antisense"] == "CCTT"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        row(five_prime_antisense="AAGG", aso_sequence="CCTT"),
+        row(Sequence="AAGG", sequence_role="antisense_oligo_sequence", aso_sequence="CCTT"),
+        row(Sequence="AAGG", sequence_role="target_site_sequence", aso_sequence="AAGG"),
+        row(Sequence="AAGG", synthesized_antisense_sequence="CCTA"),
+        row(Sequence="AAGG", five_prime_antisense="CCTTT", aso_sequence="CCTTT"),
+    ],
+)
+def test_explicit_roles_and_interval_size_take_precedence_over_aliases(bad):
+    from aso_agents.splice_inputs import prepare_rows
+
+    tiles, errors = prepare_rows([bad])
+    assert not tiles and len(errors) == 1
+    assert errors[0]["splice_eval_status"] == "skipped_invalid_input"
+
+
 @pytest.mark.parametrize(
     "bad",
     [
         row(target_sequence="ACGT"),
         row(antisense_3to5="ACGT"),
         row(antisense=None),
+        row(antisense="----"),
+        row(antisense="AAAA", seq="TTTT", declared_sequence_role="antisense_oligo_sequence"),
         row(seq="A C "),
         row(seq=["A", "C", "G", "T"]),
         {**row(seq="ACGT"), "start": True},
