@@ -13248,6 +13248,7 @@ def _build_safeguard_candidates_by_target(
     *,
     review_checkpoint_directory: Optional[str] = None,
     review_primary_labels: Optional[Set[str]] = None,
+    measurement_coverage=None,
 ) -> Dict[str, List[Dict[str, Any]]]:
     """Bind derived guards to reference objectives, not an optional cache.
 
@@ -13405,7 +13406,7 @@ def _build_safeguard_candidates_by_target(
             reviewed_case_ids.add(case['case_id'])
             entries.append((label, cand, action, reason, case))
     review = review_plan({**goal, 'user_request': user_request}, review_cases, traces=trace_log,
-                         checkpoint_directory=review_checkpoint_directory)
+                         checkpoint_directory=review_checkpoint_directory, measurement_coverage=measurement_coverage)
     selections = []
     for label, cand, fallback_action, reason, case in entries:
         decision = review['decisions'].get(case['case_id'])
@@ -13419,6 +13420,7 @@ def _build_safeguard_candidates_by_target(
             'action': action, 'source': 'model_review' if decision else 'default_fallback',
             'reason': decision['rationale'] if decision else reason,
             'case_id': case['case_id'], 'locked': case['locked'],
+            **({'shared_review_id': decision['shared_review_id']} if decision and decision.get('shared_review_id') else {}),
             **({'paired_exon_objective': cand['paired_exon_objective']} if cand.get('paired_exon_objective') else {})})
     if isinstance(structured_goal, dict):
         structured_goal["safeguard_selection_audit"] = {
@@ -17900,11 +17902,14 @@ def _run_splice_strategy_routing(
         direction_for=lambda site: str(site.get("delta_direction") or "").strip().lower(),
     )
     safeguard_candidates = structured_goal.get("safeguard_candidates")
+    from aso_agents.safeguard_coverage import MeasurementCoverage
+    coverage = MeasurementCoverage.from_table(scored_path)
     safeguard_candidates_by_target = _build_safeguard_candidates_by_target(
         splice_plan,
         safeguard_candidates if isinstance(safeguard_candidates, list) else [],
         structured_goal=structured_goal,
-        measured_site_labels=_measured_safeguard_site_labels(scored_path),
+        measured_site_labels=coverage.labels,
+        measurement_coverage=coverage,
         review_primary_labels={_canonical_site_label(target) for target in targets},
     )
 
@@ -18077,6 +18082,8 @@ def _run_splice_strategy_routing(
     summary.setdefault("meta", {})
     summary["meta"]["deterministic_router"] = True
     summary["meta"]["safeguard_selection_audit"] = structured_goal.get("safeguard_selection_audit")
+    from aso_agents.safeguard_coverage import shared_review_summary
+    summary["meta"].update(shared_review_summary(structured_goal.get("safeguard_selection_audit")))
     if requested_binding_limit is not None:
         summary["meta"]["requested_binding_limit"] = requested_binding_limit
     if requested_gc_min is not None or requested_gc_max is not None:

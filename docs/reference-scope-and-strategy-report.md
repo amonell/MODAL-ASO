@@ -32,6 +32,22 @@ acceptable, unwanted or uncertain, gives a reason, and chooses a two-sided check
 a directional check, or observation without a ranking penalty. Explicit user
 bounds and required preservation checks are included as locked policies.
 
+For a large job, the same proposed rule can recur across many site pairs.
+The model can confirm one rule for a list of at least four pairs only when
+each site has a prediction and no candidate has predictions at both sites of
+any pair. The candidate site, proposal, primary site type, reference context
+and objective must match across the list. The model sees every primary site,
+its position and its exon indices. It must confirm that the same rule and
+explanation cover every listed site. A declined group goes to individual
+review. A missing decision is never taken as agreement.
+
+Any shared measurement, including a zero or a partial reading, keeps a pair
+in individual review. The same applies to explicit constraints, required
+checks, paired exon boundaries and unresolved or conflicting objectives.
+The audit links each confirmed pair to its original group. The run summary
+states how many pairs shared a rule. Without predictions for the same
+candidate at both sites, these decisions provide no evidence of preservation.
+
 Code supplies checked exon geometry, transcript objectives, reference scope and
 the original request. The acceptor and donor of the targeted exon form a paired
 outcome: inclusion can favor increases at both boundaries, and skipping can favor

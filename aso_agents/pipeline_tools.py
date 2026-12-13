@@ -8807,14 +8807,22 @@ def _routing_effect_thresholds(structured_goal: Dict[str, Any]) -> Tuple[float, 
     return max(0.0, min_abs_value), max(1, min_support_value)
 
 
-def _routing_measurements(rows):
+def _routing_measurements(rows, measurement_coverage=None):
     """Aggregate finite signed observations at each measured site, including measured zeros."""
     from .splice_strategy_router_agent import _parse_site_metrics
     observed: Dict[str, Dict[str, Any]] = {}
-    for row in rows:
-        if not isinstance(row, dict) or str(row.get("splice_eval_status") or "").startswith("skipped"):
+    for index, row in enumerate(rows, 1):
+        if not isinstance(row, dict):
             continue
-        for record in _parse_site_metrics(row):
+        skipped = str(row.get("splice_eval_status") or "").startswith("skipped")
+        if skipped and measurement_coverage is None:
+            continue
+        metrics = _parse_site_metrics(row)
+        if measurement_coverage is not None:
+            measurement_coverage.add(index, metrics, skipped=skipped)
+        if skipped:
+            continue
+        for record in metrics:
             label = record["label"]
             effect_value = _route_site_effect_value(record["delta_deletion"], record["delta_replacement"])
             if effect_value is None:
@@ -8962,6 +8970,7 @@ def _routing_target_entries(
     structured_goal: Dict[str, Any],
     *,
     scored_path: str = "",
+    measurement_coverage=None,
 ) -> List[Dict[str, Any]]:
     if not isinstance(structured_goal, dict):
         return []
@@ -8971,7 +8980,7 @@ def _routing_target_entries(
             rows = _read_json(Path(scored_path)).get("rows") or []
         except (OSError, ValueError):
             return []
-        observed = _routing_measurements(rows)
+        observed = _routing_measurements(rows, measurement_coverage)
         observed_entries = _observed_routing_targets(
             structured_goal=structured_goal, observed=observed, row_count=len(rows), runtime=runtime)
         if observed_entries:
@@ -52906,7 +52915,11 @@ def _build_atomic_routing_plan(
     splice_plan = _effective_routing_splice_site_plan(structured_goal)
     if not isinstance(splice_plan, list) or not splice_plan:
         return {"error": "router_missing_splice_site_plan"}
-    routing_entries = _routing_target_entries(structured_goal, scored_path=scored_path)
+    from .safeguard_coverage import MeasurementCoverage
+    coverage = MeasurementCoverage()
+    routing_entries = _routing_target_entries(
+        structured_goal, scored_path=scored_path, measurement_coverage=coverage
+    )
     if not routing_entries:
         return {"error": "router_missing_routing_candidates"}
 
@@ -52930,7 +52943,8 @@ def _build_atomic_routing_plan(
         splice_plan,
         safeguard_candidates if isinstance(safeguard_candidates, list) else [],
         structured_goal=structured_goal,
-        measured_site_labels=runtime._measured_safeguard_site_labels(scored_path),
+        measured_site_labels=coverage.labels or runtime._measured_safeguard_site_labels(scored_path),
+        measurement_coverage=coverage,
         review_checkpoint_directory=str(_write_run_path(run_dir, 'strategy_router_debug', 'safeguard_review')),
         review_primary_labels={_routing_candidate_label(entry, runtime) for entry in eligible_entries},
     )
@@ -53887,6 +53901,7 @@ def tool_summarize_routes(
 
         strategy_routing_by_job[job_id] = job_summary
         aggregate_job_summaries.append(job_summary)
+        from .safeguard_coverage import shared_review_summary
         manifest_jobs.append(
             {
                 "job_id": job_id,
@@ -53897,6 +53912,7 @@ def tool_summarize_routes(
                 "scored_tiles_path": str(job_summary.get("scored_tiles_path") or ""),
                 "goal_count": len(job_summary.get("goals") or []),
                 "selected_tile_count": selected_tile_count,
+                **shared_review_summary(job_result.get("safeguard_selection_audit")),
             }
         )
 

@@ -9,6 +9,10 @@ from typing import Any, Dict, List, Optional, Tuple, Set
 from agents import Agent, Runner, ModelSettings
 
 
+class InvalidAgentJSON(RuntimeError):
+    """The provider returned an answer, but the answer was not a JSON object."""
+
+
 def _call_agent_json(
     agent: Agent,
     payload: Dict[str, Any],
@@ -21,13 +25,13 @@ def _call_agent_json(
     result = Runner._run_sync(agent, input=prompt, max_steps=max_steps)
     output = result.final_output
     if not isinstance(output, str):
-        raise RuntimeError(f"{agent.name} did not return a string output.")
+        raise InvalidAgentJSON(f"{agent.name} did not return a string output.")
     try:
         data = json.loads(output)
     except json.JSONDecodeError as exc:
-        raise RuntimeError(f"{agent.name} returned non-JSON output: {output}") from exc
+        raise InvalidAgentJSON(f"{agent.name} returned non-JSON output: {output}") from exc
     if not isinstance(data, dict):
-        raise RuntimeError(f"{agent.name} must return a JSON object.")
+        raise InvalidAgentJSON(f"{agent.name} must return a JSON object.")
     if traces is not None:
         traces.append(
             {

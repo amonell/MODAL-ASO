@@ -111,6 +111,8 @@ If the CELLxGENE Census itself is unreachable, the analysis can continue. The re
 
 During safeguard review, each batch that yields verified decisions writes a checkpoint inside the current run. On resume, the reviewer checks the input, instructions, model, routing settings and reply digest, then validates the decisions again. A partially accepted batch can resume its correction request. The review audit marks reused turns and records a storage error if a checkpoint could not be written. Separate runs start with fresh reviews.
 
+Both providers receive the same [rules for grouped review](reference-scope-and-strategy-report.md). Each shared decision requires explicit agreement for all listed pairs. The audit records the group, the original comparisons and the response. A change to the membership or saved request invalidates that checkpoint. If a model declines a group or cannot validate its answer after one correction, the reviewer receives the original individual comparisons. A provider pause preserves the pending batch.
+
 ```bash
 modal-aso run --agentic-state-path "/path/to/run_state.json"
 ```

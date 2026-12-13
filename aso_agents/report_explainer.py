@@ -2668,6 +2668,39 @@ def _candidate_shortfall_lines(
     return lines
 
 
+def _shared_review_lines(router):
+    """Distinguish agreement on a rule from evidence that a site was preserved."""
+    if not isinstance(router, dict):
+        return []
+    records = router.get("jobs") or [router.get("meta")]
+    reviewed = pairs = rules = total = 0
+    for record in records:
+        data = record.get("shared_policy_review") if isinstance(record, dict) else None
+        if not isinstance(data, dict):
+            continue
+        counts = [data.get(key) for key in ("case_count", "reviewed_count", "confirmed_pairs", "confirmed_groups")]
+        if any(type(x) is not int for x in counts) or not counts[0] >= counts[1] >= counts[2] >= counts[3] >= 0:
+            continue
+        total += counts[0]
+        reviewed += counts[1]
+        pairs += counts[2]
+        rules += counts[3]
+    lines = []
+    if pairs:
+        lines.append(
+            f"The model reviewed {pairs:,} pairs of sites using {rules:,} shared "
+            f"{'rule' if rules == 1 else 'rules'}. For each pair, the two sites had predictions "
+            "for different candidates. No candidate had predictions at both sites. "
+            "These decisions cannot establish that a site was preserved."
+        )
+    if total > reviewed:
+        lines.append(
+            f"The model left {total - reviewed:,} of {total:,} site comparisons unreviewed "
+            "in jobs with grouped review. Those comparisons retained the default rules."
+        )
+    return lines
+
+
 def _build_design_output_summary_markdown(report_payload: Dict[str, Any]) -> str:
     if not isinstance(report_payload, dict):
         return ""
@@ -2712,6 +2745,7 @@ def _build_design_output_summary_markdown(report_payload: Dict[str, Any]) -> str
         )
     if context:
         lines.append(f"Target context: {_clean_report_sentence(context)}.")
+    lines.extend(_shared_review_lines(strategy_router))
     for program in meta.get("design_programs") or []:
         choice = program.get("delegated_site_comparison") if isinstance(program, dict) else None
         if not isinstance(choice, dict) or choice.get("initial_site_kind") not in ("donor", "acceptor"):
