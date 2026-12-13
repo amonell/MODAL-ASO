@@ -136,3 +136,50 @@ def test_stop_submitting_and_surface_provider_pause_across_pages(monkeypatch, tm
         review._page_large_evidence({"A": entry("A")}, {}, tmp_path, {})
     assert sorted(started) == [1, 2]
     assert all(e["reviewed"] == 0 for e in progress)
+
+
+def test_slow_pages_show_recent_progress_before_one_entry_is_complete(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(review, "MAX_WORKERS", 1)
+    monkeypatch.setattr(paging, "needs_paging", lambda *a: True)
+    current = 1.0
+    events = []
+
+    def slow(*args):
+        nonlocal current
+        current += 125
+        return reply(*args)
+
+    monkeypatch.setattr(review, "time", SimpleNamespace(monotonic=lambda: current))
+    monkeypatch.setattr(review, "_call", slow)
+    monkeypatch.setattr(review, "_progress", lambda _, msg, **kw: events.append((msg, kw)))
+    result = review._page_large_evidence({"A": entry("A")}, {}, tmp_path, {})
+    count = len(result["A"]["evidence_review"]["passes"])
+    assert count >= 3
+    assert [v["pages_checked"] for _, v in events[1:-1]] == list(range(1, count))
+    assert all(v["reviewed"] == 0 for _, v in events[:-1])
+    assert "1 page " in events[1][0]
+    assert "2 pages " in events[2][0]
+    assert events[-1][1]["reviewed"] == 1
+
+
+def test_long_library_shows_progress_between_percentage_updates(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(review, "MAX_WORKERS", 1)
+    monkeypatch.setattr(paging, "needs_paging", lambda *a: True)
+    current = 0
+    progress = []
+
+    def slow(*args):
+        nonlocal current
+        current += 125
+        return reply(*args)
+
+    monkeypatch.setattr(review, "time", SimpleNamespace(monotonic=lambda: current))
+    monkeypatch.setattr(review, "_call", slow)
+    monkeypatch.setattr(review, "_progress", lambda _, msg, **kw: progress.append(kw["reviewed"]))
+    items = {str(n): entry(str(n), 1) for n in range(120)}
+    review._page_large_evidence(items, {}, tmp_path, {})
+    assert progress == list(range(121))

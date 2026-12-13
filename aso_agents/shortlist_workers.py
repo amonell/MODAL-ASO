@@ -6,7 +6,7 @@ from contextvars import copy_context
 from .provider_recovery import guard_provider_workers
 
 
-def review_entries(entries, start_review, workers, on_completed):
+def review_entries(entries, start_review, workers, on_completed, on_page):
     """Schedule one page per ready entry in turn, sharing idle slots with long entries.
 
     Each review yields one batch of independent jobs. The following batch can
@@ -56,3 +56,4 @@ def review_entries(entries, start_review, workers, on_completed):
                     if not outstanding[review]:
                         del outstanding[review]
                         advance(review, active.pop(review))
+                    on_page()

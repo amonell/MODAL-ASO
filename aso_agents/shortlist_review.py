@@ -39,6 +39,7 @@ MODEL = DEFAULT_MODEL
 MAX_BATCH_MOLECULES = 64
 MAX_PACKET_CHARACTERS = 180000
 MAX_WORKERS = 4
+EVIDENCE_UPDATE_SECONDS = 120
 SCREEN_BATCH_MOLECULES = 64
 SCREEN_PACKET_CHARACTERS = 160000
 FINAL_PACKET_CHARACTERS = 840000
@@ -1201,13 +1202,15 @@ def _page_large_evidence(catalog, context, directory, configuration, *, minimum_
               phase='evidence_review', total=total, reviewed=0)
     reviewed = 0
     last_update = 0
+    pages_checked = 0
+    updated_at = time.monotonic()
     result = dict(catalog)
 
     def start(entry):
         return entry_review_rounds(entry, context, directory, configuration, _call)
 
     def completed(entry):
-        nonlocal reviewed, last_update
+        nonlocal reviewed, last_update, updated_at
         result[entry['id']] = entry
         reviewed += 1
         # Count only entries whose last round has finished.
@@ -1216,9 +1219,24 @@ def _page_large_evidence(catalog, context, directory, configuration, *, minimum_
             _progress(directory, f'Reviewed detailed evidence for {amount}.',
                       phase='evidence_review', total=total, reviewed=reviewed)
             last_update = reviewed
+            updated_at = time.monotonic()
+
+    def page_checked():
+        nonlocal pages_checked, updated_at
+        pages_checked += 1
+        # Five percent of a large library can take hours. During a slow
+        # review, show actual page completions between those milestones.
+        now = time.monotonic()
+        if reviewed < total and now - updated_at >= EVIDENCE_UPDATE_SECONDS:
+            pages = 'page' if pages_checked == 1 else 'pages'
+            status = ('This ASO still has checks in progress.' if total == 1 else
+                      f'Finished reviewing {reviewed:,} of {total:,} ASOs.')
+            _progress(directory, f'Checked {pages_checked:,} {pages} of evidence. {status}',
+                      phase='evidence_review', total=total, reviewed=reviewed, pages_checked=pages_checked)
+            updated_at = now
 
     try:
-        review_entries(entries, start, MAX_WORKERS, completed)
+        review_entries(entries, start, MAX_WORKERS, completed, page_checked)
     except EvidencePagingError as exc:
         raise ReviewUnavailable(str(exc)) from exc
     return result
