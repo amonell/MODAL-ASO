@@ -342,3 +342,47 @@ def test_account_stop_survives_concurrent_errors_and_host_serialization(tmp_path
         assert payload["interruption"]["reason"] == "provider_rejection"
     with pytest.raises(KeyboardInterrupt):
         propagate_worker_interruptions([blocked, KeyboardInterrupt()])
+
+
+@pytest.mark.parametrize("vendor", ["openrouter", "anthropic"])
+def test_new_request_respects_another_workers_cooldown_before_reserving_funds(
+    vendor, direct, monkeypatch,
+):
+    """A healthy route permits concurrent calls. A cooling route queues new calls too."""
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+
+    config, answers, calls = direct
+    if vendor == "openrouter":
+        config = provider.get_provider_config({
+            "OPENROUTER_API_KEY": "test-only", "ASO_LLM_PROVIDER": "openrouter",
+            "OPENROUTER_ONLY_PROVIDERS": "fake/us", "OPENROUTER_PROVIDER_ORDER": "fake/us",
+        })
+        monkeypatch.setattr(provider, "_get_client", lambda *_: SimpleNamespace(
+            responses=SimpleNamespace(create=lambda **kwargs: {"status": "completed", "output": []})))
+    else:
+        answers.extend([(200, message()), (200, message())])
+    route = "llm_transport_" + ("fake_us" if vendor == "openrouter" else "anthropic")
+    steps = []
+
+    @contextmanager
+    def admission(name):
+        steps.append(("enter", name))
+        yield
+        steps.append(("release", name))
+
+    @contextmanager
+    def claim(*_):
+        steps.append(("reserve", vendor))
+        yield None
+
+    monkeypatch.delenv("ASO_LLM_CALL_RESOURCE", raising=False)
+    monkeypatch.setattr(provider, "acquire_resource", admission)
+    monkeypatch.setattr(provider, "generation_budget", claim)
+    monkeypatch.setattr(provider, "resource_cooldown_seconds", lambda key: 10 if key == route else 0)
+    provider.create_response(PAYLOAD, config)
+    assert steps == [("enter", route), ("reserve", vendor), ("release", route)]
+    steps.clear()
+    monkeypatch.setattr(provider, "resource_cooldown_seconds", lambda key: 0)
+    provider.create_response(PAYLOAD, config)
+    assert steps == [("reserve", vendor)]

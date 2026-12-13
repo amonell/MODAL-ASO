@@ -567,3 +567,39 @@ def test_batch_stop_requires_confirmed_account_exhaustion(client, source, blocke
     assert len(client.posts) == 1
     assert caught.value.reason == "payment_required"
     assert caught.value.pause_batch is blocked
+
+
+def test_active_route_pause_prevents_a_second_worker_consuming_a_hold(client, monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from aso_agents import resource_limits
+
+    # Use the actual file lock and admission path. No real sleep or SDK calls.
+    now = [100.]
+    def wait(delay):
+        now[0] += delay
+
+    monkeypatch.setattr(resource_limits, "time", SimpleNamespace(
+        time=lambda: now[0], monotonic=lambda: now[0], monotonic_ns=lambda: int(now[0]*1e9),
+        sleep=wait,
+    ))
+    path = tmp_path / "plan.json"
+    path.write_text(json.dumps({"maximum_usd": 3, "rates": {
+        "openrouter/" + DEFAULT_OPENROUTER_MODEL: {
+            "maximum_input_tokens": 1048576, "maximum_output_tokens": 943718,
+            "input_per_million": 1, "output_per_million": 1,
+        }
+    }}))
+    monkeypatch.setenv("ASO_EVAL_BUDGET_FILE", str(path))
+    resource_limits.defer_resource("llm_transport_wafer_mxfp4", 12)
+    sends = []
+    def endpoint(**request):
+        sends.append(now[0])
+        if now[0] < 112:
+            raise http_error(429)
+        return {**DONE, "usage": {"input_tokens": 15, "output_tokens": 5}}
+
+    monkeypatch.setattr(client, "create", endpoint)
+    assert llm_provider.create_response(PAYLOAD)["id"] == "final"
+    assert sends == [112.]
+    with sqlite3.connect(str(path) + ".sqlite3") as db:
+        assert db.execute("select count(*),sum(settled) from calls").fetchone() == (1, 1)

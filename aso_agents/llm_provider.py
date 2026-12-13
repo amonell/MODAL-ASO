@@ -711,7 +711,7 @@ def _create_response_once(payload: Mapping[str, Any], config: ProviderConfig) ->
 
     resource_name = str(os.environ.get("ASO_LLM_CALL_RESOURCE") or "").strip()
     # An implicit retry policy must not serialize healthy jobs on a new
-    # single-slot route. Join the cooldown queue only after a transient fault.
+    # single-slot route. New calls must still honor a pause published by another worker.
     retry_only = recover and not resource_name and "ASO_LLM_TRANSPORT_RETRIES" not in os.environ
     if retry_policy.retries and not resource_name:
         route = resolved_config.provider_preferences.get("only") or [resolved_config.name]
@@ -735,8 +735,10 @@ def _create_response_once(payload: Mapping[str, Any], config: ProviderConfig) ->
             retrying_reservation or resource_cooldown_seconds(reservation_resource) > 0
         )
         reservation = acquire_resource(reservation_resource) if waiting else nullcontext()
-        admit_route = (resource_name and (not retry_only or retry_started is not None)
-                       and (not waiting or resource_name != reservation_resource))
+        admit_route = (
+            resource_name and (not waiting or resource_name != reservation_resource)
+            and (not retry_only or retry_started is not None or resource_cooldown_seconds(resource_name) > 0)
+        )
         admission = acquire_resource(resource_name) if admit_route else nullcontext()
         with reservation, admission, generation_budget(resolved_config.name, attribution["resolved_model"]) as hold:
             pending_call = begin_llm_call(attribution)

@@ -1187,6 +1187,8 @@ def test_shared_reservation_wait_affects_only_the_key_with_an_active_cooldown(fa
         acquired.append(resource)
         yield {}
     def cooldown(resource):
+        if not resource.startswith("openrouter_reservations_"):
+            return 0
         checked.append(resource)
         return 120 if resource == checked[0] else 0
     monkeypatch.delenv('ASO_LLM_TRANSPORT_RETRIES', raising=False)

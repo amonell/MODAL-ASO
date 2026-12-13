@@ -99,6 +99,8 @@ In the default JSON mode, the DeepSeek goal audit shares identical fields across
 
 Connection failures, rate limits, temporary reservations and [server faults in otherwise successful HTTP replies](https://openrouter.ai/docs/api_reference/errors-and-debugging) can retry within one shared attempt budget. The SDK does no hidden retries for DeepSeek. Backoff observes the provider's retry hints. The default retry wait budget is 900 seconds and does not time out an active generation. Authentication, permanent credit issues and malformed requests require operator attention.
 
+When one worker schedules a retry, other DeepSeek and direct Claude workers using the same route and lock directory check for that pause before sending a new request. They wait before reserving funds. Healthy routes remain available for concurrent work. Set `ASO_RESOURCE_LOCK_ROOT` to the same directory for workers that share a provider limit. An earlier call with unknown billing retains its reservation.
+
 For streamed replies, the client waits for the final event before using any text or tool request. If a direct Claude stream closes before `message_stop`, the client can retry the same turn within the configured allowance. It discards the partial reply. A completed refusal remains a refusal. If you supplied a spending plan, a missing final event leaves the full cost of that attempt reserved because the actual charge is unknown.
 
 An unresolved interruption returns `status=interrupted`, a reason, a state path and CLI exit code 75. After resolving the provider issue, use the path from that receipt to resume the last saved stage.
