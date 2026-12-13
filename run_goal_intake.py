@@ -131,6 +131,7 @@ from aso_agents.snapgene_ingestion import (
     _write_patient_reference,
     _write_patient_vcf,
 )
+from aso_agents.annotation_catalog import AnnotationCatalogError, catalog_path, verify_catalogs
 from aso_agents.transcript_chooser_agent import (
     list_transcripts,
     local_reference_gene_transcripts,
@@ -19122,10 +19123,8 @@ def _objective_uses_snapgene(objective: Dict[str, Any], structured_goal: Dict[st
     label = str(objective.get("isoform_label") or "").strip().lower()
     if "snapgene" in label or "snap gene" in label:
         return True
-    if label.startswith("snapgene:") or label.startswith("snap gene:"):
-        return True
-    if (objective.get("snapgene_path") or objective.get("artifact_ref_path")
-            or objective.get("source") == "snapgene"):
+    if (objective.get("snapgene_path") or objective.get("source") == "snapgene"
+            or (objective.get("artifact_ref_path") and not catalog_path(objective, structured_goal))):
         return True
     preseeded = structured_goal.get("preseeded_isoform_transcripts") or {}
     entry = preseeded.get(objective.get("isoform_label"))
@@ -31092,6 +31091,10 @@ def _reconcile_inferred_splice_reference(
         if not inferred:
             return
 
+    if any(isinstance(obj, dict) and catalog_path(obj, structured_goal)
+           and str(obj.get("transcript_id") or "").strip() in inferred for obj in objectives):
+        raise AnnotationCatalogError("names a transcript absent from the resolved gene. Check the gene and transcript version.")
+
     user_accessions = {
         value.split(".", 1)[0].casefold()
         for value in _extract_explicit_transcript_accessions_from_text(user_evidence_text)
@@ -31192,6 +31195,7 @@ def _resolve_isoform_transcripts(
         and existing_isoforms
         and all(ref["resolution_status"] == "resolved" for ref in preservation_reference_context(structured_goal, existing_isoforms))
     ):
+        verify_catalogs(structured_goal, resolution_objectives, existing_isoforms)
         from aso_agents.exon_nomenclature_context import prepare_goal_exon_nomenclature
         prepare_goal_exon_nomenclature(structured_goal)
         from aso_agents.exon_identity_clarification import require_resolved_exon_identities
@@ -32352,6 +32356,7 @@ def _resolve_isoform_transcripts(
         materialize_junction_products(sys.modules[__name__], structured_goal, final_payload)
         isoform_transcripts = structured_goal["isoform_transcripts"]
 
+    verify_catalogs(structured_goal, resolution_objectives, isoform_transcripts)
     if not isoform_transcripts:
         print("[error] Isoform transcript resolution failed for all objectives; rerun with transcript IDs or SnapGene references.")
         raise RuntimeError("isoform_resolution_failed")

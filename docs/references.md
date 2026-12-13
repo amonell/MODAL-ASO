@@ -81,6 +81,14 @@ A quoted instruction about increasing or decreasing an isoform does not choose i
 
 Verified external accessions retain their mapping provenance when joined to the physical sequence catalog. The resolved transcript version and exon structure must agree; matching a stable accession alone does not erase a version conflict.
 
+### Check several transcript IDs against one annotation file
+
+A JSON transcript catalog can describe several products. In a structured request, declare the file in `artifact_refs` with `artifact_type` set to `transcript_models`. Give each product its own `isoform_label` and `transcript_id`. Use the same `artifact_ref_path` for entries that refer to the same catalog. Each entry keeps its own requested direction.
+
+Key the JSON object by transcript ID. Each record needs `chrom`, `strand` and `exons`. Give the exons in transcript order as pairs of 1-based inclusive genomic bounds. Use a versioned ID if the catalog contains several versions of the same transcript. MODAL-ASO checks the selected record against the reference annotation. When the records disagree, the question identifies which information to check.
+
+For each verified entry, `metadata.annotation_catalog` stores the file path, SHA-256 digest, transcript ID and number of checked exons. An agreement verifies record identity and structure. Tissue relevance and expression require separate evidence. Supply any custom sequence or edits explicitly.
+
 ## Check stored files
 
 ```bash

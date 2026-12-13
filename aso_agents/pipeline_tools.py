@@ -47013,6 +47013,17 @@ def tool_resolve_isoforms_and_sites(
                 why_this_matters="The physical exon determines which junctions are tiled and scored.",
                 recommendation="Specify the intended exon interval or correct the reference/event definition.",
             )
+        from .annotation_catalog import AnnotationCatalogError
+        if isinstance(exc, AnnotationCatalogError):
+            _save_goal_payload(run_dir, payload, structured_goal, final_payload)
+            return request_clarification(
+                state_path=state_path,
+                questions=[f"{exc} Which corrected file or transcript reference should I use?"],
+                reason=str(exc), clarification_kind="goal_intake", restart_stage="intake",
+                context="The requested transcript and its supplied annotation must describe the same record.",
+                why_this_matters="A different reference can change the interpretation of the request.",
+                recommendation="Check the supplied catalog and the version of each transcript ID.",
+            )
         if "isoform_resolution_failed" in str(exc):
             gene = str(structured_goal.get("gene_symbol") or structured_goal.get("gene_id") or "the target gene").strip()
             exon_label = structured_goal.get("exon_label")
