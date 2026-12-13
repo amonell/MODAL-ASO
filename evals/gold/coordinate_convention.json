@@ -1,6 +1,6 @@
 {
   "case": "coordinate_convention",
-  "contract_sha256": "3c64457a6a694fd77cdd4252fe67124fe2f6f90071419105ce3b156078e19625",
+  "contract_sha256": "6eec4d5c1a45580ec49ad4f39764ff36435652d3e24e0917e2da9a67c9795a36",
   "output": {
     "text": "BED interval [9,10) contains the single zero-based base at index 9, which maps to 1-based position 10. In 1-based inclusive notation the span is 10–10. The width is one because BED counts from the zero-based start up to, but not including, the end: 10 − 9 = 1."
   },
