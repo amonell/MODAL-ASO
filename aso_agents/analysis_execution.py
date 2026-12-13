@@ -354,7 +354,10 @@ def execute_analysis_program(
                 **execution_contract['report_table_views'],
                 'computed_table_directory': str(computed_root),
                 'computed_table_policy': 'No tabular final output is assigned to this task. '
-                    'Write derived CSV/TSV/XLSX tables inside this fresh directory and declare '
+                    'A short answer needs no computed table. Report it in the summary and '
+                    'keep supporting values in the result JSON. When a table is needed for '
+                    'the requested report or a downstream task, write the derived CSV, TSV '
+                    'or XLSX inside this fresh directory and declare '
                     'their exact paths in report_tables. They support the analysis summary '
                     'and downstream handoff; they do not replace requested final deliverables. '
                     'The host preserves and clears this directory before each execution. '

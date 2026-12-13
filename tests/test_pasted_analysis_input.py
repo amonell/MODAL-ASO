@@ -138,3 +138,48 @@ def test_do_not_suppress_unresolved_questions_or_extend_attempt_limit(tmp_path, 
     assert not result["ok"] and result["clarification"] == outcome
     assert len(result["attempts"]) == 1
     assert "input_recheck" not in result["attempts"][0]
+
+
+@pytest.mark.parametrize("reported", ["The larger value is 11.", "There is no measured value."])
+def test_short_answer_instructions_preserve_missing_evidence_without_requiring_an_export(
+    tmp_path, reported
+):
+    from aso_agents.sandbox_analysis_agent import (
+        sandbox_analysis_agent,
+        analysis_program_repair_agent,
+        analysis_contract_review_agent,
+    )
+
+    text = "Report the largest measured reading. Say if absent. No file export."
+    source = [5, None, 11] if "11" in reported else [None, None, None]
+
+    def generate(payload):
+        views = payload["execution_contract"]["report_table_views"]
+        assert "A short answer needs no computed table" in views["computed_table_policy"]
+        assert payload["require_tabular_report_views"]
+        assert not payload["requested_output_paths"]
+        return {
+            "python_code": dedent(
+                f"""
+            from pathlib import Path
+            import json
+            observed = [v for v in {source!r} if v is not None]
+            message = ('The larger value is ' + str(max(observed)) + '.') if observed else 'There is no measured value.'
+            Path('sandbox_summary.md').write_text(message)
+            Path('sandbox_result.json').write_text(json.dumps({{'observed':observed}}))
+        """
+            )
+        }
+
+    for agent in (sandbox_analysis_agent, analysis_program_repair_agent, analysis_contract_review_agent):
+        assert "short answer" in agent.instructions
+        assert "absent evidence" in agent.instructions
+    result = execute_analysis_program(
+        directory=tmp_path,
+        payload={"request_text": text, "require_tabular_report_views": True},
+        required_outputs=[],
+        generate=generate,
+        max_attempts=1,
+    )
+    assert result["ok"] and result["summary"] == reported
+    assert not list(tmp_path.rglob("*.csv"))
