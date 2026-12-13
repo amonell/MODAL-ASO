@@ -4,6 +4,7 @@ from copy import deepcopy
 import pytest
 
 from aso_agents import shortlist_review as review
+from aso_agents import shortlist_paging as paging
 from aso_agents.shortlist_evidence import evidence_catalog, molecule_id, panel_binding_geometry
 from test_shortlist_review import pool
 
@@ -154,3 +155,80 @@ def test_writer_and_reviewer_get_the_same_coordinate_rule(role):
     assert "source_coordinates" not in review._request_instructions(
         role, {"binding_geometry": {"x": {}}}
     )
+
+
+@pytest.mark.parametrize("source", [False, True])
+@pytest.mark.parametrize("bundle", [False, True])
+def test_source_pages_label_only_complete_pairs_copied_from_verified_fields(source, bundle):
+    (entry,) = evidence_catalog([placement()]).values()
+    prefix = "/contexts/0/"
+    names = ["source_annotations/Start", "source_annotations/End"] if source else ["start", "end"]
+    paths = [prefix + n for n in names]
+    records = paging.evidence_fragments({key: entry["facts"][key] for key in paths})
+    if bundle:
+        records = paging.bundle_fragments(records)
+    before = deepcopy(records)
+    info = paging.source_coordinate_guide(entry, records)
+    assert records == before
+    assert info == {
+        "source_coordinates": {
+            "fields": paths,
+            "bed0_half_open": [0, 16],
+            "one_based_inclusive": [1, 16],
+            "width_bp": 16,
+        }
+    }
+    for role in ("evidence", "evidence_audit"):
+        instructions = review._request_instructions(role, info)
+        assert "source_coordinates" in instructions
+        assert "end - start + 1" in instructions
+    assert paging.source_coordinate_guide(entry, []) == {}
+
+
+def test_pages_with_partial_unrelated_or_changed_data_do_not_get_coordinate_labels():
+    (entry,) = evidence_catalog([placement()]).values()
+    start, end = paging.evidence_fragments({"/contexts/0/start": "0", "/contexts/0/end": "16"})
+    for records in (
+        [start],
+        [end],
+        [start, dict(end, value="17")],
+        [start, dict(end, kind="string_slice", start=0, stop=2, total=4)],
+        [start, dict(end, path="/contexts/1/end")],
+        [start, dict(end, path="/contexts/0/other/end")],
+    ):
+        assert paging.source_coordinate_guide(entry, records) == {}
+    entry["facts"]["/contexts/0/start"] = "1"
+    assert paging.source_coordinate_guide(entry, [start, end]) == {}
+
+
+def test_audit_and_evidence_selection_have_original_page_numbers_and_identical_records():
+    (entry,) = evidence_catalog([placement()]).values()
+    original = deepcopy(entry)
+    draft = {
+        "summary": "Draft",
+        "size_reason": "One record.",
+        "recommendations": [{"candidate_id": entry["id"], "why_chosen": "Check the span."}],
+    }
+    (page,) = paging.source_audit_requests(entry, {}, draft)
+    assert page["page"] == page["page_count"] == 1
+    assert page["records"] == paging.review_fragments(entry["facts"])
+    assert page["record_count"] == len(page["records"])
+    assert page["source_coordinates"]["width_bp"] == 16
+    assert set(page["source_coordinates"]["fields"]) == {
+        "/contexts/0/start",
+        "/contexts/0/end",
+        "/contexts/0/source_annotations/Start",
+        "/contexts/0/source_annotations/End",
+    }
+    captured = []
+
+    def capture(*args, **kwargs):
+        payload = next(a for a in args if isinstance(a, dict) and "records" in a)
+        captured.append(deepcopy(payload))
+        return {"selected_ids": [0], "reviewed_count": len(payload["records"])}
+
+    paging.review_large_entry(entry, {}, None, {}, capture)
+    first = captured[0]
+    assert first["records"] == page["records"]
+    assert first["source_coordinates"] == page["source_coordinates"]
+    assert entry == original

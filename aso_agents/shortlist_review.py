@@ -833,15 +833,19 @@ def _request_instructions(kind, payload):
     if kind == 'repair' and payload.get('repair_mode') == 'wording':
         return _instructions('wording')
     instructions = _instructions(kind)
-    if kind in {'explain', 'repair', 'audit'} and any(
-            entry.get('source_coordinates') for entry in (payload.get('binding_geometry') or {}).values()):
+    panel_coordinates = kind in {'explain', 'repair', 'audit'} and any(
+        entry.get('source_coordinates') for entry in (payload.get('binding_geometry') or {}).values())
+    page_coordinates = kind in {'evidence', 'evidence_audit'} and payload.get('source_coordinates')
+    if panel_coordinates or page_coordinates:
         instructions += '''
-In binding_geometry, source_coordinates labels the original fields for one
-placement. BED0 half-open width is end - start. One-based inclusive width is
+The source_coordinates guide labels the original fields for one placement.
+BED0 half-open width is end - start. One-based inclusive width is
 end - start + 1. Only the start increases by one when converting BED0 to
 inclusive. Compare the covered bases. Cite the original fields. Check any
 remaining disagreement against the evidence for that entry.
 '''
+        if page_coordinates:
+            instructions += 'This guide adds no records. Use the original record IDs and count only records.\n'
     return instructions
 
 

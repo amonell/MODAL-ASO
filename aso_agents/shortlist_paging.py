@@ -281,6 +281,46 @@ def _record_guide(records):
             'Check both paths. A partial list cannot establish absence.'}
 
 
+def source_coordinate_guide(entry, records):
+    """Explain an interval only on pages containing its two complete source fields."""
+    from .shortlist_evidence import panel_binding_geometry
+    if len(entry.get('binding_sources', [])) != 1:
+        return {}
+    key = entry['id']
+    placement = panel_binding_geometry({key: entry}, [key]).get(key, {})
+    source = placement.get('source_coordinates')
+    if not source:
+        return {}
+    # The native table and its copied lower-case fields can be on different
+    # pages. flat_binding_coordinates has checked agreement across both.
+    prefix = '/contexts/0/'
+    pairs = [tuple(prefix + name for name in source['fields'])]
+    for root in (prefix, prefix + 'source_annotations/'):
+        pairs.extend([(root + 'start', root + 'end'), (root + 'Start', root + 'End')])
+    wanted = {name for pair in pairs for name in pair if name in entry['facts']}
+    seen = set()
+    for record in records:
+        if record.get('kind') == 'fact_bundle':
+            if not any(path.startswith(record['path'] + '/') and
+                       path[len(record['path']) + 1:].split('/', 1)[0] in record['value'] for path in wanted):
+                continue
+            items = _leaves(record['value'], record['path'], source_facts=entry['facts'])
+        elif 'kind' not in record:
+            items = [(record['path'], record['value'])]
+        else:
+            continue
+        for path, value in items:
+            if (path in wanted and type(value) is type(entry['facts'][path])
+                    and value == entry['facts'][path]):
+                seen.add(path)
+    complete = [pair for pair in pairs if seen.issuperset(pair)]
+    fields = list(dict.fromkeys(name for pair in complete for name in pair))
+    if not fields:
+        return {}
+    return {'source_coordinates': {**source, 'fields': fields,
+            'one_based_inclusive': placement['binding_interval_1based_inclusive']}}
+
+
 def projected_facts(records, original_facts):
     """Keep exact nominated facts; clearly label excerpts of bulk values."""
     by_path = defaultdict(list)
@@ -360,7 +400,8 @@ def entry_review_rounds(entry, context, directory, configuration, call, *, page_
                    'review_scope': {'phase': phase, 'page': page_number, 'pages': page_count,
                                     'source_fact_count': len(entry['facts']),
                                     'source_fragment_count': len(fragments)},
-                   'selection_limit': limit, **_record_guide(records), 'records': records}
+                   'selection_limit': limit, **_record_guide(records),
+                   **source_coordinate_guide(entry, records), 'records': records}
 
         def check(response):
             errors = []
@@ -443,6 +484,7 @@ def source_audit_requests(entry, context, draft, *, panel_numbers=None, explanat
     candidate = next(item for item in draft['recommendations'] if item['candidate_id'] == entry['id'])
     for number, page in enumerate(pages, 1):
         yield {'goal': context, 'candidate_id': entry['id'], **scope, **_record_guide(page),
+               **source_coordinate_guide(entry, page),
                'draft': {**candidate, 'summary': draft['summary'], 'size_reason': draft['size_reason']},
                'page': number, 'page_count': len(pages), 'record_count': len(page), 'records': page}
 

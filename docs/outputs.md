@@ -80,6 +80,10 @@ The `artifacts/candidates/` directory includes `candidate_assessments.json` (the
 
 Shortlists include genomic coordinates, producing programs and jobs, response-site predictions and the recorded rank with its scope. Junction-spanning ASOs retain every binding segment. Named rank components accompany the original ranking vectors for compatibility. `design_qualification.json` records filter thresholds from execution receipts, including inclusive or exclusive GC bounds where recorded. Older runs retain an explicit unavailable status for missing receipts.
 
+**Why can two start positions differ by one?** The native tile table uses zero-based, half-open intervals unless a row declares another convention. For example, `Start=100` and `End=115` cover 15 bases. The report counts from one and includes both endpoints, so it shows positions 101 through 115 on either strand. Only the start changes.
+
+During review, `source_coordinates` names the original fields and gives the genomic width when one source record establishes the interval. A page receives this guide only if it contains both endpoints. Check the original fields for split placements, multiple source records or conflicting values. Generic `start` and `end` columns alone do not establish a counting convention.
+
 To read the ranking in a new export, check these columns in `design_panel.csv` and `recommended_shortlist.csv`.
 
 - `recommendation_order` gives the position on the saved shortlist, starting at 1. The panel can show one molecule in several contexts. Those rows share its position.
