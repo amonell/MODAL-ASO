@@ -369,6 +369,13 @@ def test_visible_notation_and_contrastive_boilerplate_are_fixed_before_audit(tmp
     corrections, calls = [], []
     def wording(kind, payload, schema):
         calls.append(kind)
+        if payload.get("repair_mode") == "sentence":
+            item, = payload["sentences"]
+            assert item["sentence"] == text and item["field"].endswith("/why_chosen")
+            assert schema == review.SENTENCE_SCHEMA and "evidence" not in payload
+            corrections.append(item["field"])
+            return {"edits": [{"edit_id": item["edit_id"], "observation": "This is a prediction.",
+                               "limitation": "Activity was not measured."}]}, []
         result, metadata = model(kind, payload, schema)
         if kind == 'explain':
             result['recommendations'][0]['why_chosen'] = text

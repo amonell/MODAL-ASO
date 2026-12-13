@@ -117,6 +117,75 @@ def _summary_edit(request, text, errors):
     }
 
 
+def initial_patch(request):
+    """Build a local starting patch for an isolated wording edit, never a verdict."""
+    if request.get("repair_mode") != "wording" or request.get("required_count_handles"):
+        return None
+    draft = request.get("previous_draft")
+    scope = request.get("repair_fields")
+    if not isinstance(draft, dict) or not isinstance(scope, dict) or not scope:
+        return None
+    owners = set(scope) - {"panel"}
+    ids = request.get("repair_candidate_ids") or []
+    if not isinstance(ids, list) or not all(isinstance(key, str) for key in ids):
+        return None
+    if (
+        len(ids) != len(owners)
+        or set(ids) != owners
+        or bool(request.get("repair_panel")) != ("panel" in scope)
+    ):
+        return None
+    rows = draft.get("recommendations")
+    if not isinstance(rows, list) or not all(
+        isinstance(row, dict) and isinstance(row.get("candidate_id"), str) for row in rows
+    ):
+        return None
+    by_id = {row["candidate_id"]: row for row in rows}
+    if len(by_id) != len(rows) or not owners.issubset(by_id):
+        return None
+    # A correction about evidence, notation or scope needs the original context.
+    # Check the entire list before limiting what leaves the local process.
+    problems = request.get("review_corrections")
+    if not isinstance(problems, list) or not problems:
+        return None
+    expected = set()
+    for owner, requested in scope.items():
+        if (
+            not isinstance(requested, list)
+            or not requested
+            or not all(isinstance(field, str) for field in requested)
+        ):
+            return None
+        if len(set(requested)) != len(requested):
+            return None
+        cell = draft if owner == "panel" else by_id[owner]
+        for field in requested:
+            if field not in (_PANEL if owner == "panel" else _FIELDS):
+                return None
+            text = cell.get(field)
+            message = (
+                connector_issue(text, summary=field == "summary") if isinstance(text, str) else None
+            )
+            if not message:
+                return None
+            expected.add((owner, field + ": " + message))
+    if len(problems) != len(expected) or not all(
+        isinstance(item, dict)
+        and isinstance(item.get("candidate_id"), str)
+        and isinstance(item.get("problem"), str)
+        for item in problems
+    ):
+        return None
+    if {(p.get("candidate_id"), p.get("problem")) for p in problems} != expected:
+        return None
+    fields = scope.get("panel", [])
+    return {
+        "summary": draft.get("summary") if "summary" in fields else None,
+        "size_reason": draft.get("size_reason") if "size_reason" in fields else None,
+        "recommendations": [deepcopy(row) for key, row in by_id.items() if key in owners],
+    }
+
+
 def retry(request):
     """Limit a retry to failed text only after an otherwise valid wording patch."""
     response = request.get("previous_response")

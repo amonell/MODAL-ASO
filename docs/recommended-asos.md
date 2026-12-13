@@ -202,8 +202,11 @@ arithmetic table for each bin, with missing values retained.
 Reopening the report stays
 offline. New installations generate their own index from their run's evidence.
 
-If an otherwise valid wording edit repeats a flagged connector, the next
-attempt asks for the observation and the limitation in separate sentences.
+When a flagged connector is the only wording problem, the program checks the
+original draft locally before asking for an edit. It can ask for a sentence
+correction on the first attempt or after a broader correction. It asks for
+the observation and the limitation separately. A panel summary must fit the
+remaining word and sentence limits, so it can express both in one sentence.
 The editor receives the original sentence, its numbers in order and the
 space left in the field. Surrounding text stays local. The software applies the edit
 only at the recorded character positions and checks the numbers in order.

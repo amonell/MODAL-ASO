@@ -1082,6 +1082,16 @@ def _call(kind, payload, schema, check, directory, configuration):
             break
     errors = previous_errors
     received_response = bool(errors) or fixed_rank is not None
+    if kind == 'repair' and schema == WORDING_PATCH_SCHEMA and not attempts and not errors:
+        # The local draft can be the source of the first sentence edit. Run
+        # the same validator as for a returned patch. A broader issue needs
+        # the full evidence. Never treat this draft as a returned response.
+        candidate = sentence_edit.initial_patch(payload)
+        if candidate is not None:
+            problems = prior_errors(candidate)
+            if sentence_edit.retry({**payload, 'previous_response': candidate, 'corrections_needed': problems,
+                                    '_generation_token_budget': budget}):
+                response, errors = candidate, problems
     for _ in range(ATTEMPTS):
         started = time.monotonic()
         split_batch = False

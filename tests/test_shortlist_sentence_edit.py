@@ -164,7 +164,7 @@ def test_mixed_errors_or_unsupported_retry_uses_normal_path(property, value):
     assert not editor.retry(data)
 
 
-def test_repeated_style_error_repairs_sentence_then_reaudits_all_sources(tmp_path, monkeypatch):
+def test_first_style_error_repairs_sentence_then_reaudits_all_sources(tmp_path, monkeypatch):
     calls = []
     saved = {}
 
@@ -205,7 +205,7 @@ def test_repeated_style_error_repairs_sentence_then_reaudits_all_sources(tmp_pat
     for _ in range(2):
         _, _, receipt = run(pool(), tmp_path, {"candidate_limit": 2})
         assert receipt["status"] == "completed"
-    assert calls == ["rank", "explain", "wording", "sentence", "audit"]
+    assert calls == ["rank", "explain", "sentence", "audit"]
     components = [
         json.loads(f.read_bytes())
         for f in (tmp_path / "recommendation_review/components").glob("*.json")
@@ -242,4 +242,4 @@ def test_interruption_never_becomes_a_style_verdict(tmp_path, monkeypatch):
     assert seen == ["repair"]
     _, _, receipt = run(pool(), tmp_path, {"candidate_limit": 2})
     assert receipt["status"] == "completed"
-    assert modes == ["rank", "explain", "wording", "sentence", "sentence", "audit"]
+    assert modes == ["rank", "explain", "sentence", "sentence", "audit"]

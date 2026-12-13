@@ -16,7 +16,8 @@ def test_preserve_exact_echo_and_reaudit_the_requested_sentence(tmp_path, monkey
     def edit(kind, payload, schema):
         result, metadata = model(kind, payload, schema)
         if kind == "explain" and mode == "wording":
-            result["recommendations"][0]["tradeoff"] = "Evidence is limited, not complete."
+            # A notation error keeps the complete wording reply, including the echo fields.
+            result["recommendations"][0]["tradeoff"] = "The measured value is null."
         if kind == "audit":
             drafts.append(deepcopy(payload["draft"]))
             if mode == "evidence" and not edits:
@@ -52,7 +53,7 @@ def test_any_changed_panel_text_still_needs_authorization(tmp_path, monkeypatch,
     def edit(kind, payload, schema):
         result, metadata = model(kind, payload, schema)
         if kind == "explain":
-            result["recommendations"][0]["tradeoff"] = "Evidence is limited, not complete."
+            result["recommendations"][0]["tradeoff"] = "The measured value is null."
         if kind == "audit":
             audited.append(payload["draft"])
         if kind == "repair":

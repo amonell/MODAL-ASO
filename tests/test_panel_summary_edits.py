@@ -156,7 +156,7 @@ def test_summary_only_change_is_checked_again_and_reused(tmp_path, monkeypatch):
     for _ in range(2):
         _, _, receipt = run(pool(), tmp_path, {"candidate_limit": 2})
         assert receipt["status"] == "completed"
-    assert seen == ["rank", "explain", "wording", "sentence", "audit"]
+    assert seen == ["rank", "explain", "sentence", "audit"]
     files = [
         json.loads(p.read_bytes())
         for p in (tmp_path / "recommendation_review/components").glob("*.json")

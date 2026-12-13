@@ -506,6 +506,14 @@ def test_sourced_replacement_with_poor_wording_gets_a_focused_edit_before_the_fu
     calls, repair_fields, drafts = [], [], []
     def edit(kind, payload, schema):
         calls.append(kind)
+        if kind == 'repair':
+            assert payload['repair_mode'] == 'sentence' and schema == review.SENTENCE_SCHEMA
+            sentence, = payload['sentences']
+            assert sentence['sentence'] == 'Accessibility is predicted rather than measured.'
+            owner, field = sentence['field'].split('/')
+            repair_fields.append({owner:[field]})
+            return {'edits':[{'edit_id':sentence['edit_id'], 'observation':'Accessibility is predicted.',
+                              'limitation':'Target RNA accessibility remains unmeasured.'}]}, []
         result, meta = model(kind, payload, schema)
         if kind == 'audit':
             drafts.append(deepcopy(payload['draft']))
@@ -516,10 +524,6 @@ def test_sourced_replacement_with_poor_wording_gets_a_focused_edit_before_the_fu
                 result['issues'] = [{'candidate_id': key, 'selection_impact': 'text_only', 'field': 'tradeoff',
                     'problem': 'State the actual evidence gap.', 'replacement': 'Accessibility is predicted rather than measured.',
                     'sources': [{'candidate_id': key, 'path': '/contexts/0/candidate_assessment/unavailable_evidence'}]}]
-        if kind == 'repair':
-            assert payload['repair_mode'] == 'wording'
-            repair_fields.append(payload['repair_fields'])
-            result['recommendations'][0]['tradeoff'] = 'Target RNA accessibility remains unmeasured.'
         return result, meta
     monkeypatch.setattr(review, '_model_call', edit)
     _, _, result = run(pool(3), tmp_path, {'candidate_limit': 2})
@@ -527,7 +531,8 @@ def test_sourced_replacement_with_poor_wording_gets_a_focused_edit_before_the_fu
     assert repair_fields == [{result['selected_ids'][0]: ['tradeoff']}]
     assert 'selection_reconsideration' not in calls and calls.count('repair') == 1
     assert drafts[0]['recommendations'][1] == drafts[1]['recommendations'][1]
-    assert drafts[1]['recommendations'][0]['tradeoff'] == 'Target RNA accessibility remains unmeasured.'
+    assert drafts[1]['recommendations'][0]['tradeoff'] == (
+        'Accessibility is predicted. Target RNA accessibility remains unmeasured.')
 
 
 @pytest.mark.parametrize('second_objection', [False, True])
