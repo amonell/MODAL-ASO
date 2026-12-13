@@ -171,5 +171,53 @@ def normalize_inline_question(envelope, request_text, resolve):
             ["answer_question" if c == "analyze_artifact" else c for c in classes] + ["answer_question"]
         )
     )
-    note = "The request supplies the text of record(s) " + ", ".join(sorted(mentioned)) + "."
+    noun = "record" if len(mentioned) == 1 else "records"
+    note = f"The request supplies the text of {noun} " + ", ".join(sorted(mentioned)) + "."
     envelope["assumptions"] = [*(envelope.get("assumptions") or []), note]
+
+
+_ABSENT = re.compile(
+    r"\b(?:no (?:declared )?(?:input|record|text|source|file)\b|"
+    r"not (?:found|present|located|available)|(?:could not|cannot|unable to) (?:find|locate))",
+    re.I,
+)
+
+
+def missing_marker_is_present(outcome, manifest, request):
+    """Did a program quote a missing record prefix that is literally present?
+
+    A mention of an ID alone says nothing about whether the requested data are
+    present. Require an exact key and source field plus a nonempty third field.
+    Never infer a calculation, an answer to a choice, or external file contents.
+    """
+    if (
+        not isinstance(manifest, dict)
+        or manifest.get("artifact_refs")
+        or manifest.get("provided_input_files")
+        or manifest.get("clarification_history")
+        or not isinstance(request, str)
+        or not request
+        or manifest.get("request_text") != request
+    ):
+        return False
+    reason = str(outcome.get("reason") or "")
+    if not _ABSENT.search(reason):
+        return False
+    question, rows = _records(request)
+    if not rows or not _ONLY.search(question):
+        return False
+    for quoted in re.findall(r"""["'“]([^\n"“”']{1,240})["'”]""", reason):
+        fields = [v.strip() for v in re.split(r"[|\t]", quoted)]
+        if len(fields) != 2 or not all(fields):
+            continue
+        key, source = fields
+        actual = rows.get(key, [])
+        if (
+            actual
+            and actual[0] == source
+            and any(actual[1:])
+            and quoted in request
+            and key in re.findall(r"[\w-]+", question)
+        ):
+            return True
+    return False

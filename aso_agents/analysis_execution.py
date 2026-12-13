@@ -288,6 +288,7 @@ def execute_analysis_program(
     if set(expected_outputs) & set(readonly_outputs):
         raise ValueError('Generated output paths must not replace read-only input files')
     errors, attempts = [], []
+    retried_pasted_input = False
     original_exports: dict[Path, Path | None] = {}
     last_program = None
     request = dict(payload)
@@ -367,6 +368,7 @@ def execute_analysis_program(
             shutil.copy2(path, backup)
             protected[path] = backup
         clarification = None
+        input_recheck = None
         plan = generate(request)
         code = str(plan.get('python_code') or '').strip()
         (local / 'plan.json').write_text(json.dumps(plan, indent=2))
@@ -410,9 +412,17 @@ def execute_analysis_program(
                 )
             from .analysis_input_paths import declared_input_path_errors
             manifest_path = directory / 'declared_inputs.json'
+            manifest = None
             if manifest_path.is_file():
-                preflight_errors.extend(declared_input_path_errors(
-                    code, directory, json.loads(manifest_path.read_text())))
+                manifest = json.loads(manifest_path.read_text())
+                preflight_errors.extend(declared_input_path_errors(code, directory, manifest))
+                # Avoid retaining a second copy of the full tables during execution.
+                manifest = ({
+                    'request_text': manifest.get('request_text'),
+                    'artifact_refs': bool(manifest.get('artifact_refs')),
+                    'provided_input_files': bool(manifest.get('provided_input_files')),
+                    'clarification_history': bool(manifest.get('clarification_history')),
+                } if allow_input_clarification and isinstance(manifest, dict) else None)
             if preflight_errors:
                 raise ValueError('Analysis preflight: ' + '; '.join(preflight_errors))
             diagnostic_path = local / "runtime_error.json"
@@ -454,6 +464,19 @@ def execute_analysis_program(
                     if not isinstance(outcome.get('question'), str) or not outcome['question'].strip():
                         raise ValueError('A request for additional input must include a specific question.')
                     _withhold_unfinished_exports(original_exports, local)
+                    from .inline_records import missing_marker_is_present
+                    if (not retried_pasted_input and attempt < regular_last_attempt
+                            and missing_marker_is_present(outcome, manifest, payload.get('request_text'))):
+                        # Use one remaining repair, keeping both the question and
+                        # normal review. A second question goes to the user.
+                        input_recheck = outcome
+                        retried_pasted_input = True
+                        raise ValueError(
+                            "The record prefix reported missing occurs in the original request. "
+                            "Read the top-level request_text string in declared_inputs.json. "
+                            "The file is the manifest itself. Check the record contents and "
+                            "ask for clarification if information is still missing."
+                        )
                     raise _AnalysisNeedsInput(outcome)
                 if isinstance(preview, dict):
                     from .design_workbooks import render_design_workbook_plans
@@ -574,6 +597,8 @@ def execute_analysis_program(
                    'plan_file_sha256': hashlib.sha256((local / 'plan.json').read_bytes()).hexdigest(),
                    'runtime_diagnostics': diagnostics,
                    'required_outputs':[str(p) for p in required_outputs]}
+        if input_recheck is not None:
+            receipt['input_recheck'] = input_recheck
         if clarification and error is None:
             receipt.update(status='needs_input', clarification=clarification)
         serialization_path = local / 'serialization.json'

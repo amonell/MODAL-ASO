@@ -38,8 +38,10 @@ SANDBOX_ANALYSIS_SETTINGS = ModelSettings(
 
 ANALYSIS_REQUEST_SCOPE_RULES = (
     "\nRequest authority and task scope: request_text preserves the original user request. "
-    "task_request_text and the scoped request_envelope identify the delegated task; "
-    "a planner's abbreviated label does not replace or relax the original requirements. "
+    "Read pasted records directly from the top-level request_text string in declared_inputs.json. "
+    "For a supplied record ID, check that text before asking for an attachment. "
+    "The task_request_text and scoped request_envelope identify the delegated task. "
+    "A planner's abbreviated label does not replace or relax the original requirements. "
     "Apply every original calculation, identity, selection and delivery requirement that "
     "belongs to this task and its assigned output paths. Preserve requested output "
     "structure and details even when the label omits them. Other delegated tasks remain "
