@@ -20,6 +20,7 @@ from .artifact_io import write_json
 from .provider_recovery import ProviderInterruption, guard_provider_workers
 from .shortlist_timing import ReviewTiming, timed_component
 from .shortlist_citation_repair import INSTRUCTIONS as CITATION_INSTRUCTIONS, SourceCheck, apply_sources
+from . import shortlist_sentence_edit as sentence_edit
 from .overview_sources import attach_overview_sources
 from .shortlist_facts import (apply_mismatch_findings, audit_reference_errors, count_edit_requirements,
     display_site_labels, focus_repair, has_fact_marker, merge_repair, missing_count_handles,
@@ -378,6 +379,9 @@ WORDING_PATCH_SCHEMA = _object({
         if key in {'candidate_id', 'why_chosen', 'tradeoff', 'panel_role'}
     })),
 })
+SENTENCE_SCHEMA = _object({'edits': _array(_object({
+    'edit_id': _text(20), 'observation': _text(900), 'limitation': _text(900)
+}), minItems=1)})
 SUMMARY_SCHEMA = _object({'summary': _text(900), 'size_reason': _text(500)})
 SUMMARY_AUDIT_SCHEMA = _object({'supported': {'type': 'boolean'},
                                'issues': _array(_text(700))})
@@ -485,9 +489,8 @@ def _prose_issue(text, *, summary=False, context=None):
     if any(marker in lower for marker in ('donor@', 'acceptor@')):
         return ('Use the recorded biological splice-site name, or write its position in words. '
                 'Keep internal site identifiers out of the explanation.')
-    if any(marker in lower for marker in (', not ', '; not ', ' rather than ')):
-        return ('State the supporting observation directly and remove the contrastive disclaimer. '
-                'Keep any specific uncertainty in a separate direct statement.')
+    if problem := sentence_edit.connector_issue(text):
+        return problem
     if any(word.strip('.,;:()').endswith('-mm') and word.strip('.,;:()')[:-3].isdigit()
            for word in lower.split()):
         return 'Write the number of sequence mismatches in words instead of using the abbreviation mm.'
@@ -506,6 +509,8 @@ entry per repair_candidate_id, with candidate_id, why_chosen, tradeoff and
 panel_role. Keep unaffected statements unchanged. Return both panel fields as
 null unless repair_panel is true. Only the fields named in repair_fields change.
 The program retains fixed_citations. Leave all citations out of the response.
+For a flagged connector, replace it with a sentence break and state the
+scope or missing evidence directly. Keep the complete limitation visible.
 Use only the facts already supported for that entry. Preserve the original
 scope and uncertainty of every claim. Distinguish predictions from measurements.
 Describe each observation and limitation directly. Use ASO numbers in prose.
@@ -798,6 +803,8 @@ def _decode_reply(result):
 
 
 def _request_instructions(kind, payload):
+    if kind == 'repair' and payload.get('repair_mode') == 'sentence':
+        return sentence_edit.INSTRUCTIONS
     if kind == 'repair' and payload.get('repair_mode') == 'citations':
         return CITATION_INSTRUCTIONS
     if kind == 'repair' and payload.get('repair_mode') == 'wording':
@@ -986,6 +993,16 @@ def _call(kind, payload, schema, check, directory, configuration):
     # Never use partial rewrites as the source of the ranked fields.
     fixed_rank = None
     response = previous.get('response') if previous_errors else None
+    if (kind == 'repair' and schema == WORDING_PATCH_SCHEMA and attempts
+            and previous.get('key') == key and previous.get('status') == 'incomplete'
+            and 'response' in attempts[-1]):
+        # If a retry paused before receiving a reply, preserve the wording
+        # correction that led to it. Recheck the draft under the current rules.
+        candidate = deepcopy(attempts[-1]['response'])
+        problems = prior_errors(candidate)
+        if sentence_edit.retry({**payload, 'previous_response': candidate, 'corrections_needed': problems,
+                                '_generation_token_budget': budget}):
+            response, previous_errors = candidate, problems
     if has_ranking and previous.get('key') == key and previous.get('status') == 'incomplete':
         for prior in reversed(attempts):
             if prior.get('revision') == 'summary':
@@ -1009,7 +1026,8 @@ def _call(kind, payload, schema, check, directory, configuration):
         if errors:
             request.update(corrections_needed=errors, previous_response=response)
         source_request = check.retry(request) if kind == 'repair' and isinstance(check, SourceCheck) else None
-        focused = focus_repair(request) if kind == 'repair' and not source_request else None
+        edit = sentence_edit.retry(request) if kind == 'repair' and schema == WORDING_PATCH_SCHEMA else None
+        focused = focus_repair(request) if kind == 'repair' and not (source_request or edit) else None
         try:
             if revising:
                 request = {'summary': fixed_rank['summary'], 'output_schema': RANK_SUMMARY_SCHEMA,
@@ -1035,6 +1053,20 @@ def _call(kind, payload, schema, check, directory, configuration):
                     except ValueError as exc:
                         errors = [str(exc)]
                     else:
+                        errors = _validate(response, schema, check)
+                        record['response'] = response
+            elif edit:
+                edit['output_schema'] = SENTENCE_SCHEMA
+                changes, metadata = _model_call(kind, edit, SENTENCE_SCHEMA)
+                record = {'sentence_revision': changes}
+                errors = _validate(changes, SENTENCE_SCHEMA, lambda _: [])
+                if not errors:
+                    try:
+                        revised = sentence_edit.apply_edits(response, edit, changes)
+                    except ValueError as exc:
+                        errors = [str(exc)]
+                    else:
+                        response = revised
                         errors = _validate(response, schema, check)
                         record['response'] = response
             elif focused:
@@ -1092,6 +1124,9 @@ def _call(kind, payload, schema, check, directory, configuration):
         elif source_request:
             attempts[-1].update(revision='citations', citation_request=source_request,
                                 instructions_sha256=digest(CITATION_INSTRUCTIONS))
+        elif edit:
+            attempts[-1].update(revision='sentence', sentence_request=edit,
+                                instructions_sha256=digest(sentence_edit.INSTRUCTIONS))
         attempts[-1]['elapsed_seconds'] = round(time.monotonic() - started, 3)
         receipt = {'key': key, 'kind': kind, 'configuration': configuration,
                    'instructions_sha256': digest(_request_instructions(kind, payload)),
@@ -1823,8 +1858,7 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
                     # exact field before the full independent audit can run.
                     errors = explain_check(merged, check_prose=bool(audit.get('wording_only')))
                     if digest(merged) == digest(response):
-                        errors.append('The requested correction left the draft unchanged. '
-                                      'Correct the flagged wording or add the evidence needed to support it.')
+                        errors.append(sentence_edit.UNCHANGED)
                     return errors
                 cited_paths = _cited_paths(response['recommendations'])
                 # Wording edits need the existing citations. An evidence audit

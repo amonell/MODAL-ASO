@@ -180,6 +180,16 @@ arithmetic table for each bin, with missing values retained.
 Reopening the report stays
 offline. New installations generate their own index from their run's evidence.
 
+If an otherwise valid wording edit repeats a flagged connector, the next
+attempt asks for the observation and the limitation in separate sentences.
+It includes the affected field for context. The software applies the edit
+only at the recorded character positions and checks the numbers in order.
+The surrounding text, citation list, ranking and measurements stay fixed.
+The full draft still needs to pass the evidence review. A provider pause
+can resume from the saved wording response. Other validation errors keep
+their own repair path. The component receipt records the sentence request,
+the reply, the merged draft and any validation errors.
+
 ### Measure review time
 
 Each review invocation that starts work writes a timing receipt under
