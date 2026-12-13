@@ -831,6 +831,10 @@ def _model_call(kind, payload, schema):
         for field in ('draft', 'numeric_comparisons', 'selected_ids', 'cited_measurements', 'audit_scope'):
             if field in model_input:
                 model_input[field] = model_input.pop(field)
+    elif kind == 'evidence_audit' and 'draft' in model_input:
+        # A revised explanation must be checked against the same records.
+        # Leave that page first so a provider can reuse its input prefix.
+        model_input['draft'] = model_input.pop('draft')
     if kind in _SHARED_CONTEXT_ROLES:
         # Preserve the raw component receipt and the schema. Only the text
         # sent to the model shares repeated facts, using the report encoding.

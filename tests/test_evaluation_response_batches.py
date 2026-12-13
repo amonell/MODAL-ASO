@@ -59,6 +59,23 @@ def test_every_row_and_its_original_citations_are_preserved_without_panel_sampli
         assert all("near_match_candidates" not in r and r["alignment_inventory_counts"]["retained_near_match_count"] == 240 for r in overview)
 
 
+def test_panel_observation_requests_put_shared_information_before_individual_records():
+    from aso_agents.response_context import render_response_context
+    payload = panel()
+    frozen = deepcopy(payload)
+    batches = evaluation_response_batches(payload, target_context_bytes=1)
+    assert len(batches) == 3 and payload == frozen
+    for part in batches:
+        before = deepcopy(part)
+        wire = render_response_context(part)
+        parsed = json.loads(wire)
+        actual = decode_response_context(parsed) if "context_encoding" in parsed else parsed
+        assert actual == before and part == before
+        for key in ("assessment_scope", "panel_comparison_overview", "full_panel_observation_count"):
+            assert wire.index(f'"{key}":') < wire.index('"provided_asos":')
+            assert wire.index(f'"{key}":') < wire.index('"measurement_evidence":')
+
+
 def test_assembly_preserves_first_judgments_uncertainties_and_original_input_order():
     payload = panel()
     responses = [answer(row) for row in payload["evaluation_summary"]["provided_asos"]]

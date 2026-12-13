@@ -300,12 +300,10 @@ def evaluation_response_batches(payload, *, target_context_bytes=240_000):
     for row in rows:
         part = {key: deepcopy(value) for key, value in payload.items() if key != "evaluation_summary"}
         part_summary = deepcopy(shared_summary)
-        part_summary.update(
-            provided_asos=[deepcopy(row)], provided_aso_count=1,
-            full_panel_observation_count=len(rows), panel_comparison_overview=deepcopy(overview),
-            measurement_evidence={key: deepcopy(value) for key, value in evidence.items()
-                                  if value.get("input_row_id") == row["input_row_id"]},
-        )
+        # Put the shared panel before the record that differs on every call.
+        # The source rows, comparison order and per-row citations stay intact.
+        part_summary.update(provided_aso_count=1, full_panel_observation_count=len(rows),
+                            panel_comparison_overview=deepcopy(overview))
         part_summary["assessment_scope"] = (
             "Return an assessment only for the observation in provided_asos. Its complete retained "
             "alignment evidence and original citation tokens are supplied. The panel_comparison_overview "
@@ -315,6 +313,11 @@ def evaluation_response_batches(payload, *, target_context_bytes=240_000):
             "for those other rows. Use recorded panel ranks only in their stated scope; if the available "
             "comparison evidence is insufficient, leave the ranking uncertain. No observation is discarded."
         )
+        part_summary["provided_asos"] = [deepcopy(row)]
+        part_summary["measurement_evidence"] = {
+            key: deepcopy(value) for key, value in evidence.items()
+            if value.get("input_row_id") == row["input_row_id"]
+        }
         part["evaluation_summary"] = part_summary
         batches.append(part)
     return batches

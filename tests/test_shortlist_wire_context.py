@@ -161,3 +161,36 @@ def test_sibling_audits_share_identical_evidence_before_scope(provider, compress
     assert a.instructions == b.instructions and a.model_settings.extra_body == b.model_settings.extra_body
     assert left != right
     assert left[:left.index('"selected_ids":')] == right[:right.index('"selected_ids":')]
+
+
+@pytest.mark.parametrize("provider", ["anthropic", "openrouter"])
+@pytest.mark.parametrize("large", [False, True])
+def test_rechecking_a_changed_draft_keeps_the_same_source_text_first(provider, large, monkeypatch):
+    sent = []
+
+    def reply(agent, input, **kwargs):
+        sent.append(input)
+        return SimpleNamespace(final_output="{}", responses=[])
+
+    monkeypatch.setattr(Runner, "_run_sync", reply)
+    monkeypatch.setenv("ASO_LLM_PROVIDER", provider)
+    monkeypatch.setenv("OPENROUTER_MODEL", "deepseek/deepseek-v4.1-flash-1017")
+    monkeypatch.setenv("ANTHROPIC_MODEL", "claude-sonnet-5-5")
+    records = [{"id": n, "path": f"/contexts/0/{n}", "value": ["word" * 90, 0, None, False]}
+               for n in range(150 if large else 2)]
+    for i in (1, 2):
+        payload = {"candidate_id": "row", "draft": {"summary": f"Draft {i}"},
+                   "page": 1, "page_count": 2, "record_count": len(records), "records": records}
+        original = deepcopy(payload)
+        REAL_MODEL_CALL("evidence_audit", payload, deepcopy(paging.AUDIT_SCHEMA))
+        assert payload == original
+        doc = json.loads(sent[-1])
+        assert ("context_encoding" in doc) is large
+        decoded = decode_response_context(doc) if large else doc
+        assert "output_schema" in decoded
+        decoded.pop("output_schema")
+        assert decoded == original
+        assert sent[-1].index('"records":') < sent[-1].index('"draft":')
+    first, second = sent
+    assert first != second
+    assert first.split('"draft":')[0] == second.split('"draft":')[0]
