@@ -543,6 +543,18 @@ def nested_packet(entries):
     keeping them as keys permits sparse shared trees without inserting nulls.
     """
     entries = _comparison_entries(entries)
+    # A field can carry a recorded value as well as separate facts about
+    # its children. Writing both into one dictionary would overwrite one
+    # or mutate a recorded object. The indexed format can hold both.
+    for entry in entries:
+        facts = entry['facts']
+        for path in facts:
+            parent = path.rpartition('/')[0]
+            while parent:
+                if parent in facts:
+                    return indexed_packet(entries)
+                parent = parent.rpartition('/')[0]
+
     def tree(facts):
         result = {}
         for pointer, value in facts.items():

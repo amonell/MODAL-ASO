@@ -1268,3 +1268,83 @@ def test_empty_model_recommendation_is_preserved_when_reopened(tmp_path, monkeyp
     monkeypatch.setattr(review, '_model_call', lambda *a: pytest.fail('Reuse the empty recommendation'))
     selected, _, again = run(rows, tmp_path, {'candidate_limit': 2})
     assert not selected and again['status'] == 'completed'
+
+
+def test_fit_all_paths_in_one_comparison_before_splitting_into_smaller_tables(tmp_path, fake_model, monkeypatch):
+    from aso_agents.shortlist_evidence import _leaves, nested_packet, screening_packet
+
+    rows = pool(6)
+    for index, row in enumerate(rows):
+        row["repeat/context~" * 5] = {f"measurement_{j}": index + j for j in range(75)}
+        if index % 2:
+            row["optional"] = None if index == 1 else [0.0, False, 3.678912345]
+    catalog = evidence_catalog(rows)
+    batch = list(catalog.values())
+    before = deepcopy(batch)
+
+    def size(value):
+        return len(json.dumps(value, separators=(",", ":")))
+
+    def table(items):
+        return screening_packet(items, include_provenance=True, local_ids=False)
+
+    cap = max(size(nested_packet(batch)), size(table(batch[:3])), size(table(batch[3:])))
+    assert size(table(batch)) > cap
+    monkeypatch.setattr(review, "MAX_PACKET_CHARACTERS", cap)
+    order, _, levels = review._rank_detailed(catalog, {}, tmp_path, {})
+    assert set(order) == set(catalog)
+    assert len(levels) == 1
+    call, = [args[1] for args in fake_model if args[0] == "rank"]
+    packet = call["evidence"]
+    assert call["review_scope"]["is_final_comparison"]
+    assert size(packet) <= cap and packet["ids"] == list(catalog)
+    shared = {k: v for k, v in _leaves(packet["shared_facts"]) if k}
+    for item in packet["candidate_facts"]:
+        local = {k: v for k, v in _leaves(item["facts"]) if k}
+        actual = json.dumps({**shared, **local}, sort_keys=True)
+        assert actual == json.dumps(catalog[item["id"]]["facts"], sort_keys=True)
+    assert batch == before
+
+
+def test_small_comparison_keeps_its_existing_input_and_cache_key(tmp_path, fake_model):
+    from aso_agents.shortlist_evidence import screening_packet
+
+    catalog = evidence_catalog(pool(4))
+    review._rank_detailed(catalog, {}, tmp_path, {})
+    expected = screening_packet(list(catalog.values()), include_provenance=True, local_ids=False)
+    assert [args[1]["evidence"] for args in fake_model if args[0] == "rank"] == [expected]
+    review._rank_detailed(catalog, {}, tmp_path, {})
+    assert len(fake_model) == 1
+
+
+@pytest.mark.parametrize("parent_first", [False, True])
+@pytest.mark.parametrize("parent", [None, 0, [], {"recorded": True}])
+def test_nested_comparison_preserves_a_value_and_its_subfields(parent_first, parent):
+    from aso_agents.shortlist_evidence import nested_packet
+
+    paths = [("/fields/original~1label", parent), ("/fields/original~1label/0", False)]
+    if not parent_first:
+        paths.reverse()
+    entries = [{"id": "a", "facts": dict(paths)}, {"id": "b", "facts": {"/fields/separate": 1}}]
+    original = deepcopy(entries)
+    packet = nested_packet(entries)
+    node = packet["path_index"]["fields"]["original/label"]
+    assert isinstance(node, list) and len(node) == 2
+    for name, expected in ((node[0], parent), (node[1]["0"], False)):
+        data = packet["fact_values"][name]
+        assert data["available_for"] == [0]
+        assert json.dumps(data["values_in_id_order"][0]) == json.dumps(expected)
+    assert entries == original
+
+
+def test_shared_prefix_collision_does_not_change_the_value_for_other_rows():
+    from aso_agents.shortlist_evidence import nested_packet
+
+    rows = [{"id": "a", "facts": {"/check": {}, "/check/present": 1}},
+            {"id": "b", "facts": {"/check": {}}}]
+    untouched = deepcopy(rows)
+    packet = nested_packet(rows)
+    common, descendants = packet["path_index"]["check"]
+    assert packet["fact_values"][common]["shared"] == {}
+    assert packet["fact_values"][descendants["present"]]["available_for"] == [0]
+    assert rows == untouched

@@ -1256,6 +1256,16 @@ def _rank(catalog, context, directory, configuration, *, preselected=False):
     return order + remaining, size, nominations + levels
 
 
+def _ranking_packet(entries):
+    """Keep the original table when it fits. Try sharing path prefixes before splitting."""
+    table = screening_packet(entries, include_provenance=True, local_ids=False)
+    if len(json.dumps(table, separators=(',', ':'))) <= MAX_PACKET_CHARACTERS:
+        return table
+    # Both encodings carry the same source facts. A tree can compare the
+    # whole group at once even when repeating long column names cannot.
+    return nested_packet(entries)
+
+
 def _rank_detailed(catalog, context, directory, configuration, *, total_molecules=None):
     """Every eligible molecule enters level zero; subsequent levels compare nominees."""
     entries = [entry for entry in catalog.values() if entry['eligible']]
@@ -1264,19 +1274,7 @@ def _rank_detailed(catalog, context, directory, configuration, *, total_molecule
     promote = max(8, min(24, desired * 2))
     levels, previous, eliminated = [], [], []
     for level in range(16):
-        def packet_builder(batch):
-            return screening_packet(batch, include_provenance=True, local_ids=False)
-        try:
-            batches = _batches(entries, packet_builder=packet_builder)
-        except ReviewUnavailable:
-            batches = _batches(entries, packet_builder=nested_packet)
-            packet_builder = nested_packet
-        if len(batches) == len(entries) and len(entries) > 1:
-            # Shared columns can be dominated by pointer names when finalists
-            # have different evidence. Use the equivalent sparse tree encoding
-            # to preserve every fact while making cross-candidate comparison fit.
-            batches = _batches(entries, packet_builder=nested_packet)
-            packet_builder = nested_packet
+        batches = _batches(entries, packet_builder=_ranking_packet)
         def review(batch, final_comparison=None):
             ids = [e['id'] for e in batch]
             final_comparison = len(batches) == 1 if final_comparison is None else final_comparison
@@ -1310,7 +1308,7 @@ def _rank_detailed(catalog, context, directory, configuration, *, total_molecule
                         errors.append(preference_issue + ' Reconsider ordered_ids and preferred_ids across all supplied '
                             'candidates without rewarding fewer same-gene isoform matches. Explain the resulting preference.')
                 return errors
-            payload = {'goal': context, 'evidence': packet_builder(batch),
+            payload = {'goal': context, 'evidence': _ranking_packet(batch),
                 'review_scope': {'complete_pool_molecule_count': total_molecules,
                     'batch_molecule_count': len(ids), 'is_final_comparison': final_comparison,
                     'count_requirements_apply_to': 'complete_panel_after_all_batches'},
