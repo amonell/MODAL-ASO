@@ -39,7 +39,8 @@ FINAL_PACKET_CHARACTERS = 840000
 FINAL_BATCH_MOLECULES = 256
 SCREEN_WORKERS = 32
 SCREEN_THRESHOLD = 128
-AUDIT_BATCH_MOLECULES = 2
+AUDIT_BATCH_MOLECULES = 4
+AUDIT_SPLIT_SIZE = 2
 ATTEMPTS = 3
 EDITORIAL_ROUNDS = 6
 DEFAULT_OUTPUT_TOKENS = 16384
@@ -388,7 +389,7 @@ class ReviewTokenLimit(ReviewUnavailable):
 
 
 class ReviewBatchTooLarge(ReviewUnavailable):
-    """A nomination batch needs a smaller comparison, preserving all inputs."""
+    """Split the assignment while preserving all comparison evidence."""
 
 
 class IntentReviewUnavailable(ReviewUnavailable):
@@ -919,7 +920,8 @@ def _call(kind, payload, schema, check, directory, configuration):
         return errors
 
     batch_count = (payload.get('review_scope') or {}).get('batch_molecule_count', 0)
-    can_split = kind == 'nominate' and batch_count >= MIN_SPLIT_NOMINATION_SIZE
+    split_audit = kind == 'audit' and len(payload.get('selected_ids', ())) > AUDIT_SPLIT_SIZE
+    can_split = split_audit or (kind == 'nominate' and batch_count >= MIN_SPLIT_NOMINATION_SIZE)
     budget = NOMINATION_OUTPUT_TOKENS if kind in {'nominate', 'evidence', 'evidence_audit'} else DEFAULT_OUTPUT_TOKENS
     if (kind == 'select' and len(json.dumps(payload.get('evidence', {}), separators=(',', ':')))
             > SCREEN_PACKET_CHARACTERS):
@@ -941,6 +943,9 @@ def _call(kind, payload, schema, check, directory, configuration):
                     response_sha256=digest(candidate), revalidated_previous_attempt=True)
                 write_json(path, previous)
                 return candidate
+        if split_audit and any(a.get('error_type') == 'ReviewTokenLimit' for a in attempts):
+            # Reopening an interrupted review must resume its smaller assignments.
+            raise ReviewBatchTooLarge('audit_generation_budget_exhausted')
         if kind == 'nominate':
             exhausted = [a.get('generation_token_budget') or NOMINATION_OUTPUT_TOKENS
                          for a in attempts if a.get('error_type') == 'ReviewTokenLimit'
@@ -1051,7 +1056,8 @@ def _call(kind, payload, schema, check, directory, configuration):
             receipt.update(status='accepted', response=response, response_sha256=digest(response))
         write_json(path, receipt)
         if split_batch:
-            raise ReviewBatchTooLarge('nomination_generation_budget_exhausted')
+            reason = 'audit_generation_budget_exhausted' if split_audit else 'nomination_generation_budget_exhausted'
+            raise ReviewBatchTooLarge(reason)
         if not errors:
             return response
     error = InvalidReviewResponse if received_response else ReviewUnavailable
@@ -1483,6 +1489,25 @@ def _numeric_comparisons(recommendations, ids, allowed, number_at, comparable_co
     return numeric_comparisons
 
 
+def _audit_assignments(ids):
+    """Use one reading for a short draft. Share longer ones across available workers."""
+    if len(ids) <= AUDIT_BATCH_MOLECULES:
+        return [ids]
+    size = min(AUDIT_BATCH_MOLECULES, max(AUDIT_SPLIT_SIZE, (len(ids) + MAX_WORKERS - 1) // MAX_WORKERS))
+    return [ids[i:i + size] for i in range(0, len(ids), size)]
+
+
+def _audit_assignment(review, index, part):
+    """On a truncated large review, narrow only the checklist, never the evidence."""
+    try:
+        return [review(part, index == 0)]
+    except ReviewBatchTooLarge:
+        if len(part) <= AUDIT_SPLIT_SIZE:
+            raise
+        return [review(part[i:i + AUDIT_SPLIT_SIZE], index == 0 and i == 0)
+                for i in range(0, len(part), AUDIT_SPLIT_SIZE)]
+
+
 def _audit_draft(audit_parts, audit_part, entries, context, draft, directory, configuration):
     """Share the existing worker allowance across field checks and individual source pages."""
     from itertools import zip_longest
@@ -1897,7 +1922,8 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
                 fields = audit['field_reviews']
                 if len(fields) != len(expected_fields) or {
                         (item['candidate_id'], item['field']) for item in fields} != expected_fields:
-                    errors.append('Review every candidate field and both panel fields exactly once.')
+                    errors.append('Review every candidate field in your assignment exactly once. ' + (
+                        'Include both panel fields once.' if include_panel else 'Omit the separately assigned panel fields.'))
                 for item in fields:
                     if not item['supported'] and not item['evidence_statement']:
                         errors.append('Every unsupported field needs a concrete evidence_statement describing the correction.')
@@ -1921,9 +1947,8 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
             numeric_comparisons = _numeric_comparisons(
                 response['recommendations'], ids, allowed, number_at, comparable_coordinates)
             _review_progress(directory, panel_orders, ids, 'auditing')
-            audit_parts = [ids[start:start + AUDIT_BATCH_MOLECULES]
-                           for start in range(0, len(ids), AUDIT_BATCH_MOLECULES)] or [[]]
-            def audit_part(index, part):
+            audit_parts = _audit_assignments(ids)
+            def audit_part(part, include_panel):
                 cited_measurements = []
                 for item in response['recommendations']:
                     if item['candidate_id'] not in part:
@@ -1937,15 +1962,16 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
                 return _call('audit', {**payload, 'evidence': audit_evidence,
                     'selected_ids': part, 'draft': response, 'cited_measurements': cited_measurements,
                     'numeric_comparisons': numeric_comparisons,
-                    'audit_scope': {'candidate_ids': part, 'include_panel_fields': index == 0}},
-                    AUDIT_SCHEMA, lambda value: audit_check(value, part, index == 0), directory, configuration)
+                    'audit_scope': {'candidate_ids': part, 'include_panel_fields': include_panel}},
+                    AUDIT_SCHEMA, lambda value: audit_check(value, part, include_panel), directory, configuration)
             # Evidence selection must not hide counterevidence from the final
             # explanation audit. Visit every original page for selected large
             # molecules and feed exact offending source records into repairs.
             source_findings = []
             source_entries = [catalog[key] for key in ids if catalog[key].get('evidence_review')]
-            audits, source_results = _audit_draft(
-                audit_parts, audit_part, source_entries, context, response, directory, configuration)
+            assignments, source_results = _audit_draft(
+                audit_parts, partial(_audit_assignment, audit_part), source_entries, context, response, directory, configuration)
+            audits = [audit for group in assignments for audit in group]
             audit = {key: list({digest(item): item for part in audits for item in part[key]}.values())
                      for key in AUDIT_SCHEMA['properties']}
             for key, findings, source_receipt in source_results:

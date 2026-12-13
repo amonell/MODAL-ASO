@@ -252,7 +252,7 @@ def test_oversized_records_finish_selection_explanation_and_audit(tmp_path, monk
     assert reopened['status'] == 'completed'
 
 
-def test_ordinary_reviews_keep_original_call_sequence(tmp_path, monkeypatch):
+def test_short_draft_has_one_audit_and_no_source_pages(tmp_path, monkeypatch):
     calls = []
     def recording(kind, payload, schema):
         calls.append(kind)
@@ -260,7 +260,7 @@ def test_ordinary_reviews_keep_original_call_sequence(tmp_path, monkeypatch):
     monkeypatch.setattr(review, '_model_call', recording)
     _, _, receipt = run(pool(4), tmp_path, {'candidate_limit': 3})
     assert receipt['status'] == 'completed'
-    assert calls == ['rank', 'explain', 'audit', 'audit']
+    assert calls == ['rank', 'explain', 'audit']
     assert receipt['source_evidence_reviews'] == {}
 
 

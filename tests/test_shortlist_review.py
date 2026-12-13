@@ -88,7 +88,8 @@ def test_model_changes_membership_preserves_pool_and_exports_sources(tmp_path, f
     assert receipt['status'] == 'completed'
     assert receipt['reviewed_molecule_count'] == 7
     assert rows == before
-    assert [call[0] for call in fake_model] == ['rank', 'explain', 'audit', 'audit']
+    assert [call[0] for call in fake_model] == ['rank', 'explain', 'audit']
+    assert fake_model[-1][1]['selected_ids'] == receipt['selected_ids']
     for entry in receipt['recommendations'].values():
         assert entry['evidence'][0]['value'] == 'complete_within_declared_scope'
         assert entry['evidence'][0]['source_pointer'].startswith('/rows/')
@@ -119,6 +120,8 @@ def test_concurrent_shortlist_review_preserves_account_pause(tmp_path, monkeypat
     from threading import Barrier
     from aso_agents.provider_recovery import ProviderInterruption, interrupt, interruptible_turn
 
+    # This test requires two simultaneous requests to race for the pause.
+    monkeypatch.setattr(review, 'AUDIT_BATCH_MOLECULES', 2)
     both = Barrier(2, timeout=15)
     calls = []
 

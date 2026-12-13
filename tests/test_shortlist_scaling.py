@@ -2,6 +2,8 @@
 from copy import deepcopy
 import json
 
+import pytest
+
 from aso_agents import shortlist_review as review
 from aso_agents.shortlist_evidence import compact_screening_rows, evidence_catalog, screening_packet, molecule_id
 from test_shortlist_review import pool, model, run
@@ -187,7 +189,9 @@ def test_missing_field_in_one_parallel_audit_blocks_panel_approval(tmp_path, mon
     assert receipt['reviewed_molecule_count'] == 0
 
 
-def test_selectivity_uncertainty_is_checked_semantically(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("batch", "requests"), [(2, 2), (4, 1)])
+def test_selectivity_uncertainty_is_checked_semantically(tmp_path, monkeypatch, batch, requests):
+    monkeypatch.setattr(review, 'AUDIT_BATCH_MOLECULES', batch)
     calls = []
     def uncertainty(kind, payload, schema):
         calls.append(kind)
@@ -197,10 +201,12 @@ def test_selectivity_uncertainty_is_checked_semantically(tmp_path, monkeypatch):
         return response, metadata
     monkeypatch.setattr(review, '_model_call', uncertainty)
     _, _, receipt = run(pool(), tmp_path, {'candidate_limit': 3})
-    assert receipt['status'] == 'completed' and calls == ['rank', 'explain', 'audit', 'audit']
+    assert receipt['status'] == 'completed' and calls == ['rank', 'explain'] + ['audit'] * requests
 
 
-def test_host_findings_populate_null_audit_observations_without_extra_generation(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("batch", "requests"), [(2, 2), (4, 1)])
+def test_host_findings_populate_null_audit_observations_without_extra_generation(tmp_path, monkeypatch, batch, requests):
+    monkeypatch.setattr(review, 'AUDIT_BATCH_MOLECULES', batch)
     calls = []
     def wording(kind, payload, schema):
         calls.append(kind)
@@ -221,10 +227,12 @@ def test_host_findings_populate_null_audit_observations_without_extra_generation
     monkeypatch.setattr(review, '_model_call', wording)
     _, _, receipt = run(pool(), tmp_path, {'candidate_limit': 3})
     assert receipt['status'] == 'completed'
-    assert calls == ['rank', 'explain', 'audit', 'audit', 'repair', 'audit', 'audit']
+    assert calls == ['rank', 'explain'] + ['audit'] * requests + ['repair'] + ['audit'] * requests
 
 
-def test_unsupported_audit_field_still_requires_a_specific_finding(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("batch", "requests"), [(2, 2), (4, 1)])
+def test_unsupported_audit_field_still_requires_a_specific_finding(tmp_path, monkeypatch, batch, requests):
+    monkeypatch.setattr(review, 'AUDIT_BATCH_MOLECULES', batch)
     count = []
     def audit(kind, payload, schema):
         response, metadata = nomination_model(kind, payload, schema)
@@ -237,7 +245,7 @@ def test_unsupported_audit_field_still_requires_a_specific_finding(tmp_path, mon
         return response, metadata
     monkeypatch.setattr(review, '_model_call', audit)
     _, _, receipt = run(pool(), tmp_path, {'candidate_limit': 3})
-    assert receipt['status'] == 'completed' and len(count) == 3
+    assert receipt['status'] == 'completed' and len(count) == requests + 1
     assert any('concrete evidence_statement' in item for call in count
                for item in call.get('corrections_needed', []))
 
