@@ -158,6 +158,36 @@ def numbering_instruction(rule, user_evidence, transcript):
     return result
 
 
+def _bind_numbering_labels(goal, container, rule, numbering):
+    """An exact copy of a resolved user rule can identify the numbering reference.
+
+    Keep the original isoform label and any separate target identity. Never
+    turn an objective, a catalog name or a partial description into an alias.
+    """
+    label = rule.get("rule")
+    lock = goal.get("transcript_lock") or {}
+    if (not isinstance(label, str) or not label or not numbering.get("quote")
+            or not isinstance(lock, dict) or lock.get("original_rule") != label
+            or lock.get("value") != rule["selected_transcript_id"]):
+        return
+    if any(str(name).strip().casefold() == label.casefold() for data in (goal, container)
+           for name in data.get("isoform_transcripts") or {}):
+        return
+    numbered = {str(n) for n in numbering.get("exons") or [] if type(n) is int and n > 0}
+    explicit = _REFERENCE_FIELDS | {"exon_numbering_reference_transcript_id",
+                                    "exon_numbering_transcript_id", "target_transcript_id", "transcript_ids"}
+    for group in ("design_programs", "evaluation_targets"):
+        for item in container.get(group) or []:
+            if (not isinstance(item, dict) or item.get("isoform_label") != label
+                    or item.get("aggregate_class") or item.get("objective_scope") == "aggregate_class"
+                    or any(item.get(field) for field in explicit)):
+                continue
+            exon = item.get("requested_exon_label", item.get("exon_label"))
+            if (item.get("exon_labels") or item.get("exon_index") is not None or str(exon) not in numbered):
+                continue
+            item["exon_numbering_reference_transcript_id"] = numbering["transcript"]
+
+
 def bind_confirmed_exon_ordinals(goal, final_payload):
     """Apply a verified user's annotation position to typed targets before routing.
 
@@ -173,13 +203,15 @@ def bind_confirmed_exon_ordinals(goal, final_payload):
     ordinal = answer.get("ordinal")
     selected = rule.get("selected_transcript_id")
     if (rule.get("status") != "resolved" or not selected or goal.get("transcript_id") != selected
-            or not transcript or transcript != (rule.get("annotation") or {}).get("versioned_id")
-            or type(ordinal) is not int or ordinal < 1 or not answer.get("quote")
-            or len(numbering.get("exons") or []) != 1):
+            or not transcript or transcript != (rule.get("annotation") or {}).get("versioned_id")):
         return
 
     for container in (goal, final_payload):
         if not isinstance(container, dict) or container.get("transcript_id") not in (None, selected, transcript):
+            continue
+        _bind_numbering_labels(goal, container, rule, numbering)
+        if (type(ordinal) is not int or ordinal < 1 or not answer.get("quote")
+                or len(numbering.get("exons") or []) != 1):
             continue
         # The separate final envelope can have its own objective list but omit
         # the verified reference catalog. Never copy targets by array position.

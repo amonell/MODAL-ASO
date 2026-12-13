@@ -281,6 +281,66 @@ def versioned_runtime(monkeypatch):
     return rt
 
 
+@pytest.mark.parametrize("resume", [False, True])
+@pytest.mark.parametrize("group", ["design_programs", "evaluation_targets"])
+def test_verbatim_numbering_rule_in_a_label_keeps_the_verified_reference(monkeypatch, group, resume):
+    from aso_agents.exon_identity_clarification import require_resolved_exon_identities
+    from aso_agents.exon_nomenclature_context import resolved_exon_requests
+
+    rt = versioned_runtime(monkeypatch)
+    source = goal()
+    source["splice_isoform_objectives"] = [{"exon_label": 2}]
+    source["exon_label"] = "2"
+    source[group] = [{"exon_label": 2, "isoform_label": RULE}]
+    final = {group: deepcopy(source[group])}
+    text = "Skip exon 2. Use the " + RULE
+    if resume:
+        rules.resolve_transcript_rule(rt, source, final, text + ".")
+        assert "exon_numbering_reference_transcript_id" not in source[group][0]
+    text += " and its exon numbering."
+    rules.resolve_transcript_rule(rt, source, final, text)
+    require_resolved_exon_identities(source)
+    assert len(rt.calls) == 1
+    items = resolved_exon_requests(source)
+    assert len(items) == 3
+    assert {r["status"] for r in items} == {"explicit_transcript_ordinal"}
+    assert {(r["resolved_transcript_ordinal"], r["start"], r["end"]) for r in items} == {(2, 300, 400)}
+    for data in source, final:
+        named, = data[group]
+        assert named["isoform_label"] == RULE
+        assert named["exon_numbering_reference_transcript_id"] == CANDIDATES[0]["versioned_id"]
+        assert "transcript_id" not in named
+    rules.resolve_transcript_rule(rt, source, final, text)
+    assert len(rt.calls) == 1 and items == resolved_exon_requests(source)
+
+
+@pytest.mark.parametrize("override", [
+    {"isoform_label": "alternative form"}, {"isoform_label": RULE + " in other cells"},
+    {"exon_label": 1}, {"exon_labels": [1, 2]}, {"exon_index": 1},
+    {"reference_transcript_id": "ENST00000000111.2"}, {"transcript_id": "different"},
+    {"exon_numbering_transcript_id": "different"}, {"reference_accession": "different"},
+    {"objective_scope": "aggregate_class"}, {"aggregate_class": "one group"},
+])
+def test_numbering_rule_keeps_other_references_and_other_exons(monkeypatch, override):
+    rt = versioned_runtime(monkeypatch)
+    source = goal()
+    other = {"exon_label": 2, "isoform_label": RULE, **override}
+    source["design_programs"] = [deepcopy(other)]
+    text = "Skip exon 2. Use the " + RULE + " and its exon numbering."
+    rules.resolve_transcript_rule(rt, source, {}, text)
+    assert source["design_programs"] == [other]
+
+
+@pytest.mark.parametrize("name", [RULE, RULE.upper(), " " + RULE + " "])
+def test_same_named_catalog_entry_does_not_become_an_alias(monkeypatch, name):
+    rt = versioned_runtime(monkeypatch)
+    source = goal()
+    source["isoform_transcripts"] = {name: {"transcript_id": "alternative", "exons_tx": []}}
+    source["evaluation_targets"] = [{"isoform_label": RULE, "exon_label": "2"}]
+    rules.resolve_transcript_rule(rt, source, {}, "Skip exon 2. Use the " + RULE + " and its exon numbering.")
+    assert source["evaluation_targets"] == [{"isoform_label": RULE, "exon_label": "2"}]
+
+
 @pytest.mark.parametrize("failure", [None, "stale", "ambiguous", "misquote", "no_flag", "unverified", "expression"])
 def test_rule_uses_a_product_name_only_with_matching_reference_evidence(monkeypatch, failure):
     from aso_agents import curated_exon_nomenclature
