@@ -496,3 +496,77 @@ def test_changed_transcript_ends_keep_exact_internal_names(monkeypatch, explicit
     assert [e['label'] for e in names['exons']] == ['first annotated exon', 'Exon 2a', 'third annotated exon']
     assert '1 of 3 exons' in names['exon_naming']['description']
     assert receipt['refseq_accession'] is None
+
+
+@pytest.mark.parametrize("unavailable", ["index", "record"])
+def test_saved_outage_recovers_when_missing_local_file_is_supplied(tmp_path, monkeypatch, unavailable):
+    from aso_agents import exon_sources
+
+    root, entry = fixture()
+    monkeypatch.delenv(exon_sources.ENV, raising=False)
+    with monkeypatch.context() as local:
+        mock_sources(local, root)
+        manifest = exon_sources.snapshot(tmp_path, ["TEST"])
+    monkeypatch.setenv(exon_sources.ENV, str(manifest))
+    monkeypatch.setattr(naming, "_download", lambda *_: pytest.fail("A pin cannot fall back to the network."))
+    records = json.loads(manifest.read_bytes())["records"]
+    key = naming.INDEX_URL if unavailable == "index" else naming.LRG_URL.format("LRG_99999")
+    missing = tmp_path / records[key]
+    saved = missing.rename(tmp_path / "aside")
+    first = naming.ensure_entry_nomenclature(entry)
+    assert first["status"] == "unresolved"
+    reopened = json.loads(json.dumps(entry))
+    saved.rename(missing)
+    actual = naming.ensure_entry_nomenclature(reopened)
+    assert actual == naming.ensure_entry_nomenclature(fixture()[1])
+    assert actual["status"] == "verified"
+    assert first == entry["metadata"]["curated_exon_nomenclature"]
+    assert "source_sha256" not in first
+
+
+@pytest.mark.parametrize("unavailable", ["index", "record"])
+def test_saved_network_outage_obeys_shared_retry_window(monkeypatch, unavailable):
+    from aso_agents import exon_sources
+
+    root, entry = fixture()
+    monkeypatch.delenv(exon_sources.ENV, raising=False)
+    calls, clock = [], [30]
+    monkeypatch.setattr(naming.time, "time", lambda: clock[0])
+    naming._download.cache_clear()
+    missing = naming.INDEX_URL if unavailable == "index" else naming.LRG_URL.format("LRG_99999")
+
+    def read(url, **kwargs):
+        calls.append(url)
+        if url == missing and clock[0] < 300:
+            raise requests.Timeout("simulated outage")
+        response = requests.Response()
+        response.status_code = 200
+        response._content = (b"#tax_id\tSymbol\tLRG\tRNA\tRSG\tt\n9606\tTEST\tLRG_99999\tNM_999999.4\tNG_999999.1\tt1\n"
+                             if url == naming.INDEX_URL else ET.tostring(root, encoding="utf-8"))
+        return response
+
+    monkeypatch.setattr(requests, "get", read)
+    try:
+        first = naming.ensure_entry_nomenclature(entry)
+        assert first["status"] == "unresolved"
+        for _ in range(3):
+            assert naming.ensure_entry_nomenclature(entry) == first
+        assert calls.count(missing) == 1
+        clock[0] += 300
+        assert naming.ensure_entry_nomenclature(entry)["status"] == "verified"
+        assert calls.count(missing) == 2
+        clock[0] += 300
+        assert naming.ensure_entry_nomenclature(entry)["status"] == "verified"
+        assert calls.count(missing) == 2
+    finally:
+        naming._download.cache_clear()
+
+
+def test_known_absence_is_not_an_outage(monkeypatch):
+    root, entry = fixture()
+    entry["metadata"]["gene_symbol"] = "UNLISTED"
+    calls = mock_sources(monkeypatch, root)
+    first = naming.ensure_entry_nomenclature(entry)
+    assert first["status"] == "unresolved" and not first.get("exception_type")
+    assert naming.ensure_entry_nomenclature(entry) == first
+    assert calls == [naming.INDEX_URL]

@@ -7,7 +7,7 @@ from copy import deepcopy
 
 from .curated_exon_nomenclature import (
     annotate_goal_exon_nomenclature, reference_context, reference_fingerprint, resolve_curated_label,
-    verified_mapping_for_entry,
+    source_unavailable, verified_mapping_for_entry,
 )
 from .evaluation_feature_identity import transcript_matches
 from .report_exon_names import project_exon_names
@@ -151,8 +151,7 @@ def _numbering_uncertainty(request, entry, context, resolution):
     if verified_mapping_for_entry(resolution, entry) and type(curated) is int and curated != ordinal:
         choices.append(('curated_name', curated))
         reason = 'The transcript-order exon and the curated biological exon have different locations.'
-    elif (resolution.get('exception_type') == 'OSError' or
-          any(f.get('reason') == 'OSError' for f in resolution.get('source_failures') or [])):
+    elif source_unavailable(resolution):
         reason = 'The public exon-naming source was unavailable for this reference.'
     else:
         return None
@@ -208,6 +207,8 @@ def resolved_exon_requests(goal):
         else:
             item['reason'] = ((resolution or metadata.get('curated_exon_nomenclature') or {}).get('reason')
                               or 'A public-source mapping for this exon name is unavailable.')
+            if source_unavailable(resolution):
+                item['numbering_source_unavailable'] = True
             # An explicit conversion between two resolved RNAs can identify a
             # single cassette even when its historical name has no public map.
             from .design_event_consistency import structural_exon_resolution

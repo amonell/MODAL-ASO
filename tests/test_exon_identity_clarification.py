@@ -391,3 +391,61 @@ def test_resumed_report_asks_before_shortlist_and_answer_restarts_intake(monkeyp
     goal['design_programs'][0]['exon_index'] = 3
     require_resolved_exon_identities(goal)
     assert execution_exon_identity(entry, 2)['resolved_transcript_ordinal'] == 3
+
+
+def test_conflict_is_explained_without_blame_or_a_claim_of_reference_failure(monkeypatch):
+    root, entry = fixture()
+    mock_sources(monkeypatch, root)
+    goal = goal_for(entry)
+    goal['design_programs'][0]['exon_index'] = 2
+    goal['evaluation_targets'] = [{'exon_label': 2, 'exon_index': 3, 'reference_transcript_id': 'ENST00000000001.2'}]
+    identity.prepare_goal_exon_nomenclature(goal)
+    with pytest.raises(ExonIdentityClarification) as error:
+        require_resolved_exon_identities(goal)
+    question, = error.value.questions
+    assert "more than one location" in question and "exon 2" in question
+    assert "ENST00000000001.2" in question
+    assert "conflicting" in error.value.context
+    assert "unavailable" not in question + error.value.context
+    assert "you supplied" not in question.lower()
+    assert not entry['metadata'].get('execution_exon_identities')
+
+
+def test_source_loss_and_missing_annotation_have_different_explanations(monkeypatch):
+    root, entry = fixture()
+    goal = goal_for(entry)
+    with monkeypatch.context() as offline:
+        unavailable(offline)
+        identity.prepare_goal_exon_nomenclature(goal)
+        with pytest.raises(ExonIdentityClarification) as first:
+            require_resolved_exon_identities(goal)
+        assert "unavailable" in first.value.questions[0]
+    entry['metadata']['gene_symbol'] = 'UNLISTED'
+    mock_sources(monkeypatch, root)
+    identity.prepare_goal_exon_nomenclature(goal)
+    with pytest.raises(ExonIdentityClarification) as second:
+        require_resolved_exon_identities(goal)
+    assert "unavailable" not in second.value.questions[0]
+    assert first.value.context != second.value.context
+
+
+def test_exon_lookup_explanation_survives_saving_and_resuming(tmp_path, monkeypatch):
+    unavailable(monkeypatch)
+    _, entry = fixture()
+    goal = goal_for(entry)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    path = tmp_path / "run_state.json"
+    path.write_text(json.dumps(dict(
+        run_dir=str(run_dir), request="Compare the selected transcripts.",
+        status="resolution_ready", phase="resolution_ready", force_rerun_stages=[],
+        active_runner={"tool": "tool_resolve_isoforms_and_sites"},
+    )))
+    result = pipeline._prepare_exon_identity_for_execution(
+        str(path), str(run_dir), {}, goal, {"structured_goal": goal})
+    assert result["needs_user_input"] and "unavailable" in result["context"]
+    saved = pipeline._load_state(str(path))
+    assert saved["clarification"]["context"] == result["context"]
+    assert saved["pending_questions"] == result["questions"]
+    assert saved["clarification"]["questions_count"] == len(saved["pending_questions"])
+    assert saved["clarification"]["restart_stage"] == "intake"

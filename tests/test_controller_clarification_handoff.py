@@ -260,3 +260,16 @@ def test_external_evidence_stays_attached_to_the_right_question(tmp_path, monkey
     accepted = json.loads(path.read_bytes())["clarification_history"][-1]
     assert accepted["answers"] == [caller]
     assert accepted["answer_source"] == "external_user"
+
+
+@pytest.mark.parametrize("first,second", [
+    ("Which column should we use for file A?", "Which column should we use for file B?"),
+    ("Which value should we use for row 1?", "Which value should we use for row 2?"),
+    ("Which reference should be included?", "Which reference should be excluded?"),
+    ("Which transcript defines exon 4?", "Which transcript defines exon 5?"),
+    ("Use transcript ENST00000000003.1 for this analysis?", "Use transcript ENST00000000003.2 for this analysis?"),
+    ("Which record is labeled exon 3 on the transcript?", "Which record is the third exon on the transcript?"),
+    ("Please provide the file report_a.csv for this run.", "Please provide the file report_b.csv for this run."),
+])
+def test_word_overlap_cannot_delete_a_different_decision(first, second):
+    assert pipeline_tools._normalize_questions_input([first, second, first]) == [first, second]

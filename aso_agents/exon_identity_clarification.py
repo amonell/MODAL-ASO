@@ -50,7 +50,7 @@ def share_explicit_identities(items):
         coordinates = {(other['reference_transcript_id'], other['start'], other['end']) for other in matches}
         if len(coordinates) > 1:
             item.update(status='unresolved', biological_label_verified=False,
-                        reason='The supplied definitions identify different physical exons.')
+                        conflicting_locations=True, reason='The definitions identify different physical exons.')
             for key in ('start', 'end', 'resolved_transcript_ordinal'):
                 item.pop(key, None)
         elif matches:
@@ -78,7 +78,15 @@ def share_explicit_identities(items):
 class ExonIdentityClarification(ValueError):
     def __init__(self, goal, unresolved):
         self.features = deepcopy(unresolved)
-        self.reason = 'The requested exon needs a confirmed physical location before this run can continue.'
+        self.reason = 'Please confirm the exon location before continuing.'
+        conflicts = {_identity_key(item) for item in unresolved if item.get('conflicting_locations')}
+        outages = {_identity_key(item) for item in unresolved if item.get('numbering_source_unavailable')}
+        context = []
+        if conflicts:
+            context.append('MODAL-ASO found conflicting locations for the same exon name.')
+        if outages - conflicts:
+            context.append('The public exon naming record was unavailable.')
+        self.context = ' '.join(context) or 'MODAL-ASO could not match the exon name to a unique location on the reference.'
         self.questions = []
         seen = set()
         gene = goal.get('gene_symbol') or goal.get('gene_id') or 'the target gene'
@@ -89,7 +97,7 @@ class ExonIdentityClarification(ValueError):
             seen.add(key)
             label = item.get('requested_exon_label')
             reference = item.get('reference_transcript_id') or item.get('requested_reference')
-            feature = f'exon {label}' if label is not None else f'the requested transcript-order exon {item.get("explicit_exon_index")}'
+            feature = f'exon {label}' if label is not None else f'transcript-order exon {item.get("explicit_exon_index")}'
             location = f' on {reference}' if reference else ''
             choices = item.get('numbering_alternatives') or []
             spans = [f"{item['chrom']}:{c['start']}–{c['end']} (ordinal {c['ordinal']})" for c in choices]
@@ -106,10 +114,15 @@ class ExonIdentityClarification(ValueError):
                                       f"{spans[0]}, or the exon with that curated biological name, {spans[1]}? "
                                       "Reply with the intended ordinal or complete interval.")
                 continue
+            if key in conflicts:
+                explanation = f'MODAL-ASO assigned more than one location to {feature} in {gene}{location}.'
+            elif key in outages:
+                explanation = f'The public naming record for {feature} in {gene}{location} was unavailable.'
+            else:
+                explanation = f'MODAL-ASO could not confirm the location of {feature} in {gene}{location}.'
             self.questions.append(
-                f'Which physical exon do you mean by {feature} in {gene}{location}? '
-                'Please provide its complete genomic coordinates and genome assembly, '
-                'or explicitly identify its exon number counted from the 5′ end of a specified transcript.')
+                f'{explanation} Which exon do you intend? Give its number counted from the 5′ end '
+                'of a specified transcript, or its complete genomic coordinates and genome assembly.')
         super().__init__('exon_identity_clarification_required: ' + self.reason)
 
 
@@ -184,7 +197,8 @@ def require_resolved_exon_identities(goal):
             by_identity.setdefault(_identity_key(item), set()).add((item['start'], item['end']))
     for item in items:
         if len(by_identity.get(_identity_key(item), set())) > 1:
-            item.update(status='unresolved', reason='The same named exon has conflicting physical definitions.')
+            item.update(status='unresolved', conflicting_locations=True,
+                        reason='The same named exon has conflicting physical definitions.')
     unresolved = [item for item in items if item['status'] == 'unresolved']
     if unresolved:
         raise ExonIdentityClarification(goal, unresolved)

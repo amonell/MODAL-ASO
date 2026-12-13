@@ -341,6 +341,15 @@ def fetch_curated_exon_nomenclature(*, transcript_id, transcript_exons, context,
         return {**result, 'reason': 'The curated naming source could not be read.', 'exception_type': type(exc).__name__}
 
 
+def source_unavailable(receipt):
+    """Distinguish an unreadable index or record from an annotation that lacks a name."""
+    return isinstance(receipt, dict) and (
+        receipt.get('exception_type') == 'OSError' or
+        any(isinstance(error, dict) and error.get('reason') == 'OSError'
+            for error in receipt.get('source_failures') or [])
+    )
+
+
 def ensure_entry_nomenclature(entry):
     """Attach a run-local receipt, invalidating it when reference identity changes."""
     context = reference_context(entry)
@@ -350,7 +359,10 @@ def ensure_entry_nomenclature(entry):
         entry['metadata'] = {}
     metadata = entry['metadata']
     saved = metadata.get('curated_exon_nomenclature') or {}
-    if saved.get('reference_fingerprint') != fingerprint or saved.get('resolver_version') != RESOLVER_VERSION:
+    # A serialized outage must not outlive the download cache. The shared
+    # reader still limits retries and keeps pinned runs strictly offline.
+    if (saved.get('reference_fingerprint') != fingerprint or saved.get('resolver_version') != RESOLVER_VERSION
+            or source_unavailable(saved)):
         saved = fetch_curated_exon_nomenclature(transcript_id=context['transcript_id'],
             transcript_exons=exons, context=context)
         metadata['curated_exon_nomenclature'] = saved

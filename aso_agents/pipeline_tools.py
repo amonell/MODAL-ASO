@@ -15121,6 +15121,8 @@ def _questions_are_near_duplicate(existing: str, candidate: str) -> bool:
         return False
     existing_files = _question_file_refs(existing)
     candidate_files = _question_file_refs(candidate)
+    if existing_files and candidate_files and existing_files.isdisjoint(candidate_files):
+        return False
     shared_files = existing_files & candidate_files
     existing_identifiers = _question_identifier_refs(existing)
     candidate_identifiers = _question_identifier_refs(candidate)
@@ -15129,24 +15131,17 @@ def _questions_are_near_duplicate(existing: str, candidate: str) -> bool:
 
     existing_tokens = _question_tokens(existing)
     candidate_tokens = _question_tokens(candidate)
-    if not existing_tokens or not candidate_tokens:
+    # Similar wording can refer to different columns, versions, numbers or
+    # opposite choices. Only combine paraphrases of a missing resource request.
+    first = existing_tokens & _RESOURCE_CLARIFICATION_TOKENS
+    second = candidate_tokens & _RESOURCE_CLARIFICATION_TOKENS
+    if len(first) < 3 or len(second) < 3:
         return False
+    if shared_files:
+        return True
     overlap = existing_tokens & candidate_tokens
-    union = existing_tokens | candidate_tokens
-    jaccard = len(overlap) / max(1, len(union))
-    containment = len(overlap) / max(1, min(len(existing_tokens), len(candidate_tokens)))
-    if jaccard >= 0.5 or containment >= 0.78:
-        return True
-
-    existing_resource = len(existing_tokens & _RESOURCE_CLARIFICATION_TOKENS) >= 3
-    candidate_resource = len(candidate_tokens & _RESOURCE_CLARIFICATION_TOKENS) >= 3
-    if shared_files and existing_resource and candidate_resource:
-        return True
-    if existing_resource and candidate_resource:
-        shared_resource = existing_tokens & candidate_tokens & _RESOURCE_CLARIFICATION_TOKENS
-        if len(shared_resource) >= 2 and containment >= 0.4:
-            return True
-    return False
+    containment = len(overlap) / min(len(existing_tokens), len(candidate_tokens))
+    return len(first & second) >= 2 and containment >= 0.4
 
 
 def _question_content_action_score(question: str) -> int:
@@ -56360,20 +56355,16 @@ def _request_exon_identity_clarification(state_path, run_dir, payload, structure
     state['pending_questions'] = list(exc.questions)
     state['status'] = 'needs_user_input'
     state['phase'] = 'awaiting_clarification'
-    _apply_clarification_request_to_state(state, {
+    request = {
         'kind': 'goal_intake', 'restart_stage': 'intake', 'questions': exc.questions, 'reason': exc.reason,
-        'context': 'The reference lookup could not identify every requested physical exon.',
-        'why_this_matters': 'The exon location determines which sequences are designed, evaluated and recommended.',
-        'recommendation': 'Provide the exon coordinates and assembly, or explicitly identify its transcript-order number.',
-    })
+        'context': exc.context,
+        'why_this_matters': 'The location determines which sequences MODAL-ASO evaluates.',
+        'recommendation': 'Specify the transcript and exon number, or the genomic coordinates and assembly.',
+    }
+    _apply_clarification_request_to_state(state, request)
     _save_state(state_path, state, snapshot_reason='exon_identity_clarification_pending')
-    return request_clarification(
-        state_path=state_path, questions=exc.questions, reason=exc.reason,
-        clarification_kind="goal_intake", restart_stage="intake",
-        context="The reference lookup could not identify every requested physical exon.",
-        why_this_matters="The exon location determines which sequences are designed, evaluated and recommended.",
-        recommendation="Provide the exon coordinates and assembly, or explicitly identify its transcript-order number.",
-    )
+    request['clarification_kind'] = request.pop('kind')
+    return request_clarification(state_path=state_path, **request)
 
 
 def _prepare_exon_identity_for_execution(state_path, run_dir, payload, structured_goal, final_payload):
