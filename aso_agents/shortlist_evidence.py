@@ -424,6 +424,10 @@ def _decision_facts(entry):
     return facts
 
 
+_ROW_GUIDE = ('Each row gives one candidate ID and its named values. fields maps those names '
+              'to equivalent exact source paths. ')
+
+
 def screening_packet(entries, *, include_provenance=False, local_ids=True):
     """Candidate rows for nomination, with shared constants and exact values.
 
@@ -502,8 +506,7 @@ def screening_packet(entries, *, include_provenance=False, local_ids=True):
                   if str(j) not in availability or i in availability[str(j)]}}
                  for i, key in enumerate(ids)],
         'shared_values': {reference: originals[value] for value, reference in references.items()},
-        'reading_guide': 'Each row gives one candidate ID and its named values. fields maps those names '
-            'to equivalent exact source paths. Every candidate also has each shared_facts value '
+        'reading_guide': _ROW_GUIDE + 'Every candidate also has each shared_facts value '
             'at its listed paths. '
             'A value_ref cell uses the exact shared_values entry. Null and absent fields are missing evidence. '
             + ('Paged molecules carry source-backed nominated facts and explicit excerpts; consult source_page_reviews. '
@@ -516,16 +519,45 @@ def screening_packet(entries, *, include_provenance=False, local_ids=True):
             'the requested objective and reference, and does not establish an exon overlap or isoform selectivity.'}
 
 
+def _field_table(packet):
+    """Keep a field's values together with its actual source paths on wide tables."""
+    rows, fields = packet['rows'], packet['fields']
+    if (len(fields) <= len(rows) or 'field_table' in packet
+            or not packet['reading_guide'].startswith(_ROW_GUIDE)
+            or any(set(r) != {'id', 'values'} for r in rows)
+            or [r['id'] for r in rows] != packet.get('ids')):
+        return None
+    # Visit only cells present in the original. In particular, an explicit
+    # null has a position and value, while an absent key contributes neither.
+    columns = {name: ([], []) for name in fields}
+    for i, row in enumerate(rows):
+        for name, value in row['values'].items():
+            values, indices = columns[name]
+            values.append(value)
+            indices.append(i)
+    records = [[name, fields[name], values, None if len(indices) == len(rows) else indices]
+               for name, (values, indices) in columns.items()]
+    return {'field_table': {'columns': ['name', 'source_paths', 'values', 'id_indices'],
+                            'rows': records},
+            'reading_guide': ('Read each field_table row in columns order. The source_paths all describe '
+                'the same values. When id_indices is null, match values to ids in order. Otherwise match '
+                'each value to the corresponding zero-based position in ids. Unlisted positions have no '
+                'source field. ') + packet['reading_guide'].removeprefix(_ROW_GUIDE)}
+
+
 def compact_screening_rows(packet):
-    """Share column names across the transport table, preserving absent and null cells."""
+    """Share labels across candidates or put values beside their paths when shorter."""
     fields, rows = packet.get('fields'), packet.get('rows')
-    if not fields or not rows:
+    if (not fields or not rows or 'column_names' in packet
+            or not isinstance(packet.get('reading_guide'), str)):
         return packet
     columns = list(fields)
     indices = {name: position for position, name in enumerate(columns)}
     packed = []
     for row in rows:
         named = row['values']
+        if not isinstance(named, dict) or not named.keys() <= fields.keys():
+            return packet
         if len(named) == len(columns):
             packed.append({**row, 'values': [named[name] for name in columns]})
         else:
@@ -535,11 +567,15 @@ def compact_screening_rows(packet):
              'for its present values. Indices start at zero. A missing cell and a recorded null '
              'both indicate unavailable evidence. ')
     def size(value):
-        return len(json.dumps(value, separators=(',', ':'), ensure_ascii=False))
-    if size(packed) + size(columns) + len(guide) >= size(rows) * 0.8:
-        return packet
-    return {**packet, 'column_names': columns, 'rows': packed,
-            'reading_guide': guide + packet['reading_guide']}
+        return len(json.dumps(value, separators=(',', ':'), ensure_ascii=False).encode('utf-8'))
+    layout = {'fields': fields, 'rows': rows, 'reading_guide': packet['reading_guide']}
+    if size(packed) + size(columns) + len(guide) < size(rows) * 0.8:
+        layout.update(column_names=columns, rows=packed, reading_guide=guide + packet['reading_guide'])
+    alternate = _field_table(packet)
+    if alternate and size(alternate) < size(layout):
+        common = {k: v for k, v in packet.items() if k not in ('fields', 'rows', 'reading_guide')}
+        return {**common, **alternate}
+    return {**packet, **layout}
 
 
 def nested_packet(entries):
