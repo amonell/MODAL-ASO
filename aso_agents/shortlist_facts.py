@@ -192,6 +192,79 @@ def verified_phrases(catalog, ids, geometry):
     return phrases
 
 
+FIELD_LIMIT = 450
+_EXPLANATION_FIELDS = ('why_chosen', 'tradeoff', 'panel_role')
+_FACT_HANDLE = re.compile(r'\[\[F[1-9][0-9]*\]\]')
+
+
+def _initial_capital(text):
+    return text[0].upper() + text[1:]
+
+
+def _proposed_fields(response):
+    """Read fields as submitted, before checking the reply against its schema."""
+    if not isinstance(response, dict):
+        return
+    for key in ('issues', 'recommendations'):
+        items = response.get(key)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            owner = item.get('candidate_id')
+            if key == 'issues':
+                yield owner, item.get('field'), item.get('replacement')
+            else:
+                for field in _EXPLANATION_FIELDS:
+                    yield owner, field, item.get(field)
+
+
+def phrase_space(payload):
+    """Advise writers about displayed lengths. Never alter or approve their evidence."""
+    phrases = payload.get('verified_phrases')
+    if not phrases:
+        return {}
+    sizes = {handle: len(fact['text']) for handle, fact in phrases.items()}
+    result = {'field_limit': FIELD_LIMIT, 'characters_by_handle': sizes}
+
+    def own(owner, handles):
+        return handles and all(h in phrases and phrases[h]['candidate_id'] == owner for h in handles)
+
+    # Report combinations only where the source checker actually requires them.
+    room = {}
+    for owner, fields in payload.get('required_count_handles', {}).items():
+        for field, handles in fields.items():
+            if own(owner, handles):
+                room.setdefault(owner, {})[field] = FIELD_LIMIT - sum(sizes[h] for h in handles)
+    if room:
+        result['remaining_after_required'] = room
+
+    # Count a repeated marker every time. Avoid constructing an expanded copy
+    # of an untrusted draft, even for a long string of repeated markers.
+    proposals = (('review_corrections', {'issues': payload.get('review_corrections')}),
+                 ('previous_response', payload.get('previous_response')))
+    for source, response in proposals:
+        for owner, field, value in _proposed_fields(response):
+            if field not in _EXPLANATION_FIELDS or not isinstance(value, str):
+                continue
+            text = _canonical_handles(value)
+            handles = _FACT_HANDLE.findall(text)
+            if not own(owner, handles) or has_fact_marker(_FACT_HANDLE.sub('', text)):
+                continue
+            used = sum(sizes[h] for h in handles)
+            if text.lstrip().startswith(handles[0]):
+                first = phrases[handles[0]]['text']
+                used += len(_initial_capital(first)) - len(first)
+            length = len(text) - sum(map(len, handles)) + used
+            if length > FIELD_LIMIT:
+                result.setdefault('over_limit', []).append({
+                    'source': source, 'candidate_id': owner, 'field': field,
+                    'expanded_characters': length, 'shorten_by': length - FIELD_LIMIT,
+                    'remaining_for_other_text': FIELD_LIMIT - used})
+    return result
+
+
 def render_phrases(item, phrases):
     """Expand only this molecule's handles and retain exact comparison citations."""
     errors = []
@@ -201,7 +274,7 @@ def render_phrases(item, phrases):
     rendered = {}
     evidence = list(item['evidence_paths'])
     comparisons = list(item['comparison_evidence'])
-    for field in ('why_chosen', 'tradeoff', 'panel_role'):
+    for field in _EXPLANATION_FIELDS:
         location = f'{owner}/{field}'
         value = _canonical_handles(item[field])
         parts = value.split('[[')
@@ -224,7 +297,7 @@ def render_phrases(item, phrases):
                 continue
             phrase = fact['text']
             if not ''.join(output).strip():
-                phrase = phrase[0].upper() + phrase[1:]
+                phrase = _initial_capital(phrase)
             output.extend((phrase, tail))
             for ref in fact['sources']:
                 if ref['candidate_id'] == owner:
@@ -235,9 +308,9 @@ def render_phrases(item, phrases):
         if has_fact_marker(rendered[field]):
             errors.append(f'{location} contains an unresolved fact marker. Use an exact verified phrase or plain prose.')
         length = len(rendered[field])
-        if length > 450:
-            errors.append(f'{location} expands to {length} characters. Shorten it to 450 or fewer. '
-                          f'Remove at least {length - 450} characters after expanding the supplied phrases.')
+        if length > FIELD_LIMIT:
+            errors.append(f'{location} expands to {length} characters. Shorten it to {FIELD_LIMIT} or fewer. '
+                          f'Remove at least {length - FIELD_LIMIT} characters after expanding the supplied phrases.')
     if not errors:
         item.update(rendered, evidence_paths=evidence, comparison_evidence=comparisons)
     return errors
