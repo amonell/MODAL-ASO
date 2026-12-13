@@ -157,6 +157,16 @@ original page still receives its assigned check. The independent reviewer can wi
 an unsupported filter and replace the comparison from valid queries. The reviewer can request additional evidence and reuses existing query results
 when correcting only membership. A replacement can use the combined capacity of
 the original comparison and its additional alternatives.
+
+When two queries overlap, the reviewer can specify a cumulative number of
+distinct entries with `fill_to_distinct`. For example, requesting totals of
+10 and then 15 asks the second query to contribute five new entries. The count
+includes any individual picks and fixed-size slices supplied first. Each query
+must reach its own total in the saved order. If it falls short, the program
+asks for a correction. It never picks substitutes from another query. The
+reviewer sees the exact list before approval. A replacement still requires
+independent sources and evidence for each individual pick.
+
 If an interrupted response uses the initial attempt, the first complete decision
 can still correct a validation error once using the evidence already available.
 When OpenRouter returns a temporary server error during exploration, the reviewer

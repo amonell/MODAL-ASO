@@ -112,10 +112,12 @@ Choose the comparison pool with query_slices: each slice names a returned set_id
 an offset and a take count in its stored sorted order. For example, offset=0 and
 take=48 selects its first 48 members exactly. This avoids copying long ID lists.
 Use candidate_ids for a few individually chosen additions; otherwise use [].
-When combining individuals or overlapping slices, the last slice can use
-fill_to_distinct instead of take. That number is the desired total of distinct
-members in this decision. It fills in the selected set's stored order from offset,
-skipping members already chosen. You will see the exact resulting membership for approval.
+When combining individuals or overlapping slices, use fill_to_distinct for the
+desired cumulative number of distinct members, including individual picks.
+Give any take slices first. Then one or more fill_to_distinct slices can reach
+increasing totals. Each must reach its own total from its set in stored order,
+starting at offset and skipping previously selected members. The independent
+reviewer will see the exact membership.
 The combined membership must fit working_limit. Aim for
 32 to 64 alternatives when that many match the chosen criteria. This pool supports
 the later final panel; a four-ASO request still benefits from a larger comparison.
@@ -164,9 +166,11 @@ and do not count against that additions limit. working_limit belongs to the init
 comparison proposal, whose final research panel is chosen in a later step.
 Use additional_query_slices to restore members from a stored query without copying
 their IDs; use an empty array when no such additions are needed.
-For a replacement, use fill_to_distinct on the final slice to reach the desired
-number of unique comparison members including your individual picks and earlier
-slices. For additions this count covers only the IDs and slices in this decision.
+For a replacement, inspect each individual pick. After any take slices, use
+fill_to_distinct on one or more final slices for increasing cumulative totals.
+Each slice must reach its own total in stored order from offset, counting each
+individual pick and earlier member once. For additions the total covers only
+the IDs and slices in this decision.
 Return reviewed_outsider_ids naming every supplied outsider exactly once. strategy_supported
 means the strategy and criteria are defensible after those additions. If assumptions
 remain invalid, set strategy_supported=false with concrete blocking_issues; the full-library reviewer
@@ -430,9 +434,12 @@ def _session(phase, payload, index, directory, configuration):
             if not outsiders <= inspected:
                 needs_queries = True
                 errors.append('Retrieve comparison or source evidence for every supplied outsider before approving.')
-            if withdrawn and not set(response['additional_candidate_ids']) <= inspected:
+            uninspected = set(response['additional_candidate_ids']) - inspected - unknown
+            if withdrawn and uninspected:
                 needs_queries = True
-                errors.append('Inspect individually chosen replacement candidates or select them from independent query slices.')
+                errors.append('Inspect these individual replacement IDs with compare_candidates or '
+                              'read_candidate_evidence, or remove them and use independent query slices. '
+                              'Missing evidence for ' + ', '.join(sorted(uninspected)) + '.')
             if response['strategy_supported'] == bool(response['blocking_issues']):
                 errors.append('strategy_supported must agree with blocking_issues. Put ordinary measurement gaps in caveats.')
         return errors
@@ -486,7 +493,8 @@ def _session(phase, payload, index, directory, configuration):
             state['submitted_decision'] = previous_submission
         elif not correction and _uses_fill(candidate):
             from .shortlist_review import _call
-            members = _response_ids(candidate, index)
+            origins = _member_origins(candidate, index)
+            members = list(origins)
             before = _response_ids(response, index)
             preview = {'goal': payload['goal'], 'phase': phase, 'decision': candidate,
                 'ordered_members': members, 'distinct_count': len(members),
@@ -495,6 +503,8 @@ def _session(phase, payload, index, directory, configuration):
                 'changed_member_evidence': screening_packet(list(project(index,
                     [key for key in members if key not in before], candidate['attribute_ids']).values()),
                     local_ids=False) if set(members) - set(before) else None}
+            if sum('fill_to_distinct' in part for part in _slices(candidate)) > 1:
+                preview['member_origins'] = list(origins.values())
             approval = _call('membership_confirmation', preview,
                 obj({'approve': {'type': 'boolean'}, 'reason': SUMMARY}), lambda value: [],
                 directory, configuration)
@@ -555,6 +565,11 @@ def _member_origins(response, index):
     for pick, key in enumerate(individuals):
         members.setdefault(key, {'candidate_id': key, 'set_id': None, 'source_index': pick, 'slice_index': None})
     slices = _slices(response)
+    first_fill = next((i for i, part in enumerate(slices) if 'fill_to_distinct' in part), len(slices))
+    if any('take' in part for part in slices[first_fill:]):
+        raise ValueError('Put take slices first. Use fill_to_distinct only on the final slice '
+                         'or a series of final slices with increasing totals.')
+    previous_total = None
     for position, item in enumerate(slices):
         ordered = index.ordered_sets.get(item['set_id'])
         if ordered is None:
@@ -567,8 +582,12 @@ def _member_origins(response, index):
             target = None
         else:
             target = item['fill_to_distinct']
-            if position != len(slices) - 1 or len(members) > target or offset >= len(ordered):
-                raise ValueError('Use fill_to_distinct only on the final slice, with a valid offset and a total covering all earlier picks.')
+            if previous_total is not None and target <= previous_total:
+                raise ValueError(f'Each fill_to_distinct total must increase. Already selected {previous_total} distinct members.')
+            if len(members) > target or offset >= len(ordered):
+                raise ValueError(f'Use a fill_to_distinct total covering all {len(members)} earlier picks '
+                                 f'and a valid offset within the {len(ordered)} stored results.')
+            previous_total = target
             end = len(ordered)
         for source_index in range(offset, end):
             if target is not None and len(members) == target:
@@ -577,7 +596,8 @@ def _member_origins(response, index):
             members.setdefault(key, {'candidate_id': key, 'set_id': item['set_id'],
                                      'source_index': source_index, 'slice_index': position})
         if target is not None and len(members) < target:
-            raise ValueError(f'The chosen slice reached {len(members)} distinct members out of {target} requested. Choose another approved slice or offset.')
+            raise ValueError(f'Slice {position + 1} reached {len(members)} distinct members out of {target} requested. '
+                             'Choose another approved slice, offset or total for this step.')
     return members
 
 

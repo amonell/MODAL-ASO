@@ -487,7 +487,10 @@ the decision. Return only a JSON object containing the summary field."""
         return """Confirm the exact comparison members realized from the independent
 reviewer's kept queries, chosen offsets and individual picks. Check the distinct total
 and any members introduced to resolve overlap. Decline if these members or their sources
-depart from that decision. The complete query history is supplied for provenance.
+depart from that decision. For multiple cumulative totals, verify each step
+using member_origins. Indexes start at zero. A null slice_index denotes an
+individual pick. Each query contributes previously unselected members in order.
+The complete query history is supplied for provenance.
 An exploratory alternative can differ from a lead pick. Give one short reason."""
     if kind == 'membership_origin_review':
         return """Independently decide whether the original membership objection still stands.
