@@ -1348,3 +1348,56 @@ def test_shared_prefix_collision_does_not_change_the_value_for_other_rows():
     assert packet["fact_values"][common]["shared"] == {}
     assert packet["fact_values"][descendants["present"]]["available_for"] == [0]
     assert rows == untouched
+
+
+def test_reuse_one_path_index_before_splitting_a_large_comparison(tmp_path, fake_model, monkeypatch):
+    from aso_agents.shortlist_evidence import indexed_packet, nested_packet, screening_packet
+
+    # Many changing measurements have exactly the same labels in every record.
+    # A nested layout still repeats each label for every ID.
+    entries = []
+    for i in range(12):
+        facts = {f"/context/measurements/recorded_value_{j}": j + i for j in range(50)}
+        if i % 2 == 0:
+            facts["/metric~1a/~0key"] = None if i == 0 else False
+        facts["/variant"] = 0.0 if i == 3 else 0
+        entries.append({"id": f"row_{i}", "eligible": True, "facts": facts})
+    original = deepcopy(entries)
+
+    def size(packet):
+        return len(json.dumps(packet, separators=(",", ":")))
+
+    indexed = indexed_packet(entries)
+    cap = size(indexed)
+    assert size(screening_packet(entries, include_provenance=True, local_ids=False)) > cap
+    assert size(nested_packet(entries)) > cap
+    monkeypatch.setattr(review, "MAX_PACKET_CHARACTERS", cap)
+    catalog = {row["id"]: row for row in entries}
+    order, _, levels = review._rank_detailed(catalog, {}, tmp_path, {})
+    assert set(order) == set(catalog)
+    assert len(levels) == 1
+    call, = [args[1] for args in fake_model if args[0] == "rank"]
+    assert call["review_scope"]["is_final_comparison"] and call["evidence"] == indexed
+    data = indexed["fact_values"][indexed["path_index"]["metric/a"]["~key"]]
+    assert data["available_for"] == [0, 2, 4, 6, 8, 10]
+    assert data["shared"] is False and data["overrides"] == {"0": None}
+    variant = indexed["fact_values"][indexed["path_index"]["variant"]]
+    assert type(variant["shared"]) is int and type(variant["overrides"]["3"]) is float
+    assert entries == original
+
+
+def test_split_when_no_detailed_representation_fits(monkeypatch):
+    from aso_agents.shortlist_evidence import indexed_packet, nested_packet, screening_packet
+
+    entries = [{"id": str(i), "facts": {"/data": str(i) * 2000}} for i in range(4)]
+    cap = 6000
+    monkeypatch.setattr(review, "MAX_PACKET_CHARACTERS", cap)
+
+    def size(packet):
+        return len(json.dumps(packet, separators=(",", ":")))
+
+    table = screening_packet(entries, include_provenance=True, local_ids=False)
+    assert all(size(packet) > cap for packet in [table, nested_packet(entries), indexed_packet(entries)])
+    groups = review._batches(entries, packet_builder=review._ranking_packet)
+    assert groups == [entries[:2], entries[2:]]
+    assert all(size(review._ranking_packet(group)) <= cap for group in groups)

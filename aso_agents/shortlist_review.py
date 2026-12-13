@@ -1257,13 +1257,19 @@ def _rank(catalog, context, directory, configuration, *, preselected=False):
 
 
 def _ranking_packet(entries):
-    """Keep the original table when it fits. Try sharing path prefixes before splitting."""
+    """Prefer readable rows, then shared prefixes, then a single index of source paths."""
+    def fits(packet):
+        return len(json.dumps(packet, separators=(',', ':'))) <= MAX_PACKET_CHARACTERS
+
     table = screening_packet(entries, include_provenance=True, local_ids=False)
-    if len(json.dumps(table, separators=(',', ':'))) <= MAX_PACKET_CHARACTERS:
+    if fits(table):
         return table
-    # Both encodings carry the same source facts. A tree can compare the
-    # whole group at once even when repeating long column names cannot.
-    return nested_packet(entries)
+    tree = nested_packet(entries)
+    if 'path_index' in tree or fits(tree):
+        return tree
+    # A tree with many different values still repeats every field name
+    # for every ID. Give each path once before splitting the comparison.
+    return indexed_packet(entries)
 
 
 def _rank_detailed(catalog, context, directory, configuration, *, total_molecules=None):
