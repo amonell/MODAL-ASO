@@ -16,12 +16,13 @@ from pathlib import Path
 import time
 
 from .artifact_io import write_json
+from .shortlist_timing import ReviewTiming, timed_component
 from .shortlist_facts import apply_mismatch_findings, mismatch_citation_findings, render_phrases, sourced_audit_edit, verified_phrases
 from .candidate_presentation import molecule_key
 from .splice_recommendations import finite_number
 from .shortlist_evidence import (citation, clean, compact_packet, compact_screening_rows, digest,
     evidence_catalog, fact_value, indexed_packet, molecule_id, nested_packet, panel_binding_geometry, review_context,
-    screening_packet)
+    review_digests, screening_packet)
 
 VERSION = 'evidence-reviewed-shortlist/3'
 MODEL = DEFAULT_MODEL
@@ -659,6 +660,30 @@ def _replace_identifiers(text, mapping):
     return ''.join(result)
 
 
+class _UnreadableReply(Exception):
+    """Carry the returned call IDs across a decoding failure without retaining the reply."""
+
+    def __init__(self, metadata):
+        super().__init__('unreadable_review_reply')
+        self.metadata = metadata
+
+
+def _decode_reply(result):
+    metadata = []
+    for item in result.responses:
+        if isinstance(item, dict):
+            envelope = item.get('response') if isinstance(item.get('response'), dict) else item
+            metadata.append({key: envelope[key] for key in ('id', 'model', 'usage', 'usage_summary', 'status') if key in envelope})
+    try:
+        if not isinstance(result.final_output, str):
+            if isinstance(result.final_output, dict) and result.final_output.get('reason') == 'max_output_tokens':
+                raise ReviewTokenLimit('generation_budget_exhausted')
+            raise ReviewUnavailable('non_text_model_response')
+        return json.loads(result.final_output), metadata
+    except (ReviewUnavailable, ValueError, RecursionError) as exc:
+        raise _UnreadableReply(metadata) from exc
+
+
 def _model_call(kind, payload, schema):
     from agents import Agent, ModelSettings, Runner
     from .structured_outputs import portable_strict_json_schema
@@ -691,11 +716,7 @@ def _model_call(kind, payload, schema):
                 'strict': True, 'schema': portable_strict_json_schema(schema)}}}))
     result = Runner._run_sync(agent, input=json.dumps({key: value for key, value in wire_payload.items()
         if key != '_generation_token_budget'}, ensure_ascii=False, separators=(',', ':')), max_steps=1)
-    if not isinstance(result.final_output, str):
-        if isinstance(result.final_output, dict) and result.final_output.get('reason') == 'max_output_tokens':
-            raise ReviewTokenLimit('generation_budget_exhausted')
-        raise ReviewUnavailable('non_text_model_response')
-    response = json.loads(result.final_output)
+    response, metadata = _decode_reply(result)
     if kind == 'rank' and isinstance(response, dict):
         original_ids = {value: key for key, value in aliases.items()}
         for field in ('ordered_ids', 'preferred_ids'):
@@ -703,11 +724,6 @@ def _model_call(kind, payload, schema):
                 response[field] = [original_ids.get(key, key) if isinstance(key, str) else key for key in response[field]]
         if isinstance(response.get('summary'), str):
             response['summary'] = _replace_identifiers(response['summary'], original_ids)
-    metadata = []
-    for item in result.responses:
-        if isinstance(item, dict):
-            envelope = item.get('response') if isinstance(item.get('response'), dict) else item
-            metadata.append({key: envelope[key] for key in ('id', 'model', 'usage', 'usage_summary', 'status') if key in envelope})
     return response, metadata
 
 
@@ -737,6 +753,7 @@ def _validate(response, schema, check):
     return errors
 
 
+@timed_component
 def _call(kind, payload, schema, check, directory, configuration):
     """Repair boundedly; only verified successful components are reused."""
     key = digest({'version': VERSION, 'kind': kind, 'payload': payload,
@@ -783,6 +800,7 @@ def _call(kind, payload, schema, check, directory, configuration):
     for _ in range(ATTEMPTS):
         started = time.monotonic()
         split_batch = False
+        metadata = []
         request = {**payload, 'output_schema': schema, '_generation_token_budget': budget}
         if errors:
             request.update(corrections_needed=errors, previous_response=response)
@@ -796,7 +814,15 @@ def _call(kind, payload, schema, check, directory, configuration):
             raise
         except Exception as exc:
             # Exception text can contain a provider's echoed input or credentials.
+            if isinstance(exc, _UnreadableReply):
+                metadata, exc = exc.metadata, exc.__cause__
             attempts.append({'error_type': type(exc).__name__, 'generation_token_budget': budget})
+            # No response ID is available for a failure before a reply arrived.
+            # Never copy raw provider output or exception messages into receipts.
+            returned = [{k: m[k] for k in ('id', 'model', 'status') if isinstance(m.get(k), str)}
+                        for m in metadata if isinstance(m, dict) and isinstance(m.get('id'), str) and m['id']]
+            if returned:
+                attempts[-1]['model_metadata'] = returned
             errors = ['The preceding response was unavailable or malformed. Return the required JSON.']
             if isinstance(exc, ReviewTokenLimit):
                 split_batch = can_split
@@ -1826,6 +1852,7 @@ def recommend_panel(pool, goal, directory, *, select_panel, allow_model_calls=Fa
     Rendering never starts a model. The report execution stage explicitly enables
     review; subsequent exports consume a matching accepted run-local result.
     """
+    started = time.monotonic()
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     if review_strategy not in {'auto', 'exhaustive'}:
@@ -1835,9 +1862,9 @@ def recommend_panel(pool, goal, directory, *, select_panel, allow_model_calls=Fa
         context['request_text'] = request_text.strip()
     eligible = [deepcopy(row) for row in pool
                 if (row.get('candidate_assessment') or {}).get('selection_eligible') is True]
-    identity = digest({'version': VERSION, 'pool': clean(pool), 'goal': context,
-        'implementation_basis': 'worker_import_snapshot',
-        'implementation': _IMPLEMENTATION_FINGERPRINT, 'review_strategy': review_strategy})
+    identity, pool_sha256 = review_digests(pool, version=VERSION, goal=context,
+        implementation_basis='worker_import_snapshot',
+        implementation=_IMPLEMENTATION_FINGERPRINT, review_strategy=review_strategy)
     if skip_shortlist:
         # Skip before reviewer configuration, cached recommendations, evidence
         # paging, ranking and explanation. Native selection still enforces the
@@ -1860,7 +1887,6 @@ def recommend_panel(pool, goal, directory, *, select_panel, allow_model_calls=Fa
             from .runtime_warnings import emit_progress
             emit_progress('Skipping model-based shortlist review; retaining the provisional panel.')
         return selected, selection, review
-    catalog = evidence_catalog(pool)
     path = directory / 'recommendation_review.json'
     saved = _read(path)
     configured_reviewer = None
@@ -1901,11 +1927,14 @@ def recommend_panel(pool, goal, directory, *, select_panel, allow_model_calls=Fa
     if not allow_model_calls:
         return fallback, fallback_selection, pending
     configuration = configured_reviewer
+    timer = ReviewTiming(directory, identity, configuration, started)
+    status = 'interrupted'
     try:
         from .llm_provider import get_provider_config
         config = get_provider_config(require_credentials=False)
         configuration = _review_configuration(config)
         review_details = {}
+        catalog = evidence_catalog(pool)
         entries = [entry for entry in catalog.values() if entry['eligible']]
         use_query = (review_strategy == 'auto' and goal.get('shortlist_size_preference') != 'all_eligible'
             and (len(entries) > SCREEN_THRESHOLD or len(json.dumps(
@@ -1981,7 +2010,7 @@ def recommend_panel(pool, goal, directory, *, select_panel, allow_model_calls=Fa
                 review_details.get('compared_ids', positions)), 'review_levels': levels,
             'source_evidence_reviews': {key: entry['evidence_review'] for key, entry in catalog.items()
                                        if entry.get('evidence_review')},
-            'selection_constraints': clean(selection), 'pool_sha256': digest(clean(pool)), **review_details}
+            'selection_constraints': clean(selection), 'pool_sha256': pool_sha256, **review_details}
         if use_query:
             result['ordering_scope'] = ('Reviewed alternatives appear first; remaining available ASOs retain their saved order.')
         write_json(path, {'status': 'completed', 'input_sha256': identity, 'result': result,
@@ -1992,6 +2021,7 @@ def recommend_panel(pool, goal, directory, *, select_panel, allow_model_calls=Fa
         for row in selected:
             row.pop('_recommendation_order', None)
             row['recommendation_review'] = reasons[molecule_id(row)]
+        status = 'completed'
         return selected, selection, {**result, 'status': 'completed', 'receipt_path': str(path)}
     except Exception as exc:
         # Reports and complete pools remain available during provider failures.
@@ -2005,4 +2035,7 @@ def recommend_panel(pool, goal, directory, *, select_panel, allow_model_calls=Fa
             'provisional_molecule_count': provisional_count,
             'reviewer': configuration, 'receipt_path': str(path)}
         write_json(path, {'input_sha256': identity, **review})
+        status = 'unavailable'
         return fallback, fallback_selection, review
+    finally:
+        timer.finish(status)

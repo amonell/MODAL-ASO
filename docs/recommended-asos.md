@@ -86,6 +86,13 @@ An explicit retry resumes the last audited draft with another bounded correction
 pass. Each resumed draft is checked against the complete evidence again. A repair
 must change the flagged text or its supporting citations before it can advance.
 
+For a failed component attempt, check `model_metadata` in its receipt under
+`recommendation_review/components/`. When a provider returned an ID, you can
+match it to the call trace even if the reply was unreadable or incomplete.
+The receipt keeps the error type and returned IDs without storing the rejected
+raw reply or provider error message. A missing ID leaves the charge unknown.
+An ID alone cannot establish that an answer passed review.
+
 Batch requests respect the provider's existing admission limits. With transport
 retries enabled, the default OpenRouter admission resource has one slot. Operators
 can set `ASO_RESOURCE_LIMIT_LLM_TRANSPORT_OPENROUTER` to a bounded concurrency suited
@@ -150,3 +157,32 @@ packet. Mismatch arrays supply a separate
 arithmetic table for each bin, with missing values retained.
 Reopening the report stays
 offline. New installations generate their own index from their run's evidence.
+
+### Measure review time
+
+Each review invocation that starts work writes a timing receipt under
+`recommendation_review/timings/`. From a source checkout, summarize saved runs with
+`python scripts/summarize_shortlist_timings.py RUN_DIRECTORY [RUN_DIRECTORY ...]`.
+The summary gives completion counts, median end-to-end time for completed reviews,
+the slowest completed review and the number completed in under five minutes.
+
+Use `by_input_and_reviewer` to compare repeats of one library with the same
+model and settings. The input identifier includes the review implementation,
+goal and library. Changing any of these or a reviewer setting starts a new
+group. The top-level `groups` combines all supplied directories by attempt
+type. A combined median can hide a slower library.
+
+Check `completed` against `attempts` before quoting a median. For instance,
+if two of three reviews finished, the median describes those two reviews.
+The status counts and the individual receipts retain the third attempt.
+The five-minute count includes completed reviews taking less than 300 seconds.
+For each stage, `completed_using_stage` gives the number of completed reviews
+that contributed to its median. A stage that was never used has no median.
+
+Filtering, independent challenge, ranking, explanation and evidence audits each have
+a wall time when used. Overlapping components within a stage count once. Other wall
+time includes local preparation and selection outside the measured components.
+First attempts, subsequent attempts for the same input and reviewer, and runs with
+pre-existing receipts of unknown timing history have separate summaries.
+An unfinished receipt retains its starting status. Reading a cached panel creates
+no timing attempt.

@@ -5,8 +5,9 @@ from pathlib import Path
 import time
 
 from .artifact_io import write_json
-from .shortlist_evidence import digest, fact_value, screening_packet
+from .shortlist_evidence import catalog_digest, compact_screening_rows, digest, fact_value, screening_packet
 from .shortlist_query import CandidateIndex, VERSION, normalized_path
+from .shortlist_timing import timed_component
 
 
 class ExplorationExhausted(ValueError):
@@ -280,6 +281,7 @@ def _run_model(phase, payload, index, records, save, configuration):
     return json.loads(result.final_output), result.responses
 
 
+@timed_component
 def _session(phase, payload, index, directory, configuration):
     from jsonschema import Draft7Validator
     from .shortlist_review import RUBRIC, _instructions
@@ -648,7 +650,7 @@ def explore(catalog, context, directory, configuration, reserve_ids):
         and ('number' in field['kinds'] or '/candidate_assessment/' in field['path'])]
     descriptors = sorted(descriptors, key=lambda field: (len(field['path']), field['path']))[:120]
     payload = {'goal': context, 'working_limit': limit, 'library_count': len(index.ids),
-        'input_sha256': digest({key: entry['facts'] for key, entry in catalog.items()}),
+        'input_sha256': catalog_digest(catalog),
         'attribute_directory_preview': descriptors, 'attribute_count': len(index.fields),
         'constraint_reserve_ids': list(reserve_ids)}
     basic_names = {'gc_fraction', 'length', 'predicted_inhibition_percent', 'isoform_hit_count',
@@ -679,7 +681,7 @@ def explore(catalog, context, directory, configuration, reserve_ids):
         _progress(directory, message,
                   phase='challenging', total=len(outside))
         outside_projection = project(index, outside, attributes)
-        outside_evidence = screening_packet(list(outside_projection.values()), local_ids=False)
+        outside_evidence = compact_screening_rows(screening_packet(list(outside_projection.values()), local_ids=False))
         # Supply all source excerpts in one shared-column packet. Oversized
         # comparisons stay available through bounded individual tool pages.
         if len(json.dumps(outside_evidence, separators=(',', ':'))) <= 180000:

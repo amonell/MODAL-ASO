@@ -278,3 +278,45 @@ def test_invalid_scopes_identify_all_affected_predicates_and_sorting_fields():
         assert spec['field_id'] in str(caught.value)
         assert next(iter(data.column(spec['field_id'])['scopes'])) in str(caught.value)
     assert not data.operations
+
+
+def test_index_reuses_field_paths_without_sharing_eligibility_or_observations():
+    from aso_agents import shortlist_query as q
+    eligible = "/contexts/0/candidate_assessment/selection_eligible"
+    amount = "/contexts/0/amount"
+    marker = "/contexts/0/record_id"
+    bins = "/contexts/0/observations"
+
+    def entry(flag, value, series):
+        return {"eligible": True, "facts": {
+            eligible: flag, amount: value, marker: "801", bins: series,
+            "/contexts/1/candidate_assessment/selection_eligible": not flag,
+            "/contexts/1/extra": value,
+        }}
+
+    catalog = {
+        "a": entry(False, "800", ["omit"]),
+        "b": entry(True, "0", [None, 0]),
+        "c": entry(True, None, ["text", "0"]),
+        "d": entry(False, "category", ["omit"]),
+    }
+    snapshot = deepcopy(catalog)
+    q._source_parts.cache_clear()
+    first = q.CandidateIndex(catalog)
+    seen = {field["path"]: field for field in first.fields.values()}
+    assert seen["/contexts/[]/amount"]["kinds"] == {"number"}
+    assert seen["/contexts/[]/amount"]["available_molecule_count"] == 1
+    assert seen["/contexts/[]/record_id"]["kinds"] == {"category"}
+    assert seen["/contexts/[]/extra"]["kinds"] == {"number", "category"}
+    assert seen["/contexts/[]/observations/0"]["available_molecule_count"] == 0
+    assert seen["/contexts/[]/observations/1"]["available_molecule_count"] == 1
+    assert seen["/contexts/[]/observations/[]"]["kinds"] == {"number", "category"}
+    assert catalog == snapshot
+    info = q._source_parts.cache_info()
+    assert info.hits > 0 and info.maxsize is not None
+
+    second = q.CandidateIndex({"x": entry(True, "category", [None, None])})
+    by_path = {field["path"]: field for field in second.fields.values()}
+    assert by_path["/contexts/[]/amount"]["kinds"] == {"category"}
+    assert "/contexts/[]/extra" not in by_path
+    assert seen["/contexts/[]/amount"]["kinds"] == {"number"}

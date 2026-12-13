@@ -631,11 +631,20 @@ def test_failure_is_bounded_across_report_stages_and_explicit_retry_resumes(tmp_
     monkeypatch.setattr(review, '_model_call', model)
     _, _, resumed = run(rows, tmp_path, {'candidate_limit': 2}, retry_failed=True)
     assert resumed['status'] == 'completed'
+    from scripts.summarize_shortlist_timings import summarize
+    timings = summarize([tmp_path, tmp_path])
+    assert timings['groups']['first']['statuses'] == {'unavailable': 1}
+    assert timings['groups']['continuation']['statuses'] == {'completed': 1}
+    second = timings['groups']['continuation']['slowest_completed']
+    assert second['attempt'] == 2
+    assert {'ranking', 'explanation', 'evidence_audit'} <= second['stage_wall_seconds'].keys()
+    assert all(0 <= value <= second['wall_seconds'] for value in second['stage_wall_seconds'].values())
 
 
 def test_completed_review_reopens_offline_and_evidence_change_invalidates_it(tmp_path, fake_model, monkeypatch):
     rows = pool(); first, _, receipt = run(rows, tmp_path, {'candidate_limit': 2})
     monkeypatch.setattr(review, '_model_call', lambda *a: pytest.fail('Must reuse accepted result'))
+    monkeypatch.setattr(review, 'evidence_catalog', lambda *a: pytest.fail('Export rebuilt the full evidence catalog'))
     again, _, saved = review.recommend_panel(rows, {'candidate_limit': 2}, tmp_path,
         select_panel=selector(tmp_path), allow_model_calls=False, review_strategy='exhaustive')
     assert again == first and saved['status'] == 'completed'
@@ -643,6 +652,12 @@ def test_completed_review_reopens_offline_and_evidence_change_invalidates_it(tmp
     _, _, changed = review.recommend_panel(rows, {'candidate_limit': 2}, tmp_path,
         select_panel=selector(tmp_path), allow_model_calls=False, review_strategy='exhaustive')
     assert changed['status'] == 'pending'
+    assert len(list((tmp_path / 'recommendation_review' / 'timings').glob('*.json'))) == 1
+
+
+def test_parallel_shortlist_components_count_wall_time_once():
+    from aso_agents.shortlist_timing import union_seconds
+    assert union_seconds([(1, 4), (2, 3), (3, 5), (6, 7)]) == 5
 
 
 def test_returning_to_default_model_rechecks_an_earlier_provider_review(tmp_path, fake_model, monkeypatch):

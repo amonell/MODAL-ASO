@@ -31,11 +31,60 @@ def clean(value):
     return value
 
 
+def review_digests(pool, **metadata):
+    """Hash both the review input and its cleaned pool in one pass.
+
+    Use the same canonical JSON as digest(), encoding one complete row at
+    a time. Only the pool's array bytes contribute to the second hash.
+    """
+    encode = json.JSONEncoder(sort_keys=True, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode
+    review, library = hashlib.sha256(b'{'), hashlib.sha256()
+
+    def both(block):
+        review.update(block)
+        library.update(block)
+
+    for i, name in enumerate(sorted([*metadata, 'pool'])):
+        if i:
+            review.update(b',')
+        review.update(encode(name).encode())
+        review.update(b':')
+        if name == 'pool':
+            both(b'[')
+            for index, row in enumerate(pool):
+                if index:
+                    both(b',')
+                both(encode(clean(row)).encode())
+            both(b']')
+        else:
+            review.update(encode(metadata[name]).encode())
+    review.update(b'}')
+    return review.hexdigest(), library.hexdigest()
+
+
+def catalog_digest(catalog):
+    """Hash the canonical map of string molecule IDs to their complete facts."""
+    encode = json.JSONEncoder(sort_keys=True, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode
+    result = hashlib.sha256(b'{')
+    for i, key in enumerate(sorted(catalog)):
+        if i:
+            result.update(b',')
+        result.update(encode(key).encode())
+        result.update(b':')
+        result.update(encode(catalog[key]['facts']).encode())
+    result.update(b'}')
+    return result.hexdigest()
+
+
 def molecule_id(row):
     return 'aso_' + digest(molecule_key(row))[:16]
 
 
 def fact_id(pointer):
+    # JSON strings have no structural separators. Use the same encoding as
+    # digest() without a streaming encoder for each short path.
+    if isinstance(pointer, str):
+        return 'f_' + hashlib.sha256(json.encoder.encode_basestring(pointer).encode()).hexdigest()[:12]
     return 'f_' + digest(pointer)[:12]
 
 
@@ -226,6 +275,35 @@ def _paging_scope(entries, ids=None):
         'Omitted facts are not negative findings. Original values remain authoritative for citations.'} if records else {}
 
 
+def _fact_groups(entries):
+    """Group equal columns in first-occurrence order, retaining the first value."""
+    groups = {}
+    if len(entries) == 1:
+        # Checking whether an entry needs paging is a frequent single-row
+        # operation. Every column has the same ID, so only its value can
+        # differ. Canonical JSON distinguishes e.g. false, 0 and 0.0.
+        entry = entries[0]
+        encode = json.JSONEncoder(sort_keys=True, ensure_ascii=False,
+                                  separators=(',', ':'), allow_nan=False).encode
+        for pointer, value in entry['facts'].items():
+            key = hashlib.sha256(encode(value).encode()).digest()
+            if key not in groups:
+                groups[key] = {'paths': [], 'values': {entry['id']: value}}
+            groups[key]['paths'].append(pointer)
+        return groups.values()
+
+    columns = defaultdict(dict)
+    for entry in entries:
+        for pointer, value in entry['facts'].items():
+            columns[pointer][entry['id']] = value
+    for pointer, values in columns.items():
+        key = digest(values)
+        if key not in groups:
+            groups[key] = {'paths': [], 'values': values}
+        groups[key]['paths'].append(pointer)
+    return groups.values()
+
+
 def compact_packet(entries, *, citation_numbers=False, include_overviews=False):
     """Fact columns use common values and exact per-ASO exceptions.
 
@@ -234,24 +312,17 @@ def compact_packet(entries, *, citation_numbers=False, include_overviews=False):
     """
     entries = _comparison_entries(entries)
     ids = [entry['id'] for entry in entries]
-    columns = defaultdict(dict)
-    for entry in entries:
-        for pointer, value in entry['facts'].items():
-            columns[pointer][entry['id']] = value
-    groups = {}
-    for pointer, values in columns.items():
-        key = digest(values)
-        if key not in groups:
-            groups[key] = {'paths': [], 'values': values}
-        groups[key]['paths'].append(pointer)
     facts, reference_number = [], 0
-    for group in groups.values():
+    for group in _fact_groups(entries):
         values = group.pop('values')
         paths = {}
         for path in group['paths']:
             reference_number += 1
             paths['f_' + str(reference_number) if citation_numbers else fact_id(path)] = path
         group['paths'] = paths
+        if len(values) == 1:
+            facts.append({**group, 'values_in_id_order': [values.get(k) for k in ids]})
+            continue
         frequencies = defaultdict(list)
         for key, value in values.items():
             frequencies[json.dumps(value, sort_keys=True, ensure_ascii=False)].append(key)
