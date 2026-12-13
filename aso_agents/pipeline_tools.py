@@ -6555,6 +6555,7 @@ def _compact_route_goal_for_report(goal: Any) -> Optional[Dict[str, Any]]:
         "csv_error",
         "selection_mode",
         "threshold_pass_count",
+        "threshold_checks",
         "fallback_selection_used",
         "fallback_positive_count",
         "warning",
@@ -6575,7 +6576,8 @@ def _compact_route_goal_for_report(goal: Any) -> Optional[Dict[str, Any]]:
     if count_int is not None:
         compact["status"] = "no_candidates_found" if count_int <= 0 else "candidates_found"
         if count_int <= 0 and not compact.get("warning"):
-            compact["warning"] = "No ASO candidates met the routing threshold for this goal."
+            from .route_checks import empty_route_reason
+            compact["warning"] = empty_route_reason(goal) or "No ASOs met all selection requirements for this goal."
     safeguards = goal.get("safeguards_applied")
     if isinstance(safeguards, list):
         compact["safeguard_count"] = len(safeguards)
@@ -6813,9 +6815,10 @@ def _build_branch_outcomes_for_report(
                 "reason": "Primary route viability is unresolved. The conditional fallback is pending.",
             }
         elif viability is False:
-            reason = "Steric routing completed, but no ASOs met the routing thresholds."
+            from .route_checks import no_panel_reason
+            reason = no_panel_reason(routing)
             if steric_skipped_summary:
-                reason = steric_skipped_summary + " Remaining steric jobs completed routing, but no ASOs met the routing thresholds."
+                reason = steric_skipped_summary + " " + reason
             outcomes["steric"] = {
                 "requested": True,
                 "status": "no_candidates_found",

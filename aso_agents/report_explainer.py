@@ -9,6 +9,8 @@ from aso_agents.reporting_contracts import generated_sequence_fields, exact_gene
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 from aso_agents.run_layout import resolve_run_path
+from aso_agents.route_checks import empty_route_reason, no_panel_reason
+from aso_agents.route_outcomes import primary_viability
 
 
 REPORT_TOOLTIP_TARGETS: Dict[str, str] = {
@@ -2529,6 +2531,7 @@ def _route_goal_rows(strategy_router: Dict[str, Any], run_root: Optional[Path], 
                 "confidence": goal.get("ranking_confidence"),
                 "csv_path": _relative_report_path(goal.get("csv_path") or goal.get("output_path"), run_root),
                 "rationale": goal.get("rationale"),
+                "empty_reason": empty_route_reason(goal),
             }
         )
     return rows
@@ -2684,6 +2687,8 @@ def _build_design_output_summary_markdown(report_payload: Dict[str, Any]) -> str
     generated_filter_trace = _run_artifact_json(run_root, "generated_filter_trace.json")
     strategy_router = _run_artifact_json(run_root, "strategy_router_summary.json")
     route_rows = _route_goal_rows(strategy_router, run_root)
+    no_splice_panel = bool(route_rows) and not gapmer and primary_viability(strategy_router) is False
+    first_has_candidates = bool(route_rows and (_as_int(route_rows[0].get("count")) or 0) > 0)
     binding_sets = report_payload.get("binding_region_candidate_sets") or {}
     has_requested_bindings = bool(binding_sets.get("sets"))
     splice_design = bool(route_rows or meta.get("run_splice_eval") or str(meta.get("intent")) == "splice_modulation")
@@ -2696,10 +2701,13 @@ def _build_design_output_summary_markdown(report_payload: Dict[str, Any]) -> str
     request_text = _run_request_text(run_root)
     if run_root and run_root.name:
         lines.append(f"Output folder: `{run_root.name}`.")
-    lines.append(
-        f"This run designed {modality} ASO candidates for {gene}"
-        f"{f' ({species})' if species else ''}, with intent `{intent}`."
-    )
+    if no_splice_panel:
+        lines.append(f"No {gene} ASOs qualified for the requested splice changes.")
+    else:
+        lines.append(
+            f"This run designed {modality} ASO candidates for {gene}"
+            f"{f' ({species})' if species else ''}, with intent `{intent}`."
+        )
     if context:
         lines.append(f"Target context: {_clean_report_sentence(context)}.")
     lines.append("")
@@ -2727,6 +2735,8 @@ def _build_design_output_summary_markdown(report_payload: Dict[str, Any]) -> str
                     "- `off_target_gene_count` counts distinct off-target genes. `Off_target_exact_count` is the workflow exact-hit count (inspect its count unit and source loci/gene lists); `repeat_hit_count_exact` counts alternate exact repeat loci. Do not equate loci, transcripts and genes.",
                 ]
             )
+    elif no_splice_panel:
+        lines.append("- The table describes the splice sites examined. No ASO passed all required checks.")
     elif splice_design:
         lines.extend(
             [
@@ -2772,9 +2782,10 @@ def _build_design_output_summary_markdown(report_payload: Dict[str, Any]) -> str
         emitted_path |= _append_report_file_line(
             lines,
             _run_artifact_path(run_root, "strategy_router_summary.json"),
+            "splice sites and selection checks" if no_splice_panel else
             "route-level ranking summary; start here for splice-switching route choice",
         )
-        if route_rows and not has_requested_bindings:
+        if first_has_candidates and not has_requested_bindings:
             emitted_path |= _append_report_file_line(
                 lines,
                 _stringify(route_rows[0].get("csv_path")),
@@ -2937,6 +2948,8 @@ def _build_design_output_summary_markdown(report_payload: Dict[str, Any]) -> str
             lines.append("- Review the recorded cross-species matches alongside selection ranks. Conservation is optional: candidates without a supported cross-species match remain eligible when they satisfy the other requested constraints. Missing species evidence remains unknown.")
         else:
             lines.append("- Cross-species sequence comparisons were outside this analysis.")
+    elif no_splice_panel:
+        lines.append("- The output contains no qualifying splice candidates. The raw predictions show what the model evaluated.")
     elif route_rows:
         router_rel = _run_artifact_path(run_root, "strategy_router_summary.json") or "artifacts/design/strategy_router_summary.json"
         routes_rel = _run_artifact_path(run_root, "strategy_routes") or "artifacts/design/strategy_routes"
@@ -2956,6 +2969,10 @@ def _build_design_output_summary_markdown(report_payload: Dict[str, Any]) -> str
                      "NA means no measured effect is available. A measured zero is shown numerically. "
                      "The scored table records the model, perturbation and reference for each new prediction.")
         lines.append("")
+        if len(strategy_router.get("goals") or []) > 1:
+            for route in route_rows:
+                if route["empty_reason"]:
+                    lines.extend([f"**{_stringify(route['goal_label']) or 'Splice site'}**. {route['empty_reason']}", ""])
 
     if gapmer:
         from .candidate_presentation import distinct_ranked_rows
@@ -2976,7 +2993,9 @@ def _build_design_output_summary_markdown(report_payload: Dict[str, Any]) -> str
         top_splice_rows = _top_splice_effect_candidates(rows, limit=8)
         if top_splice_rows:
             lines.append("## Strongest Raw Splice-Effect Rows")
-            lines.append("Use these as a signal check only; route CSV/XLSX files are the better final chooser views.")
+            lines.append("These rows show the largest predicted changes at any site. None qualified for the requested panel."
+                         if no_splice_panel else
+                         "These rows show model predictions. Use the selected panel to identify the final candidates.")
             lines.append("")
             lines.extend(_render_splice_effect_table(top_splice_rows))
             lines.append("")
@@ -3006,11 +3025,13 @@ def _build_design_output_summary_markdown(report_payload: Dict[str, Any]) -> str
             lines.append("Because this run required cross-species identity, do not promote candidates that lack the required species evidence even if their sequence metrics look good.")
         elif conservation["active"]:
             lines.append("Cross-species sequence matches contribute to the requested prioritization. Candidates can remain eligible when species references are unavailable.")
+    elif no_splice_panel:
+        lines.append(no_panel_reason(strategy_router))
     elif route_rows:
         lines.append(
             f"The splicing model groups {gene} ASOs by their predicted effect on splice-site use. Each group lists the ASO binding sites and the affected splice site."
         )
-        if route_rows:
+        if first_has_candidates:
             rationale = _stringify(route_rows[0].get("rationale"))
             if rationale:
                 lines.extend(["", "### Why this predicted response ranked first", "", rationale])
@@ -3025,6 +3046,8 @@ def _build_design_output_summary_markdown(report_payload: Dict[str, Any]) -> str
             continue
         status = _stringify(outcome.get("status")).lower()
         reason = _stringify(outcome.get("reason"))
+        if no_splice_panel and branch == "steric" and reason == no_panel_reason(strategy_router):
+            continue
         if status in {"no_candidates_after_constraints", "no_candidates_found", "skipped", "failed"} and reason:
             caveats.append(f"{_humanize_key(branch)}: {reason}")
     if caveats:

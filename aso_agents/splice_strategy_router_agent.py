@@ -13,6 +13,7 @@ from agents import Agent, ModelSettings, Runner, function_tool
 from aso_agents.parameter_constraints import evaluate_row_against_constraints
 from aso_agents.splice_recommendations import annotate_route_recommendation, RECOMMENDATION_FIELDS
 from aso_agents.splice_safeguards import DEFAULT_GUARD_TOLERANCE
+from aso_agents.route_checks import RouteChecks
 
 
 SHARED_CONTEXT_ABS_LIMIT = 0.2
@@ -1186,7 +1187,10 @@ def auto_threshold_constrained_site_metrics(
     selection_mode = "threshold"
     warning_text: Optional[str] = None
 
+    threshold_checks = RouteChecks()
     while threshold >= min_threshold - 1e-9:
+        # Keep only the last pass. Earlier passes inspect the same rows.
+        threshold_checks = RouteChecks()
         threshold_history.append({"threshold": threshold})
         selected_indices = []
         primary_reports = {}
@@ -1209,6 +1213,7 @@ def auto_threshold_constrained_site_metrics(
                 shared_covers_all=bool(shared_covers),
                 configured_guard_labels=configured_guard_labels,
             ):
+                threshold_checks.counts["shared_excluded"] += 1
                 continue
 
             row_primary_reports: List[Dict[str, Any]] = []
@@ -1227,12 +1232,13 @@ def auto_threshold_constrained_site_metrics(
                 })
                 if not passes:
                     primary_pass = False
+                    threshold_checks.primary_rejected(del_val,rep_val)
                     break
             if not primary_pass:
                 continue
 
             passes_safeguards, reports = _passes_safeguards(metric_map)
-            if any(r.get('required') and not r['passes'] for r in reports):
+            if not threshold_checks.check_required(reports):
                 continue
             safeguard_reports[row_idx] = reports
             safeguard_status[row_idx] = passes_safeguards
@@ -1525,6 +1531,7 @@ def auto_threshold_constrained_site_metrics(
         "safeguards": safeguards,
         "primary_targets": primary_specs,
         "threshold_pass_count": threshold_pass_count,
+        "threshold_checks": threshold_checks.result(),
         "selection_mode": selection_mode,
         "exon_objectives": exon_objectives,
         "recommendation_status_counts": {status: sum(row.get("recommendation_status") == status for row in selected_rows)
@@ -1570,6 +1577,7 @@ def auto_threshold_constrained_site_metrics(
         "output_path": final_path,
         "threshold_used": threshold,
         "threshold_pass_count": threshold_pass_count,
+        "threshold_checks": output_payload["threshold_checks"],
         "threshold_history": threshold_history,
         "safeguards_applied": safeguards,
         "safeguards_pass_count": safeguard_pass_count,
@@ -2086,6 +2094,7 @@ def execute_router_plan(
                     goal_entry["safeguards_applied"] = result.get("safeguards_applied")
                 for extra_key in (
                     "threshold_pass_count",
+                    "threshold_checks",
                     "selection_mode",
                     "fallback_selection_used",
                     "fallback_positive_count",
