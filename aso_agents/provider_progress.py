@@ -24,15 +24,17 @@ class _Lane:
     def __init__(self):
         self.active = 0
         self.waiting = 0
+        self.capacity_waiters = 0
+        self.capacity_attempted = False
         self.completed = None
         self.blocked = False
 
     def recovery(self, delay, remaining, *, capacity_only):
         """One completed answer may release one waiter after the provider pause.
 
-        In serial use there is no other request to confirm availability.
-        A series of explicit upstream overloads can use the final scheduled
-        cooldown instead. The caller must rejoin normal provider admission.
+        If every turn is waiting, no reply can arrive. Allow one turn to try
+        after the final cooldown when all waiters confirmed shared overload.
+        The caller must still rejoin normal admission and reserve its cost.
         """
         if delay > remaining:
             return None
@@ -40,9 +42,8 @@ class _Lane:
         earliest = now + delay
         deadline = now + remaining
         with _changed:
-            if capacity_only and self.active == 1 and not self.blocked:
-                return "provider_capacity"
             self.waiting += 1
+            self.capacity_waiters += int(capacity_only)
             try:
                 while not self.blocked:
                     left = deadline - monotonic()
@@ -52,11 +53,18 @@ class _Lane:
                         self.completed = None
                         return "peer_answer"
                     if self.waiting >= self.active:
+                        # Decide once under the lock. A failed attempt or a
+                        # departing waiter must not authorize the next waiter.
+                        if not self.capacity_attempted:
+                            self.capacity_attempted = True
+                            if self.capacity_waiters == self.waiting:
+                                return "provider_capacity"
                         break
                     _changed.wait(timeout=left)
                 return None
             finally:
                 self.waiting -= 1
+                self.capacity_waiters -= int(capacity_only)
 
 
 @contextmanager

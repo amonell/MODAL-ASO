@@ -92,7 +92,7 @@ MODAL-ASO validates structured model responses locally. Reports retain model att
 **How does MODAL-ASO handle an overloaded service?** If the first request and all three default retries receive HTTP 429 or 529, DeepSeek and direct Claude can make one more attempt in either of two circumstances.
 
 * A parallel request in the same process succeeds after the final cooldown. Both requests must share the same account, route settings, model and spending plan.
-* No parallel request remains, and every rejection explicitly reported an overloaded upstream service. The next attempt waits for the final cooldown.
+* All outstanding requests in that group are waiting and every rejection explicitly reported an overloaded upstream service. One request tries again after the final cooldown. If it succeeds, its reply can release one more waiting request. If it fails, the other requests remain interrupted. This rule also applies to a single request.
 
 The software releases the waiting request's slot, respects the remaining retry wait budget and reserves funds again before sending. It keeps all unconfirmed charges reserved. This recovery step never resends a completed response or a partial stream. Any explicit retry count disables it.
 
