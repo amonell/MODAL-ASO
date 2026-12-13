@@ -3954,6 +3954,13 @@ def _scope_exploratory_sites_to_program(
         )
         if binding:
             scoped.append({**entry, "explicit_target_route_binding": binding})
+    if not scoped and abundance_directions:
+        from .reference_exon_identity import verified_program_reference_site
+        linked = verified_program_reference_site(
+            structured_goal, base_program or {}, site_entries, abundance_directions,
+        )
+        if linked:
+            scoped.append(linked)
     return scoped
 
 
@@ -4590,6 +4597,11 @@ def _derive_exploratory_steric_programs(
     if junction_bindings:
         derived_program["junction_product_reference_bindings"] = junction_bindings
         derivation_meta["junction_product_reference_bindings"] = deepcopy(junction_bindings)
+    for entry in anchor_entries:
+        binding = entry.get("reference_exon_binding")
+        if binding:
+            derived_program["reference_exon_binding"] = deepcopy(binding)
+            derivation_meta["reference_exon_binding"] = deepcopy(binding)
     return [derived_program], derivation_meta
 
 
