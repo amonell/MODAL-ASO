@@ -366,6 +366,9 @@ def test_native_resolution_pauses_before_strategy(monkeypatch, locked):
 
 
 def test_resumed_report_asks_before_shortlist_and_answer_restarts_intake(monkeypatch, tmp_path):
+    # Use the deterministic continuation in this offline report/resume test.
+    # The synthetic credential used during imports cannot adjudicate scope.
+    monkeypatch.setattr(pipeline, 'provider_credentials_available', lambda: False)
     unavailable(monkeypatch)
     _, entry = fixture(); goal = goal_for(entry)
     run_dir = tmp_path/'run'; run_dir.mkdir()
