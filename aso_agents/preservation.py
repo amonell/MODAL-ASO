@@ -29,17 +29,69 @@ def preservation_conflict_message(count):
             'sites distinguish the requested RNA products.')
 
 
-def routing_conflicts(goal, final):
+_OLD_NO_PRIORITIES = (
+    'No proposed splice site had an eligible direction after review. '
+    'No site was ranked. Check the requested change and the transcript assignments.'
+)
+
+
+def _later_ranking(goal, final):
+    """An explicit final result supersedes a route carried forward from a previous plan."""
+    for source in (final, goal):
+        if not isinstance(source, dict):
+            continue
+        if source.get('strategy_routing_skipped'):
+            return ''
+        if 'strategy_routing' not in source:
+            continue
+        routing = source['strategy_routing']
+        goals = routing.get('goals') if isinstance(routing, dict) else None
+        if not isinstance(goals, list):
+            return ''
+        counts = [
+            row.get('measurement_count', row.get('observed_support'))
+            for row in goals
+            if isinstance(row, dict) and type(row.get('rank')) is int and row['rank'] > 0
+            and row.get('modality') in (None, '', 'steric')
+        ]
+        if not counts:
+            return ''
+        basis = ' by predicted splice response' if all(type(n) is int and n > 0 for n in counts) else ''
+        return f' The later ranking compares candidate sets{basis}. It does not resolve the initial site choice.'
+    return ''
+
+
+def planning_notices(goal, final):
+    """Map original planning alerts to report text, including alerts saved by earlier versions."""
+    from .splice_priority_scope import no_priorities
+    notices = {}
+    for source in (goal, final):
+        priority = source.get('splice_strategy_analysis_error') if isinstance(source, dict) else None
+        if not isinstance(priority, dict) or priority.get('status') not in {'no_eligible_sites', 'invalid_priorities'}:
+            continue
+        raw = priority.get('message')
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        text = raw.strip()
+        if priority.get('error') == 'no_eligible_splice_priorities' and text == _OLD_NO_PRIORITIES:
+            text = no_priorities([])['message']
+        elif priority.get('error') in ('indistinguishable_product_references', 'no_eligible_splice_priorities'):
+            text = text.replace('No site was ranked.', 'No site was ranked during planning.')
+        else:
+            notices[raw.strip()] = text
+            continue
+        notices[raw.strip()] = text + _later_ranking(goal, final)
+    return notices
+
+
+def routing_conflicts(goal, final, *, notices=None):
     """Show the same job-specific notices for a skipped plan and a partly usable one."""
-    messages = []
+    if notices is None:
+        notices = planning_notices(goal, final)
+    messages = list(dict.fromkeys(notices.values()))
     for source in (goal, final):
         if not isinstance(source, dict):
             continue
-        priority = source.get('splice_strategy_analysis_error')
-        if isinstance(priority, dict) and priority.get('status') in {'no_eligible_sites', 'invalid_priorities'}:
-            note = priority.get('message')
-            if isinstance(note, str) and note.strip() and note.strip() not in messages:
-                messages.append(note.strip())
         routing = source.get('strategy_routing_skipped') or source.get('strategy_routing_plan')
         notes = routing.get('preservation_conflicts') if isinstance(routing, dict) else None
         if isinstance(notes, list):

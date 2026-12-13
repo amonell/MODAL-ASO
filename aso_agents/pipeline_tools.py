@@ -6707,16 +6707,20 @@ def _register_pipeline_alert(
 
 
 def _collect_report_pipeline_alerts(structured_goal: Dict[str, Any], final_payload: Dict[str, Any]) -> List[str]:
+    from .preservation import planning_notices, routing_conflicts
+    notices = planning_notices(structured_goal, final_payload)
     alerts: List[str] = []
     for source in (structured_goal, final_payload):
         existing = source.get("pipeline_alerts") if isinstance(source, dict) else None
         if isinstance(existing, list):
             for alert in existing:
                 alert_text = str(alert or "").strip()
+                alert_text = notices.get(alert_text, alert_text)
                 if alert_text and alert_text not in alerts:
                     alerts.append(alert_text)
-    from .preservation import routing_conflicts
-    alerts.extend(note for note in routing_conflicts(structured_goal, final_payload) if note not in alerts)
+    for note in routing_conflicts(structured_goal, final_payload, notices=notices):
+        if note not in alerts:
+            alerts.append(note)
     for modality in ("steric", "gapmer"):
         for job in _get_design_jobs(final_payload, modality):
             if not isinstance(job, dict):

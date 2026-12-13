@@ -73,7 +73,7 @@ def unresolved_product_pair(goal, catalog, plan, decrease, increase, preserved):
         "excluded_suppression_sites": sorted(blocked),
         "message": " ".join([
             *descriptions,
-            "Every proposed decrease affects a site marked for preservation. No site was ranked.",
+            "Every proposed decrease affects a site marked for preservation. No site was ranked during planning.",
             "Check which transcript or splice change distinguishes the requested RNA from the protected RNA.",
         ]),
     }
@@ -125,8 +125,8 @@ def no_priorities(trace):
         "error": "no_eligible_splice_priorities",
         "status": "no_eligible_sites",
         "message": (
-            "No proposed splice site had an eligible direction after review. "
-            "No site was ranked. Check the requested change and the transcript assignments."
+            "The initial review could not prioritize a splice site for the requested change. "
+            "Check the transcript assignments and the intended direction of change."
         ),
         "agent_trace": trace,
     }
