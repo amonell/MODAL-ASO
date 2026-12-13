@@ -26534,6 +26534,9 @@ def _repair_request_envelope_if_needed(
     required_goal_fields: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     request_envelope = deepcopy(request_envelope)
+    if not qa_history and not structured_goal:
+        from .inline_records import normalize_inline_question
+        normalize_inline_question(request_envelope, request_text, _artifact_ref_path)
     _discard_unmaterialized_output_refs(request_envelope)
     from .translation_start_contract import canonicalize_translation_start_program_windows
     for task in request_envelope.get("tasks") or []:

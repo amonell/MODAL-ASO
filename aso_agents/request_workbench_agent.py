@@ -131,6 +131,14 @@ evaluation_execution_scope_agent = Agent(
 )
 
 
+_INLINE_QUESTION = (
+    "Use answer_question when the user asks for interpretation of records pasted into the "
+    "request and the answer needs only that text. Read the labeled records in place. "
+    "Their IDs and source labels are citations, never file paths in artifact_refs. "
+    "Preserve separately requested files, calculations, rankings and exports under their "
+    "ordinary task contracts.\n"
+)
+
 request_workbench_agent = Agent(
     name="ASO Request Task Graph Planner",
     instructions=(ANALYSIS_TASK_CAPABILITIES + EVALUATION_TARGET_CONTRACT +
@@ -170,6 +178,7 @@ request_workbench_agent = Agent(
         "analyze_artifact operation. Use analyze_artifact only when the user asks to inspect "
         "or interpret an existing artifact or an artifact produced by a genuine upstream "
         "operation. Never invent a future artifact path to justify a task or dependency.\n"
+        + _INLINE_QUESTION +
         "Public-fact lookup, reference resolution, and other research performed only to "
         "execute a downstream task belong inside that consuming task. Do not create a "
         "separate answer_question node for prerequisite research unless the user explicitly "
@@ -279,6 +288,7 @@ request_graph_review_agent = Agent(
         "the native task that consumes those literals. analyze_artifact is only for inspecting "
         "or interpreting an existing artifact, or an artifact produced by a genuine upstream "
         "operation. A declared future output is not an existing artifact reference.\n"
+        + _INLINE_QUESTION +
         "Public-fact lookup, reference resolution, and other research needed only to execute "
         "another task belong inside the consuming task. A separate answer_question node is "
         "supported only when the user explicitly requests that answer as an independent "
@@ -467,6 +477,7 @@ goal_contract_audit_agent = Agent(
         "only fields named by canonical_task_context_registry. If the planner "
         "changed or omitted an evidence-supported literal, replace or add its "
         "canonical field using the exact evidence value.\n"
+        + _INLINE_QUESTION +
         "For design tasks, audit executable facts only under context.structured_goal; "
         "do not patch task-level context fields. Task-context destinations are "
         "supplied only for non-design tasks.\n"
