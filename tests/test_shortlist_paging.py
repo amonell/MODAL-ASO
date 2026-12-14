@@ -234,7 +234,13 @@ def test_oversized_records_finish_selection_explanation_and_audit(tmp_path, monk
     assert rows == before
     assert len(receipt['source_evidence_reviews']) == 4
     assert {'evidence', 'rank', 'explain', 'audit', 'evidence_audit'} <= {kind for kind, _ in calls}
+    selection = receipt['selection_constraints']
+    assert selection['eligible_count'] == 4 and selection['selected_count'] == 3
     for kind, payload in calls:
+        if kind in {'explain', 'audit', 'evidence_audit'}:
+            assert payload['selection_contract_result'] == selection
+        elif kind == 'evidence':
+            assert 'selection_contract_result' not in payload
         if 'evidence' in payload:
             assert encoded_size(payload['evidence']) <= review.MAX_PACKET_CHARACTERS
         if kind == 'evidence_audit':

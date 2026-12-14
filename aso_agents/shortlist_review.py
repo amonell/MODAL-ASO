@@ -826,6 +826,18 @@ to the selection.
         instructions += INSTRUCTIONS
     if kind == 'repair' and shortlist_endings.ending_options(payload):
         instructions += shortlist_endings.INSTRUCTIONS
+    if kind == 'evidence_audit' and payload.get('selection_contract_result'):
+        instructions += '''
+For the panel size, use the same selection_contract_result as the writer.
+Read eligible_count and selected_count at the stated level. Under per_site,
+the outer eligible_count is the number of input rows. Each group counts
+distinct entries separately. An entry can appear in more than one group.
+A nested global_selection describes the later selection across groups.
+Use explanation_scope.panel_count for the number of entries in the full
+panel. A number in a single member's measurements cannot
+establish a panel total. Check for actual contradictions in the records on
+this page. The totals add no record to review or cite.
+'''
     if kind == 'evidence_audit' and payload.get('panel_genomic_offsets'):
         instructions += '''
 For distances between these two panel members, panel_genomic_offsets gives
@@ -1682,7 +1694,8 @@ def _audit_assignment(review, index, part):
 
 
 def _audit_draft(audit_parts, audit_part, entries, context, draft, directory, configuration,
-                 *, panel_numbers=None, explanation_scope=None, binding_geometry=None):
+                 *, panel_numbers=None, explanation_scope=None, binding_geometry=None,
+                 selection_contract_result=None):
     """Share the existing worker allowance across field checks and individual source pages."""
     from itertools import zip_longest
     from .shortlist_paging import audit_source_page, source_audit_requests
@@ -1706,6 +1719,7 @@ def _audit_draft(audit_parts, audit_part, entries, context, draft, directory, co
             group = entries[start:start + MAX_WORKERS]
             streams = [source_audit_requests(entry, context, draft, panel_numbers=panel_numbers,
                                              explanation_scope=explanation_scope,
+                                             selection_contract_result=selection_contract_result,
                                              binding_geometry=binding_geometry) for entry in group]
             for pages in zip_longest(*streams):
                 for entry, page in zip(group, pages):
@@ -2140,6 +2154,7 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
             assignments, source_results = _audit_draft(
                 audit_parts, partial(_audit_assignment, audit_part), source_entries, context, response,
                 directory, configuration, panel_numbers=panel_orders, explanation_scope=payload['explanation_scope'],
+                selection_contract_result=payload['selection_contract_result'],
                 binding_geometry=binding_geometry)
             audits = [audit for group in assignments for audit in group]
             audit = {key: list({digest(item): item for part in audits for item in part[key]}.values())
