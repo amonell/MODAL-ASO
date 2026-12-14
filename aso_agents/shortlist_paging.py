@@ -3,6 +3,7 @@ from collections import defaultdict
 from copy import deepcopy
 from functools import partial
 import json
+import re
 
 from .shortlist_evidence import _leaves, compact_packet, digest, fact_value
 
@@ -558,6 +559,46 @@ def _panel_offsets(key, panel_numbers, geometry):
     }}
 
 
+def selected_site_context(facts):
+    """Copy selected-site values across pages without changing the cited records."""
+    from .splice_recommendations import prediction_evidence
+
+    # A different safeguard on a later page may have the same site type.
+    # Keep every original context and index, even when two labels coincide.
+    roots = {}
+    for path, value in facts.items():
+        if '/selected_effect_evidence' not in path:
+            continue
+        match = re.match(r'(/contexts/[0-9]+/selected_effect_evidence/[0-9]+)/', path)
+        if match:
+            roots[match[1]] = None
+        elif re.fullmatch(r'/contexts/[0-9]+/selected_effect_evidence(?:/.*)?', path) and value != []:
+            return {}
+    rows = []
+    for root in roots:
+        label = facts.get(root + '/label')
+        fields = ('values', 'direction', 'state', 'expected_count', 'observed_count')
+        paths = {name: root + '/prediction/' + name for name in fields}
+        if (not isinstance(label, str) or not re.fullmatch(r'(donor|acceptor)@[1-9][0-9]*', label)
+                or any(path not in facts for path in paths.values())):
+            return {}
+        row = {key: facts[path] for key, path in paths.items()}
+        values, direction = row['values'], row['direction']
+        if (not isinstance(values, list) or len(values) != 2
+                or any(v is not None and type(v) not in (int, float) for v in values)
+                or (direction is not None and not isinstance(direction, str))):
+            return {}
+        checked = prediction_evidence(values, direction)
+        if (values != checked['values'] or row['state'] != checked['state']
+                or any(type(row[key]) is not int or row[key] != checked[key]
+                       for key in ('observed_count', 'expected_count'))):
+            return {}
+        rows.append({'path': root, 'label': label, **row})
+    guide = {'selected_site_context': rows}
+    # Never shorten a directory to a favorable or incomplete subset.
+    return guide if rows and encoded_size(guide) <= FRAGMENT_CHARACTERS else {}
+
+
 def source_audit_requests(entry, context, draft, *, panel_numbers=None, explanation_scope=None,
                           binding_geometry=None, selection_contract_result=None):
     """Each page checks the same frozen draft, independent of every other page."""
@@ -572,6 +613,8 @@ def source_audit_requests(entry, context, draft, *, panel_numbers=None, explanat
     records = review_fragments(entry['facts'])
     pages = evidence_pages(records)
     identity = audit_row_context(entry) if len(pages) > 1 else {}
+    if len(pages) > 1:
+        scope.update(selected_site_context(entry['facts']))
     candidate = next(item for item in draft['recommendations'] if item['candidate_id'] == entry['id'])
     for number, page in enumerate(pages, 1):
         yield {'goal': context, 'candidate_id': entry['id'], **scope, **counts, **identity, **_record_guide(page),

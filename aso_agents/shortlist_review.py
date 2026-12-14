@@ -849,6 +849,16 @@ This guide adds no records. Cite only records on this page that establish
 the reported conflict. A list of gene identifiers cannot verify a position.
 Flag any conflicting position in the records themselves.
 '''
+    if kind == 'evidence_audit' and payload.get('selected_site_context'):
+        instructions += '''
+selected_site_context repeats this member's selected site labels and saved
+prediction values in deletion, replacement order. A null value is unmeasured.
+Use the exact site and context when checking a number. Another safeguard
+at a different position can share the same site type and have a different
+result. Flag conflicting evidence, material risks and ambiguous wording.
+These predictions alone cannot establish the effect on a whole transcript.
+This directory adds no record. Cite only original records on this page.
+'''
     if kind == 'evidence_audit' and payload.get('saved_row_identity'):
         instructions += '''
 The saved_row_identity check links this candidate's single saved placement to
