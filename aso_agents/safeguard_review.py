@@ -282,6 +282,7 @@ def review_plan(goal, cases, *, traces=None, checkpoint_directory=None, measurem
 
 def _review_batches(cases, context, reviewer, provider, traces, checkpoint_directory):
     from .provider_recovery import ProviderInterruption
+    from .shortlist_workers import REVIEW_WORKERS, review_batches
     from .splice_strategy_agent import InvalidAgentJSON
     accepted, batches, oversized = {}, [], []
     current = []
@@ -296,8 +297,12 @@ def _review_batches(cases, context, reviewer, provider, traces, checkpoint_direc
             current.append(case)
     if current:
         batches.append(current)
-    receipts = []
-    for batch in batches:
+    # No batch depends on another. Each can still need a correction to its own
+    # reply. Keep both attempts and their traces together, even on interruption.
+    notes = [[] if traces is not None else None for _ in batches]
+
+    def check(index, batch):
+        resolved = {}
         pending, errors = batch, {}
         receipt = {'case_ids': [c['case_id'] for c in batch], 'attempts': []}
         for attempt in range(2):
@@ -309,7 +314,7 @@ def _review_batches(cases, context, reviewer, provider, traces, checkpoint_direc
                 response = _restore_reply(path)
                 reused = response is not None
                 if not reused:
-                    response = _review_batch(payload, traces)
+                    response = _review_batch(payload, notes[index])
                 decisions, errors = _validate(response, pending)
                 entry = {'response': response, 'validation_errors': errors}
                 if path is not None:
@@ -321,7 +326,7 @@ def _review_batches(cases, context, reviewer, provider, traces, checkpoint_direc
                         except OSError as exc:
                             entry['checkpoint_error'] = type(exc).__name__
                 receipt['attempts'].append(entry)
-                accepted.update(decisions)
+                resolved.update(decisions)
                 pending = [case for case in pending if case['case_id'] not in decisions]
                 if not pending:
                     break
@@ -335,6 +340,20 @@ def _review_batches(cases, context, reviewer, provider, traces, checkpoint_direc
                 # batches and finish the run with the remaining checks visible.
                 receipt['attempts'].append({'error_type': type(exc).__name__})
                 break
+        return resolved, receipt
+
+    # Repeated IDs could address the same checkpoint, including on a retry.
+    # Preserve serial lookup and reuse for such inputs.
+    unique = len({case['case_id'] for case in cases}) == len(cases)
+    try:
+        results = review_batches(batches, check, REVIEW_WORKERS if unique else 1)
+    finally:
+        if traces is not None:
+            for group in notes:
+                traces.extend(group)
+    receipts = []
+    for resolved, receipt in results:
+        accepted.update(resolved)
         receipts.append(receipt)
     return accepted, receipts, oversized
 

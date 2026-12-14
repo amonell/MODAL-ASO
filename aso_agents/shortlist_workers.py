@@ -1,9 +1,33 @@
-"""Bound the number of expanded entries and concurrent requests for their evidence pages."""
+"""Bound concurrent reviews and preserve the order of independent results."""
 from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextvars import copy_context
+from functools import partial
 
 from .provider_recovery import guard_provider_workers
+
+
+REVIEW_WORKERS = 4
+
+
+def review_batches(batches, check, workers=REVIEW_WORKERS):
+    """Run each batch with its own context. Keep any dependent retries in that job."""
+    if len(batches) <= 1 or workers <= 1:
+        return [check(i, batch) for i, batch in enumerate(batches)]
+    results = [None] * len(batches)
+
+    def start(index):
+        # A batch is a review with one independent job. The scheduler bounds
+        # submitted jobs and propagates provider pauses from any active worker.
+        (result,) = yield [partial(check, index, batches[index])]
+        return index, result
+
+    def store(pair):
+        index, result = pair
+        results[index] = result
+
+    review_entries(range(len(batches)), start, workers, store, lambda: None)
+    return results
 
 
 def review_entries(entries, start_review, workers, on_completed, on_page):

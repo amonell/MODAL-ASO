@@ -18,6 +18,7 @@ import time
 
 from .artifact_io import write_json
 from .provider_recovery import ProviderInterruption, guard_provider_workers
+from .shortlist_workers import REVIEW_WORKERS as MAX_WORKERS, review_entries
 from .shortlist_timing import ReviewTiming, timed_component
 from .shortlist_reference_review import ReferenceConflict, check_empty_comparison, unresolved_review
 from .shortlist_comparisons import check_numeric_claim
@@ -38,7 +39,6 @@ VERSION = 'evidence-reviewed-shortlist/3'
 MODEL = DEFAULT_MODEL
 MAX_BATCH_MOLECULES = 64
 MAX_PACKET_CHARACTERS = 180000
-MAX_WORKERS = 4
 EVIDENCE_UPDATE_SECONDS = 120
 SCREEN_BATCH_MOLECULES = 64
 SCREEN_PACKET_CHARACTERS = 160000
@@ -1174,7 +1174,6 @@ def _batches(entries, *, include_overviews=False, packet_builder=None, max_molec
 def _page_large_evidence(catalog, context, directory, configuration, *, minimum_size=None):
     """Keep ordinary reviews unchanged; page large records before comparison."""
     from .shortlist_paging import EvidencePagingError, needs_paging, entry_review_rounds
-    from .shortlist_workers import review_entries
     entries = [entry for entry in catalog.values() if entry['eligible']
                and needs_paging(entry, minimum_size or MAX_PACKET_CHARACTERS // 4)]
     if not entries:

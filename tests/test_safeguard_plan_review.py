@@ -187,12 +187,16 @@ def test_large_plan_batches_every_case_and_preserves_successes_on_outage(monkeyp
     calls = []
     def respond(payload, traces=None):
         calls.append(deepcopy(payload))
-        if len(calls)==2:
+        if payload['cases']==items[16:32]:
             raise ConnectionError('provider detail should stay out of report')
         return reviewer(payload)
     monkeypatch.setattr(review, '_review_batch', respond)
     result = review.review_plan({}, items)
-    assert [len(c['cases']) for c in calls] == [16,16,3]
+    assert len(calls)==3
+    assert sorted((p['cases'] for p in calls), key=lambda chunk: items.index(chunk[0])) == [
+        items[:16], items[16:32], items[32:]]
+    assert [b['case_ids'] for b in result['batches']] == [
+        [item['case_id'] for item in items[start:start+16]] for start in (0,16,32)]
     assert result['status']=='partial' and result['reviewed_count']==19
     assert len(result['unreviewed_case_ids']) == 16
     assert result['batches'][1]['attempts'] == [{'error_type':'ConnectionError'}]
@@ -213,18 +217,29 @@ def test_resume_reuses_only_verified_review_turns(monkeypatch, tmp_path, provide
     monkeypatch.setenv(provider.upper()+'_API_KEY', 'private-value-do-not-export')
     items = [case(i) for i in range(440, 459)]
     calls = []
+    # Both requests must have reached the provider before one is interrupted.
+    # Identify the interrupted work by its contents, independent of arrival order.
+    from threading import Barrier
+    started = Barrier(2, timeout=5)
+    first_run = True
     def respond(payload, traces=None):
         calls.append(deepcopy(payload))
-        if len(calls)==2:
+        if first_run:
+            started.wait()
+        if first_run and payload['cases']==items[16:]:
             raise ProviderInterruption('spending_limit', 'no generation')
         return reviewer(payload)
     monkeypatch.setattr(review, '_review_batch', respond)
     with pytest.raises(ProviderInterruption):
         review.review_plan({}, items, checkpoint_directory=tmp_path)
+    first_run = False
+    assert len(calls)==2
+    complete, interrupted = sorted(calls, key=lambda p: -len(p['cases']))
+    assert complete['cases']==items[:16] and interrupted['cases']==items[16:]
     first, = tmp_path.glob('*.json')
     assert 'private-value-do-not-export' not in first.read_text()
     result = review.review_plan({}, items, checkpoint_directory=tmp_path)
-    assert [len(c['cases']) for c in calls] == [16,3,3]
+    assert len(calls)==3 and calls[-1]==interrupted
     assert result['status']=='completed' and result['reviewed_count']==19
     assert [b['attempts'][0]['reused'] for b in result['batches']] == [True, False]
     assert result['batches'][0]['attempts'][0]['checkpoint_key']==first.stem
@@ -233,7 +248,7 @@ def test_resume_reuses_only_verified_review_turns(monkeypatch, tmp_path, provide
     record['response']['decisions'][0]['rationale']='invented'
     first.write_text(json.dumps(record))
     assert review.review_plan({}, items, checkpoint_directory=tmp_path)['decisions']==result['decisions']
-    assert len(calls)==4 and calls[-1]==calls[0]
+    assert len(calls)==4 and calls[-1]==complete
     first.write_text('{')
     review.review_plan({}, items, checkpoint_directory=tmp_path)
     assert len(calls)==5
