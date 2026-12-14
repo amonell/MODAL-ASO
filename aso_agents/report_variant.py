@@ -106,6 +106,9 @@ _REASONS = {
     "tile_interval_unavailable": "The record does not identify one continuous genomic interval.",
     "ambiguous_chromosome_labels": "The file uses more than one label for this chromosome.",
     "supplied_variant_calls_unreadable": "The supplied file could not be read.",
+    "multiple_request_variant_files": "The request names more than one variant file. Specify a single input VCF.",
+    "request_variant_assembly_unverified": "The file and the run need a matching, declared genome assembly.",
+    "request_variant_assembly_conflict": "The file and the run give inconsistent genome assemblies.",
 }
 
 
@@ -145,4 +148,6 @@ def overlap_display(record):
                 label = "No listed overlap"
                 detail = "No listed single-base substitution in the supplied file overlaps this interval."
             detail += " This check does not search a population database."
+            if record.get("source_kind") == "request_vcf":
+                detail += " The request names the source file. This check makes no genotype inference."
     return {"label": label, "detail": detail, "source_sha256": record.get("source_sha256")}

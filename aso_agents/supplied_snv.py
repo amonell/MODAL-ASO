@@ -88,9 +88,11 @@ def _tile_interval(row):
     return chrom, start, end
 
 
-def _records(stream):
+def _records(stream, references=None):
     count = None
     for line in stream:
+        if count is None and references is not None and line.startswith("##reference="):
+            references.add(line.partition("=")[2].strip())
         if not line.strip() or (count is None and line.startswith("##")):
             continue
         fields = line.rstrip("\r\n").split("\t")
@@ -117,23 +119,32 @@ class SuppliedSNVs:
         self.by_chrom = {}
         self.positions = {}
         self.contigs = set()
+        self.references = set()
         filename = patient_reference.get("vcf_path") if isinstance(patient_reference, dict) else None
         if not filename:
             return
         entries = defaultdict(list)
         try:
             path = Path(filename)
+            if not path.is_file():
+                raise ValueError("Variant input is not a regular file")
+            original = path.stat()
             with path.open("rb") as f:
                 self.digest = hashlib.file_digest(f, "sha256").hexdigest()
             opener = gzip.open if path.suffix.lower() in {".gz", ".bgz", ".bgzf"} else open
             with opener(path, "rt", encoding="utf-8") as stream:
-                for chrom, pos, variant_id, ref, alt, quality in _records(stream):
+                for chrom, pos, variant_id, ref, alt, quality in _records(stream, self.references):
                     self.contigs.add(chrom)
                     if quality not in {".", "PASS"} or ref not in _BASES:
                         continue
                     for base in alt.split(","):
                         if base in _BASES and base != ref:
                             entries[chrom].append((pos, ref, base, variant_id))
+            current = path.stat()
+            if (original.st_dev, original.st_ino, original.st_size, original.st_ctime_ns) != (
+                    current.st_dev, current.st_ino, current.st_size, current.st_ctime_ns):
+                self.digest = None
+                raise ValueError("Variant input changed while reading")
         except (OSError, TypeError, ValueError, EOFError, zlib.error):
             self.status = "supplied_variant_calls_unreadable"
             return

@@ -36138,6 +36138,8 @@ def _splice_summary_from_scored_row(scored_row: Dict[str, Any]) -> Dict[str, Any
     }
     for key in (
         *METHOD_FIELDS,
+        "supplied_variant_overlap",
+        "population_variant_screen",
         "splice_site_deltas",
         "primary_label",
         "primary_direction",
@@ -36863,6 +36865,8 @@ def _evaluate_existing_asos_payload(
         rows.append(entry)
 
     if splice_related and splice_groups:
+        from .request_variant_file import from_user_request
+        request_calls = from_user_request(_user_authored_request_text(state.get("request")), eval_goal)
         output_dir = _task_output_dir(run_dir, task_id)
         build_splice_sites = getattr(runtime, "_build_splice_sites_for_eval", None)
         isoform_catalog = mapping_catalog
@@ -36944,6 +36948,7 @@ def _evaluate_existing_asos_payload(
                 patient_reference_fasta=local_patient_reference,
                 splice_sites_json=splice_sites_json,
                 runtime=runtime,
+                request_calls=request_calls.for_binding(local_binding) if request_calls is not None else None,
             )
             if splice_eval.get("error"):
                 limitations.append(f"{group_transcript_id}: splice evaluation failed ({splice_eval.get('error')}).")
@@ -50432,6 +50437,7 @@ def _run_splice_eval_on_tiles_json(
     patient_reference_fasta: Optional[str],
     splice_sites_json: Optional[str],
     runtime: Any,
+    request_calls: Any = None,
 ) -> Dict[str, Any]:
     splicing_eval = evaluate_splice_shifts_on_tiles(
         tiles_json_path=initial_tiles_path,
@@ -50478,7 +50484,9 @@ def _run_splice_eval_on_tiles_json(
     site_label_set: Set[str] = set()
     focus_label = str(splicing_eval.get("focus_splice_site_label") or "").strip()
     from .supplied_snv import SuppliedSNVs
-    snvs = SuppliedSNVs(structured_goal.get("patient_reference"))
+    # A list of calls supplied for overlap checking cannot change the
+    # sequence or reference already used by the predictor.
+    snvs = request_calls if request_calls is not None else SuppliedSNVs(structured_goal.get("patient_reference"))
     for idx in range(min_len):
         result_entry = results[idx]
         if not isinstance(rows[idx], dict):
@@ -51084,7 +51092,10 @@ def tool_run_splice_eval(
     reused_job_count = 0
     constraint_applied = False
     splice_eval_cache: Dict[str, Dict[str, Any]] = {}
+    from .request_variant_file import from_user_request
     from .splice_invocation_identity import InvocationIdentity, evaluation_assets
+    request_calls = (from_user_request(_user_authored_request_text(state.get("request")), structured_goal)
+                     if eligible_jobs else None)
     invocation_identity = InvocationIdentity()
     identity_reference, identity_backend, identity_assets = evaluation_assets(structured_goal, patient_reference_fasta)
     for job in eligible_jobs:
@@ -51115,6 +51126,9 @@ def tool_run_splice_eval(
         cache_key = invocation_identity.key(tiles=initial_job_tiles_path, goal=job_goal,
             transcript=transcript_id, sites=splice_sites_json, reference=identity_reference,
             backend=identity_backend, assets=identity_assets)
+        if cache_key and request_calls is not None:
+            from .artifact_io import json_sha256
+            cache_key = json_sha256({"prediction": cache_key, "listed_substitutions": request_calls.identity()})
         cached_eval = splice_eval_cache.get(cache_key) if cache_key else None
         job_result["splice_eval_input_sha256"] = cache_key
         if cached_eval:
@@ -51129,6 +51143,7 @@ def tool_run_splice_eval(
                 patient_reference_fasta=patient_reference_fasta,
                 splice_sites_json=splice_sites_json,
                 runtime=runtime,
+                request_calls=request_calls,
             )
         if job_eval.get("error"):
             splice_eval_error = {

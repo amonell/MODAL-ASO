@@ -59,6 +59,8 @@ def _observations(row):
     fields = (
         *METHOD_FIELDS,
         *METRICS,
+        "supplied_variant_overlap",
+        "population_variant_screen",
         "delta_names",
         "splice_site_deltas",
         "splice_eval_status",

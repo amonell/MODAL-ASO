@@ -703,6 +703,9 @@ def project_records(rows, *, title='Supplied ASOs', objective='Review the suppli
         if row.get('genomic_segments'):
             # Evaluation mapping_hits have an explicit genomic 1-based contract.
             row['coordinate_system'] = 'genomic_1based_inclusive'
+        summary = row.get('splice_eval_summary')
+        if kind == 'evaluation' and isinstance(summary, dict) and 'supplied_variant_overlap' in summary:
+            row['supplied_variant_overlap'] = summary['supplied_variant_overlap']
         normalized.append((order,row))
     activities = activity_index([row for _,row in normalized],activity_evaluation,
                                 candidate_numbers=[order for order,_ in normalized])

@@ -156,6 +156,21 @@ in the run’s variant file (VCF). It uses rows marked PASS or unfiltered. Each 
 gives the chromosome label in the file, the one-based position, and the reference
 and alternate bases. The source digest identifies the exact file checked.
 
+To check a local file without building a personalized sequence reference,
+name the input in the original request. For example, write
+`Check the variants in "/data/study calls.vcf.gz".` Use quotes around spaces.
+The file must be readable on the machine running MODAL-ASO. The check accepts
+a single local VCF, plain or gzip compressed. Its `##reference` header must
+identify the same genome assembly as the run, for example `##reference=GRCh38`.
+The check does not download links. If the file is unreadable, multiple inputs
+are named or the assemblies cannot be matched, look for **Check unavailable**.
+
+The named list takes precedence over a list attached to the sequence reference
+for this interval check. It leaves the sequence used for prediction unchanged.
+The saved field `splice_reference_scope` says which sequence was used.
+The check ignores sample genotypes and counts each distinct substitution once.
+Sample names and record identifiers are omitted from this annotation.
+
 | Result | Interpretation |
 | --- | --- |
 | A list of matches | These substitutions appear in the file inside the recorded interval. |
