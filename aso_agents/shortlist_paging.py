@@ -530,10 +530,37 @@ def _audit_panel_context(key, draft, panel_numbers, explanation_scope):
             'explanation_scope': explanation_scope}
 
 
-def source_audit_requests(entry, context, draft, *, panel_numbers=None, explanation_scope=None):
+def _panel_offsets(key, panel_numbers, geometry):
+    """Repeat the writer's verified pair of intervals when a page shows only one member."""
+    if not panel_numbers or not geometry:
+        return {}
+    current = geometry.get(key, {})
+    anchor_key = current.get('relative_to_candidate_id')
+    anchor = geometry.get(anchor_key, {})
+    if (not anchor or anchor_key == key or anchor_key not in panel_numbers
+            or anchor.get('relative_to_candidate_id') != anchor_key
+            or current.get('relative_to_panel_order') != panel_numbers[anchor_key]
+            or current.get('panel_order') != panel_numbers[key]
+            or anchor.get('panel_order') != panel_numbers[anchor_key]
+            or not current.get('source_coordinates') or not anchor.get('source_coordinates')
+            or current['chrom'] != anchor['chrom'] or current['strand'] != anchor['strand']):
+        return {}
+    return {'panel_genomic_offsets': {
+        'chrom': current['chrom'], 'strand': current['strand'],
+        'anchor_panel_order': panel_numbers[anchor_key], 'candidate_panel_order': panel_numbers[key],
+        'anchor_1based_inclusive': anchor['binding_interval_1based_inclusive'],
+        'candidate_1based_inclusive': current['binding_interval_1based_inclusive'],
+        'start_shift_genomic_bp': current['start_shift_genomic_bp'],
+        'end_shift_genomic_bp': current['end_shift_genomic_bp'],
+    }}
+
+
+def source_audit_requests(entry, context, draft, *, panel_numbers=None, explanation_scope=None,
+                          binding_geometry=None):
     """Each page checks the same frozen draft, independent of every other page."""
     from .shortlist_facts import audit_row_context, match_count_context
     scope = _audit_panel_context(entry['id'], draft, panel_numbers, explanation_scope)
+    scope.update(_panel_offsets(entry['id'], panel_numbers, binding_geometry))
     counts = match_count_context([entry])
     records = review_fragments(entry['facts'])
     pages = evidence_pages(records)

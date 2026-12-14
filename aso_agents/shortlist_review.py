@@ -786,6 +786,17 @@ def _request_instructions(kind, payload):
     if kind == 'repair' and payload.get('repair_mode') == 'wording':
         return _instructions('wording')
     instructions = _instructions(kind)
+    if kind == 'evidence_audit' and payload.get('panel_genomic_offsets'):
+        instructions += '''
+For distances between these two panel members, panel_genomic_offsets gives
+both intervals in one-based inclusive coordinates. Compare starts with starts
+and ends with ends along the RNA strand (on the minus strand the higher
+coordinate is the start). Negative shifts mean upstream. Genomic distances
+include introns. Never subtract a raw BED start from a one-based start.
+This guide adds no records. Cite only records on this page that establish
+the reported conflict. A list of gene identifiers cannot verify a position.
+Flag any conflicting position in the records themselves.
+'''
     if kind == 'evidence_audit' and payload.get('saved_row_identity'):
         instructions += '''
 The saved_row_identity check links this candidate's single saved placement to
@@ -1605,7 +1616,7 @@ def _audit_assignment(review, index, part):
 
 
 def _audit_draft(audit_parts, audit_part, entries, context, draft, directory, configuration,
-                 *, panel_numbers=None, explanation_scope=None):
+                 *, panel_numbers=None, explanation_scope=None, binding_geometry=None):
     """Share the existing worker allowance across field checks and individual source pages."""
     from itertools import zip_longest
     from .shortlist_paging import audit_source_page, source_audit_requests
@@ -1628,7 +1639,8 @@ def _audit_draft(audit_parts, audit_part, entries, context, draft, directory, co
         for start in range(0, len(entries), MAX_WORKERS):
             group = entries[start:start + MAX_WORKERS]
             streams = [source_audit_requests(entry, context, draft, panel_numbers=panel_numbers,
-                                             explanation_scope=explanation_scope) for entry in group]
+                                             explanation_scope=explanation_scope,
+                                             binding_geometry=binding_geometry) for entry in group]
             for pages in zip_longest(*streams):
                 for entry, page in zip(group, pages):
                     if page is not None:
@@ -2055,7 +2067,8 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
             source_entries = [catalog[key] for key in ids if catalog[key].get('evidence_review')]
             assignments, source_results = _audit_draft(
                 audit_parts, partial(_audit_assignment, audit_part), source_entries, context, response,
-                directory, configuration, panel_numbers=panel_orders, explanation_scope=payload['explanation_scope'])
+                directory, configuration, panel_numbers=panel_orders, explanation_scope=payload['explanation_scope'],
+                binding_geometry=binding_geometry)
             audits = [audit for group in assignments for audit in group]
             audit = {key: list({digest(item): item for part in audits for item in part[key]}.values())
                      for key in AUDIT_SCHEMA['properties']}
