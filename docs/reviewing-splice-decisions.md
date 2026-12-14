@@ -78,6 +78,22 @@ validation output.
 
 [Output guide](outputs.md) · [Reference setup](references.md)
 
+## Can a check pass when two objectives share a site?
+
+Yes. A pass applies to the bounds that were checked. It cannot tell you what
+happened in a direction that had no bound, or whether a whole transcript was
+preserved. Compare the site named in each check with the site selected in the
+report. A shared site can be monitored separately from the selected site.
+
+For a large record, MODAL-ASO reads the evidence in pages. During comparison
+it keeps the original site labels, shared-site flags, check results and
+unbounded directions together. It also distinguishes weighted match counts
+from expression measurements. Look under `source_page_reviews` in the saved
+comparison input. In `comparison_context`, `included` means the displayed
+group retains the recorded fields. If the full group could not be repeated,
+`see_source_pages` directs you to the paged evidence. Missing data cannot
+establish preservation.
+
 ## Did the researcher choose a design transcript?
 
 A transcript accession in a variant description identifies the reference used to write the coordinate. A researcher can choose a separate design transcript. To specify one, name the transcript and version separately in the request. When the request contains only the variant notation, MODAL-ASO keeps the variant reference with the variant. The accession alone does not assign a design transcript to every requested RNA product.

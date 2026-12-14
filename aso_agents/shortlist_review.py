@@ -65,6 +65,7 @@ paths for citations. These storage references are local to the input.
 '''
 _IMPLEMENTATION_FINGERPRINT = {name: digest((Path(__file__).parent / name).read_text()) for name in (
     'response_context.py', 'response_records.py', 'shortlist_workers.py', 'shortlist_measurements.py',
+    'shortlist_comparison_context.py',
     'shortlist_review.py', 'shortlist_evidence.py', 'shortlist_paging.py', 'shortlist_query.py',
     'shortlist_exploration.py', 'shortlist_facts.py', 'report_attributes.py', 'candidate_presentation.py',
     'shortlist_citation_repair.py', 'shortlist_prose.py', 'shortlist_endings.py', 'shortlist_count_review.py',
