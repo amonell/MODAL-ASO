@@ -1635,6 +1635,18 @@ def _selection_review_input(payload, response, issues, source_findings):
             'draft': response, 'findings': issues, 'source_findings': source_findings}
 
 
+def _reconsider_selection(payload, directory, configuration):
+    # This reason stays in the review record. Asking again for a shorter
+    # reason could replace a valid decision with a different one.
+    schema = _object({'reconsider_selection': {'type': 'boolean'},
+                      'reason': {'type': 'string', 'minLength': 1}})
+
+    def check(value):
+        return [] if value['reason'].strip() else ['Explain the decision briefly.']
+
+    return _call('selection_reconsideration', payload, schema, check, directory, configuration)
+
+
 def _cited_paths(recommendations):
     paths = {path for item in recommendations for path in item['evidence_paths']}
     paths.update(ref['path'] for item in recommendations for ref in item['comparison_evidence'])
@@ -2189,10 +2201,9 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
             if reconsider and edited is None and (source_findings or classified_finding or any(
                     check.get('biological_interpretation_supported') is False
                     or check.get('tradeoffs_relevant_to_goal') is False for check in audit['checks'])):
-                decision = _call('selection_reconsideration',
+                decision = _reconsider_selection(
                     _selection_review_input(payload, response, audit['issues'], source_findings),
-                    _object({'reconsider_selection': {'type': 'boolean'}, 'reason': _text(1800)}),
-                    lambda value: [], directory, configuration)
+                    directory, configuration)
                 if decision['reconsider_selection']:
                     write_json(checkpoint_path, {'key': checkpoint_key, 'draft': response,
                         'draft_sha256': digest(response), 'audit': audit})
