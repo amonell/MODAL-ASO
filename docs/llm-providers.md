@@ -12,6 +12,12 @@ spending plan. This filter applies to the process environment. Generated program
 still run with the local user's filesystem and network permissions. Use a separate
 restricted environment when a task requires isolation from private files or the network.
 
+The controller keeps the terminal input for questions. Generated programs,
+their launchers and commands that inherit their standard input receive an
+immediate end of file. A program can still pass data to a command explicitly
+through a file or pipe. This also prevents an unattended analysis from
+waiting for a keyboard reply that only the controller can request.
+
 An operator can set `ASO_ANALYSIS_LAUNCHER` to the absolute path of a trusted
 executable that starts generated programs in a restricted environment. It receives
 the original command and arguments, starting with the Python executable, in the

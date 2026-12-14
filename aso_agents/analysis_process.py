@@ -72,7 +72,10 @@ def run_program(command: list[str], *, directory: Path, timeout: float,
     if launcher is not None:
         command = [str(launcher), *command]
     with stdout_path.open('wb') as stdout, stderr_path.open('wb') as stderr:
-        with subprocess.Popen(command, cwd=directory, env=env, stdout=stdout, stderr=stderr,
+        # Only the controller may read replies. A program (or its children)
+        # inherits EOF unless it explicitly supplies input to a subprocess.
+        with subprocess.Popen(command, cwd=directory, env=env, stdin=subprocess.DEVNULL,
+                              stdout=stdout, stderr=stderr,
                               start_new_session=os.name == 'posix') as process:
             try:
                 process.wait(timeout=timeout)
