@@ -10,10 +10,8 @@ from .provider_recovery import guard_provider_workers
 REVIEW_WORKERS = 4
 
 
-def review_batches(batches, check, workers=REVIEW_WORKERS):
-    """Run each batch with its own context. Keep any dependent retries in that job."""
-    if len(batches) <= 1 or workers <= 1:
-        return [check(i, batch) for i, batch in enumerate(batches)]
+def review_batches(batches, check, workers=REVIEW_WORKERS, *, on_completed=None):
+    """Run independent batches and report each result once on the calling thread."""
     results = [None] * len(batches)
 
     def start(index):
@@ -25,8 +23,14 @@ def review_batches(batches, check, workers=REVIEW_WORKERS):
     def store(pair):
         index, result = pair
         results[index] = result
+        if on_completed is not None:
+            on_completed(result)
 
-    review_entries(range(len(batches)), start, workers, store, lambda: None)
+    if len(batches) <= 1 or workers <= 1:
+        for index, batch in enumerate(batches):
+            store((index, check(index, batch)))
+    else:
+        review_entries(range(len(batches)), start, workers, store, lambda: None)
     return results
 
 

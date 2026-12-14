@@ -120,6 +120,19 @@ Before generating candidates, MODAL-ASO checks that each of the two sites has on
 
 Check that the selected transcripts and the sites to preserve match the request. If they do, the current run cannot establish preservation at both sites. Missing predictions do not tell you how an ASO affects either transcript. A plan without this warning can still lack some predictions.
 
+## Follow a long review
+
+When the program checks proposed protections in several batches, the terminal
+shows separate totals for shared rules and individual pairs of splice sites.
+It reports progress when a batch finishes after at least two minutes since the
+last update, and again when the last batch finishes. A retry counts once.
+The totals include reused decisions from earlier attempts.
+
+If all batches finish, check how many decisions were available. A batch can
+finish with unanswered questions. A decision on a shared rule can also call
+for individual checks. These counts track the work, separate from how many
+candidates met the requirements.
+
 ## Check that every input received a result
 
 The splice tool reads the `rows` array in `tiles.json`. Each row needs `chrom`, `start` (zero-based), `end` (exclusive), `strand` and a sequence spanning the interval. You can also supply a `name`. Native tables may record the target strand in `Sequence`. Use `antisense`, `aso_sequence` or `five_prime_antisense` for the 5′ to 3′ antisense strand.

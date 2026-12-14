@@ -5,12 +5,14 @@ from copy import deepcopy
 import hashlib
 import json
 from pathlib import Path
+from time import monotonic
 
 from .artifact_io import write_json
 from .splice_safeguards import DEFAULT_GUARD_TOLERANCE, physical_site
 
 MAX_CASES_PER_BATCH = 16
 MAX_BATCH_CHARACTERS = 60000
+PROGRESS_UPDATE_SECONDS = 120
 REVIEW_MODEL = DEFAULT_MODEL
 REVIEW_EFFORT = 'medium'
 POLICIES = {'protect_both', 'limit_increase', 'limit_decrease', 'observe', 'keep_explicit'}
@@ -280,6 +282,33 @@ def review_plan(goal, cases, *, traces=None, checkpoint_directory=None, measurem
         **({'shared_policy_review': shared_review} if shared_review else {})}
 
 
+def _batch_progress(batches):
+    """Count completed work, including reused replies, separately from valid decisions."""
+    from .runtime_warnings import emit_progress
+
+    total = len(batches)
+    if total < 2:
+        return None
+    scope = 'shared rules for splice sites' if 'primary_sites' in batches[0][0] else 'individual splice-site pairs'
+    emit_progress(f'Checking {scope} in {total:,} batches.')
+    updated = monotonic()
+    finished = checked = decided = 0
+
+    def completed(result):
+        nonlocal updated, finished, checked, decided
+        decisions, receipt = result
+        finished += 1
+        checked += len(receipt['case_ids'])
+        decided += sum(key in decisions for key in receipt['case_ids'])
+        now = monotonic()
+        if finished == total or now - updated >= PROGRESS_UPDATE_SECONDS:
+            emit_progress(f'Processed {finished:,} of {total:,} batches for {scope}. '
+                          f'Decisions available for {decided:,} of {checked:,} checks.')
+            updated = now
+
+    return completed
+
+
 def _review_batches(cases, context, reviewer, provider, traces, checkpoint_directory):
     from .provider_recovery import ProviderInterruption
     from .shortlist_workers import REVIEW_WORKERS, review_batches
@@ -346,7 +375,8 @@ def _review_batches(cases, context, reviewer, provider, traces, checkpoint_direc
     # Preserve serial lookup and reuse for such inputs.
     unique = len({case['case_id'] for case in cases}) == len(cases)
     try:
-        results = review_batches(batches, check, REVIEW_WORKERS if unique else 1)
+        results = review_batches(batches, check, REVIEW_WORKERS if unique else 1,
+                                 on_completed=_batch_progress(batches))
     finally:
         if traces is not None:
             for group in notes:
