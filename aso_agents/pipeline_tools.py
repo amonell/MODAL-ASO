@@ -46424,7 +46424,8 @@ def tool_validate_goal_schema(
         state["pending_clarification_restart_stage"] = clarification["restart_stage"]
         state["pending_clarification_issue_summary"] = clarification["reason"]
         _save_state(state_path, state, snapshot_reason="nonstandard_splice_coordinate_clarification_pending")
-        return request_clarification(
+        return _record_clarification(
+            from_execution=True,
             state_path=state_path,
             questions=pending_coordinate_questions,
             reason=str(coordinate_clarification.get("reason") or "").strip(),
@@ -46827,7 +46828,8 @@ def tool_resolve_isoforms_and_sites(
         variant_status = str((variant_resolution or {}).get("status") or "").strip().lower()
         if variant_status and variant_status != "resolved":
             _save_goal_payload(run_dir, payload, structured_goal, final_payload)
-            return request_clarification(
+            return _record_clarification(
+                from_execution=True,
                 state_path=state_path,
                 questions=[
                     "The supplied patient or target-sequence variant could not be mapped unambiguously. "
@@ -46872,7 +46874,8 @@ def tool_resolve_isoforms_and_sites(
             requested_gene = str(structured_goal.get("gene_symbol") or "the requested gene").strip()
             requested_species = normalize_species(structured_goal.get("species") or "human")
             _save_goal_payload(run_dir, payload, structured_goal, final_payload)
-            return request_clarification(
+            return _record_clarification(
+                from_execution=True,
                 state_path=state_path,
                 questions=[
                     f"I could not resolve {requested_gene!r} as a {requested_species} Ensembl gene. "
@@ -47045,7 +47048,8 @@ def tool_resolve_isoforms_and_sites(
             details=_ensembl_resolution_failure_details(exc, run_dir))
     if rule_resolution["status"] == "needs_clarification":
         _save_goal_payload(run_dir, payload, structured_goal, final_payload)
-        return request_clarification(
+        return _record_clarification(
+            from_execution=True,
             state_path=state_path, questions=rule_resolution["questions"],
             reason="The transcript selection rule needs a unique annotated reference.",
             clarification_kind="goal_intake", restart_stage="intake")
@@ -47096,7 +47100,8 @@ def tool_resolve_isoforms_and_sites(
         from .design_event_consistency import ExonConversionConflict
         if isinstance(exc, ExonConversionConflict):
             _save_goal_payload(run_dir, payload, structured_goal, final_payload)
-            return request_clarification(
+            return _record_clarification(
+                from_execution=True,
                 state_path=state_path,
                 questions=[exc.question()],
                 reason=exc.reason,
@@ -47109,7 +47114,8 @@ def tool_resolve_isoforms_and_sites(
         from .annotation_catalog import AnnotationCatalogError
         if isinstance(exc, AnnotationCatalogError):
             _save_goal_payload(run_dir, payload, structured_goal, final_payload)
-            return request_clarification(
+            return _record_clarification(
+                from_execution=True,
                 state_path=state_path,
                 questions=[f"{exc} Which corrected file or transcript reference should I use?"],
                 reason=str(exc), clarification_kind="goal_intake", restart_stage="intake",
@@ -47255,7 +47261,8 @@ def tool_resolve_isoforms_and_sites(
             )
         except RequestedTranscriptUnavailable as exc:
             _save_goal_payload(run_dir, payload, structured_goal, final_payload)
-            return request_clarification(
+            return _record_clarification(
+                from_execution=True,
                 state_path=state_path,
                 questions=[f"{exc} Which transcript identifier and version should I use?"],
                 reason=str(exc), clarification_kind="goal_intake", restart_stage="intake",
@@ -48572,7 +48579,8 @@ def tool_materialize_region_constraints(
             question = str(clarification_payload.get("question") or "").strip()
             if question:
                 _save_goal_payload(run_dir, payload, structured_goal, final_payload)
-                return request_clarification(
+                return _record_clarification(
+                    from_execution=True,
                     state_path=state_path,
                     questions=[question],
                     reason=str(
@@ -56526,7 +56534,7 @@ def _request_exon_identity_clarification(state_path, run_dir, payload, structure
     _apply_clarification_request_to_state(state, request)
     _save_state(state_path, state, snapshot_reason='exon_identity_clarification_pending')
     request['clarification_kind'] = request.pop('kind')
-    return request_clarification(state_path=state_path, **request)
+    return _record_clarification(state_path=state_path, from_execution=True, **request)
 
 
 def _prepare_exon_identity_for_execution(state_path, run_dir, payload, structured_goal, final_payload):
@@ -57382,6 +57390,32 @@ def request_clarification(
     suggested_answers: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """Pause execution and request human clarification; stores pending questions in run state."""
+    return _record_clarification(
+        state_path, from_execution=False, questions=questions, reason=reason,
+        clarification_kind=clarification_kind, restart_stage=restart_stage,
+        context=context, why_this_matters=why_this_matters,
+        recommendation=recommendation, suggested_answers=suggested_answers,
+    )
+
+
+def _record_clarification(
+    state_path: str,
+    *,
+    from_execution: bool,
+    questions: Optional[List[str]] = None,
+    reason: str = "",
+    clarification_kind: str = "general",
+    restart_stage: str = "resolution",
+    context: str = "",
+    why_this_matters: str = "",
+    recommendation: str = "",
+    suggested_answers: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """Save a planned question or one raised inside a built-in execution tool.
+
+    A controller-dispatched tool has no automatic runner lease. Keep the origin
+    private so the model cannot authorize its own questions through the schema.
+    """
     try:
         state = _load_state(state_path)
     except Exception as exc:
@@ -57405,7 +57439,9 @@ def request_clarification(
     else:
         direct_questions = []
 
-    if not _clarification_request_allowed_for_state(state, planning, direct_questions=direct_questions):
+    if not (from_execution and direct_questions) and not _clarification_request_allowed_for_state(
+        state, planning, direct_questions=direct_questions,
+    ):
         return {
             "status": "fatal_error",
             "error": "ad_hoc_request_clarification_not_allowed",
