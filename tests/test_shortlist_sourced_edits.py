@@ -501,19 +501,11 @@ def test_terminal_summary_cannot_attach_another_molecules_uncited_reference():
 
 
 @pytest.mark.parametrize('rounds', [1, review.EDITORIAL_ROUNDS])
-def test_sourced_replacement_with_poor_wording_gets_a_focused_edit_before_the_full_audit(tmp_path, monkeypatch, rounds):
+def test_sourced_replacement_is_audited_verbatim_even_with_a_style_note(tmp_path, monkeypatch, rounds):
     monkeypatch.setattr(review, 'EDITORIAL_ROUNDS', rounds)
-    calls, repair_fields, drafts = [], [], []
+    calls, drafts = [], []
     def edit(kind, payload, schema):
         calls.append(kind)
-        if kind == 'repair':
-            assert payload['repair_mode'] == 'sentence' and schema == review.SENTENCE_SCHEMA
-            sentence, = payload['sentences']
-            assert sentence['sentence'] == 'Accessibility is predicted rather than measured.'
-            owner, field = sentence['field'].split('/')
-            repair_fields.append({owner:[field]})
-            return {'edits':[{'edit_id':sentence['edit_id'], 'observation':'Accessibility is predicted.',
-                              'limitation':'Target RNA accessibility remains unmeasured.'}]}, []
         result, meta = model(kind, payload, schema)
         if kind == 'audit':
             drafts.append(deepcopy(payload['draft']))
@@ -528,11 +520,11 @@ def test_sourced_replacement_with_poor_wording_gets_a_focused_edit_before_the_fu
     monkeypatch.setattr(review, '_model_call', edit)
     _, _, result = run(pool(3), tmp_path, {'candidate_limit': 2})
     assert result['status'] == 'completed' and len(drafts) == 2
-    assert repair_fields == [{result['selected_ids'][0]: ['tradeoff']}]
-    assert 'selection_reconsideration' not in calls and calls.count('repair') == 1
+    assert 'selection_reconsideration' not in calls and 'repair' not in calls
     assert drafts[0]['recommendations'][1] == drafts[1]['recommendations'][1]
-    assert drafts[1]['recommendations'][0]['tradeoff'] == (
-        'Accessibility is predicted. Target RNA accessibility remains unmeasured.')
+    assert drafts[1]['recommendations'][0]['tradeoff'] == 'Accessibility is predicted rather than measured.'
+    assert result['style_notes'] == [{'candidate_id': result['selected_ids'][0],
+                                      'field': 'tradeoff', 'kind': 'contrastive_phrasing'}]
 
 
 @pytest.mark.parametrize('second_objection', [False, True])

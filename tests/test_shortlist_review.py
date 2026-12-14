@@ -353,7 +353,6 @@ def test_plural_legacy_metric_names_keep_correct_grammar_and_values():
 
 @pytest.mark.parametrize('text', [
     'Blocks donor@123456 with the strongest recorded prediction.',
-    'This is a computational prediction, not an activity measurement.',
     'The search found three 2-mm matches.',
     'The off-target effect is unavoidable.',
     'Provides clean donor coverage.',
@@ -365,17 +364,10 @@ def test_plural_legacy_metric_names_keep_correct_grammar_and_values():
     'Best selection rank (294) among the selected panel.',
     'This ASO has the highest native ranking.',
 ])
-def test_visible_notation_and_contrastive_boilerplate_are_fixed_before_audit(tmp_path, monkeypatch, text):
+def test_visible_notation_and_overclaims_are_fixed_before_audit(tmp_path, monkeypatch, text):
     corrections, calls = [], []
     def wording(kind, payload, schema):
         calls.append(kind)
-        if payload.get("repair_mode") == "sentence":
-            item, = payload["sentences"]
-            assert item["sentence"] == text and item["field"].endswith("/why_chosen")
-            assert schema == review.SENTENCE_SCHEMA and "evidence" not in payload
-            corrections.append(item["field"])
-            return {"edits": [{"edit_id": item["edit_id"], "observation": "This is a prediction.",
-                               "limitation": "Activity was not measured."}]}, []
         result, metadata = model(kind, payload, schema)
         if kind == 'explain':
             result['recommendations'][0]['why_chosen'] = text

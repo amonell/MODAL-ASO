@@ -22,7 +22,7 @@ from .shortlist_timing import ReviewTiming, timed_component
 from .shortlist_reference_review import ReferenceConflict, check_empty_comparison, unresolved_review
 from .shortlist_comparisons import check_numeric_claim
 from .shortlist_citation_repair import INSTRUCTIONS as CITATION_INSTRUCTIONS, SourceCheck, apply_sources
-from . import shortlist_sentence_edit as sentence_edit
+from .shortlist_prose import UNCHANGED, prose_issue as _prose_issue, style_notes
 from .overview_sources import attach_overview_sources
 from .shortlist_facts import (apply_mismatch_findings, audit_reference_errors, count_edit_requirements,
     display_site_labels, focus_repair, has_fact_marker, merge_repair, missing_count_handles,
@@ -393,10 +393,6 @@ WORDING_PATCH_SCHEMA = _object({
         if key in {'candidate_id', 'why_chosen', 'tradeoff', 'panel_role'}
     })),
 })
-SENTENCE_SCHEMA = _object({'edits': _array(_object({
-    'edit_id': _text(20), 'observation': _text(900), 'limitation': _text(900)
-}), minItems=1)})
-SUMMARY_TEXT_SCHEMA = _object({'text': _text(900)})
 SUMMARY_SCHEMA = _object({'summary': _text(900), 'size_reason': _text(500)})
 SUMMARY_AUDIT_SCHEMA = _object({'supported': {'type': 'boolean'},
                                'issues': _array(_text(700))})
@@ -470,48 +466,6 @@ def _isoform_preference_issue(text, context):
                     'the requested effect, placement and comparable predictions; preserve any actual coverage counts.')
     return None
 
-
-def _prose_issue(text, *, summary=False, context=None):
-    """Catch visible notation and contrastive boilerplate before publication."""
-    lower = text.casefold()
-    for token in text.split():
-        word = token.strip('.,;:()[]\'"`').partition('=')[0]
-        parts = word.split('_')
-        accession = len(parts) == 2 and parts[0].isupper() and parts[1].isdigit()
-        if (word != (context or {}).get('gene_symbol') and len(parts) > 1 and not accession
-                and all(part.isalnum() for part in parts)):
-            return 'Replace internal field names and status codes with their plain biological meaning; retain the recorded values.'
-    if summary and (len(text.split()) > 60 or sentence_edit.sentence_count(text) > 2):
-        return sentence_edit.SUMMARY_LIMIT
-    if 'null' in {word.strip('.,;:()') for word in lower.split()}:
-        return 'Describe the missing measurement as unavailable; omit the storage value null.'
-    if any(term in lower for term in ('selection rank', 'native rank', 'original rank')):
-        return ('Explain the choice using its biological placement and supporting predictions or measurements. '
-                'Keep pre-existing numerical ranks in the detailed data; they do not explain the recommendation.')
-    # Biological support is checked by the evidence audit. A word such as
-    # "selectivity" also occurs in legitimate goals and uncertainty statements;
-    # its presence alone cannot establish an unsupported preference.
-    if summary and (any(marker in lower for marker in (
-            ' nt upstream', ' nt downstream', ' nucleotides upstream', ' nucleotides downstream',
-            ' bases upstream', ' bases downstream', 'directional mean'))
-            or any(word.strip('.,;:()').startswith('aso') and word.strip('.,;:()')[3:].isdigit()
-                   for word in lower.split())):
-        return ('Keep the panel summary to the shared biological approach and main uncertainty. '
-                'Place individual ASO comparisons, numerical scores and positional offsets '
-                'in the corresponding candidate details, with their recorded reference points.')
-    if any(marker in lower for marker in ('donor@', 'acceptor@')):
-        return ('Use the recorded biological splice-site name, or write its position in words. '
-                'Keep internal site identifiers out of the explanation.')
-    if problem := sentence_edit.connector_issue(text, summary=summary):
-        return problem
-    if any(word.strip('.,;:()').endswith('-mm') and word.strip('.,;:()')[:-3].isdigit()
-           for word in lower.split()):
-        return 'Write the number of sequence mismatches in words instead of using the abbreviation mm.'
-    if {word.strip('.,;:()') for word in lower.split()} & {'unavoidable', 'inevitable', 'guaranteed', 'clean'}:
-        return ('State the recorded sequence match, motif finding or prediction directly. '
-                'Describe cellular effects according to measured activity in the evidence, '
-                'and leave unmeasured effects unresolved.')
-    return None
 
 
 _PHRASE_GUIDE = """
@@ -827,10 +781,6 @@ def _decode_reply(result):
 
 
 def _request_instructions(kind, payload):
-    if kind == 'repair' and payload.get('repair_mode') == 'sentence':
-        if payload.get('overruns'):
-            return sentence_edit.INSTRUCTIONS + sentence_edit.SHORTEN
-        return sentence_edit.SUMMARY_INSTRUCTIONS if payload.get('summary_only') else sentence_edit.INSTRUCTIONS
     if kind == 'repair' and payload.get('repair_mode') == 'citations':
         return CITATION_INSTRUCTIONS
     if kind == 'repair' and payload.get('repair_mode') == 'wording':
@@ -868,8 +818,6 @@ def _model_call(kind, payload, schema):
             return [replace_ids(child) for child in value]
         return _replace_identifiers(value, aliases) if isinstance(value, str) else value
     wire_payload = replace_ids(payload) if kind == 'rank' else payload
-    if kind == 'repair' and payload.get('repair_mode') == 'sentence':
-        wire_payload = sentence_edit.editor_payload(payload)
     if kind in {'audit', 'evidence_audit'}:
         # New auditors provide a disposition for every finding. Legacy
         # unclassified findings take the conservative repair path on replay.
@@ -888,7 +836,7 @@ def _model_call(kind, payload, schema):
             extra_body={'text': {'format': {'type': 'json_schema', 'name': 'shortlist_' + kind,
                 'strict': True, 'schema': portable_strict_json_schema(schema)}}}))
     model_input = {key: value for key, value in wire_payload.items() if key != '_generation_token_budget'}
-    if kind in {'explain', 'repair', 'audit'} and payload.get('repair_mode') not in ('sentence', 'citations'):
+    if kind in {'explain', 'repair', 'audit'} and payload.get('repair_mode') != 'citations':
         space = phrase_space(model_input)
         if space:
             model_input['phrase_space'] = space
@@ -999,42 +947,11 @@ def _prior_summary_errors(candidate, attempts, schema, check):
     return []
 
 
-def _shorter_edit(payload, attempts, prior_errors, budget):
-    """Reconstruct the source after a length-only rejection, including after a pause."""
-    last = attempts[-1]
-    if (last.get('revision') != 'sentence' or 'response' in last
-            or not last.get('sentence_revision') or not last.get('sentence_request')):
-        return None
-    candidate = (sentence_edit.initial_patch(payload) if len(attempts) == 1
-                 else deepcopy(attempts[-2].get('response')))
-    if not candidate:
-        return None
-    request = sentence_edit.retry({**payload, 'previous_response': candidate,
-                                   'corrections_needed': prior_errors(candidate),
-                                   '_generation_token_budget': budget})
-    if (not request or request.get('summary_only')
-            or {**request, 'output_schema': SENTENCE_SCHEMA} != last['sentence_request']):
-        return None
-    answer = last['sentence_revision']
-    if _validate(answer, SENTENCE_SCHEMA, lambda _: []):
-        return None
-    try:
-        sentence_edit.apply_edits(candidate, request, answer)
-    except sentence_edit.CharacterOverflow as exc:
-        return candidate, {**request, 'overruns': exc.overruns}
-    except ValueError:
-        pass
-    return None
-
-
 @timed_component
 def _call(kind, payload, schema, check, directory, configuration):
     """Repair boundedly; only verified successful components are reused."""
     key = digest({'version': VERSION, 'kind': kind, 'payload': payload,
                   'configuration': configuration, 'schema': schema,
-                  **({'sentence_retry': [sentence_edit.INSTRUCTIONS, sentence_edit.SHORTEN, SENTENCE_SCHEMA,
-                                          sentence_edit.SUMMARY_INSTRUCTIONS, SUMMARY_TEXT_SCHEMA]}
-                     if kind == 'repair' and schema == WORDING_PATCH_SCHEMA else {}),
                   'instructions': _request_instructions(kind, payload)})
     path = Path(directory) / 'recommendation_review' / 'components' / (key + '.json')
     previous = _read(path)
@@ -1088,16 +1005,6 @@ def _call(kind, payload, schema, check, directory, configuration):
     # Never use partial rewrites as the source of the ranked fields.
     fixed_rank = None
     response = previous.get('response') if previous_errors else None
-    if (kind == 'repair' and schema == WORDING_PATCH_SCHEMA and attempts
-            and previous.get('key') == key and previous.get('status') == 'incomplete'
-            and 'response' in attempts[-1]):
-        # If a retry paused before receiving a reply, preserve the wording
-        # correction that led to it. Recheck the draft under the current rules.
-        candidate = deepcopy(attempts[-1]['response'])
-        problems = prior_errors(candidate)
-        if sentence_edit.retry({**payload, 'previous_response': candidate, 'corrections_needed': problems,
-                                '_generation_token_budget': budget}):
-            response, previous_errors = candidate, problems
     if has_ranking and previous.get('key') == key and previous.get('status') == 'incomplete':
         for prior in reversed(attempts):
             if prior.get('revision') == 'summary':
@@ -1112,16 +1019,6 @@ def _call(kind, payload, schema, check, directory, configuration):
             break
     errors = previous_errors
     received_response = bool(errors) or fixed_rank is not None
-    if kind == 'repair' and schema == WORDING_PATCH_SCHEMA and not attempts and not errors:
-        # The local draft can be the source of the first sentence edit. Run
-        # the same validator as for a returned patch. A broader issue needs
-        # the full evidence. Never treat this draft as a returned response.
-        candidate = sentence_edit.initial_patch(payload)
-        if candidate is not None:
-            problems = prior_errors(candidate)
-            if sentence_edit.retry({**payload, 'previous_response': candidate, 'corrections_needed': problems,
-                                    '_generation_token_budget': budget}):
-                response, errors = candidate, problems
     for _ in range(ATTEMPTS):
         started = time.monotonic()
         split_batch = False
@@ -1131,12 +1028,7 @@ def _call(kind, payload, schema, check, directory, configuration):
         if errors:
             request.update(corrections_needed=errors, previous_response=response)
         source_request = check.retry(request) if kind == 'repair' and isinstance(check, SourceCheck) else None
-        edit = sentence_edit.retry(request) if kind == 'repair' and schema == WORDING_PATCH_SCHEMA else None
-        if kind == 'repair' and schema == WORDING_PATCH_SCHEMA and attempts and not (source_request or edit):
-            shorter = _shorter_edit(payload, attempts, prior_errors, budget)
-            if shorter:
-                response, edit = shorter
-        focused = focus_repair(request) if kind == 'repair' and not (source_request or edit) else None
+        focused = focus_repair(request) if kind == 'repair' and not source_request else None
         try:
             if revising:
                 request = {'summary': fixed_rank['summary'], 'output_schema': RANK_SUMMARY_SCHEMA,
@@ -1162,21 +1054,6 @@ def _call(kind, payload, schema, check, directory, configuration):
                     except ValueError as exc:
                         errors = [str(exc)]
                     else:
-                        errors = _validate(response, schema, check)
-                        record['response'] = response
-            elif edit:
-                edit_schema = SUMMARY_TEXT_SCHEMA if edit.get('summary_only') else SENTENCE_SCHEMA
-                edit['output_schema'] = edit_schema
-                changes, metadata = _model_call(kind, edit, edit_schema)
-                record = {'sentence_revision': changes}
-                errors = _validate(changes, edit_schema, lambda _: [])
-                if not errors:
-                    try:
-                        revised = sentence_edit.apply_edits(response, edit, changes)
-                    except ValueError as exc:
-                        errors = [str(exc)]
-                    else:
-                        response = revised
                         errors = _validate(response, schema, check)
                         record['response'] = response
             elif focused:
@@ -1234,9 +1111,6 @@ def _call(kind, payload, schema, check, directory, configuration):
         elif source_request:
             attempts[-1].update(revision='citations', citation_request=source_request,
                                 instructions_sha256=digest(CITATION_INSTRUCTIONS))
-        elif edit:
-            attempts[-1].update(revision='sentence', sentence_request=edit,
-                                instructions_sha256=digest(_request_instructions(kind, edit)))
         attempts[-1]['elapsed_seconds'] = round(time.monotonic() - started, 3)
         receipt = {'key': key, 'kind': kind, 'configuration': configuration,
                    'instructions_sha256': digest(_request_instructions(kind, payload)),
@@ -1974,7 +1848,7 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
                     # exact field before the full independent audit can run.
                     errors = explain_check(merged, check_prose=bool(audit.get('wording_only')))
                     if digest(merged) == digest(response):
-                        errors.append(sentence_edit.UNCHANGED)
+                        errors.append(UNCHANGED)
                     return errors
                 cited_paths = _cited_paths(response['recommendations'])
                 # Wording edits need the existing citations. An evidence audit
@@ -2605,6 +2479,10 @@ def recommend_panel(pool, goal, directory, *, select_panel, allow_model_calls=Fa
             'selection_constraints': clean(selection), 'pool_sha256': pool_sha256, **review_details}
         if use_query:
             result['ordering_scope'] = ('Reviewed alternatives appear first; remaining available ASOs retain their saved order.')
+        # Record optional edits only after the complete draft has passed the
+        # independent review. Keep these notes out of every scientific input.
+        if notes := style_notes(result):
+            result['style_notes'] = notes
         write_json(path, {'status': 'completed', 'input_sha256': identity, 'result': result,
                           'result_sha256': digest(result)})
         _progress(directory, f'Shortlist review complete: {len(ids)} ASOs recommended after reviewing '

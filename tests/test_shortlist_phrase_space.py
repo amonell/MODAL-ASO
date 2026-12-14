@@ -142,5 +142,4 @@ def test_malformed_previous_output_and_unrelated_requests(prior):
     data = request()
     data["previous_response"] = prior
     assert facts.phrase_space(data) == facts.phrase_space(request())
-    for mode in ("sentence", "citations"):
-        assert "phrase_space" not in review._request_instructions("repair", dict(data, repair_mode=mode))
+    assert "phrase_space" not in review._request_instructions("repair", dict(data, repair_mode="citations"))

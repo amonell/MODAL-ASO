@@ -83,7 +83,7 @@ Numerical ranking claims receive an additional arithmetic check. Repairs preserv
 the fields already approved by the reviewer and focus on the cited facts; subsequent
 audits retain the full evidence. Panel numbering, signed changes, change magnitudes
 and strand-aware binding positions have separate arithmetic checks. Visible internal
-site notation and contrastive boilerplate receive focused wording repairs. The
+site notation and unsupported claims receive focused corrections. The
 reviewer has a limited number of attempts to repair invalid responses. Repeatedly
 incomplete rankings can be retried in smaller batches.
 Provider outages keep their bounded retry limit. The saved scientific scores,
@@ -202,23 +202,20 @@ arithmetic table for each bin, with missing values retained.
 Reopening the report stays
 offline. New installations generate their own index from their run's evidence.
 
-When a flagged connector is the only wording problem, the program checks the
-original draft locally before asking for an edit. It can ask for a sentence
-correction on the first attempt or after a broader correction. It asks for
-the observation and the limitation separately. A panel summary must fit the
-remaining word and sentence limits, so it can express both in one sentence.
-The editor receives the original sentence, its numbers in order and the
-space left in the field. Surrounding text stays local. If a pair of sentences
-passes the other edit checks but exceeds its space, the next attempt can
-reuse the original sentence once. It includes the measured length and the
-number of excess characters. The rejected text stays out of the new request.
-This uses the existing attempt allowance. The software applies the edit
-only at the recorded character positions and checks the numbers in order.
-The surrounding text, citation list, ranking and measurements stay fixed.
-The full draft still needs to pass the evidence review. A provider pause
-can resume from the saved wording response. Other validation errors keep
-their own repair path. The component receipt records the sentence request,
-the reply, the merged draft and any validation errors.
+### How does wording affect the review?
+
+A connector can carry an important qualification. Rephrasing a sentence
+can change what the author meant even if the numbers stay the same.
+The evidence reviewer receives the exact wording of these sentences.
+After the full review passes, optional `style_notes` in the review receipt
+identify the affected fields. These notes never trigger a model call,
+change a rank or withhold a recommendation.
+
+An unsupported statement, missing citation, internal label, overclaim or
+overlong summary still needs a correction. The software limits each repair
+to the relevant fields and checks the revised draft against the evidence.
+If a provider interrupts the audit, the review stays pending and can resume
+from the saved draft.
 
 ### Measure review time
 
