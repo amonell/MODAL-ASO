@@ -140,3 +140,27 @@ def test_failed_action_proposal_preserves_the_last_saved_plan(tmp_path, monkeypa
     assert json.loads(path.read_bytes())["planning"] == original["planning"]
     with pytest.raises(ValueError, match="proposal failed"):
         tools._derive_next_actions(state)
+
+
+@pytest.mark.parametrize("raw", [
+    {},
+    {"gene_id": "explicit", "species": "explicit source"},
+    {"default_context": {"gene_id": "from defaults", "candidate_limit": 3}},
+    {"target_context": "kept", "gene_id": "", "shared_inputs": {"gene_id": "shared"}},
+])
+def test_request_fields_keep_their_positions_when_reopened(raw):
+    goal = {"gene_id": "original", "species": "sample", "target_context": "entry",
+            "candidate_limit": 2, "gene_symbol": "example"}
+    options = dict(request_id="check", request_text="Record a result", structured_goal=goal,
+                   apply_runtime_projections=False)
+    before = deepcopy(raw)
+    first = tools._build_request_envelope(raw_envelope=raw, **options)
+    reopened = tools._build_request_envelope(raw_envelope=first, **options)
+    expected = raw.get("gene_id") or raw.get("shared_inputs", {}).get("gene_id") or (
+        raw.get("default_context", {}).get("gene_id") or goal["gene_id"])
+    assert first["gene_id"] == expected
+    assert first["target_context"] == (raw.get("target_context") or goal["target_context"])
+    assert first["species"] == (raw.get("species") or goal["species"])
+    assert before == raw
+    assert first == reopened
+    assert list(first) == list(reopened)

@@ -12294,14 +12294,16 @@ def _build_request_envelope(
         "platform",
     ):
         value = envelope.get(field)
-        if value not in (None, "", [], {}):
+        # Keep the same priority and key order when a field first comes
+        # from the saved goal or defaults and later from the envelope.
+        if not _context_value_present(value) and field == "target_context":
+            value = str(goal_copy.get("target_context") or "").strip()
+        if not _context_value_present(value):
+            value = default_context.get(field)
+        if _context_value_present(value):
             normalized[field] = deepcopy(value)
     if goal_copy:
         normalized["structured_goal"] = goal_copy
-        if "target_context" not in normalized:
-            target_context = str(goal_copy.get("target_context") or "").strip()
-            if target_context:
-                normalized["target_context"] = target_context
     for field, value in default_context.items():
         if field not in normalized and _context_value_present(value):
             normalized[field] = deepcopy(value)
