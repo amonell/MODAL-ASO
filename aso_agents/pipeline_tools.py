@@ -4332,9 +4332,14 @@ def _derive_exploratory_steric_programs(
             directions = _program_isoform_abundance_directions(structured_goal, base_program)
             issue = ("conflicting_directions" if len(directions) > 1 else
                      "no_matching_site_type" if matches_before_site_type else "no_matching_entry")
+            context_detail = {}
+            if issue == "no_matching_entry":
+                from .route_clarification import context_only_scope
+                context_detail = context_only_scope(all_site_entries, identities)
             return [], {
                 "status": "unresolved_named_route_scope",
                 "mapping_issue": issue,
+                **context_detail,
                 "sites_considered": len(all_site_entries),
                 "matches_before_site_type": matches_before_site_type,
                 "label": str((base_program or {}).get("label") or "").strip() or None,

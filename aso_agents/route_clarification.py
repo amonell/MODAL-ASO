@@ -6,6 +6,37 @@ def _text(value):
     return " ".join(value.split()) if isinstance(value, str) else ""
 
 
+def context_only_scope(entries, identities):
+    """Describe explicit roles on a blocked proposal without admitting any site."""
+    names = {}
+    count = 0
+    for entry in entries:
+        mapping = entry.get("delta_per_isoform") if isinstance(entry, dict) else None
+        if not isinstance(mapping, dict):
+            continue
+        matched = False
+        for label, role in mapping.items():
+            if not isinstance(label, str) or label.strip().casefold() not in identities:
+                continue
+            if _text(role).casefold() != "context":
+                return {}
+            names.setdefault(label.strip().casefold(), _text(label))
+            matched = True
+        count += matched
+    if not count:
+        return {}
+    result = {"context_only_sites": count}
+    if len(names) == 1:
+        result["context_label"] = next(iter(names.values()))
+    return result
+
+
+def _only_context(record):
+    matched, total = record.get("context_only_sites"), record.get("sites_considered")
+    return (record.get("mapping_issue") == "no_matching_entry" and type(matched) is int
+            and type(total) is int and 0 < matched <= total)
+
+
 def _question(title, record):
     issue = record.get("mapping_issue")
     if issue == "conflicting_directions":
@@ -16,6 +47,16 @@ def _question(title, record):
         return (f"The proposed site type for {title} ({kind}) did not match the available sites for this RNA product. "
                 "Which reference or correction should we use to check that choice?")
     count = record.get("sites_considered")
+    if _only_context(record):
+        linked = record["context_only_sites"]
+        label = _text(record.get("context_label")) or "the RNA product"
+        number = "the one site" if count == 1 else f"{linked} of {count} sites"
+        if count > 1 and linked == count:
+            number = f"all {count} sites"
+        where = "this site" if linked == 1 else "these sites"
+        return (f"The plan for {title} lists {label} at {number} for reference only. "
+                f"It gives no direction of change for this RNA at {where}. "
+                f"Should we keep {where} for reference, or revise the plan?")
     if issue == "no_matching_entry" and type(count) is int and count > 0:
         subject = "The one site we checked did not match" if count == 1 else f"We checked {count} sites. None matched"
         return (f"{subject} the RNA product and change proposed for {title}. "
@@ -48,7 +89,10 @@ def describe_mapping_problem(unresolved, collisions):
             "Which site belongs to each proposal?"
         )
     reasons = []
-    if unresolved:
+    if any(_only_context(row) for row in unresolved):
+        reasons.append("The plan marks a link between a site and an RNA product for reference only. "
+                       "We need to confirm its role before proceeding.")
+    if any(not _only_context(row) for row in unresolved):
         reasons.append("We could not verify a proposed link between a splice site and an RNA product.")
     if collisions:
         reasons.append("The plan assigns opposite changes to the same sites for different RNA products.")

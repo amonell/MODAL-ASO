@@ -1,5 +1,12 @@
 # Reference scope and splice planning reports
 
+If a proposal stops because the plan lists a site for reference only, the
+software found the named RNA product in the plan. The record does not say
+what change the proposal expects at that site. The question identifies the
+affected proposal and how many site records carry that label. You can ask
+to revise the plan or explain that the sites should remain reference points.
+The program keeps the proposal on hold until the mapping is resolved.
+
 An exon-window request could produce valid candidates yet fail the delivery
 minimum check because its compiled splice window had no explicit interval
 constraint count. The minimum check now reconstructs the window from the
