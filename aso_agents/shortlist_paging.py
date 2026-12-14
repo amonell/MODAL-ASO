@@ -3,10 +3,12 @@ from collections import defaultdict
 from copy import deepcopy
 from functools import partial
 import json
+import re
 
 from .shortlist_evidence import _leaves, compact_packet, digest, fact_value
 
 
+MAX_PACKET_CHARACTERS = 180000
 PAGE_CHARACTERS = 120000
 FRAGMENT_CHARACTERS = 3000
 COMPARISON_CHARACTERS = 24000
@@ -97,7 +99,10 @@ empty issues list when this page provides no concrete correction. Classify its
 selection_impact. A text_only finding needs the corrected field sentence and the
 specific original source_paths in the cited records. For evidence affecting
 membership use reconsider or uncertain, with replacement=null. Each change is
-independently audited again. Return only the required JSON object.
+independently audited again. Fit each corrected candidate field within 450 characters,
+size_reason within 500 characters and summary within 900 characters. Keep the
+supported limitations when shortening a correction. Report every material issue
+even if the suggested wording is hard to shorten. Return only the required JSON object.
 """
 
 AUDIT_SCHEMA = {'type': 'object', 'additionalProperties': False,
@@ -416,6 +421,38 @@ def projected_facts(records, original_facts):
     return result
 
 
+def _selection_limit(records, facts, share):
+    # Count the expanded source paths. A reduction must strictly shrink even
+    # when the reviewer uses every available nomination.
+    largest = max(encoded_size(projected_facts([record], facts)) for record in records)
+    fitting = max(1, (share - 2) // max(1, largest))
+    return min(FACTS_PER_SELECTION, fitting, max(1, len(records) // 2))
+
+
+def _source_pages(records, facts, page_limit=PAGE_CHARACTERS, comparison_limit=COMPARISON_CHARACTERS):
+    """Join the final two pages only if both original sets of choices still fit.
+
+    Preserve the raw records, including all IDs and excerpt boundaries. Measure
+    the records alone so a different draft or goal cannot change audit coverage.
+    Custom budgets, small inputs and reduction passes retain their original pages.
+    """
+    pages = evidence_pages(records, page_limit)
+    if len(pages) < 2 or page_limit != PAGE_CHARACTERS or comparison_limit != COMPARISON_CHARACTERS:
+        return pages, None
+    tail = pages[-2] + pages[-1]
+    if encoded_size(tail) > MAX_PACKET_CHARACTERS:
+        return pages, None
+    from .response_context import render_response_context
+    shared = render_response_context({'records': tail}, share_records=True, record_min_bytes=24_000)
+    if encoded_size(json.loads(shared)) > page_limit:
+        return pages, None
+    share = comparison_limit // len(pages)
+    combined_limit = sum(_selection_limit(page, facts, share) for page in pages[-2:])
+    if combined_limit > FACTS_PER_SELECTION:
+        return pages, None
+    return pages[:-2] + [tail], combined_limit
+
+
 def review_large_entry(entry, context, directory, configuration, call, *, page_limit=PAGE_CHARACTERS,
                        comparison_limit=COMPARISON_CHARACTERS):
     """Run the same review serially when only a single entry is requested."""
@@ -438,17 +475,16 @@ def entry_review_rounds(entry, context, directory, configuration, call, *, page_
     facts remain authoritative for citation export and numeric validation.
     """
     fragments = review_fragments(entry['facts'])
-    pages = evidence_pages(fragments, page_limit)
+    pages, tail_limit = _source_pages(fragments, entry['facts'], page_limit, comparison_limit)
+    original_count = len(pages) + int(tail_limit is not None)
     receipts = []
 
     def select(records, phase, page_number, page_count):
-        # Reduction must strictly shrink even when the model fills its quota.
-        # Account for expanded source paths, rather than sending several rounds
-        # merely to discover that a fixed nomination count is too large.
-        largest_record = max(encoded_size(projected_facts([record], entry['facts'])) for record in records)
-        share = comparison_limit // page_count if phase == 'source' else comparison_limit
-        fitting = max(1, (share - 2) // max(1, largest_record))
-        limit = min(FACTS_PER_SELECTION, fitting, max(1, len(records) // 2))
+        if phase == 'source' and page_number == page_count and tail_limit is not None:
+            limit = tail_limit
+        else:
+            share = comparison_limit // original_count if phase == 'source' else comparison_limit
+            limit = _selection_limit(records, entry['facts'], share)
         ids = {record['id'] for record in records}
         payload = {'goal': context, 'molecule': {'id': entry['id'], 'antisense_5to3': entry['identity'][0]},
                    'review_scope': {'phase': phase, 'page': page_number, 'pages': page_count,
@@ -499,6 +535,11 @@ def entry_review_rounds(entry, context, directory, configuration, call, *, page_
         'source_sha256': digest(entry['facts']), 'source_fact_count': len(entry['facts']),
         'source_fragment_count': len(fragments), 'source_pages_reviewed': len(pages),
         'selected_fragment_count': len(nominated), 'passes': receipts}
+    if tail_limit is not None:
+        result['evidence_review']['source_pages_before_join'] = original_count
+    if page_limit != PAGE_CHARACTERS or comparison_limit != COMPARISON_CHARACTERS:
+        result['evidence_review']['page_limit'] = page_limit
+        result['evidence_review']['comparison_limit'] = comparison_limit
     return result
 
 
@@ -530,14 +571,90 @@ def _audit_panel_context(key, draft, panel_numbers, explanation_scope):
             'explanation_scope': explanation_scope}
 
 
-def source_audit_requests(entry, context, draft, *, panel_numbers=None, explanation_scope=None):
+def _panel_offsets(key, panel_numbers, geometry):
+    """Repeat the writer's verified pair of intervals when a page shows only one member."""
+    if not panel_numbers or not geometry:
+        return {}
+    current = geometry.get(key, {})
+    anchor_key = current.get('relative_to_candidate_id')
+    anchor = geometry.get(anchor_key, {})
+    if (not anchor or anchor_key == key or anchor_key not in panel_numbers
+            or anchor.get('relative_to_candidate_id') != anchor_key
+            or current.get('relative_to_panel_order') != panel_numbers[anchor_key]
+            or current.get('panel_order') != panel_numbers[key]
+            or anchor.get('panel_order') != panel_numbers[anchor_key]
+            or not current.get('source_coordinates') or not anchor.get('source_coordinates')
+            or current['chrom'] != anchor['chrom'] or current['strand'] != anchor['strand']):
+        return {}
+    return {'panel_genomic_offsets': {
+        'chrom': current['chrom'], 'strand': current['strand'],
+        'anchor_panel_order': panel_numbers[anchor_key], 'candidate_panel_order': panel_numbers[key],
+        'anchor_1based_inclusive': anchor['binding_interval_1based_inclusive'],
+        'candidate_1based_inclusive': current['binding_interval_1based_inclusive'],
+        'start_shift_genomic_bp': current['start_shift_genomic_bp'],
+        'end_shift_genomic_bp': current['end_shift_genomic_bp'],
+    }}
+
+
+def selected_site_context(facts):
+    """Copy selected-site values across pages without changing the cited records."""
+    from .splice_recommendations import prediction_evidence
+
+    # A different safeguard on a later page may have the same site type.
+    # Keep every original context and index, even when two labels coincide.
+    roots = {}
+    for path, value in facts.items():
+        if '/selected_effect_evidence' not in path:
+            continue
+        match = re.match(r'(/contexts/[0-9]+/selected_effect_evidence/[0-9]+)/', path)
+        if match:
+            roots[match[1]] = None
+        elif re.fullmatch(r'/contexts/[0-9]+/selected_effect_evidence(?:/.*)?', path) and value != []:
+            return {}
+    rows = []
+    for root in roots:
+        label = facts.get(root + '/label')
+        fields = ('values', 'direction', 'state', 'expected_count', 'observed_count')
+        paths = {name: root + '/prediction/' + name for name in fields}
+        if (not isinstance(label, str) or not re.fullmatch(r'(donor|acceptor)@[1-9][0-9]*', label)
+                or any(path not in facts for path in paths.values())):
+            return {}
+        row = {key: facts[path] for key, path in paths.items()}
+        values, direction = row['values'], row['direction']
+        if (not isinstance(values, list) or len(values) != 2
+                or any(v is not None and type(v) not in (int, float) for v in values)
+                or (direction is not None and not isinstance(direction, str))):
+            return {}
+        checked = prediction_evidence(values, direction)
+        if (values != checked['values'] or row['state'] != checked['state']
+                or any(type(row[key]) is not int or row[key] != checked[key]
+                       for key in ('observed_count', 'expected_count'))):
+            return {}
+        rows.append({'path': root, 'label': label, **row})
+    guide = {'selected_site_context': rows}
+    # Never shorten a directory to a favorable or incomplete subset.
+    return guide if rows and encoded_size(guide) <= FRAGMENT_CHARACTERS else {}
+
+
+def source_audit_requests(entry, context, draft, *, panel_numbers=None, explanation_scope=None,
+                          binding_geometry=None, selection_contract_result=None):
     """Each page checks the same frozen draft, independent of every other page."""
-    from .shortlist_facts import audit_row_context, match_count_context
+    from .shortlist_facts import audit_row_context, screening_context
     scope = _audit_panel_context(entry['id'], draft, panel_numbers, explanation_scope)
-    counts = match_count_context([entry])
+    scope.update(_panel_offsets(entry['id'], panel_numbers, binding_geometry))
+    if selection_contract_result:
+        # Keep the writer's totals separate from this member's source records.
+        # One group can have fewer distinct entries than eligible input rows.
+        scope['selection_contract_result'] = selection_contract_result
+    counts = screening_context([entry])
     records = review_fragments(entry['facts'])
-    pages = evidence_pages(records)
-    identity = audit_row_context(entry) if len(pages) > 1 else {}
+    review = entry.get('evidence_review') or {}
+    pages, tail_limit = _source_pages(records, entry['facts'],
+        review.get('page_limit', PAGE_CHARACTERS), review.get('comparison_limit', COMPARISON_CHARACTERS))
+    was_paged = len(pages) > 1 or tail_limit is not None
+    identity = audit_row_context(entry) if was_paged else {}
+    if was_paged:
+        scope.update(selected_site_context(entry['facts']))
     candidate = next(item for item in draft['recommendations'] if item['candidate_id'] == entry['id'])
     for number, page in enumerate(pages, 1):
         yield {'goal': context, 'candidate_id': entry['id'], **scope, **counts, **identity, **_record_guide(page),

@@ -78,6 +78,22 @@ validation output.
 
 [Output guide](outputs.md) · [Reference setup](references.md)
 
+## Can a check pass when two objectives share a site?
+
+Yes. A pass applies to the bounds that were checked. It cannot tell you what
+happened in a direction that had no bound, or whether a whole transcript was
+preserved. Compare the site named in each check with the site selected in the
+report. A shared site can be monitored separately from the selected site.
+
+For a large record, MODAL-ASO reads the evidence in pages. During comparison
+it keeps the original site labels, shared-site flags, check results and
+unbounded directions together. It also distinguishes weighted match counts
+from expression measurements. Look under `source_page_reviews` in the saved
+comparison input. In `comparison_context`, `included` means the displayed
+group retains the recorded fields. If the full group could not be repeated,
+`see_source_pages` directs you to the paged evidence. Missing data cannot
+establish preservation.
+
 ## Did the researcher choose a design transcript?
 
 A transcript accession in a variant description identifies the reference used to write the coordinate. A researcher can choose a separate design transcript. To specify one, name the transcript and version separately in the request. When the request contains only the variant notation, MODAL-ASO keeps the variant reference with the variant. The accession alone does not assign a design transcript to every requested RNA product.
@@ -145,4 +161,48 @@ A directional ranking or exact match is a computational observation. For a propo
 
 [Installation](installation.md) · [Run artifacts](outputs.md) · [Transcript and exon names](exon-nomenclature.md)
 
-New scored steric tiles also carry `supplied_variant_overlap`. When MODAL-ASO derives a VCF from the supplied record, the annotation compares the tile's zero-based half-open genomic interval with one-based SNV positions on the same reference contig. The result records the supplied VCF digest and alternate bases listed in passing or unfiltered records. An empty match list describes only that VCF. Missing calls, unreadable VCFs and unavailable tile coordinates have explicit status and null matches. The annotation does not estimate frequencies or clinical significance.
+## What does a listed variant mean?
+
+In the browser, look under the displayed position and open the ASO details for
+**Listed variants**. The selection CSV gives this information in
+`supplied_variant_check`. For the file digest and raw values, open the scored
+table for a steric design and find `supplied_variant_overlap`. The
+software compares each continuous genomic interval with single-base substitutions
+in the run’s variant file (VCF). It uses rows marked PASS or unfiltered. Each match
+gives the chromosome label in the file, the one-based position, and the reference
+and alternate bases. The source digest identifies the exact file checked.
+
+To check a local file without building a personalized sequence reference,
+name the input in the original request. For example, write
+`Check the variants in "/data/study calls.vcf.gz".` Use quotes around spaces.
+The file must be readable on the machine running MODAL-ASO. The check accepts
+a single local VCF, plain or gzip compressed. Its `##reference` header must
+identify the same genome assembly as the run, for example `##reference=GRCh38`.
+The check does not download links. If the file is unreadable, multiple inputs
+are named or the assemblies cannot be matched, look for **Check unavailable**.
+
+The named list takes precedence over a list attached to the sequence reference
+for this interval check. It leaves the sequence used for prediction unchanged.
+The saved field `splice_reference_scope` says which sequence was used.
+The check ignores sample genotypes and counts each distinct substitution once.
+Sample names and record identifiers are omitted from this annotation.
+
+| Result | Interpretation |
+| --- | --- |
+| A list of matches | These substitutions appear in the file inside the recorded interval. |
+| An empty list | This file lists no qualifying substitution in that interval. |
+| Null matches | The software could not make the comparison. Check the status for absent calls, an unreadable file, ambiguous chromosome labels or a missing or split interval. |
+
+The check uses the same assembly as the supplied reference. It accounts for the
+optional `chr` prefix on numbered chromosomes, X and Y when the label is
+unambiguous. It does not convert between assemblies. Native intervals start at
+zero and exclude the end. For example, the interval [10, 20) includes VCF
+positions 11 through 20. A one-based inclusive interval includes both endpoints.
+The check does not search a population database or estimate clinical significance.
+
+When MODAL-ASO constructs a reference from a sequence difference, it writes the
+site without a sample genotype. Older generated files could say `1/1` for every
+site. That placeholder does not establish the number of copies carrying a variant.
+The report accepts an explicit copy count or an unambiguous matching call in a
+small, single-sample file stored in the run. It omits inferred copy counts for
+recognized older generated files.

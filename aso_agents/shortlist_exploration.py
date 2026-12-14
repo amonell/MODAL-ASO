@@ -7,6 +7,7 @@ from pathlib import Path
 import time
 
 from .artifact_io import write_json
+from . import shortlist_count_review
 from .shortlist_evidence import catalog_digest, compact_screening_rows, digest, fact_value, screening_packet
 from .shortlist_query import CandidateIndex, EXISTENCE, VERSION, normalized_path
 from .shortlist_timing import timed_component
@@ -25,6 +26,8 @@ class _DistinctCountShortfall(ValueError):
     def __init__(self, number, set_id, previous, available, reached, target):
         added = reached - previous
         self.repeats = available - added
+        self.counts = dict(slice_number=number, requested=target, previous=previous,
+                           available=available, reached=reached, repeats=self.repeats)
         super().__init__(
             f'Slice {number} from {set_id} reached {reached} distinct members out of {target} requested. '
             f'It started with {previous} earlier picks. Of {available} available rows after the offset, '
@@ -353,7 +356,7 @@ def _session(phase, payload, index, directory, configuration):
     from jsonschema import Draft7Validator
     from .shortlist_review import RUBRIC, _instructions
     basis = {name: digest((Path(__file__).parent/name).read_text()) for name in
-             ('shortlist_exploration.py', 'shortlist_query.py', 'shortlist_evidence.py',
+             ('shortlist_exploration.py', 'shortlist_count_review.py', 'shortlist_query.py', 'shortlist_evidence.py',
               'shortlist_measurements.py', 'report_attributes.py')}
     key = digest({'version': VERSION, 'phase': phase, 'payload': payload, 'configuration': configuration,
                   'implementation': basis, 'rubric': digest(RUBRIC),
@@ -419,7 +422,7 @@ def _session(phase, payload, index, directory, configuration):
         try:
             ids = set(_response_ids(response, index))
         except _DistinctCountShortfall as exc:
-            overlap_shortfall = exc.repeats > 0
+            overlap_shortfall = exc.counts if exc.repeats > 0 else False
             return [str(exc)]
         except ValueError as exc:
             return [str(exc)]
@@ -500,6 +503,7 @@ def _session(phase, payload, index, directory, configuration):
     overlap_shortfall = False
     if (reusable and previous.get('status') == 'accepted'
             and previous.get('response_sha256') == digest(previous.get('response'))
+            and shortlist_count_review.approval_matches(previous)
             and not check(previous['response'])
             and (phase == 'explore' or (not _uses_fill(previous['response']) and not previous.get('overlap_correction')) or
                  previous.get('approved_membership_sha256') == digest(_response_ids(previous['response'], index)))):
@@ -512,6 +516,33 @@ def _session(phase, payload, index, directory, configuration):
     for attempt in range(3):
         if attempt == 2 and not allow_final_correction:
             break
+        if attempt == 2 and resolving_overlap:
+            # The previous attempt is already on disk, including its original
+            # count and error. A declined count still gets its normal last turn.
+            counts = overlap_shortfall
+            proposed = shortlist_count_review.alternative(previous_decision, counts)
+            if proposed is not None and not check(proposed):
+                origins = _member_origins(proposed, index)
+                revised = shortlist_count_review.confirm(proposed, counts, origins, index.operations,
+                                                          payload['goal'], directory, configuration)
+                state['attempts'][-1]['count_review'] = revised
+                decision = revised['decision']
+                if decision is None:
+                    correction = [*correction, 'No valid approval was received for a smaller comparison.']
+                elif decision['approve']:
+                    accepted = {**proposed, 'summary': decision['summary']}
+                    if not check(accepted):
+                        state.update(status='accepted', response=accepted, response_sha256=digest(accepted),
+                                     overlap_correction=True,
+                                     approved_count_sha256=digest(revised),
+                                     approved_membership_sha256=revised['ordered_members_sha256'])
+                        save()
+                        return accepted
+                else:
+                    correction = [*correction, 'The reviewer declined the smaller comparison. ' + decision['reason']]
+                save()
+            # Probing an alternative must not enable new tools in this turn.
+            needs_queries = False
         started = time.monotonic()
         request = {**payload, 'corrections': correction,
                    'needs_more_queries': needs_queries,
@@ -813,7 +844,13 @@ def explore(catalog, context, directory, configuration, reserve_ids, *, compare_
             'proposed_ids': proposed, 'proposal': proposal, 'filters': index.operations,
             'outsider_ids': outside, 'outsider_evidence': outside_evidence}, index, directory, configuration)
         if not challenge['strategy_supported']:
-            raise ExplorationExhausted('Independent review requires a full-library comparison.')
+            raise ExplorationExhausted('Independent review requires a full-library comparison.', {
+                'screening_objection': {
+                    'source': 'independent_review_of_proposed_filters',
+                    'blocking_issues': list(challenge['blocking_issues']),
+                    'response_sha256': digest(challenge),
+                }
+            })
         withdrawn = [item['set_id'] for item in challenge['filter_decisions'] if not item['keep']]
         if withdrawn:
             proposed = list(dict.fromkeys(_response_ids(challenge, index) + list(reserve_ids)))

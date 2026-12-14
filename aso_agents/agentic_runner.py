@@ -11,6 +11,7 @@ from functools import wraps
 from typing import Any, Callable, Dict, Iterator, Optional
 
 from agents import Runner
+from .artifact_io import controller_json
 from .chemistry_contracts import UnsupportedChemistryError
 from .provider_recovery import ProviderInterruption, interruptible_turn
 
@@ -113,8 +114,11 @@ def _mutate_runner_state(
         mutator(state)
         state["updated_at"] = _runner_timestamp()
         tmp_path = live_path.with_name(f".{live_path.name}.{os.getpid()}.{snapshot_reason}.tmp")
-        tmp_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(tmp_path, live_path)
+        try:
+            tmp_path.write_text(controller_json(state), encoding="utf-8")
+            os.replace(tmp_path, live_path)
+        finally:
+            tmp_path.unlink(missing_ok=True)
     except Exception:
         return
 

@@ -91,6 +91,10 @@ def run(settings, request, events, answers, options=()):
         offered_installations = set()
 
         def event_callback(event):
+            if event.get("type") == "request_check":
+                from aso_agents.runtime_warnings import request_check_label
+                events.put(("request_check", request_check_label(event)))
+                return
             if event.get("type") == "model_installation":
                 model = str(event.get("model") or "the model")
                 installation = (model, event.get("root"))

@@ -125,6 +125,10 @@ def build_report_explainer_context(
             "top_goals": [
                 {
                     "rank": goal.get("rank"),
+                    "llm_route_rank": goal.get("llm_route_rank"),
+                    "ranking_source": goal.get("ranking_source"),
+                    "model_disposition": goal.get("model_disposition"),
+                    "model_exclusion_reason": goal.get("model_exclusion_reason"),
                     "goal_label": goal.get("goal_label"),
                     "rationale": goal.get("rationale"),
                     "count": goal.get("count"),
@@ -1228,6 +1232,7 @@ def build_fallback_report_explainer(context: Dict[str, Any]) -> Dict[str, Any]:
     ]
     available_outputs = [item.get("title") for item in output_inventory if isinstance(item, dict) and item.get("title")]
     transcript_lines = transcript_context.get("items") if isinstance(transcript_context.get("items"), list) else []
+    from .route_attribution import decision_label
     top_route = None
     for goal in routing_summary.get("top_goals") or []:
         if isinstance(goal, dict):
@@ -1242,9 +1247,9 @@ def build_fallback_report_explainer(context: Dict[str, Any]) -> Dict[str, Any]:
     if branch_labels:
         summary_bullets.append("Branch outcomes: " + "; ".join(branch_labels[:4]) + ".")
     if top_route and top_route.get("goal_label"):
-        summary_bullets.append(
-            f"Top routed goal: {top_route.get('goal_label')} ({top_route.get('count') or 0} candidates)."
-        )
+        count = _as_int(top_route.get("count"))
+        count_text = f"{count} candidates" if count is not None else "candidate count unavailable"
+        summary_bullets.append(f"The first option in the plan was {top_route['goal_label']} ({count_text}).")
     if available_outputs:
         summary_bullets.append("Major outputs: " + ", ".join(available_outputs[:5]) + ".")
 
@@ -1370,16 +1375,16 @@ def build_fallback_report_explainer(context: Dict[str, Any]) -> Dict[str, Any]:
     if routing_summary.get("goal_count") or report_manifest.get("strategy_routing"):
         route_goal_count = _as_int(routing_summary.get("goal_count"))
         top_goal_label = _stringify((top_route or {}).get("goal_label"))
-        route_summary = "Strategy routing ranked splice-site goals for the steric candidates."
-        if route_goal_count is not None and top_goal_label:
-            route_summary = f"Strategy routing ranked {route_goal_count} splice-site goal(s); the top route was {top_goal_label}."
-        elif route_goal_count is not None:
-            route_summary = f"Strategy routing ranked {route_goal_count} splice-site goal(s)."
+        route_summary = "The plan records the splice sites considered."
+        if route_goal_count is not None:
+            route_summary = f"The plan recorded {route_goal_count} splice options."
+        if top_goal_label:
+            route_summary += f" The first was {top_goal_label}."
         _append_walkthrough_step(
             walkthrough,
-            title="Ranked splice route goals",
+            title="Splice options in the plan",
             summary=route_summary,
-            why="Routing turns scored steric candidates into prioritized splice levers and per-goal candidate lists.",
+            why="Each option has its own list of candidates and predicted changes.",
             evidence_refs=["routing_summary", "report_manifest.strategy_routing"],
             lane="steric",
         )
@@ -1452,9 +1457,9 @@ def build_fallback_report_explainer(context: Dict[str, Any]) -> Dict[str, Any]:
     if top_route and top_route.get("goal_label"):
         key_decisions.append(
             {
-                "title": "Route prioritization",
-                "decision": f"The top ranked route was {top_route.get('goal_label')}.",
-                "why": _stringify(top_route.get("rationale")) or "The route ranking metadata indicates it was prioritized over alternatives.",
+                "title": decision_label(top_route) or "First option in the plan",
+                "decision": f"The first option in the plan was {top_route.get('goal_label')}.",
+                "why": _stringify(top_route.get("rationale")) or "The saved record does not explain the order.",
                 "confidence": "medium",
                 "evidence_refs": ["routing_summary.top_goals[0]", "report_manifest.strategy_routing"],
             }
@@ -1902,6 +1907,8 @@ def _render_report_body(
 
 
 def _build_transcript_context(structured_goal: Dict[str, Any], final_payload: Dict[str, Any]) -> Dict[str, Any]:
+    from .transcript_choice import automatic_choice_record, automatic_reference, choice_text, reported_choice
+
     source = final_payload if isinstance(final_payload.get("isoform_transcripts"), dict) else structured_goal
     isoforms = source.get("isoform_transcripts") if isinstance(source.get("isoform_transcripts"), dict) else {}
     items: List[Dict[str, Any]] = []
@@ -1925,7 +1932,6 @@ def _build_transcript_context(structured_goal: Dict[str, Any], final_payload: Di
         if transcript_id in seen_transcript_ids:
             continue
         seen_transcript_ids.add(transcript_id)
-        from .transcript_choice import choice_text, reported_choice
         name, match_info = reported_choice(structured_goal, entry)
         planned = choice_text(name or transcript_id, match_info)
         parts = [f"{label}: {transcript_id}"]
@@ -1944,8 +1950,15 @@ def _build_transcript_context(structured_goal: Dict[str, Any], final_payload: Di
                 "curated_exon_nomenclature": (entry.get("metadata") or {}).get("curated_exon_nomenclature") or {},
             }
         )
+    automatic = automatic_reference(structured_goal)
+    if automatic and not isoforms and not items:
+        items.append({"label": "splice_reference", "transcript_id": automatic,
+                      "match_method": "reference_selected",
+                      "summary": choice_text(automatic, automatic_choice_record(structured_goal))})
     return {
-        "policy": _stringify(structured_goal.get("transcript_policy") or final_payload.get("transcript_policy")),
+        "policy": "agent_choice" if automatic else _stringify(
+            structured_goal.get("transcript_policy") or final_payload.get("transcript_policy")
+        ),
         "isoform_resolution_locked": bool(
             final_payload.get("isoform_resolution_locked") or structured_goal.get("isoform_resolution_locked")
         ),
@@ -2530,22 +2543,26 @@ def _render_splice_effect_table(rows: Sequence[Dict[str, Any]]) -> List[str]:
 
 
 def _route_goal_rows(strategy_router: Dict[str, Any], run_root: Optional[Path], limit: int = 8) -> List[Dict[str, Any]]:
+    from .route_attribution import decision_label
+    from .route_measurements import measurements
     rows: List[Dict[str, Any]] = []
     goals = strategy_router.get("goals") if isinstance(strategy_router.get("goals"), list) else []
     for goal in sorted([goal for goal in goals if isinstance(goal, dict)], key=lambda item: int(item.get("rank") or 10**9))[:limit]:
+        metrics = measurements(goal)
         rows.append(
             {
                 "rank": goal.get("rank"),
                 "goal_label": goal.get("goal_label"),
                 "count": goal.get("count"),
-                "measurement_count": goal.get("measurement_count", goal.get("observed_support")),
-                "candidate_count_assessed": goal.get("candidate_count_assessed"),
-                "directional_delta": (None if goal.get("observed_support") == 0
-                                      else goal.get("observed_directional_max_delta")),
-                "opposite_delta": (None if goal.get("observed_support") == 0
-                                   else goal.get("observed_opposite_max_delta")),
+                "measurement_count": metrics["measurement_count"],
+                "candidate_count_assessed": metrics["candidate_count_assessed"],
+                "directional_delta": metrics.get("observed_directional_max_delta"),
+                "opposite_delta": metrics.get("observed_opposite_max_delta"),
+                "measurement_notice": metrics.get("measurement_notice"),
                 "confidence": goal.get("ranking_confidence"),
                 "ranking_option_count": goal.get("ranking_option_count"),
+                "decision": decision_label(goal),
+                "ranking_source": goal.get("ranking_source"),
                 "ranking_evidence_basis": goal.get("ranking_evidence_basis"),
                 "csv_path": _relative_report_path(goal.get("csv_path") or goal.get("output_path"), run_root),
                 "rationale": goal.get("rationale"),
@@ -2558,19 +2575,35 @@ def _route_goal_rows(strategy_router: Dict[str, Any], run_root: Optional[Path], 
 def _render_route_goal_table(rows: Sequence[Dict[str, Any]]) -> List[str]:
     if not rows:
         return []
+
+    def change(value):
+        # A small nonzero prediction must not round to the display for a true zero.
+        if isinstance(value, (float, int)) and 0 < abs(value) < 0.0001:
+            return f"{value:.4g}"
+        return _fmt_report_float(value) or "NA"
+
+    attributed = any(row.get("decision") for row in rows)
     lines = [
-        "| rank | route | candidates | measured/input rows | directional delta | opposite delta | confidence | file |",
-        "|---:|---|---:|---:|---:|---:|---|---|",
+        ("| order | decision |" if attributed else "| rank |")
+        + " route | candidates | measured/input rows | directional delta | opposite delta | confidence | file |",
+        ("|---:|---|" if attributed else "|---:|") + "---|---:|---:|---:|---:|---|---|",
     ]
     for row in rows:
+        decision = f" {row.get('decision') or 'Source unavailable'} |" if attributed else ""
         lines.append(
-            f"| {_fmt_report_int(row.get('rank'))} | {_stringify(row.get('goal_label')) or 'route'} | "
+            f"| {_fmt_report_int(row.get('rank'))} |{decision} {_stringify(row.get('goal_label')) or 'route'} | "
             f"{_fmt_report_int(row.get('count'))} | {_fmt_report_int(row.get('measurement_count')) or 'NA'}/"
-            f"{_fmt_report_int(row.get('candidate_count_assessed')) or 'NA'} | {_fmt_report_float(row.get('directional_delta')) or 'NA'} | "
-            f"{_fmt_report_float(row.get('opposite_delta')) or 'NA'} | {_stringify(row.get('confidence')) or 'NA'} | "
+            f"{_fmt_report_int(row.get('candidate_count_assessed')) or 'NA'} | {change(row.get('directional_delta'))} | "
+            f"{change(row.get('opposite_delta'))} | {_stringify(row.get('confidence')) or 'NA'} | "
             f"`{_stringify(row.get('csv_path')) or 'see artifacts/design/strategy_routes/'}` |"
         )
-    return lines
+    notes = {}
+    for row in rows:
+        if row.get("measurement_notice"):
+            notes.setdefault(row["measurement_notice"], []).append(str(row.get("rank") or "unknown"))
+    messages = [f"{'Route' if len(ranks) == 1 else 'Routes'} {', '.join(ranks)} — {note}"
+                for note, ranks in notes.items()]
+    return [*messages, "", *lines] if messages else lines
 
 
 def _count_gene_wide_rows(rows: Sequence[Dict[str, Any]]) -> int:
@@ -2978,8 +3011,20 @@ def _build_design_output_summary_markdown(
         if removed not in (None, "", [], {}) or kept not in (None, "", [], {}):
             lines.append(f"- Constraint filtering kept {kept if kept is not None else 'unknown'} and removed {removed if removed is not None else 'unknown'} candidate(s).")
     if route_rows:
-        nonempty_routes = sum(1 for row in route_rows if str(row.get("count") or "0") not in {"0", "unknown"})
-        lines.append(f"- Strategy routing produced {len(route_rows)} ranked route(s); {nonempty_routes} route(s) have non-empty candidate sets.")
+        from .route_attribution import attribution
+        saved_goals = [g for g in strategy_router["goals"] if isinstance(g, dict)]
+        origins = attribution(saved_goals)
+        recorded_counts = [_as_int(row.get("count")) for row in saved_goals]
+        nonempty_routes = sum(n is not None and n > 0 for n in recorded_counts)
+        unknown_counts = sum(n is None or n < 0 for n in recorded_counts)
+        lines.append(f"- Candidates were recorded for {nonempty_routes} of {len(saved_goals)} options."
+                     + (f" Candidate counts were unavailable for {unknown_counts}." if unknown_counts else ""))
+        if origins["model_ranked_count"] or origins["rule_added_count"]:
+            n_ranked = origins["model_ranked_count"]
+            lines.append(f"- The model ranked {n_ranked} {'option' if n_ranked == 1 else 'options'}. "
+                         f"MODAL-ASO added {origins['rule_added_count']} for review.")
+            if origins["unattributed_count"]:
+                lines.append(f"- The source of {origins['unattributed_count']} options was unavailable.")
     lines.append("")
 
     access_rows = [row for row in rows if isinstance(row.get("target_accessibility"), dict)]
@@ -3026,17 +3071,22 @@ def _build_design_output_summary_markdown(
         if has_requested_bindings:
             lines.append(f"- Start with `{_relative_report_path(binding_sets.get('artifact_path'), run_root)}` and the candidate panel. Apply the stated containment/overlap rule for each requested physical region.")
         lines.append(f"- Review predicted splice responses in `{router_rel}` and the rank-ordered response CSV/XLSX files under `{routes_rel}/`.")
-        lines.append("- The response-site coordinate identifies the splice site whose model score changed. Each ASO also has its own binding interval.")
-        lines.append("- Compare approaches using the predicted change toward the goal, the strongest change in the opposite direction, the available candidates and the explanation of the ranking.")
+        lines.append("- The response-site coordinate identifies where the analysis looked for a change. Each ASO also has its own binding interval.")
+        lines.append("- Compare the predicted changes in both directions, the available candidates and the reason for including each option.")
     else:
         lines.append("- Use the delivered candidate CSV/JSON/XLSX tables and target-site annotations. No ranked splice-route output was produced.")
     lines.append("")
 
     if route_rows:
         lines.append("## Predicted Splice-Response Candidate Sets")
+        if len(saved_goals) > len(route_rows):
+            lines.append(f"The table shows the first {len(route_rows)} of {len(saved_goals)} recorded options.")
+            lines.append("")
         lines.extend(_render_route_goal_table(route_rows))
-        lines.append("Coverage counts candidates with a recorded readout at the route site. "
-                     "NA means no measured effect is available. A measured zero is shown numerically. "
+        lines.append("")
+        lines.append("Coverage counts input rows with a recorded prediction at this site. "
+                     "The two deltas show the largest predicted changes in the planned and opposite directions. "
+                     "NA means the value is unavailable. A zero means no change was predicted in that direction. "
                      "The scored table records the model, perturbation and reference for each new prediction.")
         lines.append("")
         if len(strategy_router.get("goals") or []) > 1:
@@ -3110,7 +3160,9 @@ def _build_design_output_summary_markdown(
             if rationale:
                 options = route_rows[0].get("ranking_option_count")
                 heading = "Why this predicted response ranked first"
-                if type(options) is int and options == 1:
+                if route_rows[0].get("ranking_source") == "rule":
+                    heading = "Why MODAL-ASO included this option for review"
+                elif type(options) is int and options == 1:
                     heading = "Only one predicted response reached this ranking step"
                 elif route_rows[0].get("ranking_evidence_basis") == "site_attribution_unverified":
                     heading = "Evidence for the first predicted response"

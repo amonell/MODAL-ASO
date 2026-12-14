@@ -1,5 +1,7 @@
 from aso_agents.clarification_identity import match_caller_replies, preserve_reply_sources, request_replies
 from aso_agents.tile_table import write_tile_table
+from aso_agents.artifact_io import controller_json, write_intake_records
+from aso_agents.planning_inputs import planning_inputs, read_intake
 from aso_agents.table_merge import DistinctRows
 from aso_agents.report_inventories import EXPRESSION_FIELDS, collect_stage_inventories, comparison_rows
 from aso_agents.delimited_tables import csv_field_capacity, open_table
@@ -8,6 +10,7 @@ from aso_agents.model_defaults import DEFAULT_MODEL, RoleOutputLimit
 from aso_agents.provider_recovery import ProviderInterruption, interrupt, interruptible_turn
 from aso_agents.route_outcomes import primary_viability
 from aso_agents.route_request import ranker_context, response_evidence, response_summary, saved_request
+from aso_agents.route_measurements import directional_evidence, measured_fields, review_note
 from aso_agents.paths import runs_root as managed_runs_root
 import csv
 import asyncio
@@ -16,7 +19,6 @@ from dataclasses import replace as dataclass_replace
 from functools import lru_cache
 import errno
 import hashlib
-import html
 import json
 import math
 import multiprocessing as mp
@@ -29,10 +31,10 @@ import time
 import importlib
 from pathlib import Path
 from aso_agents.reporting_contracts import (
-    generated_sequence_fields, exact_count_unit, ISOFORM_SCORE_DEFINITION, report_field_definitions,
+    generated_sequence_fields, exact_count_unit, report_field_definitions,
 )
 from aso_agents.sequence_orientation import SEQUENCE_ROLES, molecule_key, preferred_binding_hits, interpret_orientation
-from aso_agents.input_rows import assign_input_row_ids, reconcile_file_expansions, reconcile_file_row_references, assessment_row_lookup
+from aso_agents.input_rows import assign_input_row_ids, reconcile_file_expansions, reconcile_file_row_references
 from aso_agents.feature_identity import exon_number
 from aso_agents.splice_safeguards import DEFAULT_GUARD_TOLERANCE, neighborhood_guard_sites
 from aso_agents.objective_roles import explicit_biological_role
@@ -114,7 +116,40 @@ from aso_agents.report_explainer import (
     report_explainer_is_valid,
     render_report_markdown,
 )
+# Keep existing report entry points importable by callers of pipeline_tools.
+from .report_rows import (
+    _optional_int,
+    _summary_markdown_answer_lead,
+    _summary_offtarget_count as _summary_offtarget_count,
+    _summary_primary_delta as _summary_primary_delta,
+    _summary_rel_path as _summary_rel_path,
+    _summary_row_has_splice_score as _summary_row_has_splice_score,
+    _summary_row_skip_delta as _summary_row_skip_delta,
+    _summary_row_skip_measurement as _summary_row_skip_measurement,
+    _summary_splice_delta as _summary_splice_delta,
+    _summary_splice_rows_from_payload as _summary_splice_rows_from_payload,
+    _summary_splice_site_label as _summary_splice_site_label,
+    _summary_top_splice_rows as _summary_top_splice_rows,
+)
+from .excel_values import excel_cell_value as _v2_excel_cell_value, ordered_columns as _v2_excel_columns
+from .report_workbook import (
+    _V2_EXCEL_SHEETS,
+    _native_evaluation_table_rows,
+    _provided_aso_export_rows,
+    _v2_excel_expand_row as _v2_excel_expand_row,
+    _v2_excel_has_splice_delta as _v2_excel_has_splice_delta,
+    _write_v2_excel_outputs,
+    _write_v2_rows_excel,
+)
+from .report_summary import (
+    _chooser_focused_v2_markdown,
+    _provided_aso_knockdown_answer_paragraphs as _provided_aso_knockdown_answer_paragraphs,
+    _provided_aso_summary_markdown as _provided_aso_summary_markdown,
+    _summary_design_outcomes as _summary_design_outcomes,
+    _summary_design_status_table as _summary_design_status_table,
+)
 from aso_agents.run_layout import (
+    glob_run_paths as _glob_run_paths,
     ARTIFACTS_DIRNAME,
     CONTROLLER_DIRNAME,
     canonical_relparts,
@@ -1764,28 +1799,6 @@ def _write_run_path(run_dir: Any, *parts: str) -> Path:
     return canonical_run_path(run_dir, *parts)
 
 
-def _glob_run_paths(run_dir: Any, pattern: str) -> List[Path]:
-    root = Path(run_dir).expanduser()
-    parts = Path(pattern).parts
-    patterns = [pattern]
-    if parts:
-        mapped = canonical_relparts(*parts)
-        if mapped:
-            mapped_pattern = str(Path(*mapped))
-            if mapped_pattern not in patterns:
-                patterns.append(mapped_pattern)
-    matches: List[Path] = []
-    seen: Set[str] = set()
-    for item in patterns:
-        for path in root.glob(item):
-            key = str(path)
-            if key in seen:
-                continue
-            seen.add(key)
-            matches.append(path)
-    return matches
-
-
 def _expand_known_artifact_paths(root: Path, selected: List[Path]) -> List[str]:
     expanded: List[str] = []
     seen: Set[str] = set()
@@ -1914,11 +1927,12 @@ def _save_state(state_path: str, state: Dict[str, Any], snapshot_reason: str = "
     state["snapshot_seq"] = snapshot_seq
     state["last_snapshot_path"] = str(snapshot_path)
     state["last_snapshot_reason"] = snapshot_reason
-    _ensure_v2_request_metadata(state)
-    try:
-        state["planning"] = _derive_next_actions(state)
-    except Exception:
-        pass
+    with planning_inputs():
+        _ensure_v2_request_metadata(state)
+        try:
+            state["planning"] = _actions_for_current_request(state)
+        except Exception:
+            pass
     run_dir = state.get("run_dir")
     task_index = state.get("task_index")
     if isinstance(run_dir, str) and run_dir.strip() and isinstance(task_index, dict) and task_index:
@@ -1931,9 +1945,8 @@ def _save_state(state_path: str, state: Dict[str, Any], snapshot_reason: str = "
             )
         except Exception:
             pass
-    payload_json = json.dumps(state, ensure_ascii=False, indent=2)
     state["updated_at"] = _timestamp()
-    payload_json = json.dumps(state, ensure_ascii=False, indent=2)
+    payload_json = controller_json(state)
     try:
         _atomic_write_text(path, payload_json)
     except OSError as exc:
@@ -2228,9 +2241,10 @@ def _extract_run_dir(text: str) -> Optional[str]:
     return None
 
 
-def _discover_core_artifacts(run_dir: str) -> Dict[str, Any]:
+def _core_artifact_paths(run_dir: str) -> Dict[str, str]:
+    """Resolve the current layout without reading the analysis inputs."""
     run_path = Path(run_dir).expanduser()
-    artifacts = {
+    return {
         "goal_intake_json": str(_run_path(run_path, "goal_intake.json")),
         "structured_goal_json": str(_run_path(run_path, "structured_goal.json")),
         "request_envelope_json": str(_run_path(run_path, "request_envelope.json")),
@@ -2258,7 +2272,17 @@ def _discover_core_artifacts(run_dir: str) -> Dict[str, Any]:
         "recommended_shortlist_csv": str(_run_path(run_path, "recommended_shortlist.csv")),
         "recommended_shortlist_md": str(_run_path(run_path, "recommended_shortlist.md")),
     }
-    exists = {key: Path(path).exists() for key, path in artifacts.items()}
+
+
+def _core_artifact_files(run_dir: str) -> Dict[str, Any]:
+    paths = _core_artifact_paths(run_dir)
+    return {"paths": paths, "exists": {key: Path(path).exists() for key, path in paths.items()}}
+
+
+def _discover_core_artifacts(run_dir: str) -> Dict[str, Any]:
+    run_path = Path(run_dir).expanduser()
+    files = _core_artifact_files(run_dir)
+    exists = files["exists"]
     context = _goal_payload_context(str(run_path))
     final_payload = context.get("final_payload") if isinstance(context, dict) else {}
     structured_goal = context.get("structured_goal") if isinstance(context, dict) else {}
@@ -2358,7 +2382,7 @@ def _discover_core_artifacts(run_dir: str) -> Dict[str, Any]:
             or per_job_routing_present
         ),
     }
-    return {"paths": artifacts, "exists": exists, "markers": stage_markers}
+    return {**files, "markers": stage_markers}
 
 
 def _mark_last_tool(state: Dict[str, Any], tool_name: str, result_status: Optional[str] = None) -> None:
@@ -4321,9 +4345,14 @@ def _derive_exploratory_steric_programs(
             directions = _program_isoform_abundance_directions(structured_goal, base_program)
             issue = ("conflicting_directions" if len(directions) > 1 else
                      "no_matching_site_type" if matches_before_site_type else "no_matching_entry")
+            context_detail = {}
+            if issue == "no_matching_entry":
+                from .route_clarification import context_only_scope
+                context_detail = context_only_scope(all_site_entries, identities)
             return [], {
                 "status": "unresolved_named_route_scope",
                 "mapping_issue": issue,
+                **context_detail,
                 "sites_considered": len(all_site_entries),
                 "matches_before_site_type": matches_before_site_type,
                 "label": str((base_program or {}).get("label") or "").strip() or None,
@@ -6548,6 +6577,7 @@ def _compact_splicing_for_report(splicing: Any) -> Dict[str, Any]:
 
 
 def _compact_route_goal_for_report(goal: Any) -> Optional[Dict[str, Any]]:
+    from .route_attribution import DECISION_FIELDS
     if not isinstance(goal, dict):
         return None
     compact: Dict[str, Any] = {}
@@ -6560,10 +6590,8 @@ def _compact_route_goal_for_report(goal: Any) -> Optional[Dict[str, Any]]:
         "ranking_option_count",
         "ranking_evidence_basis",
         "ranking_model",
+        *DECISION_FIELDS,
         "routing_selection_source",
-        "observed_max_abs_delta",
-        "observed_mean_effect",
-        "observed_support",
         "count",
         "threshold_used",
         "output_path",
@@ -6585,6 +6613,7 @@ def _compact_route_goal_for_report(goal: Any) -> Optional[Dict[str, Any]]:
         value = goal.get(key)
         if value not in (None, "", [], {}):
             compact[key] = value
+    compact.update(measured_fields(goal))
     primary_targets = goal.get("primary_targets")
     if isinstance(primary_targets, list) and primary_targets:
         compact["primary_targets"] = [
@@ -6634,9 +6663,10 @@ def _compact_strategy_routing_for_report(strategy_routing: Any) -> Dict[str, Any
         }
         ranking = planner_plan.get("ranking")
         if isinstance(ranking, dict):
+            from .route_attribution import COUNT_FIELDS
             compact_ranking = {
                 key: ranking.get(key)
-                for key in ("mode", "model", "summary", "candidate_count")
+                for key in ("mode", "model", "summary", "candidate_count", *COUNT_FIELDS)
                 if ranking.get(key) not in (None, "", [], {})
             }
             if compact_ranking:
@@ -9274,15 +9304,7 @@ def _serialize_routing_candidate_for_llm(
         "chrom": str(entry.get("chrom") or "").strip() or None,
         "position": _routing_entry_position(entry),
         "routing_selection_source": str(entry.get("routing_selection_source") or "").strip() or None,
-        "observed_max_abs_delta": entry.get("observed_max_abs_delta"),
-        "observed_directional_max_delta": entry.get("observed_directional_max_delta"),
-        "observed_opposite_max_delta": entry.get("observed_opposite_max_delta"),
-        "observed_mean_effect": entry.get("observed_mean_effect"),
-        "observed_support": entry.get("observed_support"),
-        "measurement_count": entry.get("measurement_count"),
-        "candidate_count_assessed": entry.get("candidate_count_assessed"),
-        "observed_directional_support": entry.get("observed_directional_support"),
-        "observed_opposite_support": entry.get("observed_opposite_support"),
+        **measured_fields(entry),
         "source_delta_direction": str(entry.get("source_delta_direction") or "").strip().lower() or None,
         "net_effect_hint": str(entry.get("net_effect_hint") or "").strip().lower() or None,
         "rationale_hint": str(entry.get("rationale") or "").strip() or None,
@@ -9425,22 +9447,23 @@ def _aligned_contextual_rescue_ranked_routes(
         direction = _routing_candidate_direction(entry)
         if not label or direction not in {"increase", "decrease"}:
             continue
-        if float(entry.get("observed_directional_max_delta") or entry.get("observed_max_abs_delta") or 0.0) <= 0:
+        evidence = directional_evidence(entry)
+        if not evidence:
             continue
+        peak, support = evidence
         matched = ", ".join(str(item) for item in alignment.get("matched_isoforms") or [] if str(item).strip())
-        rationale = (
-            f"Contextual site aligns with requested isoform shifts ({matched}) and has strong observed leverage."
-            if matched
-            else "Contextual site aligns with requested isoform shifts and has strong observed leverage."
-        )
+        count = "One prediction supports" if support == 1 else f"{support:,} predictions support"
+        rationale = f"{count} the planned change (maximum {peak:.4g})."
+        if matched:
+            rationale += f" Consistent with the plan for {matched}."
         rescued.append(
             {
                 "label": label,
                 "direction": direction,
                 "rationale": rationale[:180],
                 "confidence": "medium" if bool(entry.get("covers_all_isoforms")) else "high",
-                "_sort_max_delta": float(entry.get("observed_directional_max_delta") or entry.get("observed_max_abs_delta") or 0.0),
-                "_sort_support": int(entry.get("observed_directional_support") or entry.get("observed_support") or 0),
+                "_sort_max_delta": peak,
+                "_sort_support": support,
             }
         )
     rescued.sort(key=lambda item: (-float(item.get("_sort_max_delta") or 0.0), -int(item.get("_sort_support") or 0), str(item.get("label") or "")))
@@ -9508,17 +9531,8 @@ def _explicit_user_requested_rescue_ranked_routes(
         entry_site_kind = str(entry.get("site") or entry.get("site_kind") or "").strip().lower()
         if requested_site_kind in {"acceptor", "donor"} and entry_site_kind and entry_site_kind != requested_site_kind:
             continue
-        directional = float(entry.get("observed_directional_max_delta") or 0.0)
-        opposite = float(entry.get("observed_opposite_max_delta") or 0.0)
-        support = int(entry.get("observed_directional_support") or 0)
-        total = int(entry.get("observed_support") or 0)
-        reason = excluded_reason_by_key.get((label, direction))
-        if not reason:
-            reason = (
-                f"Observed requested-direction support is weak "
-                f"(max delta {directional:.4g}; {support}/{total} candidates), "
-                f"with opposite-direction max delta {opposite:.4g}."
-            )
+        metrics = measured_fields(entry)
+        reason = metrics.get("measurement_notice") or excluded_reason_by_key.get((label, direction)) or review_note(entry)
         rescued.append(
             {
                 "rank": len(rescued) + 1,
@@ -9529,9 +9543,9 @@ def _explicit_user_requested_rescue_ranked_routes(
                     + reason
                 )[:260],
                 "confidence": "low",
-                "_sort_directional": directional,
-                "_sort_support": support,
-                "_sort_total": total,
+                "_sort_directional": metrics.get("observed_directional_max_delta"),
+                "_sort_support": metrics.get("observed_directional_support"),
+                "_sort_total": metrics.get("measurement_count"),
             }
         )
     rescued.sort(
@@ -9566,12 +9580,9 @@ def _explicit_objective_fallback_rescue_ranked_routes(
         if not label or direction not in {"increase", "decrease"}:
             continue
         strategy_label = str(entry.get("target_strategy_label") or "").strip()
-        rationale = str(entry.get("ranking_rationale") or "").strip()
+        rationale = measured_fields(entry).get("measurement_notice") or str(entry.get("ranking_rationale") or "").strip()
         if not rationale:
-            rationale = (
-                f"Retained explicit {strategy_label or 'splice'} objective as a low-confidence route "
-                "because evaluated splice deltas were flat."
-            )
+            rationale = f"Retained the {strategy_label or 'splice'} objective for review. {review_note(entry)}"
         rescued.append(
             {
                 "rank": len(rescued) + 1,
@@ -9655,10 +9666,10 @@ def _omitted_objective_route_entries(
         if has_mixed_isoform_objectives and not objective_aligned and not explicit_user_scope:
             continue
 
-        directional = float(entry.get("observed_directional_max_delta") or entry.get("observed_max_abs_delta") or 0.0)
-        support = int(entry.get("observed_directional_support") or entry.get("observed_support") or 0)
-        if directional <= 0.0 or support <= 0:
+        evidence = directional_evidence(entry)
+        if not evidence:
             continue
+        directional, support = evidence
 
         annotated = dict(entry)
         matched = ", ".join(str(item) for item in alignment.get("matched_isoforms") or [] if str(item).strip())
@@ -9675,7 +9686,6 @@ def _omitted_objective_route_entries(
         annotated["ranking_confidence"] = str(annotated.get("ranking_confidence") or "low").strip().lower() or "low"
         if annotated["ranking_confidence"] not in {"high", "medium", "low"}:
             annotated["ranking_confidence"] = "low"
-        annotated["ranking_model"] = ROUTE_RANKER_MODEL
         annotated["routing_selection_source"] = str(
             annotated.get("routing_selection_source") or "omitted_objective_route_rescue"
         )
@@ -9796,8 +9806,12 @@ def _rank_routing_entries_with_llm(
                 {"responses": responses},
             )
 
+    from .route_attribution import exclusion_reasons, record_decision
+    exclusions = exclusion_reasons(llm_output.get("excluded_routes"))
     raw_ranked = llm_output.get("ranked_routes")
-    if not isinstance(raw_ranked, list) or not raw_ranked:
+    model_returned_ranking = isinstance(raw_ranked, list) and bool(raw_ranked)
+    review_summary = ""
+    if not model_returned_ranking:
         rescued_ranked = _aligned_contextual_rescue_ranked_routes(
             structured_goal=structured_goal,
             routing_entries=[entry_lookup[(entry["label"], entry["direction"])] for entry in serialized_entries],
@@ -9805,12 +9819,7 @@ def _rank_routing_entries_with_llm(
         )
         if rescued_ranked:
             raw_ranked = rescued_ranked
-            llm_output["ranked_routes"] = rescued_ranked
-            llm_output["ranking_summary"] = (
-                str(llm_output.get("ranking_summary") or "").strip()
-                or "Rescued contextual route candidates whose isoform-level effects matched the requested objectives."
-            )
-            llm_output.setdefault("excluded_routes", [])
+            review_summary = "MODAL-ASO retained additional options to check against the requested objectives."
             llm_output["contextual_rescue_applied"] = True
         else:
             rescued_ranked = _explicit_user_requested_rescue_ranked_routes(
@@ -9824,22 +9833,11 @@ def _rank_routing_entries_with_llm(
                     routing_entries=[entry_lookup[(entry["label"], entry["direction"])] for entry in serialized_entries],
                     runtime=runtime,
                 )
-        if rescued_ranked and not raw_ranked:
-            raw_ranked = rescued_ranked
-            llm_output["ranked_routes"] = rescued_ranked
-            llm_output["ranking_summary"] = (
-                str(llm_output.get("ranking_summary") or "").strip()
-                or "Retained fixed target windows for review with low confidence."
-            )
-            llm_output.setdefault("excluded_routes", [])
-            llm_output["explicit_user_requested_rescue_applied"] = True
-        if rescued_ranked:
-            if debug_dir:
-                output_path = _write_json_artifact(
-                    os.path.join(debug_dir, "llm_route_ranking_output.json"),
-                    llm_output,
-                ) or output_path
-        else:
+            if rescued_ranked:
+                raw_ranked = rescued_ranked
+                review_summary = "MODAL-ASO retained fixed target windows for review with low confidence."
+                llm_output["explicit_user_requested_rescue_applied"] = True
+        if not rescued_ranked:
             excluded_routes = llm_output.get("excluded_routes")
             if isinstance(excluded_routes, list) and excluded_routes:
                 return {
@@ -9868,6 +9866,7 @@ def _rank_routing_entries_with_llm(
     )
     ordered_entries: List[Dict[str, Any]] = []
     seen: Set[Tuple[str, str]] = set()
+    review_routes = []
     for _, item in ranked_items:
         label = str(item.get("label") or "").strip()
         direction = str(item.get("direction") or "").strip().lower()
@@ -9880,7 +9879,10 @@ def _rank_routing_entries_with_llm(
         annotated["ranking_rationale"] = rationale
         if confidence in {"high", "medium", "low"}:
             annotated["ranking_confidence"] = confidence
-        annotated["ranking_model"] = ROUTE_RANKER_MODEL
+        record_decision(annotated, key, ranked=model_returned_ranking, rank=item.get("rank"),
+                        model=ranking_model, exclusions=exclusions)
+        if not model_returned_ranking:
+            review_routes.append({**item, "model_disposition": annotated["model_disposition"]})
         ordered_entries.append(annotated)
         seen.add(key)
 
@@ -9905,31 +9907,34 @@ def _rank_routing_entries_with_llm(
             key = (label, direction)
             if not label or direction not in {"increase", "decrease"} or key in seen:
                 continue
+            record_decision(entry, key, ranked=False, model=ranking_model, exclusions=exclusions)
             ordered_entries.append(entry)
+            review_routes.append({
+                "label": label, "direction": direction, "rationale": entry["ranking_rationale"],
+                "confidence": entry["ranking_confidence"], "model_disposition": entry["model_disposition"],
+            })
             seen.add(key)
         llm_output["omitted_objective_route_rescue_applied"] = True
         llm_output["omitted_objective_route_rescue_count"] = len(omitted_rescues)
-        if debug_dir:
-            output_path = _write_json_artifact(
-                os.path.join(debug_dir, "llm_route_ranking_output.json"),
-                llm_output,
-            ) or output_path
+    if review_routes and debug_dir:
+        output_path = _write_json_artifact(
+            os.path.join(debug_dir, "llm_route_ranking_output.json"),
+            {**llm_output, "review_routes": review_routes},
+        ) or output_path
 
     strategy_priority = _strategy_priority_route_labels(structured_goal)
     strategy_priority_applied = False
     # The plan predates measured route evidence. Keep it as context, not a
     # silent override of the accepted model ranking and its rationale.
 
-    for idx, entry in enumerate(ordered_entries, 1):
-        entry["llm_route_rank"] = idx
-        entry["ranking_model"] = ranking_model
+    for entry in ordered_entries:
         entry["ranking_option_count"] = len(serialized_entries)
         raw = str(entry.get("ranking_rationale") or "")
         entry["ranking_rationale"] = response_evidence(entry, raw)
         if entry["ranking_rationale"] != raw:
             entry["ranking_evidence_basis"] = "site_attribution_unverified"
 
-    ranking_summary = response_summary(str(llm_output.get("ranking_summary") or "").strip())
+    ranking_summary = response_summary(str(llm_output.get("ranking_summary") or "").strip() or review_summary)
     if strategy_priority_applied:
         ordered = ", ".join(strategy_priority[: min(4, len(strategy_priority))])
         ranking_summary = (
@@ -10095,7 +10100,7 @@ def _build_routing_job_summary(
     job_id = str(job_state.get("job_id") or "").strip() or "routing_job"
     job_label = str(job_state.get("job_label") or job_id).strip() or job_id
     planner_plan = job_state.get("planner_plan") if isinstance(job_state.get("planner_plan"), dict) else {}
-    ranking = planner_plan.get("ranking") if isinstance(planner_plan.get("ranking"), dict) else {}
+    from .route_attribution import summary_metadata
     summary: Dict[str, Any] = {
         "job_id": job_id,
         "job_label": job_label,
@@ -10110,8 +10115,7 @@ def _build_routing_job_summary(
             "deterministic_router": False,
             "atomic_routing": True,
             "per_job": True,
-            "llm_ranked_routes": True,
-            "ranking_model": ranking.get("model") or ROUTE_RANKER_MODEL,
+            **summary_metadata(job_state.get("goals") or []),
         },
     }
     executor_errors = _routing_executor_errors(summary["steps"])
@@ -12290,14 +12294,16 @@ def _build_request_envelope(
         "platform",
     ):
         value = envelope.get(field)
-        if value not in (None, "", [], {}):
+        # Keep the same priority and key order when a field first comes
+        # from the saved goal or defaults and later from the envelope.
+        if not _context_value_present(value) and field == "target_context":
+            value = str(goal_copy.get("target_context") or "").strip()
+        if not _context_value_present(value):
+            value = default_context.get(field)
+        if _context_value_present(value):
             normalized[field] = deepcopy(value)
     if goal_copy:
         normalized["structured_goal"] = goal_copy
-        if "target_context" not in normalized:
-            target_context = str(goal_copy.get("target_context") or "").strip()
-            if target_context:
-                normalized["target_context"] = target_context
     for field, value in default_context.items():
         if field not in normalized and _context_value_present(value):
             normalized[field] = deepcopy(value)
@@ -12566,7 +12572,9 @@ def _sync_task_runtime_from_state(state: Dict[str, Any]) -> None:
 
     run_dir = state.get("run_dir")
     if isinstance(run_dir, str) and run_dir.strip() and current_task_id:
-        discovered = _discover_core_artifacts(run_dir.strip())
+        # A status update uses file existence only. Stage decisions still
+        # read the complete goal and evaluate the current stage markers.
+        discovered = _core_artifact_files(run_dir.strip())
         entry = task_artifacts.get(current_task_id)
         if not isinstance(entry, dict):
             entry = {}
@@ -14569,7 +14577,7 @@ def _load_goal_intake_payload(run_dir: str) -> Dict[str, Any]:
         goal_intake_path = None
     try:
         if goal_intake_path is not None:
-            payload = _read_json(goal_intake_path)
+            payload = read_intake(goal_intake_path, _read_json)
             if isinstance(payload, dict):
                 return payload
     except Exception:
@@ -14811,30 +14819,16 @@ def _save_goal_payload(
     _suppress_superseded_per_site_constraints(structured_goal_to_write, final_payload_to_write)
     final_payload_to_write["structured_goal"] = structured_goal_to_write
     payload_to_write["final_payload"] = final_payload_to_write
-    goal_intake_json = json.dumps(payload_to_write, ensure_ascii=False, indent=2)
-    structured_goal_json = json.dumps(structured_goal_to_write, ensure_ascii=False, indent=2)
-    request_envelope_json = (
-        json.dumps(request_envelope_to_write, ensure_ascii=False, indent=2)
-        if isinstance(request_envelope_to_write, dict) and request_envelope_to_write
-        else ""
-    )
     goal_path = _write_run_path(run_path, "goal_intake.json")
     structured_path = _write_run_path(run_path, "structured_goal.json")
     request_envelope_path = _write_run_path(run_path, "request_envelope.json")
     ensure_run_parent(goal_path)
     ensure_run_parent(structured_path)
     ensure_run_parent(request_envelope_path)
-    goal_tmp = goal_path.with_name("goal_intake.json.tmp")
-    structured_tmp = structured_path.with_name("structured_goal.json.tmp")
-    request_envelope_tmp = request_envelope_path.with_name("request_envelope.json.tmp")
-    goal_tmp.write_text(goal_intake_json, encoding="utf-8")
-    structured_tmp.write_text(structured_goal_json, encoding="utf-8")
-    if request_envelope_json:
-        request_envelope_tmp.write_text(request_envelope_json, encoding="utf-8")
-    goal_tmp.replace(goal_path)
-    structured_tmp.replace(structured_path)
-    if request_envelope_json:
-        request_envelope_tmp.replace(request_envelope_path)
+    records = [(goal_path, payload_to_write), (structured_path, structured_goal_to_write)]
+    if isinstance(request_envelope_to_write, dict) and request_envelope_to_write:
+        records.append((request_envelope_path, request_envelope_to_write))
+    write_intake_records(records)
     write_layout_manifest(run_path)
 
 
@@ -16313,6 +16307,8 @@ async def _run_schema_validated_agent_once(
     max_attempts: int = 4,
     attempt_observer: Optional[Any] = None,
 ) -> Dict[str, Any]:
+    from .runtime_warnings import request_check
+
     attempts = max(1, int(max_attempts))
     validation_errors: List[str] = []
     last_contract_invalid_output: Optional[Dict[str, Any]] = None
@@ -16328,7 +16324,8 @@ async def _run_schema_validated_agent_once(
                 rejected_response,
             )
         )
-        result = await Runner.run(agent, input=active_prompt, max_steps=4)
+        with request_check(error_prefix, retry=attempt > 0):
+            result = await Runner.run(agent, input=active_prompt, max_steps=4)
         rejected_response = result.final_output
         if callable(attempt_observer):
             attempt_observer(attempt + 1, {'prompt': active_prompt, 'raw_response': result.final_output})
@@ -28461,13 +28458,6 @@ def _multi_set_overlap_markdown(payload: Dict[str, Any]) -> str:
     return "\n".join(lines).strip()
 
 
-def _optional_int(value: Any) -> Optional[int]:
-    try:
-        return int(value)
-    except Exception:
-        return None
-
-
 def _candidate_count_request_from_text(text: Any) -> Tuple[Optional[int], str]:
     count, scope, _ = _candidate_count_bound_from_text(text)
     return count, scope
@@ -31459,130 +31449,6 @@ def _composite_design_tab_entries(response_payload: Dict[str, Any], run_dir: str
     return entries
 
 
-def _format_inline_markdown_html(text: str) -> str:
-    rendered = html.escape(str(text or ""))
-    rendered = re.sub(r"`([^`]+)`", r"<code>\1</code>", rendered)
-    rendered = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", rendered)
-    rendered = re.sub(r"\*([^*]+)\*", r"<em>\1</em>", rendered)
-    return rendered
-
-
-def _markdown_table_cell_html(cell: str) -> str:
-    return _format_inline_markdown_html(cell.strip())
-
-
-def _is_markdown_table_row(line: str) -> bool:
-    stripped = str(line or "").strip()
-    return stripped.startswith("|") and stripped.endswith("|") and stripped.count("|") >= 2
-
-
-def _is_markdown_table_separator(line: str) -> bool:
-    if not _is_markdown_table_row(line):
-        return False
-    audit = final_payload.get("request_obligation_audit")
-    if isinstance(audit, dict) and audit.get("status") == "accepted":
-        # Quoted, scoped obligations were already applied to the canonical
-        # goal. A legacy prose fallback cannot reintroduce a removed bound.
-        if any(isinstance(audit.get(key), dict)
-               for key in ("candidate_count", "per_site_count")):
-            return False
-    cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-    return bool(cells) and all(re.fullmatch(r":?-{3,}:?", cell.replace(" ", "")) for cell in cells)
-
-
-def _render_markdown_table_html(rows: List[str]) -> str:
-    parsed: List[List[str]] = []
-    for row in rows:
-        if _is_markdown_table_separator(row):
-            continue
-        parsed.append([cell.strip() for cell in row.strip().strip("|").split("|")])
-    if not parsed:
-        return ""
-    header = parsed[0]
-    body = parsed[1:]
-    parts = ["<table><thead><tr>"]
-    parts.extend(f"<th>{_markdown_table_cell_html(cell)}</th>" for cell in header)
-    parts.append("</tr></thead>")
-    if body:
-        parts.append("<tbody>")
-        for cells in body:
-            parts.append("<tr>")
-            parts.extend(f"<td>{_markdown_table_cell_html(cell)}</td>" for cell in cells)
-            parts.append("</tr>")
-        parts.append("</tbody>")
-    parts.append("</table>")
-    return "".join(parts)
-
-
-def _render_simple_markdown_html(markdown_text: str) -> str:
-    lines = str(markdown_text or "").splitlines()
-    blocks: List[str] = []
-    paragraph_parts: List[str] = []
-    list_items: List[str] = []
-    idx = 0
-
-    def flush_paragraph() -> None:
-        nonlocal paragraph_parts
-        if not paragraph_parts:
-            return
-        blocks.append(f"<p>{' '.join(part for part in paragraph_parts if part).strip()}</p>")
-        paragraph_parts = []
-
-    def flush_list() -> None:
-        nonlocal list_items
-        if not list_items:
-            return
-        blocks.append("<ul>" + "".join(f"<li>{item}</li>" for item in list_items) + "</ul>")
-        list_items = []
-
-    while idx < len(lines):
-        line = lines[idx].rstrip()
-        stripped = line.strip()
-        if not stripped:
-            flush_paragraph()
-            flush_list()
-            idx += 1
-            continue
-        if _is_markdown_table_row(stripped):
-            flush_paragraph()
-            flush_list()
-            table_rows = [stripped]
-            idx += 1
-            while idx < len(lines) and _is_markdown_table_row(lines[idx].strip()):
-                table_rows.append(lines[idx].strip())
-                idx += 1
-            table_html = _render_markdown_table_html(table_rows)
-            if table_html:
-                blocks.append(table_html)
-            continue
-        heading_match = re.match(r"^(#{1,3})\s+(.+)$", stripped)
-        if heading_match:
-            flush_paragraph()
-            flush_list()
-            level = min(3, len(heading_match.group(1)))
-            blocks.append(f"<h{level}>{_format_inline_markdown_html(heading_match.group(2))}</h{level}>")
-            idx += 1
-            continue
-        bullet_match = re.match(r"^(?:[-*]|\d+\.)\s+(.+)$", stripped)
-        if bullet_match:
-            flush_paragraph()
-            list_items.append(_format_inline_markdown_html(bullet_match.group(1)))
-            idx += 1
-            continue
-        if line.startswith("  ") and list_items:
-            list_items[-1] += "<br>" + _format_inline_markdown_html(stripped)
-            idx += 1
-            continue
-        if list_items:
-            flush_list()
-        paragraph_parts.append(_format_inline_markdown_html(stripped))
-        idx += 1
-
-    flush_paragraph()
-    flush_list()
-    return "".join(blocks)
-
-
 def _composite_html_document(
     *,
     title: str,
@@ -31597,1498 +31463,6 @@ def _composite_html_document(
     if not design_tabs:
         return _basic_html_document(title, body_markdown, run_dir=run_dir)
     return composite_document(title, body_markdown, design_tabs, run_dir)
-
-
-def _summary_text(value: Any) -> str:
-    return str(value or "").strip()
-
-
-_V2_EXCEL_SHEETS: List[Tuple[str, List[str]]] = [
-    (
-        "Chooser",
-        [
-            "selection_rank",
-            "name",
-            "aso_id",
-            "Sequence",
-            "sequence",
-            "provided_input_sequence",
-            "comparison_sequence",
-            "Synthesis",
-            "synthesis",
-            "chemistry",
-            "GC",
-            "gc_fraction",
-            "isoform_uniqueness_class",
-            "isoform_uniqueness_score",
-            "Off_target_exact_count",
-            "off_target_exact_count",
-            "off_target_gene_count",
-            "splice_eval_status",
-            "splice_eval_backend", "splice_eval_model", "perturbation_model",
-            "splice_reference_transcript", "splice_reference_scope", "supplied_variant_overlap", "population_variant_screen",
-            "cryptic_splice_evidence",
-            "splice_eval_skip_reason",
-            "delta_inclusion_deletion",
-            "delta_inclusion_replacement",
-        ],
-    ),
-    (
-        "Mapping",
-        [
-            "selection_rank",
-            "name",
-            "aso_id",
-            "Sequence",
-            "sequence",
-            "mapping_status",
-            "mapping_scope",
-            "transcript_id",
-            "isoform_label",
-            "cdna_start",
-            "cdna_end",
-            "locus_relative_start",
-            "locus_relative_end",
-            "genomic_span",
-            "genomic_segments",
-            "nearest_splice_site_label",
-            "nearest_splice_site_distance_bp",
-        ],
-    ),
-    (
-        "OffTargets",
-        [
-            "selection_rank",
-            "name",
-            "aso_id",
-            "Sequence",
-            "sequence",
-            "Off_target_exact_count",
-            "off_target_exact_count",
-            "Off_target_1mm_count",
-            "Off_target_2mm_count",
-            "Off_target_3mm_count",
-            "Off_target_total_upto_mismatch_count",
-            "off_target_total_upto_mismatch_count",
-            "Off_target_weighted_risk_score",
-            "off_target_gene_count",
-            "off_target_transcript_count",
-            "Off_target_genes",
-            "off_target_genes",
-            "Off_target_gene_ids",
-            "off_target_gene_ids",
-            "Off_target_genes_by_mismatch",
-            "Off_target_gene_ids_by_mismatch",
-        ],
-    ),
-    (
-        "Splice",
-        [
-            "selection_rank",
-            "name",
-            "aso_id",
-            "Sequence",
-            "sequence",
-            "provided_input_sequence",
-            "splice_eval_status",
-            "splice_eval_backend", "splice_eval_model", "perturbation_model",
-            "splice_reference_transcript", "splice_reference_scope", "supplied_variant_overlap", "population_variant_screen",
-            "splice_eval_skip_reason",
-            "nearest_splice_site_distance_bp",
-            "nearest_splice_site_kind",
-            "nearest_splice_site_position",
-            "nearest_splice_site_label",
-            "nearest_splice_site_exon_index",
-            "delta_inclusion_deletion",
-            "delta_inclusion_replacement",
-            "delta_names",
-            "delta_deletion",
-            "delta_replacement",
-            "shared_context_label",
-            "shared_context_delta",
-            "shared_context_abs_delta",
-            "shared_context_site_kind",
-            "shared_context_covers_all",
-            "nmd_prediction",
-            "nmd_status",
-            "ptc_prediction",
-            "premature_stop_codon_prediction",
-        ],
-    ),
-]
-
-_V2_EXCEL_FLATTEN_DICT_FIELDS = {
-    "splice_eval_summary",
-    "splice_prediction",
-    "splice_predictions",
-    "splicing_prediction",
-    "splicing_predictions",
-    "nmd_prediction",
-    "nmd_predictions",
-    "nmd_summary",
-    "ptc_prediction",
-    "ptc_predictions",
-    "premature_stop_codon_prediction",
-    "premature_stop_codon_predictions",
-    "coding_consequence",
-    "coding_consequence_prediction",
-    "transcript_consequence",
-    "transcript_consequence_prediction",
-}
-
-_V2_EXCEL_IDENTITY_COLUMNS = {
-    "selection_rank",
-    "name",
-    "aso_id",
-    "id",
-    "sequence",
-    "provided_input_sequence",
-}
-
-
-def _v2_excel_key(value: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "_", (value or "").strip().lower()).strip("_")
-
-
-def _v2_excel_should_flatten_dict(key: str, value: Any) -> bool:
-    if not isinstance(value, dict):
-        return False
-    normalized = _v2_excel_key(key)
-    if normalized in _V2_EXCEL_FLATTEN_DICT_FIELDS:
-        return True
-    signal_terms = ("splice", "splicing", "nmd", "ptc", "premature_stop", "prediction", "consequence")
-    return any(term in normalized for term in signal_terms)
-
-
-def _v2_excel_has_splice_delta(row: Dict[str, Any]) -> bool:
-    from .splice_coverage import recorded_delta
-    return recorded_delta(row)
-
-
-def _v2_excel_expand_row(row: Dict[str, Any]) -> Dict[str, Any]:
-    expanded = dict(row)
-    for key, value in row.items():
-        if not _v2_excel_should_flatten_dict(key, value):
-            continue
-        for nested_key, nested_value in value.items():
-            if nested_key not in expanded:
-                expanded[nested_key] = nested_value
-                continue
-            prefixed_key = f"{key}_{nested_key}"
-            if prefixed_key not in expanded:
-                expanded[prefixed_key] = nested_value
-    if not expanded.get("splice_eval_status") and _v2_excel_has_splice_delta(expanded):
-        expanded["splice_eval_status"] = "scored"
-    if not expanded.get("splice_eval_status"):
-        stage_results = row.get("stage_results") if isinstance(row.get("stage_results"), dict) else {}
-        splice_stage = stage_results.get("splice_eval") if isinstance(stage_results.get("splice_eval"), dict) else {}
-        stage_status = str(splice_stage.get("status") or "").strip()
-        if stage_status:
-            expanded["splice_eval_status"] = stage_status
-        stage_reason = str(splice_stage.get("reason_code") or splice_stage.get("details") or "").strip()
-        if stage_reason and not expanded.get("splice_eval_skip_reason"):
-            expanded["splice_eval_skip_reason"] = stage_reason
-    return expanded
-
-
-def _v2_excel_columns(rows: List[Dict[str, Any]]) -> List[str]:
-    columns: List[str] = []
-    seen: Set[str] = set()
-    for row in rows:
-        for key in row.keys():
-            if key not in seen:
-                seen.add(key)
-                columns.append(key)
-    return columns
-
-
-def _v2_excel_cell_value(value: Any) -> Any:
-    if value is None:
-        return ""
-    if isinstance(value, (str, int, float, bool)):
-        return value
-    try:
-        return json.dumps(value, ensure_ascii=True)
-    except Exception:
-        return str(value)
-
-
-def _v2_excel_sheet_has_non_identity_columns(columns: List[str]) -> bool:
-    for col in columns:
-        normalized = _v2_excel_key(col)
-        if normalized not in _V2_EXCEL_IDENTITY_COLUMNS:
-            return True
-    return False
-
-
-def _write_v2_rows_excel(
-    rows: List[Dict[str, Any]],
-    output_path: Path,
-    *,
-    sheet_groups: Optional[List[Tuple[str, List[str]]]] = None,
-) -> Tuple[Optional[str], Optional[str]]:
-    if not rows:
-        return None, "excel_no_rows"
-    try:
-        import openpyxl
-    except Exception as exc:
-        return None, f"excel_dependency_missing: {exc}"
-
-    excel_rows = [_v2_excel_expand_row(row) for row in rows]
-    columns = _v2_excel_columns(excel_rows)
-    if not columns:
-        return None, "excel_no_columns"
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    workbook = openpyxl.Workbook()
-    workbook.remove(workbook.active)
-    norm_map = {_v2_excel_key(col): col for col in columns}
-    from .excel_values import LosslessExcelValues
-    long_values = LosslessExcelValues(workbook, columns, ['All', *(name for name, _ in (sheet_groups or []))])
-
-    def _write_sheet(sheet_name: str, sheet_columns: List[str]) -> None:
-        if not sheet_columns:
-            return
-        worksheet = workbook.create_sheet(title=(sheet_name or "Sheet")[:31])
-        worksheet.append(sheet_columns)
-        for row_index, row in enumerate(excel_rows):
-            long_values.append(worksheet, row_index, sheet_columns,
-                               [_v2_excel_cell_value(row.get(col, "")) for col in sheet_columns])
-        worksheet.freeze_panes = "A2"
-
-    _write_sheet("All", columns)
-    for sheet_name, requested_columns in sheet_groups or []:
-        resolved: List[str] = []
-        for col in requested_columns:
-            actual = norm_map.get(_v2_excel_key(col))
-            if actual and actual not in resolved:
-                resolved.append(actual)
-        if sheet_name == "Splice" and not _v2_excel_sheet_has_non_identity_columns(resolved):
-            continue
-        if resolved:
-            _write_sheet(sheet_name, resolved)
-    long_values.finish()
-    try:
-        workbook.save(output_path)
-    except Exception as exc:
-        return None, f"excel_write_failed: {exc}"
-    return str(output_path), None
-
-
-def _load_v2_rows_json(path: Path) -> Tuple[List[Dict[str, Any]], Optional[str]]:
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        return [], "json_not_found"
-    except json.JSONDecodeError as exc:
-        return [], f"json_invalid: {exc}"
-    except Exception as exc:
-        return [], f"json_read_failed: {exc}"
-    rows = payload.get("rows") if isinstance(payload, dict) else None
-    if isinstance(payload, list):
-        rows = payload
-    if not isinstance(rows, list):
-        return [], "json_rows_missing"
-    dict_rows = [row for row in rows if isinstance(row, dict)]
-    return dict_rows, None if dict_rows else "json_rows_empty"
-
-
-def _write_v2_table_excel_from_json(path_value: Any) -> Tuple[Optional[str], Optional[str]]:
-    path_text = _summary_text(path_value)
-    if not path_text:
-        return None, "json_path_missing"
-    path = Path(path_text).expanduser()
-    rows, error = _load_v2_rows_json(path)
-    if error:
-        return None, error
-    return _write_v2_rows_excel(rows, path.with_suffix(".xlsx"), sheet_groups=_V2_EXCEL_SHEETS)
-
-
-def _write_v2_excel_outputs(run_dir: str, response_payload: Dict[str, Any], response_basename: str) -> Dict[str, str]:
-    run_path = Path(run_dir)
-    outputs: Dict[str, str] = {}
-    evaluation = response_payload.get("evaluation_summary") if isinstance(response_payload.get("evaluation_summary"), dict) else {}
-    if isinstance(evaluation.get("provided_asos"), list):
-        provided_rows = [row for row in evaluation.get("provided_asos") if isinstance(row, dict)]
-        xlsx_path, error = _write_v2_rows_excel(
-            provided_rows,
-            _write_run_path(run_path, f"{response_basename}.xlsx"),
-            sheet_groups=_V2_EXCEL_SHEETS,
-        )
-        if xlsx_path:
-            outputs[f"{response_basename}_xlsx"] = xlsx_path
-        elif error:
-            outputs[f"{response_basename}_xlsx_error"] = error
-        scoring = evaluation.get("provided_aso_scoring") if isinstance(evaluation.get("provided_aso_scoring"), dict) else {}
-        path_candidates: List[Any] = [
-            scoring.get("scored_tiles_path"),
-            scoring.get("tiles_json_path"),
-        ]
-        path_candidates.extend(str(path) for path in sorted(_glob_run_paths(run_path, "v2_tasks/*/scored_tiles.json")))
-        path_candidates.extend(str(path) for path in sorted(_glob_run_paths(run_path, "v2_tasks/*/scored_tiles.constraint_filtered.json")))
-        seen_paths: Set[str] = set()
-        for path_value in path_candidates:
-            path_text = _summary_text(path_value)
-            if not path_text or path_text in seen_paths:
-                continue
-            seen_paths.add(path_text)
-            xlsx_path, error = _write_v2_table_excel_from_json(path_text)
-            key = "xlsx_" + _v2_excel_key(_summary_rel_path(path_text, run_dir))
-            if xlsx_path:
-                outputs[key] = xlsx_path
-            elif error:
-                outputs[f"{key}_error"] = error
-    return outputs
-
-
-def _summary_rel_path(value: Any, run_dir: str) -> str:
-    text = _summary_text(value)
-    if not text:
-        return ""
-    path = Path(text).expanduser()
-    run_path = Path(run_dir).expanduser()
-    try:
-        return path.relative_to(run_path).as_posix()
-    except Exception:
-        pass
-    if path.is_absolute():
-        try:
-            return path.relative_to(run_path).as_posix()
-        except Exception:
-            pass
-        try:
-            resolved_run = run_path.resolve()
-            return path.resolve().relative_to(resolved_run).as_posix()
-        except Exception:
-            pass
-    run_name = run_path.name
-    if run_name:
-        parts = path.parts
-        if run_name in parts:
-            idx = parts.index(run_name)
-            if idx + 1 < len(parts):
-                return Path(*parts[idx + 1:]).as_posix()
-    if "/runs/" in text:
-        suffix = text.split("/runs/", 1)[1]
-        parts = suffix.split("/", 1)
-        if len(parts) == 2:
-            return parts[1]
-    return text
-
-
-def _summary_sanitize_paths(markdown_text: str, run_dir: str) -> str:
-    text = str(markdown_text or "")
-    if not text:
-        return ""
-    run_path = Path(run_dir).expanduser()
-    candidates: List[str] = []
-    for candidate in (run_path, run_path.resolve() if run_path.exists() else None):
-        if candidate is None:
-            continue
-        candidate_text = str(candidate)
-        if candidate_text and candidate_text not in candidates:
-            candidates.append(candidate_text)
-    for root_text in sorted(candidates, key=len, reverse=True):
-        text = text.replace(root_text + "/", "")
-        text = text.replace(root_text, ".")
-    run_name = run_path.name
-    if run_name:
-        text = text.replace(f"runs/{run_name}/", "")
-        text = text.replace(f"runs/{run_name}", ".")
-    return text
-
-
-def _summary_detail_markdown(markdown_text: str) -> str:
-    text = str(markdown_text or "").strip()
-    if not text:
-        return ""
-    if text.startswith("# Run Output Summary"):
-        marker = "\n## Detailed Response\n"
-        if marker in text:
-            return text.rsplit(marker, 1)[1].strip()
-        return ""
-    return text
-
-
-def _summary_run_request(run_dir: str) -> str:
-    request_path = _run_path(run_dir, "request.txt")
-    if not request_path.exists():
-        return ""
-    try:
-        return request_path.read_text(encoding="utf-8", errors="replace").strip()
-    except Exception:
-        return ""
-
-
-def _summary_float(value: Any) -> Optional[float]:
-    if value in (None, "", [], {}):
-        return None
-    try:
-        return float(value)
-    except Exception:
-        return None
-
-
-def _summary_fmt_float(value: Any, digits: int = 4) -> str:
-    numeric = _summary_float(value)
-    return f"{numeric:.{digits}f}" if numeric is not None else "NA"
-
-
-def _summary_candidate_name(row: Dict[str, Any]) -> str:
-    return _summary_text(row.get("name") or row.get("Name") or row.get("aso_id") or row.get("id"))
-
-
-def _summary_candidate_sequence(row: Dict[str, Any]) -> str:
-    return _summary_text(
-        row.get("sequence")
-        or row.get("provided_input_sequence")
-        or row.get("Sequence")
-        or row.get("comparison_sequence")
-    )
-
-
-def _summary_candidate_rank(row: Dict[str, Any]) -> int:
-    rank = _optional_int(row.get("selection_rank"))
-    return int(rank) if rank is not None else 10**9
-
-
-def _summary_offtarget_count(row: Dict[str, Any]) -> Optional[int]:
-    """Distinct gene counts only; exact loci and repeat loci are different units."""
-    for key in ("off_target_gene_count", "Times_mapped_off_target_genes", "times_mapped_off_target_genes"):
-        value = _optional_int(row.get(key))
-        if value is not None:
-            return int(value)
-    if row.get("off_target_exact_count_unit") == "genes":
-        for key in ("Off_target_exact_count", "off_target_exact_count"):
-            value = _optional_int(row.get(key))
-            if value is not None:
-                return int(value)
-    return None
-
-
-def _summary_isoform_hit_count(row: Dict[str, Any]) -> Optional[int]:
-    for key in ("isoform_uniqueness_count", "isoform_hit_count"):
-        value = _optional_int(row.get(key))
-        if value is not None:
-            return int(value)
-    return None
-
-
-def _summary_ranked_rows(rows: List[Dict[str, Any]], limit: int = 10) -> List[Dict[str, Any]]:
-    candidates = [row for row in rows if isinstance(row, dict) and _summary_candidate_sequence(row)]
-    return sorted(
-        candidates,
-        key=lambda row: (
-            _summary_candidate_rank(row),
-            _summary_offtarget_count(row) if _summary_offtarget_count(row) is not None else 10**9,
-            _summary_candidate_name(row),
-        ),
-    )[:limit]
-
-
-def _summary_candidate_table(rows: List[Dict[str, Any]]) -> List[str]:
-    if not rows:
-        return []
-    lines = [
-        "| rank | ASO/candidate | sequence | isoform score class | isoform score | matched / catalog isoforms | coverage fraction | off-target genes |",
-        "|---:|---|---|---|---:|---:|---:|---:|",
-    ]
-    for row in rows:
-        rank = _summary_candidate_rank(row)
-        off_count = _summary_offtarget_count(row)
-        isoform_hits = _summary_isoform_hit_count(row)
-        lines.append(
-            f"| {rank if rank != 10**9 else 'NA'} | {_summary_candidate_name(row) or 'candidate'} | "
-            f"{_summary_candidate_sequence(row)} | {row.get('isoform_uniqueness_class') or 'unknown'} | "
-            f"{_summary_fmt_float(row.get('isoform_uniqueness_score'))} | "
-            f"{isoform_hits if isoform_hits is not None else 'NA'} / {row.get('isoform_catalog_size') if row.get('isoform_catalog_size') is not None else 'NA'} | "
-            f"{_summary_fmt_float(row.get('isoform_coverage_fraction'))} | "
-            f"{off_count if off_count is not None else 'NA'} |"
-        )
-    return lines
-
-
-_SPLICE_DELTA_KEYS = (
-    "delta_inclusion_deletion",
-    "delta_inclusion_replacement",
-    "delta_deletion",
-    "delta_replacement",
-    "primary_delta_deletion",
-    "primary_delta_replacement",
-    "selected_delta_deletion",
-    "selected_delta_replacement",
-)
-
-
-def _summary_primary_delta(value: Any) -> Optional[float]:
-    from .splice_recommendations import finite_number
-    items = value.split(",") if isinstance(value, str) else value if isinstance(value, list) else [value]
-    parsed = (finite_number(item) for item in items)
-    return max((item for item in parsed if item is not None), key=abs, default=None)
-
-
-def _summary_effect_size_label(delta: Optional[float]) -> str:
-    if delta is None:
-        return "unknown"
-    magnitude = abs(float(delta))
-    if magnitude >= 0.8:
-        return "very strong"
-    if magnitude >= 0.5:
-        return "strong"
-    if magnitude >= 0.2:
-        return "moderate"
-    if magnitude >= 0.05:
-        return "weak"
-    return "negligible"
-
-
-def _summary_unique_text_items(items: Any, limit: int = 12) -> List[str]:
-    seen: Set[str] = set()
-    out: List[str] = []
-    if not isinstance(items, list):
-        return out
-    for item in items:
-        text = _summary_text(item)
-        if not text:
-            continue
-        key = text.lower()
-        if key in seen:
-            continue
-        seen.add(key)
-        out.append(text)
-        if len(out) >= limit:
-            break
-    return out
-
-
-def _summary_markdown_answer_lead(markdown_text: str) -> str:
-    collected: List[str] = []
-    started = False
-    for raw in str(markdown_text or "").splitlines():
-        line = raw.strip()
-        if not started:
-            if line.startswith("# "):
-                started = True
-            continue
-        if line.startswith("#"):
-            break
-        if not line:
-            if collected:
-                break
-            continue
-        collected.append(line)
-        if len(" ".join(collected)) >= 120:
-            break
-    return " ".join(collected).strip()
-
-
-def _summary_splice_lookup(row: Dict[str, Any], key: str) -> Any:
-    if row.get(key) not in (None, "", [], {}):
-        return row.get(key)
-    summary = row.get("splice_eval_summary") if isinstance(row.get("splice_eval_summary"), dict) else {}
-    return summary.get(key)
-
-
-def _summary_splice_delta(row: Dict[str, Any], key: str) -> Optional[float]:
-    from .splice_prediction_records import explicitly_unscored
-    if explicitly_unscored(_summary_splice_lookup(row, "splice_eval_status")):
-        return None
-    if key in {"delta_deletion", "delta_replacement"}:
-        sites = _summary_splice_lookup(row, "splice_site_deltas")
-        if isinstance(sites, list) and sites and all(
-            isinstance(site, dict) and explicitly_unscored(site.get("evaluation_status")) for site in sites
-        ):
-            return None
-    return _summary_primary_delta(_summary_splice_lookup(row, key))
-
-
-def _summary_row_has_splice_score(row: Dict[str, Any]) -> bool:
-    return any(_summary_splice_delta(row, key) is not None for key in _SPLICE_DELTA_KEYS)
-
-
-def _summary_row_skip_delta(row: Dict[str, Any]) -> Optional[float]:
-    return _summary_row_skip_measurement(row)[1]
-
-
-def _summary_row_skip_measurement(row: Dict[str, Any]) -> Tuple[Optional[str], Optional[float]]:
-    present = [(key, _summary_splice_delta(row, key)) for key in _SPLICE_DELTA_KEYS]
-    present = [(key, value) for key, value in present if value is not None]
-    return min(present, key=lambda item: item[1]) if present else (None, None)
-
-
-def _summary_splice_site_label(row: Dict[str, Any]) -> str:
-    for key in ("primary_label", "selected_label", "delta_names", "nearest_splice_site_label", "shared_context_label"):
-        value = _summary_text(_summary_splice_lookup(row, key))
-        if value:
-            return value
-    return ""
-
-
-def _summary_genomic_span_text(row: Dict[str, Any]) -> str:
-    span = row.get("genomic_span") if isinstance(row.get("genomic_span"), dict) else {}
-    if not span:
-        hits = row.get("mapping_hits") if isinstance(row.get("mapping_hits"), list) else []
-        first_hit = hits[0] if hits and isinstance(hits[0], dict) else {}
-        span = first_hit.get("genomic_span") if isinstance(first_hit.get("genomic_span"), dict) else {}
-    chrom = span.get("chrom") or span.get("Chrom") or span.get("chr")
-    start = span.get("start") if span.get("start") not in (None, "", [], {}) else span.get("Start")
-    end = span.get("end") if span.get("end") not in (None, "", [], {}) else span.get("End")
-    if chrom in (None, "", [], {}) or start in (None, "", [], {}) or end in (None, "", [], {}):
-        return ""
-    chrom_text = str(chrom)
-    if not chrom_text.lower().startswith("chr"):
-        chrom_text = f"chr{chrom_text}"
-    return f"{chrom_text}:{start}–{end}"
-
-
-def _summary_splice_rows_from_payload(payload: Dict[str, Any], run_dir: str) -> List[Dict[str, Any]]:
-    """Use only the delivered evaluation's rows, preserving each input identity.
-
-    A parent run can hold several evaluations of the same physical ASO at
-    different requested sites. Name/sequence equality cannot bind their score
-    or skip status to this evaluation. Missing fields stay unrecorded.
-    """
-    provided = payload.get("provided_asos")
-    return [row for row in provided if isinstance(row, dict)] if isinstance(provided, list) else []
-
-
-def _summary_top_splice_rows(rows: List[Dict[str, Any]], limit: int = 6) -> List[Dict[str, Any]]:
-    candidates = [row for row in rows if _summary_row_has_splice_score(row)
-                  and _summary_splice_lookup(row, "parameter_filter_status") in (None, "retained")]
-    if not candidates:
-        return []
-    return sorted(candidates, key=lambda row: (_summary_row_skip_delta(row) if _summary_row_skip_delta(row) is not None else 0.0))[:limit]
-
-
-def _summary_splice_table(rows: List[Dict[str, Any]]) -> List[str]:
-    if not rows:
-        return []
-    lines = [
-        "| ASO | splice site | delta_deletion | delta_replacement | delta_inclusion_deletion | delta_inclusion_replacement |",
-        "|---|---|---:|---:|---:|---:|",
-    ]
-    for row in rows:
-        lines.append(
-            f"| {_summary_candidate_name(row) or 'candidate'} | {_summary_splice_site_label(row) or 'NA'} | "
-            f"{_summary_fmt_float(_summary_splice_delta(row, 'delta_deletion'), digits=6)} | "
-            f"{_summary_fmt_float(_summary_splice_delta(row, 'delta_replacement'), digits=6)} | "
-            f"{_summary_fmt_float(_summary_splice_delta(row, 'delta_inclusion_deletion'), digits=6)} | "
-            f"{_summary_fmt_float(_summary_splice_delta(row, 'delta_inclusion_replacement'), digits=6)} |"
-        )
-    return lines
-
-
-def _provided_aso_is_splice_request(payload: Dict[str, Any]) -> bool:
-    if payload.get("splice_related_request"):
-        return True
-    targets = payload.get("evaluation_targets") if isinstance(payload.get("evaluation_targets"), list) else []
-    for target in targets:
-        if not isinstance(target, dict):
-            continue
-        blob = " ".join(
-            _summary_text(target.get(key)).lower()
-            for key in ("target_type", "desired_effect", "site_kind")
-        )
-        if any(token in blob for token in ("splic", "skip", "inclu", "acceptor", "donor")):
-            return True
-    return False
-
-
-def _provided_aso_primary_target(payload: Dict[str, Any]) -> Dict[str, Any]:
-    targets = [
-        target
-        for target in (payload.get("evaluation_targets") if isinstance(payload.get("evaluation_targets"), list) else [])
-        if isinstance(target, dict)
-    ]
-    return targets[0] if targets else {}
-
-
-def _provided_aso_exon_phrase(target: Dict[str, Any]) -> str:
-    label = target.get("exon_label")
-    if label in (None, "", [], {}):
-        return "the requested exon"
-    return f"exon {label}"
-
-
-def _provided_aso_site_kind(row: Dict[str, Any], target: Dict[str, Any]) -> str:
-    kind = _summary_text(target.get("site_kind")).lower()
-    if kind:
-        return kind
-    label = _summary_splice_site_label(row).lower()
-    if label.startswith("acceptor"):
-        return "acceptor"
-    if label.startswith("donor"):
-        return "donor"
-    return ""
-
-
-def _provided_aso_site_phrase(row: Dict[str, Any], target: Dict[str, Any]) -> str:
-    kind = _provided_aso_site_kind(row, target)
-    label = _summary_splice_site_label(row)
-    if kind == "acceptor":
-        kind_text = "3' splice acceptor"
-    elif kind == "donor":
-        kind_text = "5' splice donor"
-    else:
-        kind_text = "splice site"
-    if label:
-        return f"{kind_text} (`{label}`)"
-    return kind_text
-
-
-def _provided_aso_orientation(row: Dict[str, Any]) -> Dict[str, Any]:
-    value = row.get("orientation_interpretation")
-    return value if isinstance(value, dict) else {}
-
-
-def _provided_aso_splice_verdict(row: Dict[str, Any], target: Dict[str, Any]) -> str:
-    desired = _summary_text(target.get("desired_effect")).lower()
-    exon_phrase = _provided_aso_exon_phrase(target)
-    skip_delta = _summary_row_skip_delta(row)
-    size = _summary_effect_size_label(skip_delta)
-    skip_intent = (not desired) or ("skip" in desired)
-    if skip_delta is None:
-        reason = _summary_text(
-            _summary_splice_lookup(row, "splice_eval_skip_reason") or _summary_splice_lookup(row, "splice_eval_status")
-        )
-        extra = f" ({reason})" if reason else ""
-        return f"Unscored: splice evaluation did not return a usable delta{extra}."
-    if skip_intent:
-        if skip_delta <= -0.2:
-            return (
-                f"Yes: it is predicted to decrease {exon_phrase} inclusion and increase skipping "
-                f"({size} effect in this model)."
-            )
-        if skip_delta <= -0.05:
-            return f"Only weakly: the model predicts a {size} decrease in {exon_phrase} inclusion."
-        if skip_delta >= 0.2:
-            return (
-                f"No: the scored splice effect is not in the skipping direction for {exon_phrase} "
-                f"({size} opposite-direction signal)."
-            )
-        return f"Little predicted effect on {exon_phrase} inclusion ({size})."
-    if skip_delta >= 0.2:
-        return f"Yes: it is predicted to increase {exon_phrase} inclusion ({size} effect in this model)."
-    if skip_delta <= -0.2:
-        return f"No: the model predicts decreased {exon_phrase} inclusion rather than increased inclusion."
-    return f"Little predicted effect on {exon_phrase} inclusion ({size})."
-
-
-def _provided_aso_splice_answer_paragraphs(
-    row: Dict[str, Any],
-    *,
-    gene: str,
-    transcript_id: str,
-    target: Dict[str, Any],
-) -> List[str]:
-    sequence = _summary_candidate_sequence(row)
-    mapping = _summary_text(row.get("mapping_status")).lower()
-    if mapping and mapping != "mapped":
-        return [
-            f"The provided sequence `{sequence}` did not map to the requested {gene} context "
-            f"(`{mapping}`), so this run cannot score a splice effect at {_provided_aso_exon_phrase(target)}."
-        ]
-    skip_delta = _summary_row_skip_delta(row)
-    size = _summary_effect_size_label(skip_delta)
-    inc_del = _summary_splice_delta(row, "delta_inclusion_deletion")
-    inc_rep = _summary_splice_delta(row, "delta_inclusion_replacement")
-    site_del = _summary_splice_delta(row, "delta_deletion")
-    site_rep = _summary_splice_delta(row, "delta_replacement")
-    transcript = _summary_text(transcript_id or row.get("transcript_id") or row.get("isoform_label"))
-    span = _summary_genomic_span_text(row)
-    chemistry = _summary_text(row.get("chemistry"))
-    where_bits = [bit for bit in (f"transcript `{transcript}`" if transcript else "", span, _provided_aso_site_phrase(row, target)) if bit]
-    score_bits = []
-    if inc_del is not None:
-        score_bits.append(f"`delta_inclusion_deletion` = {inc_del:.4f}")
-    if inc_rep is not None:
-        score_bits.append(f"`delta_inclusion_replacement` = {inc_rep:.4f}")
-    if site_del is not None:
-        score_bits.append(f"`delta_deletion` = {site_del:.4f}")
-    if site_rep is not None:
-        score_bits.append(f"`delta_replacement` = {site_rep:.4f}")
-    first = f"{_provided_aso_splice_verdict(row, target)} `{sequence}` maps to {', '.join(where_bits) or gene}."
-    if score_bits:
-        first += f" Qualitative effect size: {size} ({'; '.join(score_bits)})."
-    if chemistry:
-        first += f" Chemistry assumed: {chemistry}."
-    paragraphs = [first]
-    kind = _provided_aso_site_kind(row, target)
-    exon_phrase = _provided_aso_exon_phrase(target)
-    if skip_delta is not None and skip_delta < 0:
-        if kind == "acceptor":
-            paragraphs.append(
-                f"The mapped window overlaps the {exon_phrase} acceptor junction. A negative acceptor delta means "
-                "the model predicts loss of 3' splice-site usage, which is the expected steric-blocking route to exon skipping."
-            )
-        elif kind == "donor":
-            paragraphs.append(
-                f"The mapped window overlaps the {exon_phrase} donor junction. A negative donor delta means "
-                "the model predicts loss of 5' splice-site usage, which can increase skipping of that exon."
-            )
-    orientation = _provided_aso_orientation(row)
-    role = _summary_text(orientation.get("provided_sequence_role") or row.get("provided_sequence_role"))
-    antisense = _summary_text(
-        orientation.get("synthesized_antisense_sequence") or row.get("reverse_complement_sequence")
-    )
-    if role == "target_site_sequence":
-        oligo = f" `{antisense}`" if antisense else " the reverse complement of the provided string"
-        paragraphs.append(
-            "The provided string is the transcript-oriented target-site (sense) sequence, not the oligo to synthesize. "
-            f"The antisense sequence to order is{oligo}."
-        )
-    elif role == "antisense_oligo_sequence":
-        paragraphs.append("The provided string is interpreted as the antisense oligo sequence to synthesize.")
-    off_count = _summary_offtarget_count(row)
-    if off_count == 0:
-        paragraphs.append("Exact other-gene off-targets in this run's 0-mismatch model: 0.")
-    elif off_count is not None:
-        paragraphs.append(f"Exact other-gene off-targets in this run's 0-mismatch model: {off_count}.")
-    hits = row.get("mapping_hits") if isinstance(row.get("mapping_hits"), list) else []
-    unique_spans = []
-    for hit in hits:
-        if not isinstance(hit, dict):
-            continue
-        span_text = _summary_genomic_span_text({"genomic_span": hit.get("genomic_span")})
-        if span_text and span_text not in unique_spans:
-            unique_spans.append(span_text)
-    if len(hits) > 1 and len(unique_spans) == 1:
-        paragraphs.append(
-            f"The sequence also matches {len(hits)} annotated isoforms, but they share the same genomic window ({unique_spans[0]}); this is not {len(hits)} distinct genomic target sites."
-        )
-    paragraphs.append(
-        "These splice deltas are in-silico scores, not an experimental skipping measurement, and they do not by themselves prove a PTC or NMD outcome."
-    )
-    return paragraphs
-
-
-def _provided_aso_knockdown_answer_paragraphs(
-    provided_rows: List[Dict[str, Any]],
-    *,
-    gene: str,
-    species: str,
-    target_context: str,
-    splice_rows: List[Dict[str, Any]],
-) -> List[str]:
-    mapped = sum(1 for row in provided_rows if _summary_text(row.get("mapping_status")).lower() == "mapped")
-    zero_off = sum(1 for row in provided_rows if _summary_offtarget_count(row) == 0)
-    location = gene
-    if species:
-        location += f" ({species})"
-    paragraphs = [
-        f"This run evaluated {len(provided_rows)} provided ASO(s) for {location}"
-        f"{f' in {target_context}' if target_context else ''}."
-        f" {mapped}/{len(provided_rows)} mapped; {zero_off}/{len(provided_rows)} had 0 exact other-gene off-targets."
-    ]
-    top_rows = _summary_ranked_rows(provided_rows, limit=1)
-    if top_rows:
-        top = top_rows[0]
-        off_count = _summary_offtarget_count(top)
-        rank = _summary_candidate_rank(top)
-        paragraphs.append(
-            f"The top-ranked sequence is `{_summary_candidate_sequence(top)}` (`{_summary_candidate_name(top) or 'candidate'}`): "
-            f"`selection_rank` {rank if rank != 10**9 else 'NA'}, isoform uniqueness {_summary_fmt_float(top.get('isoform_uniqueness_score'))}, "
-            f"exact other-gene off-targets {off_count if off_count is not None else 'NA'}."
-        )
-    splice_top = _summary_top_splice_rows(splice_rows, limit=1)
-    if splice_top:
-        row = splice_top[0]
-        metric, skip_delta = _summary_row_skip_measurement(row)
-        paragraphs.append(
-            f"The strongest splice signal is `{_summary_candidate_name(row) or 'candidate'}` at "
-            f"{_summary_splice_site_label(row) or 'the scored splice site'}: "
-            f"{_summary_effect_size_label(skip_delta)} predicted perturbation"
-            f"{f' (`{metric}` = {skip_delta:.4f})' if skip_delta is not None else ''}."
-        )
-    return paragraphs
-
-
-def _provided_aso_next_steps(
-    *,
-    splice_request: bool,
-    merged_rows: List[Dict[str, Any]],
-    target: Dict[str, Any],
-    target_context: str,
-    followups: List[str],
-) -> List[str]:
-    steps: List[str] = []
-    if splice_request and merged_rows:
-        row = merged_rows[0]
-        orientation = _provided_aso_orientation(row)
-        role = _summary_text(orientation.get("provided_sequence_role") or row.get("provided_sequence_role"))
-        antisense = _summary_text(
-            orientation.get("synthesized_antisense_sequence") or row.get("reverse_complement_sequence")
-        )
-        if role == "target_site_sequence" and antisense:
-            steps.append(f"Synthesize the antisense oligo `{antisense}` if the provided string was the target-site sequence.")
-        elif role == "antisense_oligo_sequence":
-            sequence = _summary_candidate_sequence(row)
-            if sequence:
-                steps.append(f"Use the provided antisense sequence `{sequence}` as the oligo to synthesize.")
-        exon_phrase = _provided_aso_exon_phrase(target)
-        system = f" in {target_context}" if target_context else ""
-        steps.append(
-            f"Measure {exon_phrase} inclusion vs skipping{system} (RT-PCR or targeted RNA-seq). Do not treat the model delta as a percent-skipped prediction."
-        )
-    else:
-        steps.append("Open the provided-ASO scoring spreadsheet and start from low `selection_rank`, 0 exact other-gene off-targets, and high isoform-uniqueness score.")
-        if _summary_top_splice_rows(merged_rows, limit=1):
-            steps.append("If splice perturbation is also of interest, inspect the splice-scored table and exclude skipped rows.")
-        steps.append("Cross-check the caveats before treating any sequence as experimentally ready.")
-    seen = {step.lower() for step in steps}
-    orientation_answered = any("antisense" in step.lower() and "synthesize" in step.lower() for step in steps)
-    for item in followups:
-        text = _summary_text(item)
-        if not text or text.lower() in seen:
-            continue
-        lowered = text.lower()
-        if orientation_answered and ("confirm whether" in lowered or "if it is the target-site" in lowered) and (
-            "target-site" in lowered or "target site" in lowered or "reverse-complement" in lowered or "reverse complement" in lowered
-        ):
-            continue
-        steps.append(text)
-        seen.add(lowered)
-        if len(steps) >= 8:
-            break
-    return steps
-
-
-def _provided_aso_file_lines(
-    *,
-    payload: Dict[str, Any],
-    response_basename: str,
-    run_dir: str,
-) -> List[str]:
-    scoring = payload.get("provided_aso_scoring") if isinstance(payload.get("provided_aso_scoring"), dict) else {}
-    lines = [
-        f"- `{response_basename}.md`: this human-readable summary.",
-        f"- `{response_basename}.xlsx`: spreadsheet version of the full provided-ASO evaluation table.",
-        f"- `{response_basename}.json`: full evaluation payload.",
-    ]
-    scored_path = _summary_rel_path(scoring.get("scored_tiles_path"), run_dir)
-    if scored_path:
-        scored_xlsx = _summary_rel_path(str((Path(run_dir) / scored_path).with_suffix(".xlsx")), run_dir)
-        if (Path(run_dir) / scored_xlsx).exists():
-            lines.append(f"- `{scored_xlsx}`: spreadsheet version of the normal ranking/off-target/isoform table.")
-        lines.append(f"- `{scored_path}`: normal ranking, exact off-target scoring, and isoform-conservation scoring.")
-    for path in sorted(_glob_run_paths(run_dir, "v2_tasks/*/scored_tiles.json"))[:3]:
-        xlsx_path = path.with_suffix(".xlsx")
-        if xlsx_path.exists():
-            lines.append(f"- `{_summary_rel_path(str(xlsx_path), run_dir)}`: spreadsheet version of splice-evaluation output.")
-        lines.append(f"- `{_summary_rel_path(str(path), run_dir)}`: splice-evaluation output, including splice deltas and skip reasons.")
-        constraint_path = path.with_name("scored_tiles.constraint_filtered.json")
-        if constraint_path.exists():
-            constraint_xlsx = constraint_path.with_suffix(".xlsx")
-            if constraint_xlsx.exists():
-                lines.append(f"- `{_summary_rel_path(str(constraint_xlsx), run_dir)}`: spreadsheet version of the constraint-filtered splice table.")
-            lines.append(f"- `{_summary_rel_path(str(constraint_path), run_dir)}`: splice-scored table after constraint filtering.")
-    return lines
-
-
-def _summary_design_outcomes(response_payload: Dict[str, Any], run_dir: str) -> List[Dict[str, Any]]:
-    deterministic = response_payload.get("deterministic_summary") if isinstance(response_payload.get("deterministic_summary"), dict) else {}
-    raw_outcomes = deterministic.get("design_outcomes") if isinstance(deterministic.get("design_outcomes"), list) else []
-    rows: List[Dict[str, Any]] = []
-    for item in raw_outcomes:
-        if not isinstance(item, dict):
-            continue
-        outcome = item.get("design_outcome") if isinstance(item.get("design_outcome"), dict) else {}
-        child_dir_text = _summary_text(item.get("child_run_dir"))
-        child_dir = Path(child_dir_text).expanduser() if child_dir_text else None
-        best_path = ""
-        if child_dir:
-            for relative in (
-                "artifacts/candidates/gapmer_scored_uniqueness.xlsx",
-                "artifacts/candidates/gapmer_uniqueness_ranked.csv",
-                "artifacts/candidates/gapmer_scored_uniqueness.json",
-                "artifacts/candidates/generated_aso_set.json",
-                "gapmer_tiling/gapmer_scored_uniqueness.xlsx",
-                "gapmer_tiling/gapmer_uniqueness_ranked.csv",
-                "gapmer_tiling/gapmer_scored_uniqueness.json",
-                "report.md",
-                "generated_aso_set.json",
-            ):
-                candidate = _run_path(child_dir, *Path(relative).parts)
-                if candidate.exists():
-                    best_path = _summary_rel_path(str(candidate), run_dir)
-                    break
-        artifacts = outcome.get("artifacts") if isinstance(outcome.get("artifacts"), dict) else {}
-        if not best_path:
-            best_path = _summary_rel_path(artifacts.get("generated_aso_set_json") or artifacts.get("generated_filter_trace_json") or child_dir_text, run_dir)
-        evidence_details = outcome.get("evidence_details") if isinstance(outcome.get("evidence_details"), dict) else {}
-        cross_species = evidence_details.get("cross_species") if isinstance(evidence_details.get("cross_species"), dict) else {}
-        observations = evidence_details.get("conservation_observations")
-        observations = observations if isinstance(observations, dict) else {}
-        rows.append(
-            {
-                "gene": _summary_text(item.get("gene")),
-                "label": _summary_text(item.get("label")),
-                "status": _summary_text(outcome.get("outcome_status") or "unknown"),
-                "candidate_count": outcome.get("candidate_count"),
-                "unique_sequence_count": outcome.get("unique_sequence_count"),
-                "no_candidate_reason": _summary_text(outcome.get("no_candidate_reason") or outcome.get("failure_reason")),
-                "checked_candidate_count": cross_species.get("checked_candidate_count"),
-                "passing_candidate_count": cross_species.get("passing_candidate_count"),
-                "conservation_observations": observations,
-                "requested_species": ", ".join(observations.get("requested_species") or cross_species.get("requested_species") or []),
-                "best_path": best_path,
-            }
-        )
-    return rows
-
-
-def _summary_design_status_table(rows: List[Dict[str, Any]]) -> List[str]:
-    if not rows:
-        return []
-    lines = [
-        "| gene | outcome | retained | unique | species compared | conservation evidence | where to choose/review |",
-        "|---|---|---:|---:|---|---|---|",
-    ]
-    for row in rows:
-        checked = _optional_int(row.get("checked_candidate_count"))
-        passing = _optional_int(row.get("passing_candidate_count"))
-        cross_text = "NA"
-        observations = row.get("conservation_observations") or {}
-        if observations.get("active"):
-            cross_text = (f"{observations['exact']} exact; {observations['nonmatching']} nonmatching; "
-                          f"{observations['unknown']} unknown")
-        elif checked is not None and passing is not None:
-            cross_text = f"{passing} exact / {checked} checked (recorded filter scope)"
-        lines.append(
-            f"| {row.get('gene') or 'target'} | `{row.get('status') or 'unknown'}` | "
-            f"{_summary_text(row.get('candidate_count')) or '0'} | {_summary_text(row.get('unique_sequence_count')) or '0'} | "
-            f"{row.get('requested_species') or 'not recorded'} | {cross_text} | `{row.get('best_path') or 'see child run'}` |"
-        )
-    if any((row.get("conservation_observations") or {}).get("active") for row in rows):
-        lines.extend(["", "Conservation observations describe retained candidate rows within the recorded reference scope. Unknown or missing species evidence does not establish nonconservation. Optional conservation preserves otherwise eligible primary-species candidates; required conservation is an additional eligibility rule. Exact sequence matches do not establish cross-species biological activity."])
-    return lines
-
-
-def _summary_child_design_panels(response_payload: Dict[str, Any], run_dir: str) -> List[str]:
-    """Include trusted selected-panel evidence in a requested parent report."""
-    deterministic = response_payload.get("deterministic_summary")
-    outcomes = deterministic.get("design_outcomes") if isinstance(deterministic, dict) else None
-    if not isinstance(outcomes, list):
-        return []
-    run_root = Path(run_dir).resolve()
-    lines: List[str] = []
-    seen: Set[Path] = set()
-    for item in outcomes:
-        if not isinstance(item, dict):
-            continue
-        outcome = item.get("design_outcome")
-        if not isinstance(outcome, dict) or outcome.get("outcome_status") != "completed_with_candidates":
-            continue
-        child_text = _summary_text(item.get("child_run_dir"))
-        if not child_text:
-            continue
-        child = Path(child_text).resolve()
-        if not child.is_relative_to(run_root):
-            continue
-        panel = child / "artifacts/candidates/design_panel.md"
-        if panel in seen or not panel.is_file():
-            continue
-        seen.add(panel)
-        from .report_presentation import read_markdown_fragment
-        content = read_markdown_fragment(panel, run_dir).strip()
-        if not content:
-            continue
-        if not lines:
-            lines.extend(["## Selected physical candidate panels", "",
-                          "The following candidate details come from the completed native child runs, including recorded reference positions and screening scope. Experimental effects remain unmeasured.", ""])
-        label = _summary_text(item.get("label") or item.get("gene") or child.name)
-        lines.extend([f"### {label}", "",
-                      f"Full child panel: `{_summary_rel_path(str(panel), run_dir)}`.", ""])
-        for line in content.splitlines():
-            if line.startswith("# Candidate panel"):
-                continue
-            lines.append("#" + line if line.startswith("## ") else line)
-        lines.append("")
-    return lines
-
-
-def _provided_aso_summary_markdown(
-    *,
-    payload: Dict[str, Any],
-    response_basename: str,
-    run_dir: str,
-    response_payload: Optional[Dict[str, Any]] = None,
-) -> str:
-    rows = payload.get("provided_asos") if isinstance(payload.get("provided_asos"), list) else []
-    provided_rows = [row for row in rows if isinstance(row, dict)]
-    if not provided_rows:
-        return ""
-    response_payload = response_payload if isinstance(response_payload, dict) else {}
-    context = payload.get("context_summary") if isinstance(payload.get("context_summary"), dict) else {}
-    gene = _summary_text(context.get("gene_symbol") or context.get("gene_id") or "target")
-    species = _summary_text(context.get("species"))
-    target_context = _summary_text(context.get("target_context"))
-    transcript_id = _summary_text(context.get("transcript_id") or context.get("isoform_label"))
-    target = _provided_aso_primary_target(payload)
-    splice_request = _provided_aso_is_splice_request(payload)
-    splice_rows = _summary_splice_rows_from_payload(payload, run_dir)
-    merged_rows = splice_rows
-    request_text = _summary_run_request(run_dir)
-    limitations = _summary_unique_text_items(
-        [
-            *(payload.get("limitations") if isinstance(payload.get("limitations"), list) else []),
-            *(response_payload.get("limitations") if isinstance(response_payload.get("limitations"), list) else []),
-        ],
-        limit=12,
-    )
-    assumptions = _summary_unique_text_items(response_payload.get("assumptions"), limit=8)
-    followups = _summary_unique_text_items(response_payload.get("suggested_followups"), limit=8)
-
-    lines: List[str] = ["# Answer", ""]
-    if splice_request:
-        if len(merged_rows) == 1:
-            lines.extend(_provided_aso_splice_answer_paragraphs(
-                merged_rows[0],
-                gene=gene,
-                transcript_id=transcript_id,
-                target=target,
-            ))
-        else:
-            location = gene + (f" ({species})" if species else "")
-            lines.append(
-                f"This run evaluated {len(merged_rows)} provided ASO(s) for {location} as splice-switching sequences."
-            )
-            for row in merged_rows[:8]:
-                name = _summary_candidate_name(row) or "provided ASO"
-                verdict = _provided_aso_splice_verdict(row, target)
-                lines.append(f"- `{name}` (`{_summary_candidate_sequence(row)}`): {verdict}")
-            lines.extend(_provided_aso_splice_answer_paragraphs(
-                merged_rows[0],
-                gene=gene,
-                transcript_id=transcript_id,
-                target=target,
-            )[1:])
-        lines.append("")
-    else:
-        lines.extend(
-            _provided_aso_knockdown_answer_paragraphs(
-                provided_rows,
-                gene=gene,
-                species=species,
-                target_context=target_context,
-                splice_rows=merged_rows,
-            )
-        )
-        lines.append("")
-
-    next_steps = _provided_aso_next_steps(
-        splice_request=splice_request,
-        merged_rows=merged_rows,
-        target=target,
-        target_context=target_context,
-        followups=followups,
-    )
-    if next_steps:
-        lines.append("## What To Do Next")
-        for item in next_steps:
-            lines.append(f"- {item}")
-        lines.append("")
-
-    mapped = sum(1 for row in provided_rows if _summary_text(row.get("mapping_status")).lower() == "mapped")
-    gene_wide = sum(1 for row in provided_rows if _summary_text(row.get("isoform_uniqueness_class")).lower() == "gene_wide")
-    zero_off = sum(1 for row in provided_rows if _summary_offtarget_count(row) == 0)
-    ranked = sum(1 for row in provided_rows if _summary_candidate_rank(row) != 10**9)
-    splice_skipped = sum(1 for row in splice_rows if _summary_text(_summary_splice_lookup(row, "splice_eval_status")).startswith("skipped"))
-    splice_scored = sum(1 for row in splice_rows if _summary_row_has_splice_score(row))
-    lines.extend(
-        [
-            "## Evidence",
-            f"- {len(provided_rows)} provided ASO(s) loaded.",
-            f"- {mapped}/{len(provided_rows)} ASO(s) mapped to the target context.",
-            f"- {ranked}/{len(provided_rows)} ASO(s) received `selection_rank`.",
-            f"- {gene_wide}/{len(provided_rows)} ASO(s) were scored as `gene_wide` for isoform conservation.",
-            f"- {zero_off}/{len(provided_rows)} ASO(s) had 0 off-target gene hits in this run's exact-match model.",
-        ]
-    )
-    if splice_rows:
-        lines.append(
-            f"- Splice evaluation scored {splice_scored}/{len(splice_rows)} row(s) and skipped {splice_skipped}/{len(splice_rows)} row(s)."
-        )
-        unrecorded = sum(1 for row in splice_rows if not _summary_row_has_splice_score(row)
-                         and not _summary_text(_summary_splice_lookup(row, "splice_eval_status")).startswith("skipped"))
-        if unrecorded:
-            lines.append(f"- {unrecorded}/{len(splice_rows)} row(s) have neither a usable splice delta nor a recorded skip status in this evaluation.")
-    run_name = Path(run_dir).name
-    if run_name:
-        lines.append(f"- Output folder: `{run_name}`.")
-    lines.append("")
-
-    if not splice_request:
-        top_rows = _summary_ranked_rows(provided_rows, limit=8)
-        if top_rows:
-            lines.append("## Top Normal-Ranking Candidates")
-            lines.extend(_summary_candidate_table(top_rows))
-            lines.append("")
-    from .splice_method_report import filter_notes, prediction_method_notes
-    lines.extend(filter_notes(splice_rows))
-    lines.extend(prediction_method_notes(
-        (number, row) for number, row in enumerate(splice_rows, 1) if _summary_row_has_splice_score(row)
-    ))
-    splice_top = _summary_top_splice_rows(merged_rows if splice_request else splice_rows, limit=6)
-    if splice_top:
-        lines.append("## Strongest Splice-Perturbation Candidates")
-        lines.extend(_summary_splice_table(splice_top))
-        lines.append("")
-
-    if splice_request:
-        lines.extend(
-            [
-                "## How To Read These Scores",
-                "- Negative `delta_deletion` / `delta_replacement` at an acceptor means predicted loss of 3' splice-site usage.",
-                "- `delta_inclusion_deletion` / `delta_inclusion_replacement` are exon-inclusion scores when available. Site-level deltas still count as a scored splice evaluation.",
-                "- Exact off-target counts are 0-mismatch only. `isoform_uniqueness_*` is a knockdown coverage metric and is not the splice-decision score.",
-                "",
-            ]
-        )
-    else:
-        lines.extend(
-            [
-                "## How To Read The Rankings",
-                "- `selection_rank`: lower is better. Start here for a general knockdown shortlist.",
-                "- `isoform_uniqueness_class`: `gene_wide` means standard knockdown candidates were scored for pan-isoform coverage.",
-                "- " + ISOFORM_SCORE_DEFINITION,
-                "- `isoform_uniqueness_count` / `isoform_hit_count`: number of annotated target-gene isoforms containing the site. Higher is better for pan-isoform knockdown. This is not an off-target count.",
-                "- `Times_mapped`: legacy alias for that same target-isoform hit count on gapmer cDNA tiles. Do not read it as other-gene off-targets.",
-                "- `off_target_gene_count`: distinct off-target genes. `Off_target_exact_count` counts workflow-specific exact hits; inspect `off_target_exact_count_unit` and the source loci/gene lists. `repeat_hit_count_exact` counts alternate exact repeat loci. These units are not interchangeable.",
-                "- Splice deltas are model scores, not direct proof of PTC/NMD.",
-                "",
-            ]
-        )
-
-    lines.append("## Main Files To Open")
-    lines.extend(_provided_aso_file_lines(payload=payload, response_basename=response_basename, run_dir=run_dir))
-    lines.append("")
-
-    if request_text:
-        lines.extend(["## Original Request", "", _summary_sanitize_paths(request_text, run_dir), ""])
-
-    caveat_items = _summary_unique_text_items([*assumptions, *limitations], limit=12)
-    explained_shared_window = any("share the same genomic window" in line for line in lines)
-    if caveat_items:
-        lines.append("## Caveats")
-        for item in caveat_items:
-            lowered = item.lower()
-            if explained_shared_window and "mapping_hit_count" in lowered and "ambiguity" in lowered:
-                continue
-            lines.append(f"- {item}")
-        lines.append("")
-    return "\n".join(lines).strip() + "\n"
-
-
-def _composite_summary_markdown(
-    *,
-    response_payload: Dict[str, Any],
-    response_basename: str,
-    run_dir: str,
-    original_markdown: str,
-) -> str:
-    completed_tasks = response_payload.get("completed_tasks") if isinstance(response_payload.get("completed_tasks"), list) else []
-    design_rows = _summary_design_outcomes(response_payload, run_dir)
-    if not completed_tasks and response_basename != "composite_report":
-        return ""
-    lines: List[str] = ["# Run Output Summary", ""]
-    answer = _summary_text(response_payload.get("answer_summary"))
-    if answer:
-        lines.append(answer)
-        lines.append("")
-    lines.extend(
-        [
-            "## Main Files To Open",
-            "- `report.md`: this top-level summary.",
-            f"- `{response_basename}.md`: task-specific markdown output.",
-            f"- `{response_basename}.json`: machine-readable response payload.",
-        ]
-    )
-    if design_rows:
-        lines.append("- `child_runs/`: per-gene child run folders; each child contains its own ranked files and report.")
-    lines.extend(["", "## General Result"])
-    report_status = _summary_text(response_payload.get("report_status"))
-    if report_status:
-        lines.append(f"- Report status: `{report_status}`.")
-    lines.append(f"- Completed task outputs included: {len(completed_tasks)}.")
-    limitations = response_payload.get("limitations") if isinstance(response_payload.get("limitations"), list) else []
-    if limitations:
-        lines.append(f"- Limitations reported: {len(limitations)}.")
-    if design_rows:
-        with_candidates = sum(1 for row in design_rows if row.get("status") == "completed_with_candidates")
-        no_candidates = sum(1 for row in design_rows if row.get("status") == "completed_no_candidates")
-        total_candidates = sum(int(row.get("candidate_count") or 0) for row in design_rows)
-        lines.append(f"- Design child runs summarized: {len(design_rows)}.")
-        lines.append(f"- Runs with candidates: {with_candidates}; runs with no candidates: {no_candidates}; total retained candidate rows: {total_candidates}.")
-    lines.append("")
-
-    if design_rows:
-        lines.extend(
-            [
-                "## Where Users Should Look To Choose ASOs",
-                "- Use this parent report to decide which genes/runs succeeded and which need follow-up.",
-                "- For each candidate-producing run, open the child run path below and inspect the recorded ranking, requested constraints, off-target evidence and species coverage.",
-                "- Do not choose ASOs from a child run marked `completed_no_candidates`; use its reason to decide whether to rerun with changed constraints.",
-                "",
-                "## Design Run Status",
-            ]
-        )
-        lines.extend(_summary_design_status_table(design_rows))
-        lines.append("")
-        lines.extend(_summary_child_design_panels(response_payload, run_dir))
-        attention = [row for row in design_rows if row.get("status") != "completed_with_candidates"]
-        if attention:
-            lines.append("## Runs Needing Attention")
-            for row in attention:
-                reason = row.get("no_candidate_reason") or (
-                    f"{row['candidate_count']} candidate row(s) were retained; inspect the reported evidence limitations."
-                    if row.get("candidate_count") else "No retained candidate set was available.")
-                lines.append(f"- {row.get('gene') or 'target'}: `{row.get('status')}`. {reason}")
-            lines.append("")
-    elif completed_tasks:
-        lines.append("## Task Outcomes")
-        lines.extend(["| task | type | where to look |", "|---|---|---|"])
-        for task in completed_tasks[:20]:
-            if not isinstance(task, dict):
-                continue
-            task_id = _summary_text(task.get("task_id") or task.get("label") or "task")
-            task_type = _summary_text(task.get("task_type") or "unknown")
-            artifacts = task.get("artifacts") if isinstance(task.get("artifacts"), dict) else {}
-            best_path = (
-                artifacts.get("response_md")
-                or artifacts.get("markdown")
-                or artifacts.get("json")
-                or artifacts.get("response_json")
-                or task.get("child_run_dir")
-            )
-            lines.append(f"| {task_id} | {task_type} | `{_summary_rel_path(best_path, run_dir) or 'see task artifacts'}` |")
-        lines.append("")
-    if limitations:
-        lines.append("## Caveats")
-        for item in limitations[:10]:
-            lines.append(f"- {_summary_text(item)}")
-        lines.append("")
-    detail_markdown = _summary_detail_markdown(original_markdown)
-    if detail_markdown:
-        lines.append("## Detailed Response")
-        lines.append(_summary_sanitize_paths(detail_markdown, run_dir))
-        lines.append("")
-    return "\n".join(lines).strip() + "\n"
-
-
-def _chooser_focused_v2_markdown(
-    *,
-    run_dir: str,
-    markdown_text: str,
-    response_payload: Dict[str, Any],
-    response_basename: str,
-) -> str:
-    evaluation_payload = response_payload.get("evaluation_summary") if isinstance(response_payload.get("evaluation_summary"), dict) else {}
-    if isinstance(evaluation_payload.get("provided_asos"), list):
-        return _provided_aso_summary_markdown(
-            payload=evaluation_payload,
-            response_basename=response_basename,
-            run_dir=run_dir,
-            response_payload=response_payload,
-        )
-    composite = _composite_summary_markdown(
-        response_payload=response_payload,
-        response_basename=response_basename,
-        run_dir=run_dir,
-        original_markdown=markdown_text,
-    )
-    return composite
-
-
-def _provided_aso_export_rows(response_payload: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Retain every molecule and all measured data alongside attributed assessments."""
-    if response_payload.get("source_backed_reference_projection"):
-        return deepcopy(response_payload.get("reference_projection_rows") or [])
-    evaluation = response_payload.get("evaluation_summary") or {}
-    context = evaluation.get("context_summary") or {}
-    assessments = response_payload.get("evaluation_assessments") or []
-    source_rows = [row for row in evaluation.get("provided_asos") or [] if isinstance(row, dict)]
-    resolve = assessment_row_lookup(source_rows)
-    by_row: Dict[int, List[Dict[str, Any]]] = {}
-    for assessment in assessments if isinstance(assessments, list) else []:
-        row = resolve(assessment)
-        if row is not None:
-            by_row.setdefault(id(row), []).append(assessment)
-    rows = []
-    for row in source_rows:
-        if not isinstance(row, dict):
-            continue
-        exported = _v2_excel_expand_row(deepcopy(row))
-        metadata = row.get("input_metadata") if isinstance(row.get("input_metadata"), dict) else {}
-        if metadata.get("set_id") is not None:
-            exported.setdefault("set_id", metadata["set_id"])
-        for key, value in context.items():
-            exported.setdefault("context_" + key, value)
-        matching = by_row.get(id(row), [])
-        # Never let generated assessment fields replace a sequence or measurement.
-        exported["model_assessment_status"] = "provided" if len(matching) == 1 else "missing_or_ambiguous"
-        if len(matching) == 1:
-            exported["model_assessment"] = matching[0]
-        rows.append(exported)
-    return rows
-
-
-def _native_evaluation_table_rows(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Bounded, one-row-per-physical-molecule view of recorded evaluation facts."""
-    result = []
-    for row in payload.get("provided_asos") or []:
-        if not isinstance(row, dict):
-            continue
-        sequence = str(row.get("sequence") or "").upper()
-        exact = [hit for hit in row.get("mapping_hits") or [] if isinstance(hit, dict)
-                 and hit.get("match_orientation") == "reverse_complement"]
-        same_strand = [hit for hit in row.get("mapping_hits") or [] if isinstance(hit, dict)
-                       and hit.get("match_orientation") == "input_sequence"]
-        near = [hit for hit in row.get("near_match_candidates") or [] if isinstance(hit, dict)
-                and type(hit.get("mismatch_count")) is int]
-        metadata = row.get("input_metadata") if isinstance(row.get("input_metadata"), dict) else {}
-        orientation = _provided_aso_orientation_interpretation(row)
-        target_site_input = orientation.get("provided_sequence_role") == "target_site_sequence"
-        physical_orientation = "input_sequence" if target_site_input else "reverse_complement"
-        physical_exact = same_strand if target_site_input else exact
-        alternative_exact = exact if target_site_input else same_strand
-        physical_near = sorted(
-            (hit for hit in near if hit.get("match_orientation") == physical_orientation),
-            key=lambda hit: hit["mismatch_count"],
-        )
-        site = physical_exact[0] if physical_exact else physical_near[0] if physical_near else {}
-        identity = site.get("reference_identity") if isinstance(site.get("reference_identity"), dict) else {}
-        alternative_sequence = sequence if target_site_input else row.get("reverse_complement_sequence")
-        result.append({
-            "set_id": metadata.get("set_id"),
-            "aso_id": row.get("aso_id") or row.get("name"),
-            "input_row_id": row.get("input_row_id"),
-            "source_row": row.get("source_row"),
-            "sequence": sequence,
-            "evaluated_molecule_5to3": orientation.get("evaluated_molecule_sequence"),
-            "chemistry": row.get("chemistry"),
-            "length": row.get("length") if row.get("length") is not None else len(sequence),
-            "gc_fraction": row.get("gc_fraction"),
-            "maximum_homopolymer_run_nt": row.get("maximum_homopolymer_run_nt"),
-            "declared_sequence_role": orientation.get("provided_sequence_role"),
-            "physical_exact_antisense_hit_count": len(physical_exact),
-            "physical_best_antisense_mismatch_count": 0 if physical_exact else physical_near[0]["mismatch_count"] if physical_near else None,
-            "exact_same_strand_hit_count": len(same_strand),
-            "opposite_orientation_alternative_5to3": alternative_sequence,
-            "opposite_orientation_alternative_exact_antisense_hit_count": len(alternative_exact),
-            "reverse_complement_alternative_5to3": row.get("reverse_complement_sequence") if not target_site_input else None,
-            "reverse_complement_alternative_exact_antisense_hit_count": len(same_strand) if not target_site_input else None,
-            "hit_count_unit": "recorded_transcript_hits",
-            "mapping_transcript_id": identity.get("transcript_id") or site.get("transcript_id"),
-            "mapping_scope": site.get("mapping_scope"),
-            "mature_cdna_start_1based": site.get("cdna_start"),
-            "mature_cdna_end_1based": site.get("cdna_end"),
-            "genomic_segments_1based_inclusive": json.dumps(site.get("genomic_segments") or [], sort_keys=True),
-            "target_genomic_strand": site.get("strand") or row.get("strand"),
-            "off_target_observed_gene_count": row.get("off_target_observed_gene_count"),
-            "off_target_count_status": row.get("off_target_count_status"),
-            "selection_rank": row.get("selection_rank"),
-        })
-    return result
 
 
 def _requested_output_paths(run_dir: str, requested_outputs: Optional[List[Dict[str, Any]]]) -> List[Path]:
@@ -33213,7 +31587,7 @@ def _native_export_catalog(state: Dict[str, Any], run_dir: str, task_id: str) ->
             if table.is_relative_to(task_root.resolve()) and table.is_file():
                 catalog["comparison_table_csv"] = str(table)
         return catalog
-    artifacts = _discover_core_artifacts(str(producer))["paths"]
+    artifacts = _core_artifact_paths(str(producer))
     from .requested_artifacts import NATIVE_EXPORT_FORMATS
     catalog = {key: artifacts[key] for key in NATIVE_EXPORT_FORMATS if key in artifacts}
     if "generated_aso_set_json" in artifacts:
@@ -37764,6 +36138,8 @@ def _splice_summary_from_scored_row(scored_row: Dict[str, Any]) -> Dict[str, Any
     }
     for key in (
         *METHOD_FIELDS,
+        "supplied_variant_overlap",
+        "population_variant_screen",
         "splice_site_deltas",
         "primary_label",
         "primary_direction",
@@ -38489,6 +36865,8 @@ def _evaluate_existing_asos_payload(
         rows.append(entry)
 
     if splice_related and splice_groups:
+        from .request_variant_file import from_user_request
+        request_calls = from_user_request(_user_authored_request_text(state.get("request")), eval_goal)
         output_dir = _task_output_dir(run_dir, task_id)
         build_splice_sites = getattr(runtime, "_build_splice_sites_for_eval", None)
         isoform_catalog = mapping_catalog
@@ -38570,6 +36948,7 @@ def _evaluate_existing_asos_payload(
                 patient_reference_fasta=local_patient_reference,
                 splice_sites_json=splice_sites_json,
                 runtime=runtime,
+                request_calls=request_calls.for_binding(local_binding) if request_calls is not None else None,
             )
             if splice_eval.get("error"):
                 limitations.append(f"{group_transcript_id}: splice evaluation failed ({splice_eval.get('error')}).")
@@ -41269,6 +39648,13 @@ def _apply_candidate_count_from_request_text_to_goal(
 ) -> bool:
     if not isinstance(structured_goal, dict):
         return False
+    audit = final_payload.get("request_obligation_audit")
+    if isinstance(audit, dict) and audit.get("status") == "accepted":
+        # The audit already applied the quoted counts to the canonical goal.
+        # Rereading an earlier instruction can undo the user's correction.
+        if any(isinstance(audit.get(key), dict)
+               for key in ("candidate_count", "per_site_count")):
+            return False
     if structured_goal.get("candidate_role_selection") is not None:
         # Ordered role quotas have already been compiled with their scope.
         # A legacy prose count matcher cannot reinterpret them as per-site or
@@ -42104,7 +40490,13 @@ def _deterministic_tool_failure_count(
 
 
 def _derive_next_actions(state: Dict[str, Any]) -> Dict[str, Any]:
-    _ensure_v2_request_metadata(state)
+    with planning_inputs():
+        _ensure_v2_request_metadata(state)
+        return _actions_for_current_request(state)
+
+
+def _actions_for_current_request(state: Dict[str, Any]) -> Dict[str, Any]:
+    """Propose actions from the request that the caller just refreshed."""
     status = str(state.get("status") or "").strip().lower()
     phase = str(state.get("phase") or "").strip().lower()
     run_dir_raw = state.get("run_dir")
@@ -43834,13 +42226,9 @@ def tool_parse_goal_request(
                     state_path=state_path,
                     tool_name="tool_parse_goal_request",
                 )
-            if _intake_should_ask_aso_restatement(cached_request_text, cached_qa_history) or (
-                cached_ready
-                and _envelope_uses_answer_question_as_missing_request_placeholder(
-                    cached_request_envelope,
-                    cached_request_text,
-                )
-            ):
+            # Use the same scope checks on resume as on first intake. A
+            # reviewed question can be a complete request in its own right.
+            if _intake_should_ask_aso_restatement(cached_request_text, cached_qa_history):
                 return _pause_intake_for_aso_restatement(
                     state=state,
                     state_path=state_path,
@@ -52049,6 +50437,7 @@ def _run_splice_eval_on_tiles_json(
     patient_reference_fasta: Optional[str],
     splice_sites_json: Optional[str],
     runtime: Any,
+    request_calls: Any = None,
 ) -> Dict[str, Any]:
     splicing_eval = evaluate_splice_shifts_on_tiles(
         tiles_json_path=initial_tiles_path,
@@ -52095,7 +50484,9 @@ def _run_splice_eval_on_tiles_json(
     site_label_set: Set[str] = set()
     focus_label = str(splicing_eval.get("focus_splice_site_label") or "").strip()
     from .supplied_snv import SuppliedSNVs
-    snvs = SuppliedSNVs(structured_goal.get("patient_reference"))
+    # A list of calls supplied for overlap checking cannot change the
+    # sequence or reference already used by the predictor.
+    snvs = request_calls if request_calls is not None else SuppliedSNVs(structured_goal.get("patient_reference"))
     for idx in range(min_len):
         result_entry = results[idx]
         if not isinstance(rows[idx], dict):
@@ -52639,19 +51030,15 @@ def tool_run_splice_eval(
 
     transcript_id, iso_label = runtime._select_primary_transcript(structured_goal)
     if not transcript_id:
-        resolved_id, _ = runtime._recommend_transcript_for_splice_eval(
+        resolved_id, origin = runtime._recommend_transcript_for_splice_eval(
             structured_goal,
             user_request=str(state.get("request") or ""),
             allow_interactive=False,
         )
         if resolved_id:
+            from .transcript_choice import remember_automatic_reference
             transcript_id = resolved_id
-            structured_goal["transcript_policy"] = "user_locked"
-            structured_goal["transcript_lock"] = {
-                "kind": "explicit_id",
-                "value": resolved_id,
-                "note": "Transcript resolved for atomic splice evaluation.",
-            }
+            remember_automatic_reference(structured_goal, resolved_id, origin)
         else:
             tiling_results["splice_transformer"] = {
                 "skipped": True,
@@ -52705,7 +51092,10 @@ def tool_run_splice_eval(
     reused_job_count = 0
     constraint_applied = False
     splice_eval_cache: Dict[str, Dict[str, Any]] = {}
+    from .request_variant_file import from_user_request
     from .splice_invocation_identity import InvocationIdentity, evaluation_assets
+    request_calls = (from_user_request(_user_authored_request_text(state.get("request")), structured_goal)
+                     if eligible_jobs else None)
     invocation_identity = InvocationIdentity()
     identity_reference, identity_backend, identity_assets = evaluation_assets(structured_goal, patient_reference_fasta)
     for job in eligible_jobs:
@@ -52736,6 +51126,9 @@ def tool_run_splice_eval(
         cache_key = invocation_identity.key(tiles=initial_job_tiles_path, goal=job_goal,
             transcript=transcript_id, sites=splice_sites_json, reference=identity_reference,
             backend=identity_backend, assets=identity_assets)
+        if cache_key and request_calls is not None:
+            from .artifact_io import json_sha256
+            cache_key = json_sha256({"prediction": cache_key, "listed_substitutions": request_calls.identity()})
         cached_eval = splice_eval_cache.get(cache_key) if cache_key else None
         job_result["splice_eval_input_sha256"] = cache_key
         if cached_eval:
@@ -52750,6 +51143,7 @@ def tool_run_splice_eval(
                 patient_reference_fasta=patient_reference_fasta,
                 splice_sites_json=splice_sites_json,
                 runtime=runtime,
+                request_calls=request_calls,
             )
         if job_eval.get("error"):
             splice_eval_error = {
@@ -52924,6 +51318,7 @@ def _build_atomic_routing_plan(
     debug_dir: Optional[str] = None,
     plan_label: str = "",
 ) -> Dict[str, Any]:
+    from .route_attribution import DECISION_FIELDS, attribution, decision_label
     from .splice_recommendations import resolve_routing_exon_objectives
     exon_objectives = resolve_routing_exon_objectives(structured_goal)
     runtime = _goal_runtime_module()
@@ -53069,7 +51464,8 @@ def _build_atomic_routing_plan(
             "ranking_option_count": target.get("ranking_option_count"),
             "ranking_evidence_basis": target.get("ranking_evidence_basis"),
             "ranking_confidence": str(target.get("ranking_confidence") or "").strip() or None,
-            "ranking_model": str(target.get("ranking_model") or ranking_result.get("ranking_model") or ROUTE_RANKER_MODEL),
+            "ranking_model": target.get("ranking_model"),
+            **{field: target.get(field) for field in DECISION_FIELDS},
             "routing_selection_source": str(target.get("routing_selection_source") or "").strip() or None,
             "observed_max_abs_delta": target.get("observed_max_abs_delta"),
             "observed_directional_max_delta": target.get("observed_directional_max_delta"),
@@ -53080,7 +51476,7 @@ def _build_atomic_routing_plan(
             "candidate_count_assessed": target.get("candidate_count_assessed"),
             "observed_directional_support": target.get("observed_directional_support"),
             "observed_opposite_support": target.get("observed_opposite_support"),
-            "notes": "LLM-ranked routing target",
+            "notes": decision_label(target),
         }
         if strategy_label:
             goal_meta["target_strategy_label"] = strategy_label
@@ -53148,13 +51544,13 @@ def _build_atomic_routing_plan(
         "safeguard_selection_audit": deepcopy(structured_goal.get("safeguard_selection_audit")),
         "excluded_preservation_routes": excluded_preservation_routes,
         "route_audits": route_audits,
-        "plan_summary": "Atomic routing plan generated from observed per-job splice effects and LLM-ranked site priorities.",
+        "plan_summary": "The plan lists each response to check in execution order.",
         "steps": steps,
-        "notes": "Atomic routing mode: candidate sites are harvested deterministically, ranked by an LLM with rationale, then executed one goal per tool call.",
+        "notes": "Each step records whether the model ranked it or MODAL-ASO added it for review.",
         "max_steps": max_steps,
         "ranking": {
-            "mode": "llm",
-            "model": str(ranking_result.get("ranking_model") or ROUTE_RANKER_MODEL),
+            **attribution([step["goal"] for step in steps]),
+            "model": ranking_result.get("ranking_model"),
             "summary": str(ranking_result.get("ranking_summary") or "").strip() or None,
             "candidate_count": len(ranked_entries),
             "prompt_path": ranking_result.get("prompt_path"),
@@ -53186,7 +51582,7 @@ def tool_build_routing_plan(
     force_rerun: bool = False,
     issue_summary: str = "",
 ) -> Dict[str, Any]:
-    """Atomic routing tool: build LLM-ranked route goals from splice-site plan."""
+    """Build the plan and record which options the model ranked or the software added."""
     prepared = _prepare_execution_stage(
         state_path=state_path,
         tool_name="tool_build_routing_plan",
@@ -53935,6 +52331,7 @@ def tool_summarize_routes(
         if isinstance(goal, dict):
             goal["rank"] = rank_idx
 
+    from .route_attribution import summary_metadata
     aggregate_summary: Dict[str, Any] = {
         "jobs": manifest_jobs,
         "steps": aggregate_steps,
@@ -53949,8 +52346,7 @@ def tool_summarize_routes(
             "atomic_routing": True,
             "per_job": True,
             "job_count": len(manifest_jobs),
-            "llm_ranked_routes": True,
-            "ranking_model": ROUTE_RANKER_MODEL,
+            **summary_metadata(aggregate_goals),
         },
     }
     routing_policy = _routing_policy_from_goal(structured_goal, aggregate_summary)

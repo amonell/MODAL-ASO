@@ -184,6 +184,7 @@ def site_name(label, sites):
 
 
 def safeguard_summary(row, sites):
+    from .splice_method_report import explorer_method
     assessment = row.get('candidate_assessment') or row.get('assessment') or {}
     reports = row.get('safeguard_report') or (assessment.get('splice_safeguards') or {}).get('reports') or []
     details, failures, unknown, passed, observed = [], [], 0, 0, 0
@@ -202,7 +203,8 @@ def safeguard_summary(row, sites):
         values = [number(guard.get(key)) for key in ('delta_deletion','delta_replacement')]
         if all(v is None for v in values):
             values = [number(v) for v in guard.get('values') or []]
-        simulations = [{'simulation': ('deletion', 'replacement')[i] if len(values) == 2 else f'simulation {i+1}',
+        method = explorer_method(guard if 'perturbation_model' in guard else source_row(row))
+        simulations = [{'simulation': method['labels'][i] if len(values) == 2 else f'simulation {i+1}',
                         'value': value} for i, value in enumerate(values)]
         values = [v for v in values if v is not None]
         if (guard.get('policy') or (guard.get('review') or {}).get('policy')) == 'observe':
@@ -267,17 +269,25 @@ def safeguard_summary(row, sites):
 
 
 def _effects(row, label, direction):
+    from .report_junctions import unscored_row
+    from .splice_prediction_records import explicitly_unscored
     if not label:
         return None, []
     source = source_row(row)
+    if unscored_row(source)[0]:
+        return None, []
     values = None
     for entry in row.get('selected_effect_evidence') or []:
         if entry.get('label') == label:
+            if explicitly_unscored(entry.get('evaluation_status')):
+                return None, []
             values = (entry.get('prediction') or {}).get('values')
     if values is None:
         for entry in collection(source.get('splice_site_deltas')) or []:
             if not isinstance(entry, dict) or label not in {entry.get('canonical_label'), entry.get('display_label'), entry.get('label')}:
                 continue
+            if explicitly_unscored(entry.get('evaluation_status')):
+                return None, []
             kind = entry.get('site_kind')
             if kind in {'acceptor', 'donor'}:
                 values = [entry.get(f'delta_{kind}_deletion'), entry.get(f'delta_{kind}_replacement')]
@@ -354,14 +364,28 @@ def _record(row, context, sites, order, panel_rank=None, *, activity=()):
             'Assessed in the design pool.' if assessment else 'Scored in the search pool; final selection checks are available for retained candidates.'),
         'motifs':[f.get('rule_id') for f in (assessment.get('motifs') or {}).get('flags') or [] if isinstance(f,dict)]}
     from .report_attributes import flatten_attributes, common_attributes
-    from .report_junctions import junction_measurements
+    from .report_junctions import junction_measurements, unscored_row
+    from .report_variant import overlap_display
+    record['variant_check'] = overlap_display(source.get('supplied_variant_overlap'))
+    from .splice_method_report import explorer_method
+    record['prediction_method'] = explorer_method(source) if values or context.get('site') else None
+    skipped, reason = unscored_row(source)
+    record['splice_message'] = str(reason or 'The splice prediction was unavailable.') if skipped else ''
     record['junction_measurements'] = junction_measurements(row, context, sites, site_name)
     primary = [m for m in record['junction_measurements'] if m['source_label'] == context.get('site')]
     if len(primary) == 1:
+        record['prediction_method'] = primary[0]['scope'].get('prediction_method', record['prediction_method'])
         record['effect'] = primary[0]['mean']
         record['predictions'] = [primary[0]['predictions'][mode] for mode in ('deletion', 'replacement')]
+        if not skipped and primary[0]['status'] == 'conflicting_records':
+            record['splice_message'] = 'The records for this junction disagree. No single estimate is available.'
+        elif not skipped and record['effect'] is None:
+            record['splice_message'] = 'The mean requires two measured predictions for this junction.'
     elif primary:
         record['effect'] = None
+        record['predictions'] = []
+        if not skipped:
+            record['splice_message'] = 'This label has separate junction measurements. Check each reference individually.'
     record['effect_quantity'] = 'change_in_junction_use'
     from .report_target_context import target_context
     record['target_context'] = target_context(source)
@@ -502,7 +526,7 @@ def project_run(run_dir, *, goal=None, kind='design', request=None):
                 label += ' · ' + site_name(route,sites)
             context = {'id':context_id,'label':label,'program':program_id,'job':job_id,'site':route,'direction':direction,
                 'objective':_objective(program,goal.get('gene_symbol')),'metric':'Predicted splice effect' if route else 'Recorded ranking',
-                'metric_note':'Mean of the deletion and replacement simulations. Negative values mean reduced junction use; positive values mean increased use. Individual simulations remain in each ASO’s details. Panel numbers retain the original selection order.' if route else
+                'metric_note':'Mean of two simulations. Negative values mean reduced junction use. Positive values mean increased use. Open each ASO’s details for the predictor, method and individual values. Panel numbers retain the original selection order.' if route else
                     'Candidates follow the saved ordering within this design group. Each ASO’s details retain its selection evidence.',
                 'exons':[],'sites':[],'transcript':''}
             transcript = program.get('transcript_id') or goal.get('transcript_id')
@@ -620,26 +644,8 @@ def project_run(run_dir, *, goal=None, kind='design', request=None):
               'note':'Choose a target below' if len(contexts)>1 else contexts[0].get('transcript','')}]
     variant = goal.get('patient_variant') or {}
     if variant:
-        zygosity = {'homozygous':'both copies', 'heterozygous':'one copy', '1/1':'both copies',
-                    '1|1':'both copies', '0/1':'one copy', '1/0':'one copy', '0|1':'one copy', '1|0':'one copy'}.get(
-                    str(variant.get('zygosity') or variant.get('genotype') or ''))
-        # Read only the small declared variant file, never patient sequence.
-        vcf = (goal.get('patient_reference') or {}).get('vcf_path')
-        if not zygosity and vcf and Path(vcf).is_file() and Path(vcf).resolve().is_relative_to(root) and Path(vcf).stat().st_size < 128000:
-            for line in Path(vcf).read_text().splitlines():
-                fields = line.split('\t')
-                if (line.startswith('#') or len(fields)<10 or number(fields[1])!=number(variant.get('pos'))
-                        or fields[0].removeprefix('chr')!=str(variant.get('chr')).removeprefix('chr')
-                        or variant.get('ref') and fields[3]!=variant['ref']):
-                    continue
-                sample = dict(zip(fields[8].split(':'), fields[9].split(':')))
-                alternatives = fields[4].split(',')
-                if variant.get('alt') in alternatives:
-                    allele = str(alternatives.index(variant['alt'])+1)
-                    genotype = str(sample.get('GT') or '').replace('|','/').split('/')
-                    if '.' not in genotype:
-                        copies = genotype.count(allele)
-                        zygosity = 'both copies' if copies==2 and len(genotype)==2 else 'one copy' if copies==1 else None
+        from .report_variant import copy_label
+        zygosity = copy_label(root, goal.get('patient_reference'), variant)
         position = f"{variant.get('chr')}:{int(variant['pos']):,}" if variant.get('chr') and number(variant.get('pos')) is not None else ''
         facts.insert(1,{'label':'Patient variant','value':variant.get('notation') or position or 'Supplied variant',
                         'note':' · '.join(v for v in [zygosity,position] if v)})
@@ -697,6 +703,9 @@ def project_records(rows, *, title='Supplied ASOs', objective='Review the suppli
         if row.get('genomic_segments'):
             # Evaluation mapping_hits have an explicit genomic 1-based contract.
             row['coordinate_system'] = 'genomic_1based_inclusive'
+        summary = row.get('splice_eval_summary')
+        if kind == 'evaluation' and isinstance(summary, dict) and 'supplied_variant_overlap' in summary:
+            row['supplied_variant_overlap'] = summary['supplied_variant_overlap']
         normalized.append((order,row))
     activities = activity_index([row for _,row in normalized],activity_evaluation,
                                 candidate_numbers=[order for order,_ in normalized])

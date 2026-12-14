@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 
 from .shortlist_evidence import review_request
+from .route_measurements import measurements
 
 
 def saved_request(run_dir, context):
@@ -68,8 +69,9 @@ def response_evidence(entry, rationale):
     """When the source of a site is unclear, show the measured support instead."""
     if not _ATTRIBUTION.search(rationale):
         return rationale
-    count = entry.get("observed_support")
-    supporting = entry.get("observed_directional_support")
+    values = measurements(entry)
+    count = values.get("measurement_count")
+    supporting = values.get("observed_directional_support")
     if type(count) is int and type(supporting) is int and count > 0 and 0 <= supporting <= count:
         return (
             f"At this site, {supporting:,} of {count:,} recorded predictions supported the planned "

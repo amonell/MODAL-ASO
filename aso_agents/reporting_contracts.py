@@ -13,6 +13,14 @@ LOCATION_COUNT_RULE = (
 )
 
 
+WEIGHTED_SCORE_RULE = (
+    "Off_target_weighted_risk_score combines match counts. Off_target_expression_weighted_risk "
+    "and its shorter name expression_weighted_risk summarize RNA expression for matching sequences. "
+    "Keep the two scores separate even when the numbers agree. A match score cannot supply a missing "
+    "expression value. Neither score measures harm."
+)
+
+
 MISSING_RESULT_RULE = (
     "A blank or null field leaves the value unknown. A check can finish and its result can still "
     "be missing from the report. Use the status and reason for that same check to determine whether "
@@ -38,6 +46,7 @@ def report_field_definitions() -> Dict[str, str]:
             "cannot establish a complete result. Check off_target_exact_count_unit before "
             f"comparing hits, loci or distinct genes. {LOCATION_COUNT_RULE}"
         ),
+        "Weighted off-target scores": WEIGHTED_SCORE_RULE,
         "Search scope": (
             "The species and reference determine where the search looks. A genomic search misses spliced "
             "junctions. A transcript search covers its catalog. Off_target_mismatch_budget is the "

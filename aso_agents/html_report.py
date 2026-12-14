@@ -1726,7 +1726,7 @@ def render_goal_intake_html(report_payload: Dict[str, Any]) -> str:
           repeat_hit_count_exact: "Alternate exact repeat loci",
           mean_splice_delta: "Selected-site mean delta",
           recommendation_note: "Prediction evidence",
-          exon_objective_evidence: "Exon-pair deltas (deletion / replacement)",
+          exon_objective_evidence: "Exon-pair changes (first / second simulation)",
         };
         if (Object.prototype.hasOwnProperty.call(labels, value)) {
           return labels[value];
@@ -2483,7 +2483,7 @@ def render_goal_intake_html(report_payload: Dict[str, Any]) -> str:
         const root = document.getElementById("strategy-routing");
         const goals = Array.isArray(routing.goals) ? routing.goals : [];
         if (!goals.length) {
-          root.innerHTML = '<div class="empty">No ranked strategy routes recorded.</div>';
+          root.innerHTML = '<div class="empty">No splice options recorded.</div>';
           return;
         }
         const planner = routing.planner_plan || {};
@@ -2491,17 +2491,25 @@ def render_goal_intake_html(report_payload: Dict[str, Any]) -> str:
         if (planner.plan_summary) headerFacts.push({ label: "Plan", value: planner.plan_summary });
         if (planner.job_count !== undefined) headerFacts.push({ label: "Jobs", value: planner.job_count });
         if (planner.goal_count !== undefined) headerFacts.push({ label: "Goals", value: planner.goal_count });
-        if (planner.ranking && planner.ranking.model) headerFacts.push({ label: "Model", value: planner.ranking.model });
+        if (planner.ranking && planner.ranking.model) headerFacts.push({ label: "Model consulted", value: planner.ranking.model });
         const goalCards = goals.slice(0, 18).map((goal) => {
           const warningText = goal.warning || "";
           const facts = [
-            { label: "Rank", value: goal.rank },
+            { label: "Plan order", value: goal.rank },
+            { label: "Decision", value: goal.decision_label },
+            { label: "Reason for exclusion", value: goal.model_exclusion_reason },
             { label: "Confidence", value: goal.ranking_confidence },
             { label: "Candidates", value: goal.count },
             { label: "Threshold", value: goal.threshold_used },
             { label: "Met threshold", value: goal.threshold_pass_count !== goal.count ? goal.threshold_pass_count : null },
             { label: "Primary targets", value: Array.isArray(goal.primary_targets) ? goal.primary_targets.join(", ") : goal.primary_targets },
-            { label: "Support", value: goal.observed_support },
+            { label: "Recorded predictions", value: goal.measurement_count ?? goal.observed_support },
+            { label: "Input rows", value: goal.candidate_count_assessed },
+            { label: "Prediction status", value: goal.measurement_notice },
+            { label: "In the planned direction", value: goal.observed_directional_support },
+            { label: "In the opposite direction", value: goal.observed_opposite_support },
+            { label: "Largest change in the planned direction", value: goal.observed_directional_max_delta },
+            { label: "Largest change in the opposite direction", value: goal.observed_opposite_max_delta },
           ].filter((item) => item.value !== null && item.value !== undefined && item.value !== "");
           const warningPanel = warningText
             ? `<div class="panel" style="padding:14px;margin-top:12px;border-color:rgba(245, 158, 11, 0.35);background:rgba(245, 158, 11, 0.08)"><div class="section-kicker">Warning</div>${renderBullets([warningText])}</div>`
@@ -2518,7 +2526,7 @@ def render_goal_intake_html(report_payload: Dict[str, Any]) -> str:
         root.innerHTML = `
           ${headerFacts.length ? `<div style="margin-bottom:14px">${renderFacts(headerFacts)}</div>` : ""}
           <div class="record-list">${goalCards}</div>
-          ${goals.length > 18 ? `<p class="subtle" style="margin-top:12px">Showing 18 of ${goals.length} ranked routes.</p>` : ""}
+          ${goals.length > 18 ? `<p class="subtle" style="margin-top:12px">Showing 18 of ${goals.length} recorded options.</p>` : ""}
         `;
       }
 
@@ -3243,7 +3251,7 @@ def render_goal_intake_html(report_payload: Dict[str, Any]) -> str:
                 { label: "Source sequence role", sort: "text", value: (aso) => aso.sequence_role || "Unverified" },
                 { label: "Selected-site mean delta", sort: "number", value: (aso) => formatValue(aso.mean_splice_delta) },
                 { label: "Prediction evidence", sort: "text", value: (aso) => aso.recommendation_note || "Inspect the recorded site scores and route rationale." },
-                { label: "Exon-pair deltas (deletion / replacement)", sort: "text", value: (aso) => formatExonObjectiveEvidence(aso.exon_objective_evidence) },
+                { label: "Exon-pair changes (first / second simulation)", sort: "text", value: (aso) => formatExonObjectiveEvidence(aso.exon_objective_evidence) },
                 { label: "Score", sort: "number", value: (aso) => formatValue(aso.score) },
                 { label: "Start", sort: "number", value: (aso) => formatValue(aso.start) },
                 { label: "End", sort: "number", value: (aso) => formatValue(aso.end) },
@@ -5173,8 +5181,7 @@ def _build_help_texts(
             f"It includes intake, clarification, routing, chemistry, and context-specific steps for {gene_symbol}."
         ),
         "decisions_routing": (
-            f"Strategy routing summarizes ranked splice route goals. "
-            f"This run retained {route_count} route goal(s) after routing."
+            f"This run recorded {route_count} splice options. The cards follow the order in the plan."
         ),
         "decisions_strategy_analysis": (
             "This panel shows the LLM-written splice strategy analysis that motivated junction choice, tradeoffs, and fallback routes."

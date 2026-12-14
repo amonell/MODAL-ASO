@@ -6,6 +6,17 @@ import hashlib
 import json
 import math
 
+from .splice_prediction_records import explicitly_unscored
+from .splice_method_report import explorer_method
+
+
+def unscored_row(source):
+    """Return a recorded reason for withholding all splice values in this row."""
+    for fields in (source, source.get('splice_eval_summary')):
+        if isinstance(fields, dict) and explicitly_unscored(fields.get('splice_eval_status')):
+            return fields['splice_eval_status'], fields.get('splice_eval_skip_reason')
+    return None, None
+
 
 def number(value):
     if isinstance(value, bool) or value is None:
@@ -19,6 +30,8 @@ def number(value):
 
 def junction_measurements(row, context, sites, name_site):
     source = {**(row.get('source_annotations') or {}), **row}
+    skipped, _ = unscored_row(source)
+    method = explorer_method(source)
     entries = source.get('splice_site_deltas') or []
     if isinstance(entries, str):
         try:
@@ -42,13 +55,17 @@ def junction_measurements(row, context, sites, name_site):
                  'coordinate_system': '1based_inclusive',
                  'model': entry.get('model') or source.get('splice_model') or context.get('splice_model'),
                  'model_sha256': entry.get('model_sha256') or source.get('model_sha256')}
+        local = explorer_method(entry) if 'perturbation_model' in entry or 'splice_eval_backend' in entry else method
+        if local['predictor'] or any(local['operations']) or local['settings']:
+            scope['prediction_method'] = local
         if not reference or not scope['chrom'] or scope['position'] is None:
             # An unresolved identity stays local to its recorded response view.
             scope.update(unresolved_context=context['id'], recorded_label=label)
         key = hashlib.sha256(json.dumps(scope, sort_keys=True, default=str).encode()).hexdigest()[:24]
-        values = {mode: number(entry.get(f'delta_{kind}_{mode}')) for mode in ('deletion', 'replacement')}
-        status = entry.get('evaluation_status')
-        evaluated = status in {None, 'evaluated', 'completed', 'scored', 'ok'}
+        status = skipped or entry.get('evaluation_status')
+        evaluated = status in (None, '', 'evaluated', 'completed', 'scored', 'ok')
+        values = {mode: number(entry.get(f'delta_{kind}_{mode}')) if evaluated else None
+                  for mode in ('deletion', 'replacement')}
         mean = sum(values.values()) / 2 if evaluated and all(v is not None for v in values.values()) else None
         bound = sites.get(label) or {}
         compatible = not entry.get('reference_transcript_id') or bound.get('reference_transcript_id') == entry['reference_transcript_id']
@@ -66,7 +83,8 @@ def junction_measurements(row, context, sites, name_site):
     for items in grouped.values():
         unique = list({json.dumps(item, sort_keys=True, default=str): item for item in items}.values())
         result.append(unique[0] if len(unique) == 1 else {
-            **unique[0], 'mean': None, 'status': 'conflicting_records', 'variants': unique})
+            **unique[0], 'mean': None, 'predictions': {'deletion': None, 'replacement': None},
+            'status': 'conflicting_records', 'variants': unique})
     return result
 
 
@@ -81,6 +99,10 @@ def junction_attributes(records):
                     'direction': 'higher', 'low': -1, 'high': 1, 'quantity': 'splice_delta',
                     'description': 'Change in use of this junction. Negative values mean reduced use; positive values mean increased use. Both simulations must be available.',
                     'reference_scope': measurement['scope'], 'values': [None] * len(records)}
+                method = measurement['scope'].get('prediction_method')
+                if method:
+                    parts = [method['predictor'], *method['labels'], method['settings']]
+                    catalog[key]['description'] += ' ' + '. '.join(p for p in parts if p) + '.'
             catalog[key]['values'][index] = measurement['mean']
     labels = defaultdict(list)
     for attr in catalog.values():

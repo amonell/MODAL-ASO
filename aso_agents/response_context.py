@@ -222,7 +222,8 @@ def decode_response_context(document):
     return decode(document["context"])
 
 
-def render_response_context(payload, *, group_mixed=True, share_records=False, context_first=False):
+def render_response_context(payload, *, group_mixed=True, share_records=False, context_first=False,
+                            record_min_bytes=240_000):
     """Keep ordinary inputs plain and use sharing only when it saves context."""
     plain = _dump(payload)
     reserved = isinstance(payload, dict) and payload.get("context_encoding") in (ENCODING, SEGMENTED_ENCODING, RECORD_ENCODING)
@@ -235,8 +236,11 @@ def render_response_context(payload, *, group_mixed=True, share_records=False, c
         document = {"context": document["context"], **document}
     encoded = _dump(document)
     best = encoded if reserved or len(encoded.encode("utf-8")) < len(plain.encode("utf-8")) else plain
-    if share_records and group_mixed and len(best.encode("utf-8")) >= 240_000:
-        compact = _dump(compact_records(document))
+    if share_records and group_mixed and len(best.encode("utf-8")) >= record_min_bytes:
+        compressed = compact_records(document)
+        if context_first:
+            compressed = {"context": compressed["context"], **compressed}
+        compact = _dump(compressed)
         if len(compact.encode("utf-8")) * 10 <= len(best.encode("utf-8")) * 9:
             return compact
     return best

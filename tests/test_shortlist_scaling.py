@@ -340,6 +340,63 @@ def test_nomination_outage_stops_after_current_wave(tmp_path, monkeypatch):
     assert {kind for kind, _ in calls} == {'nominate'}
 
 
+def _nomination_size(packet):
+    return len(json.dumps(packet, separators=(',', ':')))
+
+
+@pytest.mark.parametrize('include_provenance', [False, True])
+def test_nomination_sizes_the_rows_sent_to_the_model(tmp_path, monkeypatch, include_provenance):
+    rows = large_pool(3)
+    for i, row in enumerate(rows):
+        for n in range(80):
+            row[f'long_field_name_that_repeats_across_rows_{n}'] = i * 100 + n
+    entries = list(evidence_catalog(rows).values())
+    original = screening_packet(entries, include_provenance=include_provenance)
+    packed = compact_screening_rows(original)
+    limit = _nomination_size(packed)
+    assert limit < _nomination_size(original)
+    monkeypatch.setattr(review, 'SCREEN_THRESHOLD', 2)
+    monkeypatch.setattr(review, 'SCREEN_PACKET_CHARACTERS', limit)
+    received = []
+
+    def observe(kind, payload, schema, check, directory, configuration):
+        received.append(payload['evidence'])
+        result = {'reviewed_count': len(payload['evidence']['ids']), 'nominated_ids': [], 'summary': 'Checked.'}
+        assert kind == 'nominate' and not check(result)
+        return result
+
+    monkeypatch.setattr(review, '_call', observe)
+    _, remaining, _ = review._nominate(entries, {}, tmp_path, {}, include_provenance=include_provenance)
+    assert received == [original]  # Preserve the canonical receipt, including all field paths.
+    assert remaining == [entry['id'] for entry in entries]
+
+
+def test_nomination_keeps_a_single_record_that_fits_after_layout(tmp_path, monkeypatch):
+    row, = large_pool(1)
+    for n in range(120):
+        row[f'long_field_name_in_a_wide_table_{n}'] = n
+    entries = list(evidence_catalog([row]).values())
+    original = screening_packet(entries)
+    layout = compact_screening_rows(original)
+    limit = _nomination_size(layout)
+    assert limit < _nomination_size(original)
+    monkeypatch.setattr(review, 'SCREEN_THRESHOLD', 0)
+    monkeypatch.setattr(review, 'SCREEN_PACKET_CHARACTERS', limit)
+    received = []
+
+    def observe(kind, payload, schema, check, directory, configuration):
+        received.append(payload['evidence'])
+        return {'reviewed_count': 1, 'nominated_ids': [], 'summary': 'Checked.'}
+
+    monkeypatch.setattr(review, '_call', observe)
+    _, remaining, _ = review._nominate(entries, {}, tmp_path, {})
+    assert received == [original] and remaining == [entries[0]['id']]
+    monkeypatch.setattr(review, 'SCREEN_PACKET_CHARACTERS', limit - 1)
+    with pytest.raises(review.ReviewUnavailable, match='single_molecule_evidence_exceeds_review_capacity'):
+        review._nominate(entries, {}, tmp_path, {})
+    assert len(received) == 1
+
+
 def test_nomination_token_limit_splits_instead_of_repeating_a_large_generation(tmp_path, monkeypatch):
     sizes = []
     def bounded(kind, payload, schema):

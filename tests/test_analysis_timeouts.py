@@ -11,6 +11,45 @@ from aso_agents.analysis_execution import execute_analysis_program
 from aso_agents.analysis_process import analysis_timeout_seconds, run_program, TIMEOUT_ENV
 
 
+@pytest.mark.parametrize("nested", [False, True])
+@pytest.mark.parametrize("launcher", [False, True])
+def test_controller_input_is_reserved_for_user_questions(tmp_path, nested, launcher):
+    """Use a private parent pipe so a broken child cannot read the test runner's input."""
+    env = os.environ.copy()
+    env.pop("ASO_ANALYSIS_LAUNCHER", None)
+    if launcher:
+        if os.name != "posix":
+            pytest.skip("This test launcher is a shell script.")
+        wrapper = tmp_path / "launcher"
+        wrapper.write_text('#!/bin/sh\nexec "$@"\n')
+        wrapper.chmod(0o700)
+        env["ASO_ANALYSIS_LAUNCHER"] = str(wrapper)
+    child = "import sys; print(repr(sys.stdin.readline()))"
+    if nested:
+        child = (
+            "import subprocess,sys\n"
+            f"command = [sys.executable, '-c', {child!r}]\n"
+            "subprocess.run(command, check=True)\n"
+            "subprocess.run(command, input='explicit', text=True, check=True)\n"
+        )
+    driver = (
+        "import sys\n"
+        "from pathlib import Path\n"
+        "from aso_agents.analysis_process import run_program\n"
+        "d = Path(sys.argv[1])\n"
+        "result = run_program([sys.executable, '-c', sys.argv[2]], directory=d, timeout=10, "
+        "stdout_path=d/'out', stderr_path=d/'err')\n"
+        "result.check_returncode()\n"
+        "print(sys.stdin.readline().strip())\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", driver, str(tmp_path), child],
+        input="reserved reply\n", text=True, capture_output=True, check=True, env=env, timeout=20,
+    )
+    assert result.stdout.strip() == "reserved reply"
+    assert (tmp_path / "out").read_text().splitlines() == (["''", "'explicit'"] if nested else ["''"])
+
+
 def test_generated_python_and_its_children_do_not_inherit_controller_secrets(tmp_path, monkeypatch):
     private = ['OPENROUTER_API_KEY', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN',
                'OPENAI_API_KEY', 'ASO_EVAL_BUDGET_FILE', 'ASO_EVAL_LIVE_EVENTS',

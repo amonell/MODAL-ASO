@@ -76,6 +76,11 @@ The canonical reference identifies the design target. A preference for sparing
 other isoforms requires recorded preservation targets. Ranking responses that
 introduce that preference receive a correction before panel selection.
 
+When a large library needs several rounds of review, the program measures
+the table as the model will receive it before splitting a batch. For example,
+several records can share a set of column names. The saved review keeps the
+original field names and source paths for every record.
+
 A separate model pass checks each explanation against the evidence, including
 comparisons, biological interpretation, uncertainty and clarity. Candidate identity,
 review coverage, structured responses and cited source paths are checked in code.
@@ -149,6 +154,17 @@ records for comparison without generating replacement measurements or prose
 summaries. Further reduction is bounded and must make progress. Ordinary-sized
 records keep the existing review path.
 
+The final page may contain only a few records. MODAL-ASO can
+send it with the preceding page when the two lists together fit within
+180,000 characters before sharing and 120,000 characters after sharing.
+It measures the records separately from the question and draft. Both pages
+keep their original records, identifiers and excerpt boundaries. The reviewer
+can select as many records as the two pages previously allowed together.
+If that would exceed the limit for one request, the pages stay separate.
+When two pages share a request, `source_pages_before_join` gives the original
+page count and `source_pages_reviewed` gives the number actually sent.
+The final evidence check uses the same groups, including for custom page sizes.
+
 Every original page of each selected large molecule is checked again against its
 draft recommendation, including facts omitted from the comparison. Concrete
 counterevidence is supplied to the existing explanation-repair loop with its exact
@@ -189,6 +205,16 @@ asks for a correction. It never picks substitutes from another query. The
 reviewer sees the exact list before approval. A replacement still requires
 independent sources and evidence for each individual pick.
 
+If a replacement first falls short on its final slice during correction,
+MODAL-ASO checks the complete list of distinct results from the chosen offsets.
+The reviewer can approve a smaller comparison only when the same queries, picks
+and order still meet every requirement. The reviewer sees the original target,
+the number of repeats, the exact list and each entry's source. Approval requires
+the precise revised count and a new summary. If the reviewer declines, the
+regular correction remains available. The original proposal and count decision
+are saved together. This affects the number examined during review. It does
+not change the number requested in the final report.
+
 If an interrupted response uses the initial attempt, the first complete decision
 can still correct a validation error once using the evidence already available.
 When OpenRouter returns a temporary server error during exploration, the reviewer
@@ -216,6 +242,20 @@ overlong summary still needs a correction. The software limits each repair
 to the relevant fields and checks the revised draft against the evidence.
 If a provider interrupts the audit, the review stays pending and can resume
 from the saved draft.
+
+### How can an editor keep a qualification in a short field?
+
+If a suggested correction is too long, the editor can revise the opening
+and keep the closing sentences. This option appears only when the draft
+and every suggested text correction for that entry and field end with
+exactly the same sentences. The editor sees the remaining character count
+and must explicitly choose the ending. It can supply a complete replacement
+instead if the evidence calls for one.
+
+The software joins the two parts before checking the full text, citations
+and character limit. A shared sentence receives no automatic approval.
+When an ending is reused, the component receipt retains the editor's
+original submission under `editor_submission` as well as the assembled text.
 
 ### Measure review time
 

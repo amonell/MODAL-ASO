@@ -18,6 +18,81 @@ from aso_agents.telemetry import evaluation_trace
 from test_provider_interruption_parity import PAYLOAD
 
 
+@pytest.mark.parametrize("route", ["openrouter", "anthropic"])
+def test_queued_dispatch_does_not_wait_for_every_peer(monkeypatch, tmp_path, route):
+    from aso_agents import anthropic_messages, evaluation_cost
+
+    monkeypatch.setenv("ASO_RESOURCE_LOCK_ROOT", str(tmp_path))
+    monkeypatch.delenv("ASO_LLM_CALL_RESOURCE", raising=False)
+    config = provider.get_provider_config({
+        "ASO_LLM_PROVIDER": route, "OPENROUTER_API_KEY": "dummy", "ANTHROPIC_API_KEY": "dummy",
+    })
+    resolved = config.resolve_model(PAYLOAD["model"])
+    rate = {"maximum_input_tokens": 4000, "maximum_output_tokens": 3000,
+            "input_per_million": 1, "output_per_million": 2}
+    plan = tmp_path / "rates.json"
+    plan.write_text(json.dumps({"maximum_usd": 0.021, "rates": {route + "/" + resolved: rate}}))
+    monkeypatch.setenv("ASO_EVAL_BUDGET_FILE", str(plan))
+    sent = []
+    started = {name: Event() for name in ("slow", "fast")}
+    release = {name: Event() for name in started}
+    waiting = Event()
+    claim = evaluation_cost._claim
+
+    def track(*args, **kwargs):
+        try:
+            return claim(*args, **kwargs)
+        except evaluation_cost._PendingSettlement:
+            waiting.set()
+            raise
+
+    def dispatch(**kwargs):
+        name = kwargs["messages"][0]["content"][0]["text"] if route == "anthropic" else kwargs["input"]
+        sent.append((name, kwargs["max_tokens" if route == "anthropic" else "max_output_tokens"]))
+        if name in started:
+            started[name].set()
+            assert release[name].wait(10)
+        return {"id": name, "status": "completed", "output": [],
+                "usage": {"input_tokens": 3, "output_tokens": 1}}
+
+    monkeypatch.setattr(evaluation_cost, "_claim", track)
+    monkeypatch.setattr(
+        provider, "_get_client", lambda *_: SimpleNamespace(responses=SimpleNamespace(create=dispatch))
+    )
+    monkeypatch.setattr(
+        anthropic_messages, "send_messages", lambda _, payload, *args, **kwargs: dispatch(**payload)
+    )
+
+    def run(name):
+        with evaluation_trace({}) as trace:
+            observed = provider.create_response({**PAYLOAD, "input": name}, config)
+        assert observed["id"] == name and len(trace.calls) == 1
+
+    with ThreadPoolExecutor(4) as pool:
+        slow = pool.submit(run, "slow")
+        fast = pool.submit(run, "fast")
+        try:
+            assert all(ready.wait(5) for ready in started.values())
+            earlier = pool.submit(run, "waiting")
+            assert waiting.wait(5)
+            release["fast"].set()
+            fast.result(timeout=5)
+            later = pool.submit(run, "later")
+            earlier.result(timeout=4)
+            later.result(timeout=4)
+            assert not slow.done()
+        finally:
+            for event in release.values():
+                event.set()
+        slow.result(timeout=5)
+    assert len(sent) == 4
+    assert [name for name, _ in sent[2:]] == ["waiting", "later"]
+    assert len({limit for _, limit in sent}) == 1
+    with closing(sqlite3.connect(str(plan) + ".sqlite3")) as db:
+        assert db.execute("SELECT COUNT(*), SUM(settled), SUM(accounted_nusd) FROM calls").fetchone() == (
+            4, 4, 20_000)
+
+
 @pytest.mark.parametrize("route,status", [("openrouter", 429), ("anthropic", 429), ("anthropic", 529)])
 @pytest.mark.parametrize(
     "scenario",

@@ -282,7 +282,13 @@ def _comparison_entries(entries):
             result.append(entry)
             continue
         view = dict(entry)
-        view['facts'] = view.pop('review_facts')
+        selected = view.pop('review_facts')
+        if entry.get('evidence_review'):
+            from .shortlist_comparison_context import comparison_context
+            selected, coverage = comparison_context(entry['facts'], selected)
+            if coverage:
+                view['comparison_context'] = coverage
+        view['facts'] = selected
         # The normalized overview can itself repeat thousands of contexts.
         # Their original scientific facts were included in the source pages.
         if len(json.dumps(view['overview'], separators=(',', ':'))) > 8000:
@@ -293,18 +299,24 @@ def _comparison_entries(entries):
 
 def _paging_scope(entries, ids=None):
     records = [{'candidate_id': ids[index] if ids is not None else entry['id'],
+        **({'comparison_context': entry['comparison_context']} if entry.get('comparison_context') else {}),
         **{key: entry['evidence_review'][key] for key in (
         'method', 'source_sha256', 'source_fact_count', 'source_fragment_count',
         'source_pages_reviewed', 'selected_fragment_count')}}
         for index, entry in enumerate(entries) if entry.get('evidence_review')]
     overviews = [{'id': ids[index] if ids is not None else entry['id'], 'contexts': entry['overview']}
                  for index, entry in enumerate(entries) if entry.get('evidence_review') and entry['overview']]
+    if not records:
+        return {}
+    from .shortlist_comparison_context import GUIDE
+    extended = any('comparison_context' in record for record in records)
+    scope = ('This view is not the complete source record. ' + GUIDE + ' ' if extended else
+             'The supplied facts are exact source-backed nominations, not the complete source record. ')
     return {'source_page_reviews': records, 'source_page_overviews': overviews, 'source_page_interpretation':
-        'Every source page for these molecules was reviewed before comparison. '
-        'The supplied facts are exact source-backed nominations, not the complete source record. '
+        'Every source page for these molecules was reviewed before comparison. ' + scope +
         'selected_source_excerpts labels partial strings/arrays with exact source ranges; '
         'never treat these as a complete measurement or an exhaustive list of matches. '
-        'Omitted facts are not negative findings. Original values remain authoritative for citations.'} if records else {}
+        'Omitted facts are not negative findings. Original values remain authoritative for citations.'}
 
 
 def _fact_groups(entries):
@@ -429,6 +441,12 @@ def _decision_facts(entry):
             counterpart = context + '/' + '/'.join([duplicate_assessment[parts[2]], *parts[3:]])
             if counterpart in entry['facts'] and entry['facts'][counterpart] == value:
                 continue
+        if (parts == ['source_annotations', 'Off_target_genes_by_mismatch', '0mm']
+                and entry.get('comparison_context', {}).get('match_checks') == 'included'):
+            # The grouped list can be the only recorded exact-match list or
+            # disagree with the flat export. Preserve both sources as given.
+            facts[path] = value
+            continue
         if parts[0] == 'source_annotations' and len(parts) > 1 and parts[1] in {
                 'id', 'Name', 'source', 'executed_reference', 'repeat_inventory_evidence',
                 'off_target_count_scope', 'off_target_observed_gene_ids_by_mismatch',

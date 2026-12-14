@@ -1305,19 +1305,31 @@ def test_large_fact_paths_do_not_prevent_cross_batch_comparison(tmp_path, fake_m
     assert any('shared_facts' in args[1]['evidence'] or 'path_index' in args[1]['evidence'] for args in fake_model)
 
 
-def test_empty_model_recommendation_is_preserved_when_reopened(tmp_path, monkeypatch):
+@pytest.mark.parametrize("minimum", [None, 1])
+def test_empty_model_recommendation_is_preserved_when_reopened(tmp_path, monkeypatch, minimum):
+    statements = []
     def none_supported(kind, payload, schema):
+        if kind in ('explain', 'audit'):
+            statements.append(deepcopy(payload['selection_contract_result']))
         if kind != 'rank':
             return model(kind, payload, schema)
         return {'ordered_ids': payload['evidence']['ids'], 'preferred_ids': [], 'suggested_size': 0,
                 'summary': 'All recorded perturbations favor the opposite splicing change.'}, []
     monkeypatch.setattr(review, '_model_call', none_supported)
     rows = pool()
-    selected, _, receipt = run(rows, tmp_path, {'candidate_limit': 2})
+    goal = {'candidate_limit': 2}
+    if minimum is not None:
+        goal['candidate_minimum'] = minimum
+    selected, selection, receipt = run(rows, tmp_path, goal)
     assert not selected and receipt['status'] == 'completed'
+    assert selection['selected_count'] == 0
+    assert selection['unselected_count'] == selection['eligible_count'] == len(rows)
+    assert len(statements) == 2 and all(item == selection for item in statements)
+    assert selection.get('shortfall_count') == minimum
     monkeypatch.setattr(review, '_model_call', lambda *a: pytest.fail('Reuse the empty recommendation'))
-    selected, _, again = run(rows, tmp_path, {'candidate_limit': 2})
+    selected, reopened, again = run(rows, tmp_path, goal)
     assert not selected and again['status'] == 'completed'
+    assert reopened == selection == again['selection_constraints']
 
 
 def test_fit_all_paths_in_one_comparison_before_splitting_into_smaller_tables(tmp_path, fake_model, monkeypatch):

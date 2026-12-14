@@ -51,6 +51,35 @@ def test_flash_chat_shows_transport_retries_and_no_default_read_deadline(monkeyp
     assert ui.session_state["validated"].timeout_seconds is None
 
 
+def test_live_request_check_does_not_accumulate_in_the_conversation():
+    from queue import Queue
+    from types import SimpleNamespace
+    from aso_agents.gui.config import Settings
+
+    events = Queue()
+    ui = AppTest.from_file(str(APP))
+    ui.session_state["validated"] = Settings("openrouter", "test")
+    ui.session_state["messages"] = []
+    ui.session_state["job"] = (SimpleNamespace(is_alive=lambda: True, exitcode=None), events, Queue())
+    label = "Checking the plan against your request"
+    events.put(("request_check", label))
+    ui.run(timeout=15)
+    assert not ui.exception and not ui.error
+    assert any(label in component.value for component in ui.markdown)
+    assert ui.session_state["messages"] == []
+    events.put(("request_check", None))
+    ui.run(timeout=15)
+    assert not ui.exception and not ui.error
+    assert all(label not in component.value for component in ui.markdown)
+    assert any("Working on your request" in component.value for component in ui.markdown)
+    events.put(("request_check", label))
+    events.put(("done", None))
+    ui.run(timeout=15)
+    assert not ui.exception and not ui.error
+    assert "request_check" not in ui.session_state
+    assert label not in repr(ui.session_state["messages"])
+
+
 def test_provider_interruption_offers_state_path_without_failure(tmp_path):
     from queue import Queue
     from types import SimpleNamespace

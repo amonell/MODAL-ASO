@@ -12,6 +12,12 @@ spending plan. This filter applies to the process environment. Generated program
 still run with the local user's filesystem and network permissions. Use a separate
 restricted environment when a task requires isolation from private files or the network.
 
+The controller keeps the terminal input for questions. Generated programs,
+their launchers and commands that inherit their standard input receive an
+immediate end of file. A program can still pass data to a command explicitly
+through a file or pipe. This also prevents an unattended analysis from
+waiting for a keyboard reply that only the controller can request.
+
 An operator can set `ASO_ANALYSIS_LAUNCHER` to the absolute path of a trusted
 executable that starts generated programs in a restricted environment. It receives
 the original command and arguments, starting with the Python executable, in the
@@ -20,6 +26,19 @@ shell. The launcher must expose the interpreter, runtime script, declared inputs
 and output directories at their original paths and propagate the exit status.
 An invalid launcher stops execution. With the setting unset, execution is local.
 The real-run suite records the launcher's path and SHA-256 for reproducibility.
+
+## Following a request
+
+During intake the terminal and the app show which check is running, such as
+“Checking the plan against your request.” Redirected terminal output shows
+the current check at the next elapsed-time update. Short checks may finish
+between updates. The app replaces the status as the work changes.
+
+“Retrying” means an earlier answer did not pass the program's checks. The
+program is asking the model to correct it. You can leave the run unattended
+while these checks proceed. When the program needs your input it displays a
+question separately. The activity label never contains the request, file
+names, or the model's response.
 
 ## OpenRouter
 

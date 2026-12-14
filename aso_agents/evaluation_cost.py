@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import time
 from typing import Mapping
 
 from .provider_recovery import interrupt
@@ -83,6 +84,32 @@ class _PendingSettlement(Exception):
 _live_plans: ContextVar[frozenset[Path]] = ContextVar("active_evaluation_plans", default=frozenset())
 
 
+def _claim_after_settlement(path: Path, provider: str, model: str, marker) -> Hold:
+    """Recheck on a ledger change or when the last active worker exits."""
+    import fcntl
+
+    # A worker can exit without a final ledger write. The exclusive probe
+    # distinguishes unknown bills left behind from calls still in progress.
+    # No transaction is held while waiting. Recheck once immediately in case
+    # the ledger changed between the first rejected claim and opening it here.
+    previous = None
+    with closing(sqlite3.connect(path.with_suffix(path.suffix + ".sqlite3"), timeout=30)) as watch:
+        while True:
+            try:
+                fcntl.flock(marker, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                version = watch.execute("PRAGMA data_version").fetchone()
+                if version != previous:
+                    previous = version
+                    try:
+                        return _claim(path, provider, model, pending=True)
+                    except _PendingSettlement:
+                        pass
+                time.sleep(0.1)
+            else:
+                return _claim(path, provider, model)
+
+
 @contextmanager
 def generation_budget(provider: str, model: str):
     """Hold an admission through settlement. Only a temporarily full plan waits."""
@@ -98,20 +125,19 @@ def generation_budget(provider: str, model: str):
         raise FileNotFoundError(path)
     import fcntl
 
-    # Local workers share a lock during generation. The OS releases it on
-    # process exit even when the ledger still holds an unknown charge.
-    # No SQLite transaction stays open during a model request or a wait.
+    # One worker at a time can seek a reservation. New requests cannot take
+    # capacity from the worker waiting for an earlier bill to settle. The
+    # admission lock is released before dispatch, so funded calls still run
+    # in parallel. Settlement never requires the admission lock.
     with path.with_suffix(path.suffix + ".inflight").open("a+b") as marker:
-        fcntl.flock(marker, fcntl.LOCK_SH)
-        try:
-            hold = _claim(path, provider, model, pending=True)
-        except _PendingSettlement:
-            fcntl.flock(marker, fcntl.LOCK_UN)
-            fcntl.flock(marker, fcntl.LOCK_EX)
-            # Recheck once after active workers finish. Unknown bills remain
-            # fully reserved and never cause a wait loop. Keep the exclusive
-            # lock through this call since flock downgrades are not atomic.
-            hold = _claim(path, provider, model)
+        with path.with_suffix(path.suffix + ".admission").open("a+b") as admission:
+            fcntl.flock(admission, fcntl.LOCK_EX)
+            try:
+                hold = _claim(path, provider, model, pending=True)
+            except _PendingSettlement:
+                hold = _claim_after_settlement(path, provider, model, marker)
+            # Publish activity before another worker probes for a quiet plan.
+            fcntl.flock(marker, fcntl.LOCK_SH)
         token = _live_plans.set(_live_plans.get() | {path})
         try:
             yield hold

@@ -17,6 +17,7 @@ REPORT_REGENERATION = ROOT / "scripts" / "regenerate_report_outputs.py"
 
 _PROVIDER_ENV_NAMES = (
     "ASO_LLM_PROVIDER",
+    "ANTHROPIC_API_KEY",
     "OPENAI_API_KEY",
     "OPENAI_BASE_URL",
     "OPENROUTER_API_KEY",
@@ -35,6 +36,7 @@ _PROVIDER_ENV_NAMES = (
     "OPENROUTER_MAX_RETRIES",
 )
 _CREDENTIAL_NAMES = {
+    "anthropic": "ANTHROPIC_API_KEY",
     "openai": "OPENAI_API_KEY",
     "openrouter": "OPENROUTER_API_KEY",
 }
@@ -73,7 +75,7 @@ def _load_script(path: Path, module_name: str) -> ModuleType:
     return module
 
 
-@pytest.mark.parametrize("provider", ["openai", "openrouter"])
+@pytest.mark.parametrize("provider", list(_CREDENTIAL_NAMES))
 def test_cli_help_works_without_provider_credentials(provider: str) -> None:
     proc = _run(GOAL_CLI, "--help", env=_clean_provider_env(provider))
 
@@ -82,12 +84,32 @@ def test_cli_help_works_without_provider_credentials(provider: str) -> None:
     assert "API_KEY" not in _combined_output(proc)
 
 
+@pytest.mark.parametrize("provider", list(_CREDENTIAL_NAMES))
+def test_import_offline_helpers_requires_no_key_but_starting_intake_does(provider: str) -> None:
+    program = """
+import sys
+import run_goal_intake as intake
+assert not intake.provider_credentials_available()
+assert callable(intake._write_aso_excel)
+sys.argv = ["host", "--help"]
+intake.main(argv=[])
+"""
+    proc = subprocess.run(
+        [sys.executable, "-B", "-c", program],
+        cwd=ROOT, env=_clean_provider_env(provider), capture_output=True, text=True, timeout=60,
+    )
+    assert proc.returncode == 1, _combined_output(proc)
+    assert "Traceback" not in proc.stderr
+    assert f"Set {_CREDENTIAL_NAMES[provider]}" in proc.stderr
+
+
 @pytest.mark.parametrize(
     ("provider", "credential_name"),
     [
         (None, "OPENROUTER_API_KEY"),
         ("openai", "OPENAI_API_KEY"),
         ("openrouter", "OPENROUTER_API_KEY"),
+        ("anthropic", "ANTHROPIC_API_KEY"),
     ],
 )
 def test_cli_accepts_the_selected_provider_credential(
@@ -111,6 +133,7 @@ def test_cli_accepts_the_selected_provider_credential(
         (None, "OPENAI_API_KEY", "OPENROUTER_API_KEY"),
         ("openai", "OPENROUTER_API_KEY", "OPENAI_API_KEY"),
         ("openrouter", "OPENAI_API_KEY", "OPENROUTER_API_KEY"),
+        ("anthropic", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY"),
     ],
 )
 def test_cli_rejects_missing_selected_credential_even_when_other_key_exists(
@@ -131,9 +154,9 @@ def test_cli_rejects_missing_selected_credential_even_when_other_key_exists(
 
 
 
-@pytest.mark.parametrize("provider", ["openai", "openrouter"])
-@pytest.mark.parametrize("existing_value", [None, ""])
-def test_report_regeneration_no_llm_prepares_only_selected_provider_placeholder(
+@pytest.mark.parametrize("provider", list(_CREDENTIAL_NAMES))
+@pytest.mark.parametrize("existing_value", [None, "", "unchanged"])
+def test_report_regeneration_no_llm_leaves_credentials_untouched(
     provider: str,
     existing_value: str | None,
 ) -> None:
@@ -142,15 +165,12 @@ def test_report_regeneration_no_llm_prepares_only_selected_provider_placeholder(
     if existing_value is not None:
         env[_CREDENTIAL_NAMES[provider]] = existing_value
 
+    previous = dict(env)
     module._prepare_provider_credentials(no_llm=True, env=env)
-
-    selected_credential = _CREDENTIAL_NAMES[provider]
-    unselected_provider = "openrouter" if provider == "openai" else "openai"
-    assert env[selected_credential] == "REPORT_REGEN_REUSE_ONLY"
-    assert _CREDENTIAL_NAMES[unselected_provider] not in env
+    assert env == previous
 
 
-@pytest.mark.parametrize("provider", ["openai", "openrouter"])
+@pytest.mark.parametrize("provider", list(_CREDENTIAL_NAMES))
 def test_report_regeneration_no_llm_runs_without_credentials(
     provider: str,
     tmp_path: Path,
@@ -189,6 +209,7 @@ def test_report_regeneration_no_llm_runs_without_credentials(
         encoding="utf-8",
     )
 
+    saved = {p.relative_to(run_dir): p.read_bytes() for p in run_dir.rglob("*") if p.is_file()}
     proc = _run(
         REPORT_REGENERATION,
         str(run_dir),
@@ -197,12 +218,18 @@ def test_report_regeneration_no_llm_runs_without_credentials(
     )
 
     assert proc.returncode == 0, _combined_output(proc)
-    assert (run_dir / "report.md").is_file()
-    assert (run_dir / "report.html").is_file()
+    for report in ("report.md", "report.html"):
+        text = (run_dir / report).read_text(encoding="utf-8")
+        assert "Existing report explanation" in text
+    after = {
+        p.relative_to(run_dir): p.read_bytes()
+        for p in run_dir.rglob("*") if p.is_file() and p not in {run_dir / "report.md", run_dir / "report.html"}
+    }
+    assert after == saved
     assert "Explainer mode: reused existing report_explainer.json" in proc.stdout
 
 
-@pytest.mark.parametrize("provider", ["openai", "openrouter"])
+@pytest.mark.parametrize("provider", list(_CREDENTIAL_NAMES))
 def test_report_regeneration_requires_selected_credential_for_llm(provider: str) -> None:
     module = _load_script(REPORT_REGENERATION, f"report_regeneration_missing_{provider}")
     env = {

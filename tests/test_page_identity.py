@@ -29,7 +29,7 @@ def requests(rows, monkeypatch, *, split=True):
     draft = {"recommendations": [{"candidate_id": entry["id"], "why_chosen": "An observation."}],
              "summary": "Results.", "size_reason": "Count."}
     if split:
-        monkeypatch.setattr(paging, "evidence_pages", lambda records: [[r] for r in records])
+        monkeypatch.setattr(paging, "_source_pages", lambda records, *_: ([[r] for r in records], None))
     pages = list(paging.source_audit_requests(entry, {}, draft))
     if split:
         assert len(pages) > 1

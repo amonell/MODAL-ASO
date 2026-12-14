@@ -135,3 +135,10 @@ opacity:.35;animation:aso-pulse 2.4s infinite ease-in-out}
 <span class="aso-typing-dots" aria-hidden="true"><span></span><span></span><span></span></span>
 <span class="aso-typing-label">Working on your request…</span>
 </div>"""
+
+
+def request_indicator(label: str | None) -> str:
+    """Render transient status without adding check messages to chat history."""
+    if not label:
+        return TYPING_HTML
+    return TYPING_HTML.replace("Working on your request…", escape(label) + "…")

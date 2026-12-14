@@ -5,9 +5,8 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
-from collections.abc import MutableMapping
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Dict
 
@@ -19,32 +18,17 @@ if str(REPO_ROOT) not in sys.path:
 from aso_agents.llm_provider import (
     provider_credential_help,
     provider_credentials_available,
-    selected_provider_name,
 )
-
-
-_NO_LLM_CREDENTIAL = "REPORT_REGEN_REUSE_ONLY"
-_PROVIDER_CREDENTIAL_NAMES = {
-    "anthropic": "ANTHROPIC_API_KEY",
-    "openai": "OPENAI_API_KEY",
-    "openrouter": "OPENROUTER_API_KEY",
-}
 
 
 def _prepare_provider_credentials(
     *,
     no_llm: bool,
-    env: MutableMapping[str, str] | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> None:
-    target_env = os.environ if env is None else env
-    if no_llm:
-        credential_name = _PROVIDER_CREDENTIAL_NAMES[selected_provider_name(target_env)]
-        if not str(target_env.get(credential_name) or "").strip():
-            target_env[credential_name] = _NO_LLM_CREDENTIAL
-        return
-    if not provider_credentials_available(target_env):
+    if not no_llm and not provider_credentials_available(env):
         raise SystemExit(
-            f"{provider_credential_help(target_env)} A selected-provider credential is required "
+            f"{provider_credential_help(env)} A selected-provider credential is required "
             "to regenerate the explainer. Use --no-llm only if a valid "
             "report_explainer.json already exists."
         )
@@ -91,7 +75,7 @@ def main() -> None:
         "--no-llm",
         dest="no_llm",
         action="store_true",
-        help="Skip the LLM call and reuse the existing report_explainer.json for markdown/HTML regeneration.",
+        help="Rebuild only report.md and report.html from report_explainer.json without a model call.",
     )
     args = parser.parse_args()
 
@@ -165,16 +149,19 @@ def main() -> None:
         )
     report_md_path = run_dir / "report.md"
 
-    _write_json(report_explainer_path, explainer)
     report_md_path.write_text(render_report_markdown(explainer, report_payload), encoding="utf-8")
-
-    final_payload["report_explainer_path"] = str(report_explainer_path)
-    final_payload["report_md_path"] = str(report_md_path)
-    structured_goal["report_explainer_path"] = str(report_explainer_path)
-    structured_goal["report_md_path"] = str(report_md_path)
-    _save_goal_payload(str(run_dir), payload, structured_goal, final_payload)
-
-    html_path = _generate_goal_intake_html_report(str(run_dir), structured_goal)
+    if args.no_llm:
+        html_path = _generate_goal_intake_html_report(
+            str(run_dir), structured_goal, saved_explainer=explainer, report_manifest=report_payload
+        )
+    else:
+        _write_json(report_explainer_path, explainer)
+        final_payload["report_explainer_path"] = str(report_explainer_path)
+        final_payload["report_md_path"] = str(report_md_path)
+        structured_goal["report_explainer_path"] = str(report_explainer_path)
+        structured_goal["report_md_path"] = str(report_md_path)
+        _save_goal_payload(str(run_dir), payload, structured_goal, final_payload)
+        html_path = _generate_goal_intake_html_report(str(run_dir), structured_goal)
     if not html_path:
         raise SystemExit("HTML regeneration failed.")
 

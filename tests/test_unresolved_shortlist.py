@@ -58,6 +58,7 @@ def test_no_expansion_for_verified_pool_wide_conflict(tmp_path, comparison):
     selected, selection, receipt = run(rows, tmp_path, goal, review_strategy="auto")
     assert selected == [] and selection["status"] == "unfulfilled"
     assert selection["selected_count"] == 0 and selection["unselected_count"] == 150
+    assert selection["shortfall_count"] == selection["candidate_minimum"] == 1
     assert selection["reason"] == "indistinguishable_product_references"
     assert len(calls) == 1
     compared = calls[0]["finalist_molecule_count"]

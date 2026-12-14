@@ -72,12 +72,16 @@ def _physical_splice_site_rationale(row, transcript_site, intronic_site=None):
 def _bound_route_prediction_rationale(row):
     """Describe a selected molecule's own scored site without calling it ASO activity."""
     from .splice_recommendations import finite_number, prediction_evidence
+    from .splice_method_report import explorer_method
+    from .report_junctions import unscored_row
 
     if str(row.get("source_modality") or "").lower() not in {"splice_mod", "steric"}:
         return ""
     annotations = row.get("source_annotations")
     site = row.get("predicted_response_site")
     if not isinstance(annotations, dict) or not isinstance(site, dict):
+        return ""
+    if unscored_row(annotations)[0] or unscored_row(row)[0]:
         return ""
     kind = site.get("site_kind")
     position = site.get("position")
@@ -107,12 +111,12 @@ def _bound_route_prediction_rationale(row):
     }
     if state not in interpretations:
         return ""
+    first, second = explorer_method(annotations)["labels"]
     return (
-        f"For this molecule's scored {kind} at {chrom}:{position}, the recorded local "
-        f"sequence-deletion and replacement splice-score changes are {values[0]:+.6g} "
-        f"and {values[1]:+.6g}; {interpretations[state]}. This candidate-specific "
-        "perturbation proxy motivates testing the physical binding site, but it does "
-        "not model ASO occupancy or establish an inclusion effect."
+        f"For this molecule's scored {kind} at {chrom}:{position}, the predicted changes "
+        f"were {values[0]:+.6g} ({first}) and {values[1]:+.6g} ({second}). "
+        f"{interpretations[state].capitalize()}. This comparison does not model ASO occupancy "
+        "or establish an inclusion effect."
     )
 
 

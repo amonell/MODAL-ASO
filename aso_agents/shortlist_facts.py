@@ -1,7 +1,11 @@
 """Source-backed phrases for exact quantities in a recommendation."""
+import json
 import re
 
 from .shortlist_evidence import _leaves, fact_value
+
+
+INLINE_CITATION_CHARACTERS = 512
 
 
 _SITE_SOURCE = re.compile(
@@ -112,6 +116,38 @@ def audit_row_context(entry):
         'length_nt': width, 'same_antisense_as_duplex_reference': True,
         'same_target_as_duplex_reference_after_u_t_normalization': True,
     }}
+
+
+def weighted_score_context(entries):
+    """Keep the two legacy 'risk' fields separate on each saved row."""
+    from .splice_recommendations import finite_number
+
+    def score(facts, root, field, assessed=None):
+        paths = [root + prefix + key for prefix in ('source_annotations/', '')
+                 for key in (field, field.lower())]
+        if assessed:
+            paths.append(root + 'candidate_assessment/off_target/' + assessed)
+        numbers = set()
+        for path in paths:
+            value = facts.get(path)
+            if value is None:
+                continue
+            number = finite_number(value)
+            if number is None or number < 0:
+                return 'unresolved'
+            numbers.add(value if type(value) is int else number)
+        return 'unresolved' if len(numbers) > 1 else next(iter(numbers), None)
+
+    guide = {}
+    for entry in entries:
+        for index in range(len(entry.get('row_indices', []))):
+            root = f'/contexts/{index}/'
+            matches = score(entry['facts'], root, 'Off_target_weighted_risk_score')
+            expression = score(entry['facts'], root, 'Off_target_expression_weighted_risk', 'expression_weighted_risk')
+            if matches is not None or expression is not None:
+                guide.setdefault(entry['id'], []).append({
+                    'context': index, 'weighted_match_score': matches, 'expression_weighted_score': expression})
+    return {'weighted_score_context': guide} if guide else {}
 
 
 def match_count_context(entries):
@@ -348,10 +384,29 @@ def verified_phrases(catalog, ids, geometry):
 FIELD_LIMIT = 450
 _EXPLANATION_FIELDS = ('why_chosen', 'tradeoff', 'panel_role')
 _FACT_HANDLE = re.compile(r'\[\[F[1-9][0-9]*\]\]')
+_VERIFIED_INTERVAL = re.compile(
+    r'covers [A-Za-z0-9][A-Za-z0-9_.-]{0,39} bases? [\d,]+(?:–[\d,]+)? '
+    r'\([\d,]+ bases?, one-based inclusive\)')
+_NEEDS_LOCATION = re.compile(r'\b(?:at|covers|covering|spans|spanning)\s+$', re.IGNORECASE)
+_PLACEMENT_OBJECT = re.compile(
+    r'\b(?:adds?|includes?|samples?|binds? (?:in|within)) (?:the|an?) '
+    r'(?:[\w@-]+ ){0,5}(?:window|interval|region|segment)\s+$', re.IGNORECASE)
 
 
 def _initial_capital(text):
     return text[0].upper() + text[1:]
+
+
+def _phrase_in_context(phrase, preceding, first):
+    """Inflect only a verified interval. Keep the complete location and units verbatim."""
+    if first and not preceding.strip():
+        return _initial_capital(phrase)
+    if phrase.startswith('covers ') and _VERIFIED_INTERVAL.fullmatch(phrase):
+        if _NEEDS_LOCATION.search(preceding):
+            return phrase[len('covers '):]
+        if _PLACEMENT_OBJECT.search(preceding):
+            return 'at ' + phrase[len('covers '):]
+    return phrase
 
 
 def _proposed_fields(response):
@@ -373,11 +428,49 @@ def _proposed_fields(response):
                     yield owner, field, item.get(field)
 
 
+def _shared_edit_sentences(payload, over_limit):
+    """Find wording common to the draft and every proposed edit of the same field."""
+    if payload.get('repair_mode') != 'evidence':
+        return []
+    affected = {(r['candidate_id'], r['field']) for r in over_limit
+                if r['source'] == 'review_corrections'}
+    if not affected:
+        return []
+    edits = payload.get('review_corrections')
+    if not isinstance(edits, list):
+        return []
+
+    def sentences(text):
+        if not isinstance(text, str) or has_fact_marker(text):
+            return []
+        return [part for part in re.split(r'(?<=[.!?])\s+', text.strip()) if part.endswith(('.', '!', '?'))]
+
+    result = []
+    for owner, field, previous in _proposed_fields(payload.get('previous_draft')):
+        if not isinstance(owner, str) or not isinstance(field, str) or (owner, field) not in affected:
+            continue
+        if not isinstance(previous, str) or len(previous) > FIELD_LIMIT:
+            continue
+        changes = [issue for issue in edits if isinstance(issue, dict)
+                   and issue.get('candidate_id') == owner and issue.get('field') == field]
+        if not changes or any(issue.get('selection_impact') != 'text_only' for issue in changes):
+            continue
+        shared = sentences(previous)
+        for issue in changes:
+            proposed = set(sentences(issue.get('replacement')))
+            shared = [line for line in shared if line in proposed]
+            if not shared:
+                break
+        text = ' '.join(shared)
+        if text and len(text) < FIELD_LIMIT - 1:
+            result.append({'candidate_id': owner, 'field': field, 'text': text,
+                           'other_characters_if_kept': FIELD_LIMIT - len(text) - 1})
+    return result
+
+
 def phrase_space(payload):
     """Advise writers about displayed lengths. Never alter or approve their evidence."""
-    phrases = payload.get('verified_phrases')
-    if not phrases:
-        return {}
+    phrases = payload.get('verified_phrases') or {}
     sizes = {handle: len(fact['text']) for handle, fact in phrases.items()}
     result = {'field_limit': FIELD_LIMIT, 'characters_by_handle': sizes}
 
@@ -399,23 +492,27 @@ def phrase_space(payload):
                  ('previous_response', payload.get('previous_response')))
     for source, response in proposals:
         for owner, field, value in _proposed_fields(response):
-            if field not in _EXPLANATION_FIELDS or not isinstance(value, str):
+            if not isinstance(owner, str) or not owner or field not in _EXPLANATION_FIELDS or not isinstance(value, str):
                 continue
             text = _canonical_handles(value)
             handles = _FACT_HANDLE.findall(text)
-            if not own(owner, handles) or has_fact_marker(_FACT_HANDLE.sub('', text)):
+            if (handles and not own(owner, handles)) or has_fact_marker(_FACT_HANDLE.sub('', text)):
                 continue
-            used = sum(sizes[h] for h in handles)
-            if text.lstrip().startswith(handles[0]):
-                first = phrases[handles[0]]['text']
-                used += len(_initial_capital(first)) - len(first)
+            used = end = 0
+            for match in _FACT_HANDLE.finditer(text):
+                before = text[end:match.start()]
+                used += len(_phrase_in_context(phrases[match[0]]['text'], before, end == 0))
+                end = match.end()
             length = len(text) - sum(map(len, handles)) + used
             if length > FIELD_LIMIT:
                 result.setdefault('over_limit', []).append({
                     'source': source, 'candidate_id': owner, 'field': field,
                     'expanded_characters': length, 'shorten_by': length - FIELD_LIMIT,
                     'remaining_for_other_text': FIELD_LIMIT - used})
-    return result
+    shared = _shared_edit_sentences(payload, result.get('over_limit', []))
+    if shared:
+        result['shared_sentences'] = shared
+    return result if phrases or result.get('over_limit') else {}
 
 
 def render_phrases(item, phrases):
@@ -448,9 +545,7 @@ def render_phrases(item, phrases):
                     "and exact source path in comparison_evidence. Use only this entry's own handles."
                 )
                 continue
-            phrase = fact['text']
-            if not ''.join(output).strip():
-                phrase = _initial_capital(phrase)
+            phrase = _phrase_in_context(fact['text'], output[-1], len(output) == 1)
             output.extend((phrase, tail))
             for ref in fact['sources']:
                 if ref['candidate_id'] == owner:
@@ -612,13 +707,37 @@ def _exact_match_sources(entry, paths):
                 continue
             names = value.split(',') if isinstance(value, str) else value
             if (not isinstance(names, list) or not names or any(
-                    not isinstance(n, str) or n.strip().lower() in ('', '.', 'na', 'n/a', 'nan', 'none', 'null')
+                    not isinstance(n, str) or n.strip().lower() in ('', '.', 'na', 'n/a', 'nan', 'none', 'null', 'unknown')
                     for n in names)):
                 break
             sources[source] = frozenset(n.strip() for n in names)
         else:
             if len(set(sources.values())) == 1:
                 yield next(iter(sources))
+
+
+def screening_context(entries):
+    """Attach the exact bin's own labels to its count, never to a neighboring candidate."""
+    entries = list(entries)
+    result = {**match_count_context(entries), **weighted_score_context(entries)}
+    for entry in entries:
+        facts = entry['facts']
+        for index in range(len(entry.get('row_indices', []))):
+            screen = f'/contexts/{index}/candidate_assessment/off_target/'
+            if facts.get(screen + 'unit') != 'loci':
+                continue
+            counts = screen + 'counts_by_mismatch'
+            source = next(_exact_match_sources(entry, [counts]), None)
+            if not source:
+                continue
+            item = {'context': index, 'reported_loci': int(facts[counts][0]), 'source': source}
+            # Keep the citation for long lists without repeating them on every page.
+            value = facts[source]
+            labels = value.split(',') if isinstance(value, str) else value
+            if len(json.dumps(labels)) <= INLINE_CITATION_CHARACTERS:
+                item['listed_labels'] = [label.strip() for label in labels]
+            result.setdefault('exact_match_annotations', {}).setdefault(entry['id'], []).append(item)
+    return result
 
 
 def resolve_citations(item, catalog, expand_reference, reference_ids, *, overview_links=None):

@@ -10,7 +10,8 @@ from aso_agents import pipeline_tools as pipeline
 from aso_agents.evaluation_report import evaluation_markdown
 
 
-def panel(tmp_path, monkeypatch, *, outcome="subset", repeated=False, groups=False):
+def panel(tmp_path, monkeypatch, *, outcome="subset", repeated=False, groups=False,
+          request="Evaluate these records."):
     runtime = SimpleNamespace(_build_splice_sites_for_eval=lambda *a, **kw: [])
     catalog = {name: {"transcript_id": name} for name in ("TX.1", "TY.2")}
     for key, func in {
@@ -66,6 +67,9 @@ def panel(tmp_path, monkeypatch, *, outcome="subset", repeated=False, groups=Fal
             )
             for tile in tiles
         ]
+        if kw.get("request_calls") is not None:
+            for row in raw:
+                row["supplied_variant_overlap"] = kw["request_calls"].annotate(row)
         if outcome == "failed":
             return {"error": "fixture_failure"}
         if outcome == "legacy":
@@ -119,7 +123,7 @@ def panel(tmp_path, monkeypatch, *, outcome="subset", repeated=False, groups=Fal
 
     monkeypatch.setattr(pipeline, "_run_splice_eval_on_tiles_json", score)
     result = pipeline._evaluate_existing_asos_payload(
-        state={"request": "Evaluate these records."},
+        state={"request": request},
         request_envelope={
             "request_classifications": ["splice_modification"],
             "provided_asos": [
@@ -134,6 +138,16 @@ def panel(tmp_path, monkeypatch, *, outcome="subset", repeated=False, groups=Fal
     rows = result["provided_asos"]
     assert len(rows) == 2 and rows[0]["input_row_id"] != rows[1]["input_row_id"]
     return result, rows, paths
+
+
+def test_request_list_annotation_survives_supplied_result_join(tmp_path, monkeypatch):
+    path = tmp_path / "listed.vcf"
+    path.write_text("##reference=GRCh38\n#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n"
+                    "chrN\t1\tid\tA\tG\t.\tPASS\t.\n")
+    _, rows, _ = panel(tmp_path, monkeypatch, request=f"Evaluate these records. Check {path}.")
+    first, second = [row["splice_eval_summary"]["supplied_variant_overlap"] for row in rows]
+    assert first["matches"] == [{"chrom": "chrN", "pos_1based": 1, "ref": "A", "alt": "G"}]
+    assert second["matches"] == [] and first["source_sha256"] == second["source_sha256"]
 
 
 @pytest.mark.parametrize("outcome", ["subset", "empty"])

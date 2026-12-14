@@ -88,6 +88,89 @@ def test_live_dispatches_share_available_capacity_and_failure_does_not_free_it(p
     assert caught.value.reason == "spending_limit"
 
 
+def test_first_waiting_request_uses_freed_capacity_before_a_new_arrival(plan, monkeypatch):
+    from aso_agents import evaluation_cost
+
+    plan.write_text(json.dumps({**json.loads(plan.read_text()), "maximum_usd": 0.021}))
+    usage = {"usage": {"input_tokens": 5, "output_tokens": 5}}
+    blocked = Event()
+    claim = evaluation_cost._claim
+
+    def track_pending(*args, **kwargs):
+        try:
+            return claim(*args, **kwargs)
+        except evaluation_cost._PendingSettlement:
+            blocked.set()
+            raise
+
+    monkeypatch.setattr(evaluation_cost, "_claim", track_pending)
+    slow_started, fast_started, release_slow, release_fast = (Event() for _ in range(4))
+
+    def worker(started=None, release=None):
+        with evaluation_cost.generation_budget("test", "fake") as hold:
+            if started is not None:
+                started.set()
+                assert release.wait(10)
+            hold.settle(usage)
+            return hold.number
+
+    with ThreadPoolExecutor(4) as pool:
+        slow = pool.submit(worker, slow_started, release_slow)
+        fast = pool.submit(worker, fast_started, release_fast)
+        try:
+            assert slow_started.wait(5) and fast_started.wait(5)
+            waiting = pool.submit(worker)
+            assert blocked.wait(5)
+            release_fast.set()
+            fast.result(timeout=5)
+            # One of two active charges settled. Waiting for both to finish
+            # lets a succession of later requests take the free slot.
+            later = pool.submit(worker)
+            assert waiting.result(timeout=3) == 3
+            assert later.result(timeout=3) == 4
+            assert not slow.done()
+        finally:
+            release_fast.set()
+            release_slow.set()
+        slow.result(timeout=5)
+    with sqlite3.connect(str(plan) + ".sqlite3") as db:
+        assert db.execute("SELECT COUNT(*),SUM(settled),SUM(accounted_nusd) FROM calls").fetchone() == (
+            4, 4, 60_000)
+
+
+def test_an_unpriced_completion_cannot_free_a_waiter(plan):
+    from aso_agents.evaluation_cost import generation_budget
+
+    entered, release = Event(), Event()
+    reserve("test", "fake")
+
+    def unpriced():
+        with generation_budget("test", "fake") as hold:
+            entered.set()
+            assert release.wait(10)
+            hold.settle({})
+
+    def next_call():
+        with generation_budget("test", "fake"):
+            pytest.fail("Both bills remain unknown")
+
+    with ThreadPoolExecutor(2) as pool:
+        task = pool.submit(unpriced)
+        try:
+            assert entered.wait(5)
+            waiting = pool.submit(next_call)
+            with pytest.raises(TimeoutError):
+                waiting.result(timeout=0.2)
+        finally:
+            release.set()
+        task.result(timeout=5)
+        with pytest.raises(ProviderInterruption) as caught:
+            waiting.result(timeout=5)
+        assert caught.value.reason == "spending_limit"
+    with sqlite3.connect(str(plan) + ".sqlite3") as db:
+        assert db.execute("SELECT COUNT(*), SUM(accounted_nusd) FROM calls").fetchone() == (2, 20_000_000)
+
+
 def test_dead_worker_releases_lock_but_cannot_release_unknown_charge(plan):
     from aso_agents.evaluation_cost import generation_budget
 
@@ -104,6 +187,49 @@ with generation_budget("test", "fake"):
         with generation_budget("test", "fake"):
             pytest.fail("Pending charge must remain reserved")
     assert caught.value.reason == "spending_limit"
+
+
+@pytest.mark.parametrize("settled", [True, False])
+def test_waiter_observes_a_separate_process_settling_or_leaving_an_unknown_bill(plan, settled):
+    from aso_agents.evaluation_cost import generation_budget
+
+    plan.write_text(json.dumps({**json.loads(plan.read_text()), "maximum_usd": 0.021}))
+    reserve("test", "fake")
+    code = """
+import os, sys
+from aso_agents.evaluation_cost import generation_budget
+with generation_budget("test", "fake") as hold:
+    print("active", flush=True)
+    if sys.stdin.readline().strip() != "settle":
+        os._exit(73)
+    hold.settle({"usage": {"input_tokens": 5, "output_tokens": 5}})
+"""
+
+    def queued():
+        with generation_budget("test", "fake") as hold:
+            hold.settle({"usage": {"input_tokens": 5, "output_tokens": 5}})
+            return hold.number
+
+    with subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          text=True) as child, ThreadPoolExecutor(2) as pool:
+        try:
+            assert pool.submit(child.stdout.readline).result(timeout=10) == "active\n"
+            waiting = pool.submit(queued)
+            with pytest.raises(TimeoutError):
+                waiting.result(timeout=0.2)
+        finally:
+            child.communicate("settle\n" if settled else "exit\n", timeout=10)
+        if settled:
+            assert child.returncode == 0
+            assert waiting.result(timeout=5) == 3
+        else:
+            assert child.returncode == 73
+            with pytest.raises(ProviderInterruption) as caught:
+                waiting.result(timeout=5)
+            assert caught.value.reason == "spending_limit"
+    with sqlite3.connect(str(plan) + ".sqlite3") as db:
+        assert db.execute("SELECT COUNT(*),SUM(settled),SUM(accounted_nusd) FROM calls").fetchone() == (
+            (3, 2, 10_030_000) if settled else (2, 0, 20_000_000))
 
 
 def test_missing_plan_does_not_leave_marker(plan):

@@ -28,6 +28,46 @@ def _rows(numbers):
     return ("Row " if len(numbers) == 1 else "Rows ") + ", ".join(ranges)
 
 
+def _changes(method):
+    changes = method.get("perturbation_model")
+    if isinstance(changes, str):
+        try:
+            changes = json.loads(changes)
+        except ValueError:
+            changes = None
+    return changes if isinstance(changes, dict) else {}
+
+
+_DISPLAY_OPERATIONS = {
+    "span_deletion_with_output_zero_padding": "Span deletion with zero padding of the prediction",
+    "length_preserving_N_mask": "N mask with unchanged sequence length",
+    "same_length_repeat_replacement": "Replacement with an equal-length repeat",
+}
+
+
+def explorer_method(source):
+    """Map the two saved fields in order. Neither the species nor the field name identifies an operation."""
+    method = source
+    summary = source.get("splice_eval_summary")
+    if isinstance(summary, dict) and not any(k in source for k in METHOD_FIELDS):
+        method = summary
+    changes = _changes(method)
+    backend = method.get("splice_eval_backend")
+    backend = backend.strip() if isinstance(backend, str) else ""
+    predictor = _BACKENDS.get(backend.lower(), backend)
+    names = (predictor, method.get("splice_eval_species"), method.get("splice_eval_model"))
+    identity = ", ".join(s.strip() for s in names if isinstance(s, str) and s.strip())
+    operations = [changes.get(key) if isinstance(changes.get(key), str) else None for key in ("first", "second")]
+    labels = [_DISPLAY_OPERATIONS.get(code, f"Simulation {i} (method unknown)")
+              for i, code in enumerate(operations, 1)]
+    settings = []
+    for field, caption in (("context_len", "Context setting"), ("flanking_size_bp", "Flanking size setting")):
+        n = changes.get(field)
+        if type(n) is int and n > 0:
+            settings.append(f"{caption} of {n:,} bases")
+    return {"predictor": identity, "operations": operations, "labels": labels, "settings": ". ".join(settings)}
+
+
 def _description(method):
     backend = _label(method.get("splice_eval_backend"))
     predictor = _BACKENDS.get(backend.lower(), backend)
@@ -35,14 +75,7 @@ def _description(method):
     model = _label(method.get("splice_eval_model"))
     transcript = _label(method.get("splice_reference_transcript"))
     scope = _label(method.get("splice_reference_scope")).replace("_", " ")
-    changes = method.get("perturbation_model")
-    if isinstance(changes, str):
-        try:
-            changes = json.loads(changes)
-        except ValueError:
-            changes = None
-    if not isinstance(changes, dict):
-        changes = {}
+    changes = _changes(method)
     if not (predictor or model or changes):
         return "The prediction method was not recorded."
     identity = ", ".join(
