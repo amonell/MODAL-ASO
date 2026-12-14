@@ -18,9 +18,12 @@ from .pipeline_controller_agent import pipeline_controller_agent
 from .pipeline_tools import (
     _derive_next_actions,
     _event,
+    _is_execution_tool_name,
     _load_state,
+    _record_clarification,
     _state_path_to_obj,
     read_run_state,
+    request_clarification,
     submit_clarification_answers,
 )
 
@@ -262,6 +265,21 @@ def _canonical_state_path(value: Any) -> Optional[str]:
     return str(_state_path_to_obj(value.strip()))
 
 
+def _execute_tool(tool, name, arguments):
+    """Route an unsupported requirement to the user through either dispatch path."""
+    try:
+        return tool(**arguments)
+    except UnsupportedChemistryError as exc:
+        if not _is_execution_tool_name(name):
+            raise
+        return _record_clarification(
+            str(_live_state_path(arguments["state_path"])), from_execution=True,
+            questions=[f"{exc.reason} Which chemistry or design requirement would you like to change?"],
+            reason=exc.reason, context=exc.reason,
+            clarification_kind="goal_intake", restart_stage="intake",
+        )
+
+
 class _RunController:
     """Bind every model-dispatched tool and its trace to this invocation's state."""
 
@@ -334,12 +352,17 @@ class _RunController:
         signature = inspect.signature(tool)
         if "state_path" not in signature.parameters:
             return tool
+        # An old automatic runner record may still exist after an interruption.
+        # The model can request a saved question, never supply its content.
+        bound = set(signature.parameters) if tool is request_clarification else {"state_path"}
 
         @wraps(tool)
         def invoke(**arguments: Any) -> Dict[str, Any]:
             current = _live_state_path(self.path)
+            for key in bound:
+                arguments.pop(key, None)
             arguments["state_path"] = str(current)
-            result = tool(**arguments)
+            result = _execute_tool(tool, tool.__name__, arguments)
             # A host tool may move a legacy state into its managed run folder.
             if not current.exists() and isinstance(result, dict) and result.get("state_path"):
                 self.path = _live_state_path(result["state_path"])
@@ -350,14 +373,14 @@ class _RunController:
             return result
 
         invoke.__signature__ = signature.replace(parameters=[
-            param for name, param in signature.parameters.items() if name != "state_path"
+            param for name, param in signature.parameters.items() if name not in bound
         ])
         schema = getattr(tool, "_tool_parameters_schema", None)
         if schema is not None:
             invoke._tool_parameters_schema = {
                 **schema,
-                "properties": {key: value for key, value in schema["properties"].items() if key != "state_path"},
-                "required": [key for key in schema.get("required", []) if key != "state_path"],
+                "properties": {key: value for key, value in schema["properties"].items() if key not in bound},
+                "required": [key for key in schema.get("required", []) if key not in bound],
             }
         return invoke
 
@@ -556,7 +579,7 @@ def _run_planned_next_action_once(
     tool_result: Any = {"status": "interrupted"}
     try:
         with _termination_signal_guard(), interruptible_turn():
-            tool_result = tool(**arguments)
+            tool_result = _execute_tool(tool, tool_name, arguments)
     except ProviderInterruption as exc:
         return _provider_pause(state_path, exc, tool_name)
     except KeyboardInterrupt:
@@ -577,13 +600,6 @@ def _run_planned_next_action_once(
             message=f"controller received signal {exc.signum}",
         )
         raise KeyboardInterrupt(f"controller received signal {exc.signum}") from exc
-    except UnsupportedChemistryError as exc:
-        live_path = _live_state_path(state_path)
-        tool_result = tool_module.request_clarification(
-            state_path=str(live_path),
-            questions=[f"{exc.reason} Which chemistry or design requirement would you like to change?"],
-            reason=exc.reason, context=exc.reason,
-            clarification_kind="goal_intake", restart_stage="intake")
     except Exception as exc:
         live_path = _live_state_path(state_path)
         tool_result = {"status": "error", "error": str(exc)}

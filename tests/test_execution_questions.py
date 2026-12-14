@@ -45,6 +45,33 @@ def unresolved(tmp_path, monkeypatch):
     return path, goal
 
 
+def dispatch_once(path, provider, monkeypatch, tool):
+    monkeypatch.setenv("ASO_LLM_PROVIDER", provider)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-only")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-only")
+    calls = []
+
+    def reply(payload, config=None):
+        calls.append(payload)
+        if len(calls) == 1:
+            item = {"type": "function_call", "name": tool, "call_id": "c1", "arguments": "{}"}
+        else:
+            item = {"type": "message", "content": [{"type": "output_text", "text": "continued"}]}
+        return {"id": "r1", "status": "completed", "output": [item]}
+
+    monkeypatch.setattr(llm_provider, "create_response", reply)
+    result = Runner._run_sync(agentic_runner._RunController(str(path)).agent, "Check the request.")
+    assert len(calls) == 1
+    body, info = llm_provider.prepare_responses_payload(calls[0], llm_provider.get_provider_config())
+    assert info["provider"] == provider
+    specs = {spec["name"]: spec for spec in body["tools"]}
+    key = "input_schema" if provider == "anthropic" else "parameters"
+    assert specs["request_clarification"][key]["properties"] == {}
+    assert "submit_clarification_answers" not in specs
+    assert "state_path" not in specs[tool][key]["properties"]
+    return json.loads(result.final_output)
+
+
 @pytest.mark.parametrize("dispatch", ["automatic", "openrouter", "anthropic"])
 @pytest.mark.parametrize("field", ["gene", "variant"])
 def test_tool_question_reaches_caller_without_another_model_turn(unresolved, monkeypatch, dispatch, field):
@@ -54,24 +81,7 @@ def test_tool_question_reaches_caller_without_another_model_turn(unresolved, mon
     if dispatch == "automatic":
         final = agentic_runner._run_planned_next_action_once(path)
     else:
-        monkeypatch.setenv("ASO_LLM_PROVIDER", dispatch)
-        monkeypatch.setenv("ANTHROPIC_API_KEY", "test-only")
-        monkeypatch.setenv("OPENROUTER_API_KEY", "test-only")
-        calls = []
-
-        def reply(payload, config=None):
-            calls.append(payload)
-            if len(calls) == 1:
-                item = {"type": "function_call", "name": RESOLVE, "call_id": "c1", "arguments": "{}"}
-            else:
-                item = {"type": "message", "content": [{"type": "output_text", "text": "continued"}]}
-            return {"id": "r1", "status": "completed", "output": [item]}
-
-        monkeypatch.setattr(llm_provider, "create_response", reply)
-        controller = agentic_runner._RunController(str(path))
-        result = Runner._run_sync(controller.agent, "Check the reference.")
-        assert len(calls) == 1
-        final = json.loads(result.final_output)
+        final = dispatch_once(path, dispatch, monkeypatch, RESOLVE)
     saved = json.loads(path.read_text())
     assert final["status"] == saved["status"] == "needs_user_input"
     assert final["pending_questions"] == saved["pending_questions"]
@@ -92,4 +102,60 @@ def test_controller_cannot_create_an_unplanned_question(unresolved):
     with pytest.raises(TypeError):
         direct(questions=["Invented question?"], from_execution=True)
     assert direct(questions=["Invented question?"])["error"] == "ad_hoc_request_clarification_not_allowed"
+    assert not json.loads(path.read_text())["pending_questions"]
+
+
+def test_stale_runner_record_cannot_authorize_model_questions(unresolved):
+    path, _ = unresolved
+    record = json.loads(path.read_text())
+    record["active_runner"] = {"tool": RESOLVE, "status": "running", "pid": 12345}
+    path.write_text(json.dumps(record))
+    tools = {tool.__name__: tool for tool in agentic_runner._RunController(str(path)).agent.tools}
+    result = tools["request_clarification"](questions=["Invented question?"], reason="Not from the plan")
+    assert result["error"] == "ad_hoc_request_clarification_not_allowed"
+    assert json.loads(path.read_text()) == record
+
+
+def test_model_requests_the_question_without_copying_saved_content(unresolved, monkeypatch):
+    path, _ = unresolved
+    plan = {"allowed_next_tools": ["request_clarification"], "terminal_status": "in_progress",
+            "clarification_request": {"questions": ["Which source?"], "reason": "Two sources.",
+                                      "kind": "goal_intake", "restart_stage": "intake"}}
+    previous = pipeline._derive_next_actions
+    monkeypatch.setattr(pipeline, "_derive_next_actions",
+                        lambda state: previous(state) if state.get("pending_questions") else plan)
+    controller = agentic_runner._RunController(str(path))
+    ask = next(t for t in controller.agent.tools if t.__name__ == "request_clarification")
+    assert _build_function_schema(ask)["parameters"]["properties"] == {}
+    result = ask()
+    assert result["questions"] == ["Which source?"] and result["reason"] == "Two sources."
+    assert json.loads(controller._verified_terminal("request_clarification", result))["status"] == "needs_user_input"
+
+
+@pytest.mark.parametrize("provider", ["openrouter", "anthropic"])
+def test_unsupported_request_asks_user_once_in_controller_mode(unresolved, monkeypatch, provider):
+    from aso_agents.chemistry_contracts import UnsupportedChemistryError
+    path, _ = unresolved
+
+    def unsupported(**kwargs):
+        raise UnsupportedChemistryError("The requested combination is unavailable.")
+
+    monkeypatch.setattr(pipeline, "_prepare_execution_stage", unsupported)
+    final = dispatch_once(path, provider, monkeypatch, "tool_build_gapmer_regions")
+    stored = json.loads(path.read_text())
+    assert final["status"] == stored["status"] == "needs_user_input"
+    assert stored["clarification"]["restart_stage"] == "intake"
+    assert stored["pending_questions"][0].startswith("The requested combination is unavailable.")
+
+
+def test_other_tool_errors_do_not_become_questions(unresolved, monkeypatch):
+    path, _ = unresolved
+
+    def unexpected(**kw):
+        raise RuntimeError("Backend unavailable")
+
+    monkeypatch.setattr(pipeline, "_prepare_execution_stage", unexpected)
+    tools = {tool.__name__: tool for tool in agentic_runner._RunController(str(path)).agent.tools}
+    with pytest.raises(RuntimeError, match="Backend unavailable"):
+        tools[RESOLVE]()
     assert not json.loads(path.read_text())["pending_questions"]
