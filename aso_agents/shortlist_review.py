@@ -1801,6 +1801,9 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
         checkpoint_path = Path(directory) / 'recommendation_review' / 'editorial' / (checkpoint_key + '.json')
         checkpoint = _read(checkpoint_path)
         corrections, response = [], None
+        # A repair reads the preceding review of this draft. Never borrow
+        # observations from the preceding batch when opening a checkpoint.
+        audit, numeric_comparisons = {}, []
         draft = None
         if checkpoint.get('key') == checkpoint_key and checkpoint.get('draft_sha256') == digest(checkpoint.get('draft')):
             draft = deepcopy(checkpoint['draft'])
