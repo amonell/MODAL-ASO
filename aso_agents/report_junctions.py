@@ -6,6 +6,16 @@ import hashlib
 import json
 import math
 
+from .splice_prediction_records import explicitly_unscored
+
+
+def unscored_row(source):
+    """Return a recorded reason for withholding all splice values in this row."""
+    for fields in (source, source.get('splice_eval_summary')):
+        if isinstance(fields, dict) and explicitly_unscored(fields.get('splice_eval_status')):
+            return fields['splice_eval_status'], fields.get('splice_eval_skip_reason')
+    return None, None
+
 
 def number(value):
     if isinstance(value, bool) or value is None:
@@ -19,6 +29,7 @@ def number(value):
 
 def junction_measurements(row, context, sites, name_site):
     source = {**(row.get('source_annotations') or {}), **row}
+    skipped, _ = unscored_row(source)
     entries = source.get('splice_site_deltas') or []
     if isinstance(entries, str):
         try:
@@ -46,9 +57,10 @@ def junction_measurements(row, context, sites, name_site):
             # An unresolved identity stays local to its recorded response view.
             scope.update(unresolved_context=context['id'], recorded_label=label)
         key = hashlib.sha256(json.dumps(scope, sort_keys=True, default=str).encode()).hexdigest()[:24]
-        values = {mode: number(entry.get(f'delta_{kind}_{mode}')) for mode in ('deletion', 'replacement')}
-        status = entry.get('evaluation_status')
-        evaluated = status in {None, 'evaluated', 'completed', 'scored', 'ok'}
+        status = skipped or entry.get('evaluation_status')
+        evaluated = status in (None, '', 'evaluated', 'completed', 'scored', 'ok')
+        values = {mode: number(entry.get(f'delta_{kind}_{mode}')) if evaluated else None
+                  for mode in ('deletion', 'replacement')}
         mean = sum(values.values()) / 2 if evaluated and all(v is not None for v in values.values()) else None
         bound = sites.get(label) or {}
         compatible = not entry.get('reference_transcript_id') or bound.get('reference_transcript_id') == entry['reference_transcript_id']
@@ -66,7 +78,8 @@ def junction_measurements(row, context, sites, name_site):
     for items in grouped.values():
         unique = list({json.dumps(item, sort_keys=True, default=str): item for item in items}.values())
         result.append(unique[0] if len(unique) == 1 else {
-            **unique[0], 'mean': None, 'status': 'conflicting_records', 'variants': unique})
+            **unique[0], 'mean': None, 'predictions': {'deletion': None, 'replacement': None},
+            'status': 'conflicting_records', 'variants': unique})
     return result
 
 

@@ -39,10 +39,12 @@ def flatten_attributes(row):
     """
     source = {**(row.get('source_annotations') or {}), **row}
     source.pop('source_annotations', None)
+    from .report_junctions import unscored_row
+    from .splice_prediction_records import METRICS, explicitly_unscored
     fields = defaultdict(list)
     labels = defaultdict(dict)
 
-    def visit(value, path):
+    def visit(value, path, unmeasured):
         if isinstance(value, str) and value.lstrip().startswith(('[', '{')):
             try:
                 parsed = json.loads(value)
@@ -51,13 +53,20 @@ def flatten_attributes(row):
             except ValueError:
                 pass
         if isinstance(value, dict):
+            if len(path) >= 2 and path[-1] == '[]' and path[-2] in ('splice_site_deltas', 'selected_effect_evidence'):
+                unmeasured = unmeasured or explicitly_unscored(value.get('evaluation_status'))
             for key, item in value.items():
-                visit(item, (*path, str(key)))
+                if unmeasured and (key in METRICS or (key == 'values' and path[-3:] == (
+                        'selected_effect_evidence', '[]', 'prediction'))):
+                    # Keep the original file intact. A skipped value must never
+                    # be available as a numeric report filter.
+                    item = [None] * len(item) if isinstance(item, (list, tuple)) else None
+                visit(item, (*path, str(key)), unmeasured)
         elif isinstance(value, (list, tuple)):
             if not value:
                 fields[(*path, '[]')].append(None)
             for item in value:
-                visit(item, (*path, '[]'))
+                visit(item, (*path, '[]'), unmeasured)
         else:
             value = _scalar(value, path)
             if isinstance(value, str):
@@ -71,7 +80,7 @@ def flatten_attributes(row):
                     labels[path][token] = label
                     value = token
             fields[path].append(value)
-    visit(source, ())
+    visit(source, (), bool(unscored_row(source)[0]))
     return {path: {'values': values, 'labels': labels.get(path, {})}
             for path, values in fields.items() if path}
 

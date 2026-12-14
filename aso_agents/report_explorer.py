@@ -287,7 +287,8 @@ function setup(root){
   q('candidate-table').querySelector('tbody').innerHTML=shown.map(r=>{
    const color=attributeView.effectColor(r),white=finite(r.effect)&&Math.abs(r.effect)>.55;
    const raw=r.predictions.length?`<dt>Deletion / replacement prediction</dt><dd>${r.predictions.map(fmt).join(' / ')}</dd>`:'';
-   const checks=r.guard.details.map(g=>`<p>${esc(g.text)}${g.reason?'<br>'+esc(g.reason):''}</p>`).join('');
+   const checks=(r.splice_message?`<p>${esc(r.splice_message)}</p>`:'')+
+    r.guard.details.map(g=>`<p>${esc(g.text)}${g.reason?'<br>'+esc(g.reason):''}</p>`).join('');
    const chemistry=esc(r.chemistry.detail||r.chemistry.label);
    const recommendation=r.recommendation?.why_chosen?`<dt>Panel role</dt><dd>${esc(r.recommendation.panel_role)}</dd><dt>Tradeoff</dt><dd>${esc(r.recommendation.tradeoff)}</dd>`:'';
    const targetSet=r.target_context?`<dt>Target selectivity and coverage</dt><dd>${esc(r.target_context.text)}</dd>`:'';

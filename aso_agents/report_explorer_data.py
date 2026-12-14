@@ -267,17 +267,25 @@ def safeguard_summary(row, sites):
 
 
 def _effects(row, label, direction):
+    from .report_junctions import unscored_row
+    from .splice_prediction_records import explicitly_unscored
     if not label:
         return None, []
     source = source_row(row)
+    if unscored_row(source)[0]:
+        return None, []
     values = None
     for entry in row.get('selected_effect_evidence') or []:
         if entry.get('label') == label:
+            if explicitly_unscored(entry.get('evaluation_status')):
+                return None, []
             values = (entry.get('prediction') or {}).get('values')
     if values is None:
         for entry in collection(source.get('splice_site_deltas')) or []:
             if not isinstance(entry, dict) or label not in {entry.get('canonical_label'), entry.get('display_label'), entry.get('label')}:
                 continue
+            if explicitly_unscored(entry.get('evaluation_status')):
+                return None, []
             kind = entry.get('site_kind')
             if kind in {'acceptor', 'donor'}:
                 values = [entry.get(f'delta_{kind}_deletion'), entry.get(f'delta_{kind}_replacement')]
@@ -354,14 +362,23 @@ def _record(row, context, sites, order, panel_rank=None, *, activity=()):
             'Assessed in the design pool.' if assessment else 'Scored in the search pool; final selection checks are available for retained candidates.'),
         'motifs':[f.get('rule_id') for f in (assessment.get('motifs') or {}).get('flags') or [] if isinstance(f,dict)]}
     from .report_attributes import flatten_attributes, common_attributes
-    from .report_junctions import junction_measurements
+    from .report_junctions import junction_measurements, unscored_row
+    skipped, reason = unscored_row(source)
+    record['splice_message'] = str(reason or 'The splice prediction was unavailable.') if skipped else ''
     record['junction_measurements'] = junction_measurements(row, context, sites, site_name)
     primary = [m for m in record['junction_measurements'] if m['source_label'] == context.get('site')]
     if len(primary) == 1:
         record['effect'] = primary[0]['mean']
         record['predictions'] = [primary[0]['predictions'][mode] for mode in ('deletion', 'replacement')]
+        if not skipped and primary[0]['status'] == 'conflicting_records':
+            record['splice_message'] = 'The records for this junction disagree. No single estimate is available.'
+        elif not skipped and record['effect'] is None:
+            record['splice_message'] = 'The mean requires two measured predictions for this junction.'
     elif primary:
         record['effect'] = None
+        record['predictions'] = []
+        if not skipped:
+            record['splice_message'] = 'This label has separate junction measurements. Check each reference individually.'
     record['effect_quantity'] = 'change_in_junction_use'
     from .report_target_context import target_context
     record['target_context'] = target_context(source)
