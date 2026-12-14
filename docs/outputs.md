@@ -10,6 +10,18 @@ Updates pause while the run asks for your input and stop when execution ends.
 
 Start with **`report.html`**. It summarizes the request, candidate panel, calculations and limitations. Its links lead to the supporting tables and files.
 
+You can open the saved HTML and Markdown without an API key. If a report is missing
+and the run still has a valid `report_explainer.json`, you can rebuild both files
+offline. From a source checkout with the Python dependencies installed, run
+
+```sh
+python scripts/regenerate_report_outputs.py /path/to/run --no-llm
+```
+
+This replaces `report.html` and `report.md`. Use a copy of the folder to keep the
+original reports. The command reuses the saved explanation and leaves the input
+files and recorded results intact. A new analysis requires provider access.
+
 **What this run was asked to do** keeps the recorded biological objectives visible
 as you switch targets and approaches. It includes requested programs that retained
 no candidates. The selected approach's splice-site aim and ranking rationale

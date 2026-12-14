@@ -72,14 +72,6 @@ try:
 except Exception:  # pragma: no cover - optional dependency
     _select_encode_rbp_dataset = None
 
-if (
-    not any(arg in {"-h", "--help"} for arg in sys.argv[1:])
-    and not provider_credentials_available()
-):
-    raise RuntimeError(
-        f"{provider_credential_help()} Configure the selected provider before running goal intake."
-    )
-
 from agents import Agent, Runner
 from aso_agents.reference_exon_identity import verified_reference_exon
 from aso_agents.goal_contract import (
@@ -7918,7 +7910,13 @@ def _build_pipeline_decisions(
     return stages
 
 
-def _generate_goal_intake_html_report(run_dir: str, structured_goal: Optional[Dict[str, Any]]) -> Optional[str]:
+def _generate_goal_intake_html_report(
+    run_dir: str,
+    structured_goal: Optional[Dict[str, Any]],
+    *,
+    saved_explainer: Optional[Dict[str, Any]] = None,
+    report_manifest: Optional[Dict[str, Any]] = None,
+) -> Optional[str]:
     if not structured_goal:
         structured_path = resolve_run_path(run_dir, "structured_goal.json")
         if structured_path.exists():
@@ -8068,7 +8066,8 @@ def _generate_goal_intake_html_report(run_dir: str, structured_goal: Optional[Di
             by_type = target.get("recommended_asos_by_type") or {}
             enrich_asos(by_type.get("gapmer_tiling"), gapmer_lookup)
 
-    report_manifest = final_payload.get("report_payload") if isinstance(final_payload.get("report_payload"), dict) else {}
+    if report_manifest is None:
+        report_manifest = final_payload.get("report_payload") if isinstance(final_payload.get("report_payload"), dict) else {}
     report_md_text = ""
     report_md_path = resolve_run_path(run_dir, "report.md")
     if report_md_path.exists():
@@ -8084,7 +8083,10 @@ def _generate_goal_intake_html_report(run_dir: str, structured_goal: Optional[Di
         final_payload=final_payload,
         report_payload=report_manifest,
     )
-    if report_manifest.get("payload_kind") == "report_manifest":
+    if saved_explainer is not None:
+        # Offline regeneration uses the same validated explanation for both formats.
+        report_explainer = saved_explainer
+    elif report_manifest.get("payload_kind") == "report_manifest":
         from aso_agents.report_explainer import build_recorded_report_explainer
         # Auxiliary exports now exist. Refresh navigation from their actual
         # inventory instead of carrying pre-export prose into the final HTML.
@@ -28617,6 +28619,13 @@ def main(*, argv=None, clarification_resolver=None, result_callback=None, event_
     context, and returns one explicit answer per question; it cannot change the
     request or select a different sequence on the user's behalf.
     """
+    # Importing saved-report helpers is an offline operation. Check the arguments
+    # for this invocation, including when another program calls main().
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if not any(arg in {"-h", "--help"} for arg in argv) and not provider_credentials_available():
+        raise SystemExit(
+            f"{provider_credential_help()} Configure the selected provider before running goal intake."
+        )
     parser = argparse.ArgumentParser(description="Run the MODAL-ASO pipeline controller.")
     parser.add_argument(
         "--mode",
