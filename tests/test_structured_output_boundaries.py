@@ -2277,6 +2277,49 @@ def test_goal_parse_preserves_a_reviewed_semantic_clarification(
     assert saved_state["pending_questions"] == planned["questions"]
 
 
+@pytest.mark.parametrize("has_goal, missing_context", [(False, False), (True, False), (True, True)])
+def test_cached_ready_request_resumes_without_reclassifying_user_text(
+    tmp_path: Path, monkeypatch: Any, has_goal: bool, missing_context: bool,
+) -> None:
+    request = "Explain the abbreviations in my report." if not has_goal else "Use the agreed settings."
+    goal = {"gene_symbol": "EXAMPLE", "species": "human", "target_context": "test cells"} if has_goal else {}
+    if missing_context:
+        del goal["target_context"]
+    envelope = pipeline_tools._build_request_envelope(
+        request_text=request, request_id="saved-ready", structured_goal=goal,
+        raw_envelope={} if has_goal else {"tasks": [
+            {"task_id": "explain", "task_type": "answer_question", "objective": request},
+        ]},
+    )
+    run_dir = tmp_path / "saved"
+    run_dir.mkdir()
+    pipeline_tools._save_goal_payload(
+        str(run_dir), {"request": request, "request_envelope": envelope}, goal,
+        {"status": "ready", "request_envelope": envelope, "structured_goal": goal},
+    )
+    state_path = tmp_path / "run_state.json"
+    state_path.write_text(json.dumps(_initialized_intake_state(request, run_dir)), encoding="utf-8")
+
+    async def fail_workbench(*args: Any, **kwargs: Any) -> None:
+        pytest.fail("resuming a reviewed request must use the saved result")
+
+    monkeypatch.setattr(pipeline_tools, "_run_verified_request_workbench_agent_once", fail_workbench)
+    for _ in range(2):
+        result = pipeline_tools.tool_parse_goal_request(str(state_path))
+        assert result["status"] == "ok" and result["idempotent"] and result["intake_ready"]
+        state = pipeline_tools._load_state(str(state_path))
+        assert state["status"] == ("goal_parsed_ready" if has_goal else "request_parsed_ready")
+        if missing_context:
+            assert state["planning"]["terminal_status"] == "needs_user_input"
+            assert len(state["pending_questions"]) == 1
+            assert "target context" in state["pending_questions"][0]
+        else:
+            assert not state["pending_questions"]
+        assert state["request"] == request
+        if not has_goal:
+            assert state["request_envelope"]["tasks"][0]["task_type"] == "answer_question"
+
+
 def test_cached_goal_parse_preserves_a_reviewed_semantic_clarification(
     tmp_path: Path,
     monkeypatch: Any,

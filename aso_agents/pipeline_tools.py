@@ -43834,13 +43834,9 @@ def tool_parse_goal_request(
                     state_path=state_path,
                     tool_name="tool_parse_goal_request",
                 )
-            if _intake_should_ask_aso_restatement(cached_request_text, cached_qa_history) or (
-                cached_ready
-                and _envelope_uses_answer_question_as_missing_request_placeholder(
-                    cached_request_envelope,
-                    cached_request_text,
-                )
-            ):
+            # Use the same scope checks on resume as on first intake. A
+            # reviewed question can be a complete request in its own right.
+            if _intake_should_ask_aso_restatement(cached_request_text, cached_qa_history):
                 return _pause_intake_for_aso_restatement(
                     state=state,
                     state_path=state_path,
