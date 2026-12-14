@@ -158,6 +158,10 @@ A blank or null field leaves the value unknown. A check can finish and its resul
 
 A zero in a completed search means no matching off-target hits were found in the reported category under those settings. Check off_target_search_status, off_target_count_status and off_target_mapping_capped. A partial or capped search cannot establish a complete result. Check off_target_exact_count_unit before comparing hits, loci or distinct genes. A genomic locus is a location. One location can have several gene labels or none. The same gene can appear at several locations.
 
+### Weighted off-target scores
+
+Off_target_weighted_risk_score combines match counts. Off_target_expression_weighted_risk and its shorter name expression_weighted_risk summarize RNA expression for matching sequences. Keep the two scores separate even when the numbers agree. A match score cannot supply a missing expression value. Neither score measures harm.
+
 ### Search scope
 
 The species and reference determine where the search looks. A genomic search misses spliced junctions. A transcript search covers its catalog. Off_target_mismatch_budget is the maximum number of mismatches allowed. When the maximum rises, exact matches still qualify and near matches can qualify too. In complete searches of the same reference with all other settings fixed, the exact count stays the same. A column for one mismatch counts only matches with exactly one difference. A total through one mismatch also includes exact matches. Check off_target_reference_coverage and the count unit. Counts alone cannot establish biological safety.

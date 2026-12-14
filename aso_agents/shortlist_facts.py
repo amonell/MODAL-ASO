@@ -114,6 +114,38 @@ def audit_row_context(entry):
     }}
 
 
+def weighted_score_context(entries):
+    """Keep the two legacy 'risk' fields separate on each saved row."""
+    from .splice_recommendations import finite_number
+
+    def score(facts, root, field, assessed=None):
+        paths = [root + prefix + key for prefix in ('source_annotations/', '')
+                 for key in (field, field.lower())]
+        if assessed:
+            paths.append(root + 'candidate_assessment/off_target/' + assessed)
+        numbers = set()
+        for path in paths:
+            value = facts.get(path)
+            if value is None:
+                continue
+            number = finite_number(value)
+            if number is None or number < 0:
+                return 'unresolved'
+            numbers.add(value if type(value) is int else number)
+        return 'unresolved' if len(numbers) > 1 else next(iter(numbers), None)
+
+    guide = {}
+    for entry in entries:
+        for index in range(len(entry.get('row_indices', []))):
+            root = f'/contexts/{index}/'
+            matches = score(entry['facts'], root, 'Off_target_weighted_risk_score')
+            expression = score(entry['facts'], root, 'Off_target_expression_weighted_risk', 'expression_weighted_risk')
+            if matches is not None or expression is not None:
+                guide.setdefault(entry['id'], []).append({
+                    'context': index, 'weighted_match_score': matches, 'expression_weighted_score': expression})
+    return {'weighted_score_context': guide} if guide else {}
+
+
 def match_count_context(entries):
     """Distinguish counted locations from listed IDs without estimating gene coverage."""
     guide = {}

@@ -39,6 +39,7 @@ FIELD_LABELS = {
     'off_target_position_preview_limit': 'Locations shown per mismatch group',
     'off_target_search_method': 'Search method',
     'off_target_gene_annotation_status': 'Gene annotation coverage',
+    'off_target_weighted_risk_score': 'Weighted off-target match score',
     'off_target_expression_weighted_risk': 'Expression-weighted off-target score',
     'expression_weighted_risk': 'Expression-weighted off-target score',
     'off_target_expression_sum': 'Expression of matching RNAs',
