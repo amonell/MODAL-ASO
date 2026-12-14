@@ -1,5 +1,6 @@
 from aso_agents.clarification_identity import match_caller_replies, preserve_reply_sources, request_replies
 from aso_agents.tile_table import write_tile_table
+from aso_agents.artifact_io import controller_json, write_intake_records
 from aso_agents.table_merge import DistinctRows
 from aso_agents.report_inventories import EXPRESSION_FIELDS, collect_stage_inventories, comparison_rows
 from aso_agents.delimited_tables import csv_field_capacity, open_table
@@ -1942,9 +1943,8 @@ def _save_state(state_path: str, state: Dict[str, Any], snapshot_reason: str = "
             )
         except Exception:
             pass
-    payload_json = json.dumps(state, ensure_ascii=False, indent=2)
     state["updated_at"] = _timestamp()
-    payload_json = json.dumps(state, ensure_ascii=False, indent=2)
+    payload_json = controller_json(state)
     try:
         _atomic_write_text(path, payload_json)
     except OSError as exc:
@@ -14802,30 +14802,16 @@ def _save_goal_payload(
     _suppress_superseded_per_site_constraints(structured_goal_to_write, final_payload_to_write)
     final_payload_to_write["structured_goal"] = structured_goal_to_write
     payload_to_write["final_payload"] = final_payload_to_write
-    goal_intake_json = json.dumps(payload_to_write, ensure_ascii=False, indent=2)
-    structured_goal_json = json.dumps(structured_goal_to_write, ensure_ascii=False, indent=2)
-    request_envelope_json = (
-        json.dumps(request_envelope_to_write, ensure_ascii=False, indent=2)
-        if isinstance(request_envelope_to_write, dict) and request_envelope_to_write
-        else ""
-    )
     goal_path = _write_run_path(run_path, "goal_intake.json")
     structured_path = _write_run_path(run_path, "structured_goal.json")
     request_envelope_path = _write_run_path(run_path, "request_envelope.json")
     ensure_run_parent(goal_path)
     ensure_run_parent(structured_path)
     ensure_run_parent(request_envelope_path)
-    goal_tmp = goal_path.with_name("goal_intake.json.tmp")
-    structured_tmp = structured_path.with_name("structured_goal.json.tmp")
-    request_envelope_tmp = request_envelope_path.with_name("request_envelope.json.tmp")
-    goal_tmp.write_text(goal_intake_json, encoding="utf-8")
-    structured_tmp.write_text(structured_goal_json, encoding="utf-8")
-    if request_envelope_json:
-        request_envelope_tmp.write_text(request_envelope_json, encoding="utf-8")
-    goal_tmp.replace(goal_path)
-    structured_tmp.replace(structured_path)
-    if request_envelope_json:
-        request_envelope_tmp.replace(request_envelope_path)
+    records = [(goal_path, payload_to_write), (structured_path, structured_goal_to_write)]
+    if isinstance(request_envelope_to_write, dict) and request_envelope_to_write:
+        records.append((request_envelope_path, request_envelope_to_write))
+    write_intake_records(records)
     write_layout_manifest(run_path)
 
 

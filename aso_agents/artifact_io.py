@@ -7,6 +7,39 @@ from pathlib import Path
 import tempfile
 
 
+def controller_json(payload):
+    """Keep short records readable and large checkpoints in compact JSON."""
+    # Indentation of deep audit records can outweigh the data itself. Limit
+    # the formatted prefix before switching to the fast compact encoder.
+    parts = []
+    remaining = 1024 * 1024
+    for part in json.JSONEncoder(ensure_ascii=False, indent=2).iterencode(payload):
+        remaining -= len(part)
+        if remaining < 0:
+            parts.clear()
+            return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        parts.append(part)
+    return "".join(parts)
+
+
+def write_intake_records(records):
+    """Stage all intake files before replacing any, encoding one at a time."""
+    staged = []
+    try:
+        for target, payload in records:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=target.parent, prefix="." + target.name + ".",
+                delete=False,
+            ) as handle:
+                staged.append((Path(handle.name), target))
+                handle.write(controller_json(payload))
+        for temporary, target in staged:
+            os.replace(temporary, target)
+    finally:
+        for temporary, _ in staged:
+            temporary.unlink(missing_ok=True)
+
+
 def file_sha256(path):
     digest = hashlib.sha256()
     with Path(path).open('rb') as handle:
