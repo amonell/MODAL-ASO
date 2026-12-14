@@ -2239,9 +2239,10 @@ def _extract_run_dir(text: str) -> Optional[str]:
     return None
 
 
-def _discover_core_artifacts(run_dir: str) -> Dict[str, Any]:
+def _core_artifact_paths(run_dir: str) -> Dict[str, str]:
+    """Resolve the current layout without reading the analysis inputs."""
     run_path = Path(run_dir).expanduser()
-    artifacts = {
+    return {
         "goal_intake_json": str(_run_path(run_path, "goal_intake.json")),
         "structured_goal_json": str(_run_path(run_path, "structured_goal.json")),
         "request_envelope_json": str(_run_path(run_path, "request_envelope.json")),
@@ -2269,7 +2270,17 @@ def _discover_core_artifacts(run_dir: str) -> Dict[str, Any]:
         "recommended_shortlist_csv": str(_run_path(run_path, "recommended_shortlist.csv")),
         "recommended_shortlist_md": str(_run_path(run_path, "recommended_shortlist.md")),
     }
-    exists = {key: Path(path).exists() for key, path in artifacts.items()}
+
+
+def _core_artifact_files(run_dir: str) -> Dict[str, Any]:
+    paths = _core_artifact_paths(run_dir)
+    return {"paths": paths, "exists": {key: Path(path).exists() for key, path in paths.items()}}
+
+
+def _discover_core_artifacts(run_dir: str) -> Dict[str, Any]:
+    run_path = Path(run_dir).expanduser()
+    files = _core_artifact_files(run_dir)
+    exists = files["exists"]
     context = _goal_payload_context(str(run_path))
     final_payload = context.get("final_payload") if isinstance(context, dict) else {}
     structured_goal = context.get("structured_goal") if isinstance(context, dict) else {}
@@ -2369,7 +2380,7 @@ def _discover_core_artifacts(run_dir: str) -> Dict[str, Any]:
             or per_job_routing_present
         ),
     }
-    return {"paths": artifacts, "exists": exists, "markers": stage_markers}
+    return {**files, "markers": stage_markers}
 
 
 def _mark_last_tool(state: Dict[str, Any], tool_name: str, result_status: Optional[str] = None) -> None:
@@ -12557,7 +12568,9 @@ def _sync_task_runtime_from_state(state: Dict[str, Any]) -> None:
 
     run_dir = state.get("run_dir")
     if isinstance(run_dir, str) and run_dir.strip() and current_task_id:
-        discovered = _discover_core_artifacts(run_dir.strip())
+        # A status update uses file existence only. Stage decisions still
+        # read the complete goal and evaluate the current stage markers.
+        discovered = _core_artifact_files(run_dir.strip())
         entry = task_artifacts.get(current_task_id)
         if not isinstance(entry, dict):
             entry = {}
@@ -31570,7 +31583,7 @@ def _native_export_catalog(state: Dict[str, Any], run_dir: str, task_id: str) ->
             if table.is_relative_to(task_root.resolve()) and table.is_file():
                 catalog["comparison_table_csv"] = str(table)
         return catalog
-    artifacts = _discover_core_artifacts(str(producer))["paths"]
+    artifacts = _core_artifact_paths(str(producer))
     from .requested_artifacts import NATIVE_EXPORT_FORMATS
     catalog = {key: artifacts[key] for key in NATIVE_EXPORT_FORMATS if key in artifacts}
     if "generated_aso_set_json" in artifacts:
