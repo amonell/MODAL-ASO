@@ -3,6 +3,7 @@ from copy import deepcopy
 import pytest
 
 from aso_agents.shortlist_evidence import citation
+from aso_agents import shortlist_facts as facts
 from aso_agents.shortlist_facts import resolve_citations
 
 ROOT = "/contexts/0/"
@@ -59,6 +60,81 @@ def test_use_saved_array_without_fabricating_a_scalar_or_a_gene_count():
     current["facts"][GENES] = "X1,X2"
     assert resolve(current, [BINS, ARRAY]) == [BINS, ARRAY]
     assert resolve(current, [BINS]) == [BINS, GENES]
+
+
+def test_report_joins_saved_labels_and_location_counts_without_guessing_gene_coverage():
+    first = entry("first", "A1", 1)
+    first["facts"].update({GENES: "A1,A2", ARRAY: ["A2", "A1"]})
+    second = entry("other", "B1", 7)
+    del second["facts"][GENES]
+    second["facts"][BINS][0] = 2
+    second["row_indices"].append(8)
+    second["facts"].update({k.replace("/0/", "/1/"): v for k, v in entry("z", "K1", 3)["facts"].items()})
+    rows = [first, second]
+    before = deepcopy(rows)
+    data = facts.screening_context(rows)["exact_match_annotations"]
+    assert data["first"] == [dict(context=0, reported_loci=1, source=GENES, listed_labels=["A1", "A2"])]
+    assert data["other"] == [
+        dict(context=0, reported_loci=2, source=ARRAY, listed_labels=["B1"]),
+        dict(context=1, reported_loci=1, source=GENES.replace("/0/", "/1/"), listed_labels=["K1"]),
+    ]
+    assert before == rows
+
+
+def test_long_lists_retain_a_pointer_without_duplication_or_claiming_an_empty_list():
+    row = entry("a", "unused", 2)
+    del row["facts"][GENES]
+    row["facts"][ARRAY] = [f"Label{i}" for i in range(200)]
+    item, = facts.screening_context([row])["exact_match_annotations"]["a"]
+    assert item == dict(context=0, reported_loci=1, source=ARRAY)
+    assert len(citation(row, item["source"])["value"]) == 200
+
+
+def test_labels_stay_out_of_ranking_and_do_not_replace_evidence_on_source_pages(tmp_path, monkeypatch):
+    from aso_agents import shortlist_evidence, shortlist_paging, shortlist_review
+    from test_shortlist_review import model, pool, run
+
+    rows = pool(1)
+    rows[0]["source_annotations"] = {"Off_target_genes_by_mismatch": {"0mm": ["A1", "A2"]}}
+    rows[0]["candidate_assessment"]["off_target"].update(
+        unit="loci", counts_by_mismatch=[1, 0, None], status="complete_within_declared_scope",
+        search_status="complete", mismatch_budget=1)
+    key, = shortlist_evidence.evidence_catalog(rows)
+    observed = []
+
+    def capture(role, payload, schema):
+        if "exact_match_annotations" in payload:
+            observed.append(role)
+            assert payload["exact_match_annotations"][key][0]["listed_labels"] == ["A1", "A2"]
+        return model(role, payload, schema)
+
+    monkeypatch.setattr(shortlist_review, "_model_call", capture)
+    _, _, report = run(rows, tmp_path, {"candidate_limit": 1})
+    assert report["status"] == "completed"
+    assert observed == ["explain", "audit"]
+    full = shortlist_evidence.evidence_catalog(rows)[key]
+    draft = dict(summary="Summary.", size_reason="Requested.", recommendations=[dict(candidate_id=key)])
+    batch = list(shortlist_paging.source_audit_requests(full, {}, draft))
+    assert batch
+    for page in batch:
+        assert page["exact_match_annotations"][key][0]["source"] == ARRAY
+        assert page["record_count"] == len(page["records"])
+        assert all("exact_match_annotations" not in record for record in page["records"])
+        for role in ("explain", "audit", "evidence_audit", "repair"):
+            cue = shortlist_review._request_instructions(role, page)
+            assert "exact_match_annotations" in cue and "gene labels" in cue
+            assert "exact_match_annotations" not in shortlist_review._request_instructions(role, {})
+
+
+@pytest.mark.parametrize("updates", [
+    {GENES: "unknown", ARRAY: ["unknown"]}, {GENES: "A1", ARRAY: ["B1"]},
+    {GENES: "   ", ARRAY: None}, {SCREEN + "search_status": "failed"}, {BINS: [False]}, {BINS: [0]},
+    {SCREEN + "unit": "genes"}, {SCREEN + "status": "partial"}, {SCREEN + "incomplete_reasons": ["capped"]},
+])
+def test_missing_conflicting_or_incommensurate_records_supply_no_annotation_guide(updates):
+    row = entry("x", "A1", 1)
+    row["facts"].update(updates)
+    assert "exact_match_annotations" not in facts.screening_context([row])
 
 
 @pytest.mark.parametrize(

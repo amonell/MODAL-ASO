@@ -561,10 +561,10 @@ def _panel_offsets(key, panel_numbers, geometry):
 def source_audit_requests(entry, context, draft, *, panel_numbers=None, explanation_scope=None,
                           binding_geometry=None):
     """Each page checks the same frozen draft, independent of every other page."""
-    from .shortlist_facts import audit_row_context, match_count_context, weighted_score_context
+    from .shortlist_facts import audit_row_context, screening_context
     scope = _audit_panel_context(entry['id'], draft, panel_numbers, explanation_scope)
     scope.update(_panel_offsets(entry['id'], panel_numbers, binding_geometry))
-    counts = {**match_count_context([entry]), **weighted_score_context([entry])}
+    counts = screening_context([entry])
     records = review_fragments(entry['facts'])
     pages = evidence_pages(records)
     identity = audit_row_context(entry) if len(pages) > 1 else {}

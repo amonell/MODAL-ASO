@@ -1,7 +1,11 @@
 """Source-backed phrases for exact quantities in a recommendation."""
+import json
 import re
 
 from .shortlist_evidence import _leaves, fact_value
+
+
+INLINE_CITATION_CHARACTERS = 512
 
 
 _SITE_SOURCE = re.compile(
@@ -685,13 +689,37 @@ def _exact_match_sources(entry, paths):
                 continue
             names = value.split(',') if isinstance(value, str) else value
             if (not isinstance(names, list) or not names or any(
-                    not isinstance(n, str) or n.strip().lower() in ('', '.', 'na', 'n/a', 'nan', 'none', 'null')
+                    not isinstance(n, str) or n.strip().lower() in ('', '.', 'na', 'n/a', 'nan', 'none', 'null', 'unknown')
                     for n in names)):
                 break
             sources[source] = frozenset(n.strip() for n in names)
         else:
             if len(set(sources.values())) == 1:
                 yield next(iter(sources))
+
+
+def screening_context(entries):
+    """Attach the exact bin's own labels to its count, never to a neighboring candidate."""
+    entries = list(entries)
+    result = {**match_count_context(entries), **weighted_score_context(entries)}
+    for entry in entries:
+        facts = entry['facts']
+        for index in range(len(entry.get('row_indices', []))):
+            screen = f'/contexts/{index}/candidate_assessment/off_target/'
+            if facts.get(screen + 'unit') != 'loci':
+                continue
+            counts = screen + 'counts_by_mismatch'
+            source = next(_exact_match_sources(entry, [counts]), None)
+            if not source:
+                continue
+            item = {'context': index, 'reported_loci': int(facts[counts][0]), 'source': source}
+            # Keep the citation for long lists without repeating them on every page.
+            value = facts[source]
+            labels = value.split(',') if isinstance(value, str) else value
+            if len(json.dumps(labels)) <= INLINE_CITATION_CHARACTERS:
+                item['listed_labels'] = [label.strip() for label in labels]
+            result.setdefault('exact_match_annotations', {}).setdefault(entry['id'], []).append(item)
+    return result
 
 
 def resolve_citations(item, catalog, expand_reference, reference_ids, *, overview_links=None):
