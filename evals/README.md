@@ -6,6 +6,8 @@ Run a candidate MODAL-ASO checkout against 62 requests. Each request has a versi
 
 Group related changes into one release candidate. Start with the offline tests for the code you changed. When possible, replay a saved example that exposed the bug and check an example that already worked. These checks cost no provider credits.
 
+Run `python -m pytest -q tests/test_runtime_sources.py` to check the packaged Python files for missing global names, duplicate functions and unreachable statements. This quick check also covers code paths that only run when a user resumes a request or exports a table.
+
 If a fix depends on live model behavior, select just the affected cases. After the provider setup below, a change to missing input handling could use one complete request and one with missing data.
 
 ```bash
