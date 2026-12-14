@@ -10,11 +10,15 @@ Start in an empty directory after [installing the software](installation.md). Ea
 modal-aso plan example --out scored.json
 modal-aso plan inspect scored.json
 modal-aso plan export scored.json --site event --direction increase --minimum-delta 0.10 --protect protected 0.05 --out plan.json
-modal-aso plan validate plan.json
+modal-aso plan validate plan.json --coverage
 modal-aso plan run plan.json --out result.json
 ```
 
 The inspection shows four input rows. Three have a measurement for `event` and two have a measurement for `protected`. The plan asks whether a change reaches +0.10 at `event` and stays within ±0.05 at `protected`. Those numbers illustrate the interface. Choose criteria for your own analysis separately.
+
+Look at `measurement_coverage` in the validation output. Two rows have all the
+measurements this plan needs. Only one passes the criteria. You can check coverage
+before writing a result file or read the same counts in `result.json`.
 
 Open `result.json` and find `decisions`. Each entry refers to the original one-based input row. Follow the two recorded values in each column below, in deletion and replacement order.
 
@@ -39,8 +43,31 @@ The second result still counts three rows with a measured primary site. It conta
 1. Confirm the intended RNA change, species, assembly, transcript accession and version, strand and site labels in the original report. Check which predictor and perturbation produced each recorded value. A site label alone cannot establish these details.
 2. Run `modal-aso plan inspect /path/to/scored_tiles.json` on the saved JSON table with a `rows` array. Choose labels exactly as listed. The command reports how many rows have at least one finite value at each site. The reader streams one row at a time. A run keeps the smaller decision records in memory and stages the selected rows on disk. Allow disk space for the output.
 3. Export a new plan with the file path, primary label, `increase` or `decrease`, and the desired minimum. Repeat `--protect LABEL BOUND` for each required preservation check. Omitting `--protect` requests no additional site checks. The minimum defaults to 0.02 if omitted.
-4. Validate the plan before running it. It refers to the scored table relative to the plan's directory and records its SHA-256 digest. After editing the table, export a new plan. The output includes the plan, its digest, row decisions and the original qualifying rows in input order.
+4. Check the file with `modal-aso plan validate plan.json --coverage`. The plan refers to the scored table relative to the plan's directory and records its SHA-256 digest. After editing the table, export a new plan. The output of `plan run` includes the plan, its digest, row decisions and the original qualifying rows in input order.
 5. Compare the result with the original report and resolve any differences before drawing conclusions. The command evaluates the explicit criteria and the saved shared-context check. It does not reconstruct the controller's adaptive threshold search, ranking, chemistry checks or later review.
+
+## Can one row support all the checks?
+
+A valid plan can have zero rows with all the required measurements. For example,
+one row might have measurements only at the primary site and another only at the
+protected site. Changing the thresholds cannot supply those missing observations.
+
+`measured_rows_by_site` counts a row if either value at the site is available.
+`measurement_coverage.rows_with_required_values_by_site` uses the plan's rules.
+It requires at least one value at the primary site and both at each protected site.
+`rows_with_all_required_values` counts rows meeting those requirements together.
+A recorded zero counts as a value. Skipped rows supply no values.
+
+| Coverage status | Meaning |
+|---|---|
+| `complete` | Every row has the required measurements. |
+| `partial` | Some rows have every required measurement. |
+| `no_joint_measurements` | Each site has the required measurements somewhere, but no row has them all. |
+| `missing_site_measurements` | At least one site never has the required measurements. See `sites_missing_required_values`. |
+
+Coverage describes what the table contains. The separate row decisions apply the
+thresholds and shared context check. Omit `--coverage` to keep the original
+validation output.
 
 ## How to read the checks
 
