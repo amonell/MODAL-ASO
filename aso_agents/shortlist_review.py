@@ -62,7 +62,7 @@ unwrap $literal as data. Use the original field names, values and evidence
 paths for citations. These storage references are local to the input.
 '''
 _IMPLEMENTATION_FINGERPRINT = {name: digest((Path(__file__).parent / name).read_text()) for name in (
-    'response_context.py', 'shortlist_workers.py',
+    'response_context.py', 'shortlist_workers.py', 'shortlist_measurements.py',
     'shortlist_review.py', 'shortlist_evidence.py', 'shortlist_paging.py', 'shortlist_query.py',
     'shortlist_exploration.py', 'shortlist_facts.py', 'report_attributes.py', 'candidate_presentation.py',
     'exon_nomenclature_context.py', 'exon_identity_clarification.py', 'curated_exon_nomenclature.py', 'report_exon_names.py',

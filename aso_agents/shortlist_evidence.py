@@ -11,6 +11,7 @@ import math
 import sys
 
 from .candidate_presentation import molecule_key
+from .shortlist_measurements import measurement_context
 
 
 def digest(value):
@@ -341,7 +342,8 @@ def compact_packet(entries, *, citation_numbers=False, include_overviews=False):
     Paths with identical value vectors are aliases, so nested copies of the
     same measurement occupy one column. Citations use the original paths.
     """
-    entries = _comparison_entries(entries)
+    original_entries = list(entries)
+    entries = _comparison_entries(original_entries)
     ids = [entry['id'] for entry in entries]
     positions = {key: index for index, key in enumerate(ids)}
     facts, reference_number = [], 0
@@ -370,7 +372,8 @@ def compact_packet(entries, *, citation_numbers=False, include_overviews=False):
         else:
             fact = {**group, 'values_in_id_order': [values.get(k) for k in ids]}
         facts.append(fact)
-    return {'ids': ids, **_paging_scope(entries), **({'candidate_overviews': [
+    return {'ids': ids, **_paging_scope(entries), **measurement_context(original_entries, entries, ids),
+            **({'candidate_overviews': [
                 {'id': entry['id'], 'antisense_5to3': entry['identity'][0], 'contexts': entry['overview']}
                 for entry in entries]} if include_overviews else {}), 'facts': facts,
             'reading_guide': 'paths maps short citation IDs to exact saved evidence paths. Cite the short IDs. '
@@ -459,7 +462,8 @@ def screening_packet(entries, *, include_provenance=False, local_ids=True):
     provenance. All measurements, conditions, constraints, chemistry, match
     identities, uncertainty and unrecognized future attributes remain available.
     """
-    entries = _comparison_entries(entries)
+    original_entries = list(entries)
+    entries = _comparison_entries(original_entries)
     projected = entries if include_provenance else [{**entry, 'facts': _decision_facts(entry)} for entry in entries]
     packet = compact_packet(projected)
     facts = [{'paths': list(fact['paths'].values()),
@@ -523,7 +527,8 @@ def screening_packet(entries, *, include_provenance=False, local_ids=True):
         if label in labels:
             label = min(paths, key=len)
         labels.append(label)
-    return {'ids': ids, **_paging_scope(entries, ids), 'shared_facts': shared,
+    return {'ids': ids, **_paging_scope(entries, ids), **measurement_context(original_entries, projected, ids),
+        'shared_facts': shared,
         'fields': dict(zip(labels, columns)),
         'rows': [{'id': key, 'values': {labels[j]: column[i] for j, column in enumerate(values)
                   if str(j) not in availability or i in availability[str(j)]}}

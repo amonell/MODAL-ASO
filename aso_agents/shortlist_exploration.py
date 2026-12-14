@@ -353,7 +353,8 @@ def _session(phase, payload, index, directory, configuration):
     from jsonschema import Draft7Validator
     from .shortlist_review import RUBRIC, _instructions
     basis = {name: digest((Path(__file__).parent/name).read_text()) for name in
-             ('shortlist_exploration.py', 'shortlist_query.py', 'shortlist_evidence.py', 'report_attributes.py')}
+             ('shortlist_exploration.py', 'shortlist_query.py', 'shortlist_evidence.py',
+              'shortlist_measurements.py', 'report_attributes.py')}
     key = digest({'version': VERSION, 'phase': phase, 'payload': payload, 'configuration': configuration,
                   'implementation': basis, 'rubric': digest(RUBRIC),
                   'membership_instructions': digest(_instructions('membership_confirmation')),
