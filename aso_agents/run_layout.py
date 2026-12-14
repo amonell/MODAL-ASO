@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, Iterable, Iterator, List, Optional, Sequence, Tuple, Union
+from typing import Any, Dict, Iterator, List, Optional, Sequence, Set, Tuple, Union
 
 RunDir = Union[str, Path]
 
@@ -338,6 +338,29 @@ def resolve_run_path(run_dir: RunDir, *parts: str) -> Path:
 def resolve_run_file(run_dir: RunDir, *parts: str) -> Optional[Path]:
     path = resolve_run_path(run_dir, *parts)
     return path if path.exists() else None
+
+
+def glob_run_paths(run_dir: Any, pattern: str) -> List[Path]:
+    """Find outputs in both current and earlier run layouts, once per path."""
+    root = Path(run_dir).expanduser()
+    parts = Path(pattern).parts
+    patterns = [pattern]
+    if parts:
+        mapped = canonical_relparts(*parts)
+        if mapped:
+            mapped_pattern = str(Path(*mapped))
+            if mapped_pattern not in patterns:
+                patterns.append(mapped_pattern)
+    matches: List[Path] = []
+    seen: Set[str] = set()
+    for item in patterns:
+        for path in root.glob(item):
+            key = str(path)
+            if key in seen:
+                continue
+            seen.add(key)
+            matches.append(path)
+    return matches
 
 
 def relative_run_path(run_dir: RunDir, path: Union[str, Path]) -> str:
