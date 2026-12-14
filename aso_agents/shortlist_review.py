@@ -22,6 +22,7 @@ from .shortlist_workers import REVIEW_WORKERS as MAX_WORKERS, review_entries
 from .shortlist_timing import ReviewTiming, timed_component
 from .shortlist_reference_review import ReferenceConflict, check_empty_comparison, unresolved_review
 from .shortlist_comparisons import check_numeric_claim
+from . import shortlist_endings
 from .shortlist_citation_repair import INSTRUCTIONS as CITATION_INSTRUCTIONS, SourceCheck, apply_sources
 from .shortlist_prose import UNCHANGED, prose_issue as _prose_issue, style_notes
 from .overview_sources import attach_overview_sources
@@ -791,6 +792,8 @@ def _request_instructions(kind, payload):
     if kind == 'repair' and payload.get('repair_mode') == 'wording':
         return _instructions('wording')
     instructions = _instructions(kind)
+    if kind == 'repair' and shortlist_endings.ending_options(payload):
+        instructions += shortlist_endings.INSTRUCTIONS
     if kind == 'evidence_audit' and payload.get('panel_genomic_offsets'):
         instructions += '''
 For distances between these two panel members, panel_genomic_offsets gives
@@ -862,6 +865,9 @@ def _model_call(kind, payload, schema):
             return [replace_ids(child) for child in value]
         return _replace_identifiers(value, aliases) if isinstance(value, str) else value
     wire_payload = replace_ids(payload) if kind == 'rank' else payload
+    if kind == 'repair' and (endings := shortlist_endings.ending_options(payload)):
+        schema = shortlist_endings.editing_schema(schema, endings)
+        wire_payload = {**wire_payload, 'output_schema': schema, 'unchanged_endings': endings}
     if kind in {'audit', 'evidence_audit'}:
         # New auditors provide a disposition for every finding. Legacy
         # unclassified findings take the conservative repair path on replay.
@@ -997,6 +1003,15 @@ def _prior_summary_errors(candidate, attempts, schema, check):
     return []
 
 
+def _request_draft(kind, request, schema):
+    submitted, metadata = _model_call(kind, request, schema)
+    if kind == 'repair':
+        response = shortlist_endings.apply_openings(submitted, shortlist_endings.ending_options(request))
+        if response is not submitted:
+            return response, metadata, {'editor_submission': submitted}
+    return submitted, metadata, {}
+
+
 @timed_component
 def _call(kind, payload, schema, check, directory, configuration):
     """Repair boundedly; only verified successful components are reused."""
@@ -1107,9 +1122,9 @@ def _call(kind, payload, schema, check, directory, configuration):
                         errors = _validate(response, schema, check)
                         record['response'] = response
             elif focused:
-                revision, metadata = _model_call(kind, focused, schema)
+                revision, metadata, original = _request_draft(kind, focused, schema)
                 ids = focused['repair_candidate_ids']
-                record = {'candidate_revision': revision, 'repair_candidate_ids': ids,
+                record = {**original, 'candidate_revision': revision, 'repair_candidate_ids': ids,
                           'request_sha256': digest(focused)}
                 errors = _validate(revision, schema, lambda _: [])
                 if not errors:
@@ -1123,9 +1138,9 @@ def _call(kind, payload, schema, check, directory, configuration):
                         errors = _validate(response, schema, check)
                         record['response'] = response
             else:
-                response, metadata = _model_call(kind, request, schema)
+                response, metadata, original = _request_draft(kind, request, schema)
                 errors = _validate(response, schema, check)
-                record = {'response': response}
+                record = {**original, 'response': response}
                 if has_ranking and errors and _only_summary_too_long(response, schema):
                     # All other fields have valid shapes. Check membership and
                     # the *original* criterion before authorizing a prose edit.

@@ -217,6 +217,20 @@ to the relevant fields and checks the revised draft against the evidence.
 If a provider interrupts the audit, the review stays pending and can resume
 from the saved draft.
 
+### How can an editor keep a qualification in a short field?
+
+If a suggested correction is too long, the editor can revise the opening
+and keep the closing sentences. This option appears only when the draft
+and every suggested text correction for that entry and field end with
+exactly the same sentences. The editor sees the remaining character count
+and must explicitly choose the ending. It can supply a complete replacement
+instead if the evidence calls for one.
+
+The software joins the two parts before checking the full text, citations
+and character limit. A shared sentence receives no automatic approval.
+When an ending is reused, the component receipt retains the editor's
+original submission under `editor_submission` as well as the assembled text.
+
 ### Measure review time
 
 Each review invocation that starts work writes a timing receipt under
