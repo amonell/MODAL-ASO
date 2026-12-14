@@ -97,7 +97,10 @@ empty issues list when this page provides no concrete correction. Classify its
 selection_impact. A text_only finding needs the corrected field sentence and the
 specific original source_paths in the cited records. For evidence affecting
 membership use reconsider or uncertain, with replacement=null. Each change is
-independently audited again. Return only the required JSON object.
+independently audited again. Fit each corrected candidate field within 450 characters,
+size_reason within 500 characters and summary within 900 characters. Keep the
+supported limitations when shortening a correction. Report every material issue
+even if the suggested wording is hard to shorten. Return only the required JSON object.
 """
 
 AUDIT_SCHEMA = {'type': 'object', 'additionalProperties': False,

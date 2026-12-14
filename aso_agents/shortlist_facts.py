@@ -373,11 +373,49 @@ def _proposed_fields(response):
                     yield owner, field, item.get(field)
 
 
+def _shared_edit_sentences(payload, over_limit):
+    """Find wording common to the draft and every proposed edit of the same field."""
+    if payload.get('repair_mode') != 'evidence':
+        return []
+    affected = {(r['candidate_id'], r['field']) for r in over_limit
+                if r['source'] == 'review_corrections'}
+    if not affected:
+        return []
+    edits = payload.get('review_corrections')
+    if not isinstance(edits, list):
+        return []
+
+    def sentences(text):
+        if not isinstance(text, str) or has_fact_marker(text):
+            return []
+        return [part for part in re.split(r'(?<=[.!?])\s+', text.strip()) if part.endswith(('.', '!', '?'))]
+
+    result = []
+    for owner, field, previous in _proposed_fields(payload.get('previous_draft')):
+        if not isinstance(owner, str) or not isinstance(field, str) or (owner, field) not in affected:
+            continue
+        if not isinstance(previous, str) or len(previous) > FIELD_LIMIT:
+            continue
+        changes = [issue for issue in edits if isinstance(issue, dict)
+                   and issue.get('candidate_id') == owner and issue.get('field') == field]
+        if not changes or any(issue.get('selection_impact') != 'text_only' for issue in changes):
+            continue
+        shared = sentences(previous)
+        for issue in changes:
+            proposed = set(sentences(issue.get('replacement')))
+            shared = [line for line in shared if line in proposed]
+            if not shared:
+                break
+        text = ' '.join(shared)
+        if text and len(text) < FIELD_LIMIT - 1:
+            result.append({'candidate_id': owner, 'field': field, 'text': text,
+                           'other_characters_if_kept': FIELD_LIMIT - len(text) - 1})
+    return result
+
+
 def phrase_space(payload):
     """Advise writers about displayed lengths. Never alter or approve their evidence."""
-    phrases = payload.get('verified_phrases')
-    if not phrases:
-        return {}
+    phrases = payload.get('verified_phrases') or {}
     sizes = {handle: len(fact['text']) for handle, fact in phrases.items()}
     result = {'field_limit': FIELD_LIMIT, 'characters_by_handle': sizes}
 
@@ -399,14 +437,14 @@ def phrase_space(payload):
                  ('previous_response', payload.get('previous_response')))
     for source, response in proposals:
         for owner, field, value in _proposed_fields(response):
-            if field not in _EXPLANATION_FIELDS or not isinstance(value, str):
+            if not isinstance(owner, str) or not owner or field not in _EXPLANATION_FIELDS or not isinstance(value, str):
                 continue
             text = _canonical_handles(value)
             handles = _FACT_HANDLE.findall(text)
-            if not own(owner, handles) or has_fact_marker(_FACT_HANDLE.sub('', text)):
+            if (handles and not own(owner, handles)) or has_fact_marker(_FACT_HANDLE.sub('', text)):
                 continue
             used = sum(sizes[h] for h in handles)
-            if text.lstrip().startswith(handles[0]):
+            if handles and text.lstrip().startswith(handles[0]):
                 first = phrases[handles[0]]['text']
                 used += len(_initial_capital(first)) - len(first)
             length = len(text) - sum(map(len, handles)) + used
@@ -415,7 +453,10 @@ def phrase_space(payload):
                     'source': source, 'candidate_id': owner, 'field': field,
                     'expanded_characters': length, 'shorten_by': length - FIELD_LIMIT,
                     'remaining_for_other_text': FIELD_LIMIT - used})
-    return result
+    shared = _shared_edit_sentences(payload, result.get('over_limit', []))
+    if shared:
+        result['shared_sentences'] = shared
+    return result if phrases or result.get('over_limit') else {}
 
 
 def render_phrases(item, phrases):

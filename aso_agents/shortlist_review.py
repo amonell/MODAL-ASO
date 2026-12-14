@@ -587,6 +587,11 @@ citations. Cite an exact value, not a group of measurements.
 Supply summary and size_reason only when repair_panel is true; otherwise
 both must be null. The host preserves all other recommendations exactly. Make the
 smallest factual correction that resolves the issues; avoid introducing new claims.
+When phrase_space includes shared_sentences, each passage occurs in the previous
+field and all its suggested corrections. Preserve the supported limitations when
+shortening the text. other_characters_if_kept is the room left for the rest of
+the field after that passage and a space. Shorten repeated details first.
+Shared wording is not evidence. Check each claim against the supplied records.
 Use checked_field_observations to replace the specific unsupported statements.
 For a wording repair, keep the relevant observation in one direct sentence.
 Omit local rank commentary and explanations of why an irrelevant metric was set
