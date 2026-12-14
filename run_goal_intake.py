@@ -14418,80 +14418,13 @@ def _run_splice_strategy_routing(
     return summary
 
 
-def _normalize_excel_key(value: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "_", (value or "").strip().lower()).strip("_")
-
-
-def _collect_excel_columns(rows: List[Dict[str, Any]]) -> List[str]:
-    ordered: List[str] = []
-    seen: Set[str] = set()
-    for row in rows:
-        for key in row.keys():
-            if key not in seen:
-                seen.add(key)
-                ordered.append(key)
-    return ordered
-
-
 def _write_aso_excel(
     rows: List[Dict[str, Any]],
     output_path: str,
     sheet_groups: Optional[List[Tuple[str, List[str]]]] = None,
 ) -> Tuple[Optional[str], Optional[str]]:
-    if not rows:
-        return None, "excel_no_rows"
-    try:
-        import openpyxl
-    except Exception as exc:
-        return None, f"excel_dependency_missing: {exc}"
-
-    header = _collect_excel_columns(rows)
-    if not header:
-        return None, "excel_no_columns"
-
-    norm_map = {_normalize_excel_key(col): col for col in header}
-    workbook = openpyxl.Workbook()
-    workbook.remove(workbook.active)
-    from aso_agents.excel_values import LosslessExcelValues
-    long_values = LosslessExcelValues(workbook, header, ['All', *(name for name, _ in (sheet_groups or []))])
-
-    def _write_sheet(sheet_name: str, columns: List[str]) -> None:
-        if not columns:
-            return
-        safe_name = sheet_name[:31] if sheet_name else "Sheet"
-        worksheet = workbook.create_sheet(title=safe_name)
-        worksheet.append(columns)
-        def _cell_value(value: Any) -> Any:
-            if value is None:
-                return ""
-            if isinstance(value, (str, int, float, bool)):
-                return value
-            try:
-                return json.dumps(value, ensure_ascii=True)
-            except Exception:
-                return str(value)
-        for row_index, row in enumerate(rows):
-            long_values.append(worksheet, row_index, columns, [_cell_value(row.get(col, "")) for col in columns])
-        worksheet.freeze_panes = "A2"
-
-    _write_sheet("All", header)
-    if sheet_groups:
-        for name, cols in sheet_groups:
-            resolved: List[str] = []
-            for col in cols:
-                actual = norm_map.get(_normalize_excel_key(col))
-                if actual and actual not in resolved:
-                    resolved.append(actual)
-            if resolved:
-                _write_sheet(name, resolved)
-
-    long_values.finish()
-
-    try:
-        workbook.save(output_path)
-    except Exception as exc:
-        return None, f"excel_write_failed: {exc}"
-    return output_path, None
+    from aso_agents.excel_values import write_rows_excel
+    return write_rows_excel(rows, output_path, sheet_groups)
 
 
 def _write_tiles_excel_from_json(json_path: str) -> Tuple[Optional[str], Optional[str]]:

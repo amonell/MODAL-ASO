@@ -3,9 +3,9 @@
 from copy import deepcopy
 import json
 from pathlib import Path
-import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from .excel_values import column_key as _v2_excel_key, write_rows_excel
 from .input_rows import assessment_row_lookup
 from .report_rows import _summary_rel_path, _summary_text
 from .run_layout import canonical_run_path as _write_run_path, glob_run_paths as _glob_run_paths
@@ -155,10 +155,6 @@ _V2_EXCEL_IDENTITY_COLUMNS = {
 }
 
 
-def _v2_excel_key(value: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "_", (value or "").strip().lower()).strip("_")
-
-
 def _v2_excel_should_flatten_dict(key: str, value: Any) -> bool:
     if not isinstance(value, dict):
         return False
@@ -200,28 +196,6 @@ def _v2_excel_expand_row(row: Dict[str, Any]) -> Dict[str, Any]:
     return expanded
 
 
-def _v2_excel_columns(rows: List[Dict[str, Any]]) -> List[str]:
-    columns: List[str] = []
-    seen: Set[str] = set()
-    for row in rows:
-        for key in row.keys():
-            if key not in seen:
-                seen.add(key)
-                columns.append(key)
-    return columns
-
-
-def _v2_excel_cell_value(value: Any) -> Any:
-    if value is None:
-        return ""
-    if isinstance(value, (str, int, float, bool)):
-        return value
-    try:
-        return json.dumps(value, ensure_ascii=True)
-    except Exception:
-        return str(value)
-
-
 def _v2_excel_sheet_has_non_identity_columns(columns: List[str]) -> bool:
     for col in columns:
         normalized = _v2_excel_key(col)
@@ -236,51 +210,11 @@ def _write_v2_rows_excel(
     *,
     sheet_groups: Optional[List[Tuple[str, List[str]]]] = None,
 ) -> Tuple[Optional[str], Optional[str]]:
-    if not rows:
-        return None, "excel_no_rows"
-    try:
-        import openpyxl
-    except Exception as exc:
-        return None, f"excel_dependency_missing: {exc}"
+    def include_group(name, columns):
+        return name != "Splice" or _v2_excel_sheet_has_non_identity_columns(columns)
 
-    excel_rows = [_v2_excel_expand_row(row) for row in rows]
-    columns = _v2_excel_columns(excel_rows)
-    if not columns:
-        return None, "excel_no_columns"
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    workbook = openpyxl.Workbook()
-    workbook.remove(workbook.active)
-    norm_map = {_v2_excel_key(col): col for col in columns}
-    from .excel_values import LosslessExcelValues
-    long_values = LosslessExcelValues(workbook, columns, ['All', *(name for name, _ in (sheet_groups or []))])
-
-    def _write_sheet(sheet_name: str, sheet_columns: List[str]) -> None:
-        if not sheet_columns:
-            return
-        worksheet = workbook.create_sheet(title=(sheet_name or "Sheet")[:31])
-        worksheet.append(sheet_columns)
-        for row_index, row in enumerate(excel_rows):
-            long_values.append(worksheet, row_index, sheet_columns,
-                               [_v2_excel_cell_value(row.get(col, "")) for col in sheet_columns])
-        worksheet.freeze_panes = "A2"
-
-    _write_sheet("All", columns)
-    for sheet_name, requested_columns in sheet_groups or []:
-        resolved: List[str] = []
-        for col in requested_columns:
-            actual = norm_map.get(_v2_excel_key(col))
-            if actual and actual not in resolved:
-                resolved.append(actual)
-        if sheet_name == "Splice" and not _v2_excel_sheet_has_non_identity_columns(resolved):
-            continue
-        if resolved:
-            _write_sheet(sheet_name, resolved)
-    long_values.finish()
-    try:
-        workbook.save(output_path)
-    except Exception as exc:
-        return None, f"excel_write_failed: {exc}"
-    return str(output_path), None
+    expanded = [_v2_excel_expand_row(row) for row in rows]
+    return write_rows_excel(expanded, str(output_path), sheet_groups, include_group=include_group)
 
 
 def _load_v2_rows_json(path: Path) -> Tuple[List[Dict[str, Any]], Optional[str]]:

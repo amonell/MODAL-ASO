@@ -128,12 +128,11 @@ from .report_rows import (
     _summary_splice_site_label as _summary_splice_site_label,
     _summary_top_splice_rows as _summary_top_splice_rows,
 )
+from .excel_values import excel_cell_value as _v2_excel_cell_value, ordered_columns as _v2_excel_columns
 from .report_workbook import (
     _V2_EXCEL_SHEETS,
     _native_evaluation_table_rows,
     _provided_aso_export_rows,
-    _v2_excel_cell_value,
-    _v2_excel_columns,
     _v2_excel_expand_row as _v2_excel_expand_row,
     _v2_excel_has_splice_delta as _v2_excel_has_splice_delta,
     _write_v2_excel_outputs,

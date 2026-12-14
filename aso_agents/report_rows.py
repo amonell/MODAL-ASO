@@ -96,17 +96,9 @@ def _summary_run_request(run_dir: str) -> str:
         return ""
 
 
-def _summary_float(value: Any) -> Optional[float]:
-    if value in (None, "", [], {}):
-        return None
-    try:
-        return float(value)
-    except Exception:
-        return None
-
-
 def _summary_fmt_float(value: Any, digits: int = 4) -> str:
-    numeric = _summary_float(value)
+    from .splice_recommendations import finite_number
+    numeric = finite_number(value)
     return f"{numeric:.{digits}f}" if numeric is not None else "NA"
 
 
