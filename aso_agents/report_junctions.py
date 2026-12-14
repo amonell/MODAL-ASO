@@ -7,6 +7,7 @@ import json
 import math
 
 from .splice_prediction_records import explicitly_unscored
+from .splice_method_report import explorer_method
 
 
 def unscored_row(source):
@@ -30,6 +31,7 @@ def number(value):
 def junction_measurements(row, context, sites, name_site):
     source = {**(row.get('source_annotations') or {}), **row}
     skipped, _ = unscored_row(source)
+    method = explorer_method(source)
     entries = source.get('splice_site_deltas') or []
     if isinstance(entries, str):
         try:
@@ -53,6 +55,9 @@ def junction_measurements(row, context, sites, name_site):
                  'coordinate_system': '1based_inclusive',
                  'model': entry.get('model') or source.get('splice_model') or context.get('splice_model'),
                  'model_sha256': entry.get('model_sha256') or source.get('model_sha256')}
+        local = explorer_method(entry) if 'perturbation_model' in entry or 'splice_eval_backend' in entry else method
+        if local['predictor'] or any(local['operations']) or local['settings']:
+            scope['prediction_method'] = local
         if not reference or not scope['chrom'] or scope['position'] is None:
             # An unresolved identity stays local to its recorded response view.
             scope.update(unresolved_context=context['id'], recorded_label=label)
@@ -94,6 +99,10 @@ def junction_attributes(records):
                     'direction': 'higher', 'low': -1, 'high': 1, 'quantity': 'splice_delta',
                     'description': 'Change in use of this junction. Negative values mean reduced use; positive values mean increased use. Both simulations must be available.',
                     'reference_scope': measurement['scope'], 'values': [None] * len(records)}
+                method = measurement['scope'].get('prediction_method')
+                if method:
+                    parts = [method['predictor'], *method['labels'], method['settings']]
+                    catalog[key]['description'] += ' ' + '. '.join(p for p in parts if p) + '.'
             catalog[key]['values'][index] = measurement['mean']
     labels = defaultdict(list)
     for attr in catalog.values():

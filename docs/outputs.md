@@ -170,6 +170,19 @@ Check sequence_role before interpreting a source string. target_binding_sequence
 
 Read each predicted change with its transcript, site, prediction model and simulated perturbation. Deletion and masking can yield different estimates. A single site score cannot establish the measured change in exon inclusion.
 
+Open the details for a row to see how the two predictions were made. The browser keeps
+a measured zero visible. It shows **Unavailable** for a skipped calculation and excludes
+it from numeric filters. When two records for the same site disagree, inspect their
+separate values in the saved evidence.
+
+The selection CSV pairs `first_simulation` with `first_prediction` and
+`second_simulation` with `second_prediction`. A legacy field name ending in
+`_deletion` can contain an N-mask result. The export fills `deletion_prediction`
+only for a recorded span deletion. It leaves `replacement_prediction` blank unless
+the second simulation is a recorded replacement. If the same ASO has different
+methods across contexts, use the separate entries in `context_evidence_json`.
+The shared prediction cells stay blank even when the numbers happen to agree.
+
 ### Rank and evidence
 
 Rank orders the evaluated alternatives within the reported comparison. Panel membership records selection. Neither establishes experimental activity. A prediction or an untested hypothesis still needs validation.

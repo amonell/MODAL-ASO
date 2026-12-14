@@ -74,7 +74,7 @@ def render_splice_plan(context, ranked_targets):
                   "impair recognition; inclusion-promoting strategies require evidence for the relevant "
                   "regulatory or competing-site mechanism. The effect of each proposed molecule remains "
                   "to be established. See [Hua et al., 2007](https://doi.org/10.1371/journal.pbio.0050073).",
-                  "", "Deletion/replacement model perturbations are computational surrogates. They do "
+                  "", "The two sequence changes are computational surrogates. They do "
                   "not simulate ASO occupancy or establish experimental potency, isoform selectivity, "
                   "or successful preservation of another transcript."])
     return "\n".join(lines)

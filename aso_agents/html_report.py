@@ -1726,7 +1726,7 @@ def render_goal_intake_html(report_payload: Dict[str, Any]) -> str:
           repeat_hit_count_exact: "Alternate exact repeat loci",
           mean_splice_delta: "Selected-site mean delta",
           recommendation_note: "Prediction evidence",
-          exon_objective_evidence: "Exon-pair deltas (deletion / replacement)",
+          exon_objective_evidence: "Exon-pair changes (first / second simulation)",
         };
         if (Object.prototype.hasOwnProperty.call(labels, value)) {
           return labels[value];
@@ -3251,7 +3251,7 @@ def render_goal_intake_html(report_payload: Dict[str, Any]) -> str:
                 { label: "Source sequence role", sort: "text", value: (aso) => aso.sequence_role || "Unverified" },
                 { label: "Selected-site mean delta", sort: "number", value: (aso) => formatValue(aso.mean_splice_delta) },
                 { label: "Prediction evidence", sort: "text", value: (aso) => aso.recommendation_note || "Inspect the recorded site scores and route rationale." },
-                { label: "Exon-pair deltas (deletion / replacement)", sort: "text", value: (aso) => formatExonObjectiveEvidence(aso.exon_objective_evidence) },
+                { label: "Exon-pair changes (first / second simulation)", sort: "text", value: (aso) => formatExonObjectiveEvidence(aso.exon_objective_evidence) },
                 { label: "Score", sort: "number", value: (aso) => formatValue(aso.score) },
                 { label: "Start", sort: "number", value: (aso) => formatValue(aso.start) },
                 { label: "End", sort: "number", value: (aso) => formatValue(aso.end) },

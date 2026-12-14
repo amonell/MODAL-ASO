@@ -184,6 +184,7 @@ def site_name(label, sites):
 
 
 def safeguard_summary(row, sites):
+    from .splice_method_report import explorer_method
     assessment = row.get('candidate_assessment') or row.get('assessment') or {}
     reports = row.get('safeguard_report') or (assessment.get('splice_safeguards') or {}).get('reports') or []
     details, failures, unknown, passed, observed = [], [], 0, 0, 0
@@ -202,7 +203,8 @@ def safeguard_summary(row, sites):
         values = [number(guard.get(key)) for key in ('delta_deletion','delta_replacement')]
         if all(v is None for v in values):
             values = [number(v) for v in guard.get('values') or []]
-        simulations = [{'simulation': ('deletion', 'replacement')[i] if len(values) == 2 else f'simulation {i+1}',
+        method = explorer_method(guard if 'perturbation_model' in guard else source_row(row))
+        simulations = [{'simulation': method['labels'][i] if len(values) == 2 else f'simulation {i+1}',
                         'value': value} for i, value in enumerate(values)]
         values = [v for v in values if v is not None]
         if (guard.get('policy') or (guard.get('review') or {}).get('policy')) == 'observe':
@@ -363,11 +365,14 @@ def _record(row, context, sites, order, panel_rank=None, *, activity=()):
         'motifs':[f.get('rule_id') for f in (assessment.get('motifs') or {}).get('flags') or [] if isinstance(f,dict)]}
     from .report_attributes import flatten_attributes, common_attributes
     from .report_junctions import junction_measurements, unscored_row
+    from .splice_method_report import explorer_method
+    record['prediction_method'] = explorer_method(source) if values or context.get('site') else None
     skipped, reason = unscored_row(source)
     record['splice_message'] = str(reason or 'The splice prediction was unavailable.') if skipped else ''
     record['junction_measurements'] = junction_measurements(row, context, sites, site_name)
     primary = [m for m in record['junction_measurements'] if m['source_label'] == context.get('site')]
     if len(primary) == 1:
+        record['prediction_method'] = primary[0]['scope'].get('prediction_method', record['prediction_method'])
         record['effect'] = primary[0]['mean']
         record['predictions'] = [primary[0]['predictions'][mode] for mode in ('deletion', 'replacement')]
         if not skipped and primary[0]['status'] == 'conflicting_records':
@@ -519,7 +524,7 @@ def project_run(run_dir, *, goal=None, kind='design', request=None):
                 label += ' · ' + site_name(route,sites)
             context = {'id':context_id,'label':label,'program':program_id,'job':job_id,'site':route,'direction':direction,
                 'objective':_objective(program,goal.get('gene_symbol')),'metric':'Predicted splice effect' if route else 'Recorded ranking',
-                'metric_note':'Mean of the deletion and replacement simulations. Negative values mean reduced junction use; positive values mean increased use. Individual simulations remain in each ASO’s details. Panel numbers retain the original selection order.' if route else
+                'metric_note':'Mean of two simulations. Negative values mean reduced junction use. Positive values mean increased use. Open each ASO’s details for the predictor, method and individual values. Panel numbers retain the original selection order.' if route else
                     'Candidates follow the saved ordering within this design group. Each ASO’s details retain its selection evidence.',
                 'exons':[],'sites':[],'transcript':''}
             transcript = program.get('transcript_id') or goal.get('transcript_id')
