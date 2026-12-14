@@ -33,6 +33,7 @@ from aso_agents.ranking_contracts import gapmer_selection_key, gapmer_selection_
 from aso_agents.splice_recommendations import recommendation_sort_key, report_recommendation_fields
 from aso_agents.transcript_metadata import reference_annotation_flags, resolved_transcript_metadata
 from aso_agents.transcript_choice import (
+    automatic_choice_record, automatic_reference,
     RequestedTranscriptUnavailable, choice_text, cross_reference_matches, default_basis,
     existing_choice, genomic_span, locked_accession, provisional_listing_match, rule_choice, structure_matches_choice,
 )
@@ -12153,6 +12154,8 @@ def _select_locked_default_splice_context_transcript(
         if selected is None:
             selected = provisional_listing_match(transcripts, lock_value)
         if selected:
+            if automatic_reference(structured_goal):
+                return selected, automatic_choice_record(structured_goal)
             return selected, rule_choice(structured_goal, selected.get("versioned_id") or lock_value) or {
                 "method": "transcript_lock",
                 "confidence": "user_locked",
@@ -12175,7 +12178,13 @@ def _select_locked_default_splice_context_transcript(
             method = str(external_match.get("method") or "external_accession_xref")
             confidence = str(external_match.get("confidence") or "high")
             rationale = str(external_match.get("rationale") or "").strip()
-            if not rationale:
+            automatic = automatic_reference(structured_goal)
+            if automatic:
+                rationale = choice_text(selected.get("id"), {
+                    "selection_basis": "automatic_cross_reference",
+                    "requested_accession": automatic,
+                })
+            elif not rationale:
                 rationale = (
                     f"Resolved the user-locked reference accession {lock_value} "
                     f"to Ensembl transcript {selected.get('id')}."
@@ -12185,7 +12194,7 @@ def _select_locked_default_splice_context_transcript(
                 "confidence": confidence,
                 "rationale": rationale,
                 "reference_accession": lock_value,
-                "selection_basis": "supplied_cross_reference",
+                "selection_basis": "automatic_cross_reference" if automatic else "supplied_cross_reference",
                 "requested_accession": lock_value,
                 "exact_accession_verified": (
                     external_match.get("exact_accession_verified") is True
@@ -12446,7 +12455,7 @@ def _ensure_default_splice_context(
             record.setdefault("rationale", reason)
         match_records[tx_id] = record
         isoform_transcripts[tx_id]["match_info"] = deepcopy(record)
-        if record.get("selection_basis") == "supplied_cross_reference":
+        if record.get("selection_basis") in {"supplied_cross_reference", "automatic_cross_reference"}:
             isoform_transcripts[tx_id]["metadata"]["reference_accession_resolution"] = {
                 "requested_accession": requested_id, "method": record["method"], "transcript_id": tx_id,
                 "exact_accession_verified": record["exact_accession_verified"],
@@ -12505,7 +12514,7 @@ def _ensure_default_splice_context(
         "isoform_transcripts": _summarize_isoform_transcripts(isoform_transcripts, match_records),
         "resolved_transcript_strategy": {
             "mode": "default_splice_context",
-            "source": "user_locked" if locked_default else "resolver_inferred",
+            "source": "user_locked" if locked_default and not automatic_reference(structured_goal) else "resolver_inferred",
             "transcript_ids": sorted(
                 str(entry.get("transcript_id") or label)
                 for label, entry in isoform_transcripts.items()
@@ -26638,7 +26647,7 @@ def _recommend_transcript_for_splice_eval(
     user_request: str,
     allow_interactive: bool,
 ) -> Tuple[Optional[str], Optional[str]]:
-    """Obtain and (optionally) confirm a transcript ID for splice evaluation."""
+    """Return the transcript ID and the basis for a noninteractive choice."""
     def _normalize_choice(value: Optional[str]) -> Optional[str]:
         norm = _normalize_transcript_id(value)
         return norm if norm else None
@@ -26668,17 +26677,17 @@ def _recommend_transcript_for_splice_eval(
                 return tid
         return None
 
-    def _pick_canonical() -> Optional[str]:
+    def _pick_canonical() -> Tuple[Optional[str], str]:
         for entry in transcripts:
             if not isinstance(entry, dict):
                 continue
             if entry.get("is_mane_select") or entry.get("mane_select"):
-                return _normalize_choice(entry.get("id"))
+                return _normalize_choice(entry.get("id")), "automatic_mane_select"
         for entry in transcripts:
             if not isinstance(entry, dict):
                 continue
             if entry.get("is_canonical"):
-                return _normalize_choice(entry.get("id"))
+                return _normalize_choice(entry.get("id")), "automatic_canonical"
         # Longest fallback
         longest = None
         longest_len = -1
@@ -26696,7 +26705,7 @@ def _recommend_transcript_for_splice_eval(
             if length_val > longest_len:
                 longest_len = length_val
                 longest = tid
-        return _normalize_choice(longest)
+        return _normalize_choice(longest), "automatic_listed_length"
 
     # Build a descriptive label for web search / auto-match.
     isoform_label = None
@@ -26721,7 +26730,7 @@ def _recommend_transcript_for_splice_eval(
 
     recommended_id = None
     recommended_rationale = ""
-    canonical_id = _pick_canonical()
+    canonical_id, origin = _pick_canonical()
 
     if gene and isoform_label:
         try:
@@ -26739,13 +26748,15 @@ def _recommend_transcript_for_splice_eval(
             matched = _find_transcript_id(match_tid)
             if matched:
                 recommended_id = _normalize_choice(matched)
+                if recommended_id:
+                    origin = "automatic_description_match"
                 recommended_rationale = str(match.get("rationale") or "").strip()
 
     if not recommended_id:
         recommended_id = canonical_id
 
     if not allow_interactive:
-        return recommended_id or canonical_id, None
+        return recommended_id, origin if recommended_id else None
 
     print("\nTranscript recommendation for splice evaluation:")
     if recommended_id:

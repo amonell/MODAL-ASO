@@ -1902,6 +1902,8 @@ def _render_report_body(
 
 
 def _build_transcript_context(structured_goal: Dict[str, Any], final_payload: Dict[str, Any]) -> Dict[str, Any]:
+    from .transcript_choice import automatic_choice_record, automatic_reference, choice_text, reported_choice
+
     source = final_payload if isinstance(final_payload.get("isoform_transcripts"), dict) else structured_goal
     isoforms = source.get("isoform_transcripts") if isinstance(source.get("isoform_transcripts"), dict) else {}
     items: List[Dict[str, Any]] = []
@@ -1925,7 +1927,6 @@ def _build_transcript_context(structured_goal: Dict[str, Any], final_payload: Di
         if transcript_id in seen_transcript_ids:
             continue
         seen_transcript_ids.add(transcript_id)
-        from .transcript_choice import choice_text, reported_choice
         name, match_info = reported_choice(structured_goal, entry)
         planned = choice_text(name or transcript_id, match_info)
         parts = [f"{label}: {transcript_id}"]
@@ -1944,8 +1945,15 @@ def _build_transcript_context(structured_goal: Dict[str, Any], final_payload: Di
                 "curated_exon_nomenclature": (entry.get("metadata") or {}).get("curated_exon_nomenclature") or {},
             }
         )
+    automatic = automatic_reference(structured_goal)
+    if automatic and not isoforms and not items:
+        items.append({"label": "splice_reference", "transcript_id": automatic,
+                      "match_method": "reference_selected",
+                      "summary": choice_text(automatic, automatic_choice_record(structured_goal))})
     return {
-        "policy": _stringify(structured_goal.get("transcript_policy") or final_payload.get("transcript_policy")),
+        "policy": "agent_choice" if automatic else _stringify(
+            structured_goal.get("transcript_policy") or final_payload.get("transcript_policy")
+        ),
         "isoform_resolution_locked": bool(
             final_payload.get("isoform_resolution_locked") or structured_goal.get("isoform_resolution_locked")
         ),

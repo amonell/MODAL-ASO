@@ -34,6 +34,49 @@ def locked_accession(goal):
     return identifier.upper()
 
 
+_AUTOMATIC_ORIGINS = {
+    "automatic_splice_reference": "",
+    "automatic_description_match": "The transcript matcher linked the requested description to this record.",
+    "automatic_mane_select": "The reference list marked it as MANE Select.",
+    "automatic_canonical": "The reference list marked it as canonical and listed no MANE Select entry.",
+    "automatic_listed_length": "It had the largest reported length in the reference list.",
+}
+
+
+def remember_automatic_reference(goal, identifier, origin=None):
+    """Keep the selected reference stable without recording a user instruction."""
+    goal["transcript_policy"] = "agent_choice"
+    goal["transcript_lock"] = {
+        "kind": "explicit_id",
+        "value": identifier,
+        "source": origin if isinstance(origin, str) and origin in _AUTOMATIC_ORIGINS else "automatic_splice_reference",
+        "note": "MODAL-ASO selected the transcript for splice evaluation.",
+    }
+
+
+def automatic_reference(goal):
+    """Identify an internal reference pin, including older saved splice runs."""
+    lock = goal.get("transcript_lock")
+    if not isinstance(lock, dict):
+        return ""
+    source = lock.get("source")
+    legacy = (not source and lock.get("kind") == "explicit_id"
+              and lock.get("note") == "Transcript resolved for atomic splice evaluation.")
+    if not legacy and (not isinstance(source, str) or source not in _AUTOMATIC_ORIGINS):
+        return ""
+    try:
+        return locked_accession(goal)
+    except RequestedTranscriptUnavailable:
+        # A report cannot establish the origin of a conflicting identifier.
+        # The resolver still verifies the requested version independently.
+        return ""
+
+
+def automatic_choice_record(goal):
+    return {"method": "reference_selected", "selection_basis": "automatic_reference",
+            "origin": goal["transcript_lock"].get("source")}
+
+
 def structure_matches_choice(structure, entry, requested):
     """Check the fetched record independently of the lookup used to find it."""
     reference = str(entry["id"]).strip().upper()
@@ -237,6 +280,16 @@ def reported_choice(goal, entry):
     name = entry.get("versioned_id") or metadata.get("versioned_id") or entry.get("transcript_id") or entry.get("id")
     if info.get("method") in (None, "user_provided_transcript_id", "transcript_lock", "resolved_user_rule"):
         info = rule_choice(goal, name) or info
+    saved = automatic_reference(goal)
+    if saved and isinstance(name, str) and _ACCESSION.fullmatch(name):
+        if ((name.upper() == saved or name.upper().partition(".")[0] == saved)
+                and info.get("selection_basis") in (None, "supplied_id")):
+            info = automatic_choice_record(goal)
+        elif info.get("selection_basis") == "supplied_id" and info.get("requested_accession") == saved:
+            # Conflicting saved records cannot establish why this entry was used.
+            info = {"selection_basis": "unverified_rule"}
+        elif info.get("selection_basis") == "supplied_cross_reference" and info.get("requested_accession") == saved:
+            info = {**info, "selection_basis": "automatic_cross_reference"}
     return name, info
 
 
@@ -251,6 +304,12 @@ def choice_text(identifier, info):
     basis = info.get("selection_basis")
     first = info.get("initial_transcript")
     requested = info.get("requested_accession")
+    if basis == "automatic_reference":
+        origin = info.get("origin")
+        detail = _AUTOMATIC_ORIGINS.get(origin, "") if isinstance(origin, str) else ""
+        return f"MODAL-ASO selected transcript {identifier} automatically for this evaluation. {detail}".strip()
+    if basis == "automatic_cross_reference" and safe(requested):
+        return f"MODAL-ASO selected {requested} automatically. The reference linked it to transcript {identifier}."
     if basis == "requested_description":
         checked = info.get("checked_fields")
         fields = [value for key, value in _RULE_FIELDS.items() if isinstance(checked, list) and key in checked]
@@ -292,9 +351,13 @@ def choice_text(identifier, info):
 def choice_summary(goal):
     entries = goal.get("isoform_transcripts")
     if not isinstance(entries, dict):
-        return []
+        entries = {}
     lines = []
     used_default = False
+    selected = automatic_reference(goal)
+    if not entries and selected:
+        lines.append(choice_text(selected, automatic_choice_record(goal)))
+        used_default = True
     for entry in entries.values():
         if not isinstance(entry, dict):
             continue

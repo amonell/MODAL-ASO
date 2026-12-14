@@ -115,6 +115,122 @@ def test_missing_exon_information_names_fallback_without_claiming_ensembl_outage
     assert "canonical" not in info["rationale"]
 
 
+@pytest.mark.parametrize("legacy", [False, True])
+def test_software_reference_never_becomes_a_user_choice(sources, legacy):
+    data = goal(A + ".3")
+    if legacy:
+        data["transcript_lock"]["note"] = "Transcript resolved for atomic splice evaluation."
+    else:
+        from aso_agents.transcript_choice import remember_automatic_reference
+
+        data = goal()
+        remember_automatic_reference(data, A + ".3")
+    final = {}
+    result = intake._ensure_default_splice_context(data, final)
+    assert result["resolved_transcript_strategy"]["source"] == "resolver_inferred"
+    entry = result["isoform_transcripts"][A]
+    assert entry["transcript_id"] == A and entry["versioned_id"] == A + ".3"
+    assert entry["match_info"]["selection_basis"] == "automatic_reference"
+    assert "user_locked" not in json.dumps(entry["match_info"])
+    assert intake._select_primary_transcript(data)[0].partition(".")[0] == A
+    context = report_explainer._build_transcript_context(data, final)
+    assert context["policy"] == "agent_choice"
+    assert "automatically" in context["items"][0]["summary"]
+    text = report_explainer._build_design_output_summary_markdown(
+        {"structured_goal": data, "tiling": {"count": 2}}
+    )
+    assert "automatically" in text and A + ".3" in text and "tissue" in text
+    assert "request specified" not in text and "MANE Select" not in text
+
+
+@pytest.mark.parametrize("flags, match, expected, detail", [
+    ({"is_mane_select": True}, B, B, "requested description"),
+    ({"is_mane_select": True}, None, A, "MANE Select"),
+    ({"is_canonical": True}, None, A, "canonical"),
+    ({}, None, B, "largest reported length"),
+])
+def test_noninteractive_choice_saves_its_actual_basis(monkeypatch, flags, match, expected, detail):
+    from aso_agents.transcript_choice import choice_summary, remember_automatic_reference
+
+    data = goal()
+    listings = [{"id": A, "length": 10, **flags}, {"id": B, "length": 15}]
+    monkeypatch.setattr(intake, "list_transcripts", lambda **kw: {"transcripts": listings})
+    monkeypatch.setattr(intake, "auto_match_isoform_transcript",
+                        lambda *a, **kw: {"transcript_id": match, "rationale": "PRIVATE_MARKER"})
+    selected, origin = intake._recommend_transcript_for_splice_eval(
+        data, user_request="Use the listed product.", allow_interactive=False)
+    assert selected == expected
+    remember_automatic_reference(data, selected, origin)
+    text = choice_summary(data)[0]
+    assert expected in text and detail in text and "PRIVATE_MARKER" not in text
+    assert intake._select_primary_transcript(data)[0] == expected
+    assert report_explainer._build_transcript_context(data, {})["items"][0]["summary"] == text
+
+
+def test_automatic_reference_round_trip_without_an_isoform_catalog(tmp_path):
+    from aso_agents.transcript_choice import choice_summary, remember_automatic_reference
+
+    data = goal()
+    remember_automatic_reference(data, A + ".3")
+    pipeline_tools._save_goal_payload(str(tmp_path), {"request": "Choose the reference."}, data, {})
+    saved = json.loads(next(tmp_path.glob("**/structured_goal.json")).read_text())
+    assert saved["transcript_policy"] == "agent_choice"
+    assert saved["transcript_lock"]["source"] == "automatic_splice_reference"
+    assert intake._select_primary_transcript(saved) == (A + ".3", None)
+    assert A + ".3" in choice_summary(saved)[0]
+    item, = report_explainer._build_transcript_context(saved, {})["items"]
+    assert "automatically" in item["summary"] and item["transcript_id"] == A + ".3"
+
+
+def test_legacy_software_choice_keeps_the_saved_record_intact():
+    from aso_agents.transcript_choice import choice_summary
+
+    data = goal(A)
+    data["transcript_lock"]["note"] = "Transcript resolved for atomic splice evaluation."
+    data["isoform_transcripts"] = {A: {
+        "transcript_id": A, "versioned_id": A + ".3",
+        "match_info": {"method": "transcript_lock", "confidence": "user_locked",
+                       "selection_basis": "supplied_id", "requested_accession": A},
+    }}
+    original = deepcopy(data)
+    lines = choice_summary(data)
+    assert "automatically" in lines[0] and A + ".3" in lines[0]
+    assert "request specified" not in lines[0]
+    assert data == original
+    # The same label attached to a different record cannot establish attribution.
+    data["isoform_transcripts"][A]["versioned_id"] = B + ".3"
+    assert not any("automatically" in line for line in choice_summary(data))
+    assert not any("request specified" in line for line in choice_summary(data))
+
+
+def test_unknown_reference_source_cannot_be_rendered_as_an_explanation():
+    from aso_agents.transcript_choice import choice_summary, remember_automatic_reference
+
+    data = goal()
+    remember_automatic_reference(data, A + ".3", "UNREVIEWED_TEXT")
+    text = choice_summary(data)[0]
+    assert "automatically" in text and "UNREVIEWED_TEXT" not in text
+    data["transcript_lock"]["source"] = ["unexpected"]
+    assert not choice_summary(data)
+
+
+def test_missing_automatic_reference_does_not_claim_an_origin(monkeypatch):
+    monkeypatch.setattr(intake, "list_transcripts", lambda **kw: {"transcripts": []})
+    monkeypatch.setattr(intake, "auto_match_isoform_transcript", lambda *a, **kw: None)
+    assert intake._recommend_transcript_for_splice_eval(
+        goal(), user_request="Use the listed product.", allow_interactive=False
+    ) == (None, None)
+
+
+def test_explicit_user_choice_takes_precedence_over_a_stale_software_note(sources):
+    data = goal(A + ".3")
+    data["transcript_lock"].update(source="explicit_request_text",
+                                   note="Transcript resolved for atomic splice evaluation.")
+    result = intake._ensure_default_splice_context(data, {})
+    assert result["resolved_transcript_strategy"]["source"] == "user_locked"
+    assert result["isoform_transcripts"][A]["match_info"]["selection_basis"] == "supplied_id"
+
+
 def test_correct_version_reported_as_a_request_not_a_default(sources):
     g = goal(A)
     g["transcript_lock"]["version"] = 3
@@ -364,6 +480,32 @@ def test_verified_cross_reference_survives_reuse(sources, monkeypatch):
     ]
     second = intake._ensure_default_splice_context(g, {})
     assert first == second
+
+
+@pytest.mark.parametrize("automatic", [False, True])
+def test_cross_reference_attribution_is_separate_from_version_verification(sources, monkeypatch, automatic):
+    from aso_agents.transcript_choice import choice_summary, remember_automatic_reference
+
+    monkeypatch.setattr(
+        intake, "resolve_external_transcript_accession",
+        lambda *a, **kw: {"transcript_id": A, "method": "local_gencode_refseq_xref",
+                          "requested_accession": X},
+    )
+    data = goal(X)
+    if automatic:
+        data = goal()
+        remember_automatic_reference(data, X)
+    else:
+        data["transcript_lock"]["source"] = "reference_selected"
+    first = intake._ensure_default_splice_context(data, {})
+    assert first["isoform_transcripts"][A]["metadata"]["reference_accession_resolution"][
+        "exact_accession_verified"
+    ]
+    assert first == intake._ensure_default_splice_context(data, {})
+    text = choice_summary(data)[0]
+    assert X in text and A + ".3" in text
+    assert ("automatically" in text) is automatic
+    assert ("requested accession" in text) is not automatic
 
 
 def test_structure_can_verify_version_omitted_by_list(sources):

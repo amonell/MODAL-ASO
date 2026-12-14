@@ -52635,19 +52635,15 @@ def tool_run_splice_eval(
 
     transcript_id, iso_label = runtime._select_primary_transcript(structured_goal)
     if not transcript_id:
-        resolved_id, _ = runtime._recommend_transcript_for_splice_eval(
+        resolved_id, origin = runtime._recommend_transcript_for_splice_eval(
             structured_goal,
             user_request=str(state.get("request") or ""),
             allow_interactive=False,
         )
         if resolved_id:
+            from .transcript_choice import remember_automatic_reference
             transcript_id = resolved_id
-            structured_goal["transcript_policy"] = "user_locked"
-            structured_goal["transcript_lock"] = {
-                "kind": "explicit_id",
-                "value": resolved_id,
-                "note": "Transcript resolved for atomic splice evaluation.",
-            }
+            remember_automatic_reference(structured_goal, resolved_id, origin)
         else:
             tiling_results["splice_transformer"] = {
                 "skipped": True,
