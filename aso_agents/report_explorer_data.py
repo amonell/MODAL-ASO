@@ -620,26 +620,8 @@ def project_run(run_dir, *, goal=None, kind='design', request=None):
               'note':'Choose a target below' if len(contexts)>1 else contexts[0].get('transcript','')}]
     variant = goal.get('patient_variant') or {}
     if variant:
-        zygosity = {'homozygous':'both copies', 'heterozygous':'one copy', '1/1':'both copies',
-                    '1|1':'both copies', '0/1':'one copy', '1/0':'one copy', '0|1':'one copy', '1|0':'one copy'}.get(
-                    str(variant.get('zygosity') or variant.get('genotype') or ''))
-        # Read only the small declared variant file, never patient sequence.
-        vcf = (goal.get('patient_reference') or {}).get('vcf_path')
-        if not zygosity and vcf and Path(vcf).is_file() and Path(vcf).resolve().is_relative_to(root) and Path(vcf).stat().st_size < 128000:
-            for line in Path(vcf).read_text().splitlines():
-                fields = line.split('\t')
-                if (line.startswith('#') or len(fields)<10 or number(fields[1])!=number(variant.get('pos'))
-                        or fields[0].removeprefix('chr')!=str(variant.get('chr')).removeprefix('chr')
-                        or variant.get('ref') and fields[3]!=variant['ref']):
-                    continue
-                sample = dict(zip(fields[8].split(':'), fields[9].split(':')))
-                alternatives = fields[4].split(',')
-                if variant.get('alt') in alternatives:
-                    allele = str(alternatives.index(variant['alt'])+1)
-                    genotype = str(sample.get('GT') or '').replace('|','/').split('/')
-                    if '.' not in genotype:
-                        copies = genotype.count(allele)
-                        zygosity = 'both copies' if copies==2 and len(genotype)==2 else 'one copy' if copies==1 else None
+        from .report_variant import copy_label
+        zygosity = copy_label(root, goal.get('patient_reference'), variant)
         position = f"{variant.get('chr')}:{int(variant['pos']):,}" if variant.get('chr') and number(variant.get('pos')) is not None else ''
         facts.insert(1,{'label':'Patient variant','value':variant.get('notation') or position or 'Supplied variant',
                         'note':' · '.join(v for v in [zygosity,position] if v)})

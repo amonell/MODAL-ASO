@@ -1102,23 +1102,28 @@ def _write_patient_vcf(
     output_path: Path,
     sample_name: str = "patient",
 ) -> None:
+    """Record sites used for a constructed sequence, without inventing a genotype.
+
+    Keep sample_name in the call interface for older callers. A sequence difference
+    alone does not identify the number of copies carrying the alternate allele.
+    """
     header_lines = [
         "##fileformat=VCFv4.2",
         f"##reference={reference_fasta_path}",
-        "##INFO=<ID=NS,Number=1,Type=Integer,Description=\"Number of Samples With Data\">",
-        "##FORMAT=<ID=GT,Number=1,Type=String,Description=\"Genotype\">",
+        "##source=MODAL-ASO",
+        "##modal_aso_record_type=constructed_reference_variants",
     ]
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with open(output_path, "w", encoding="utf-8") as handle:
         for line in header_lines:
             handle.write(line + "\n")
-        handle.write("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\t{}\n".format(sample_name))
+        handle.write("#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\n")
         for var in variants:
             chrom = var["chrom"]
             pos = var["pos"]
             ref = var["ref"]
             alt = var["alt"]
-            handle.write(f"{chrom}\t{pos}\t.\t{ref}\t{alt}\t.\tPASS\tNS=1\tGT\t1/1\n")
+            handle.write(f"{chrom}\t{pos}\t.\t{ref}\t{alt}\t.\tPASS\t.\n")
 
 
 def _write_patient_reference(

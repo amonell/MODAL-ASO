@@ -1,7 +1,10 @@
 """The report is a scoped projection, with exact portable ordering evidence."""
 from copy import deepcopy
+import gzip
 from html.parser import HTMLParser
 import json
+
+import pytest
 
 from aso_agents.report_explorer import explorer_html, pack_data
 from aso_agents.report_explorer_data import project_run, chemistry, coordinates, project_records, safeguard_summary
@@ -222,6 +225,94 @@ def test_variant_fact_uses_the_matching_chromosome_and_alternate_allele(tmp_path
     save(tmp_path,'artifacts/intake/structured_goal.json',goal)
     fact=next(f for f in project_run(tmp_path)['facts'] if f['label']=='Patient variant')
     assert fact['value']=='c.10A>G' and fact['note']=='both copies · chr1:100'
+
+
+def _variant_note(root, source, **intent):
+    goal, _, _ = run_fixture(root)
+    goal.update(patient_variant={'notation':'c.10A>G','chr':'chr1','pos':100,'ref':'A','alt':'G',**intent},
+                patient_reference={'vcf_path':str(source)})
+    save(root, 'artifacts/intake/structured_goal.json', goal)
+    return next(f for f in project_run(root)['facts'] if f['label']=='Patient variant')['note']
+
+
+_SAMPLE_HEADER = '#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tPATIENT\n'
+_SAMPLE_ROW = 'chr1\t100\t.\tA\tG\t.\tPASS\t.\tGT\t0/1\n'
+
+
+def test_variant_fact_constructed_reference_is_not_an_observed_genotype(tmp_path):
+    from aso_agents.snapgene_ingestion import _write_patient_vcf
+    from aso_agents.supplied_snv import SuppliedSNVs
+    source = tmp_path / 'patient_reference' / 'patient_variants.vcf'
+    _write_patient_vcf([dict(chrom='chr1',pos=100,ref='A',alt='G')], tmp_path/'reference.fa', source)
+    assert _variant_note(tmp_path, source) == 'chr1:100'
+    assert _variant_note(tmp_path, source, zygosity='heterozygous') == 'one copy · chr1:100'
+    rows = [line.split('\t') for line in source.read_text().splitlines() if not line.startswith('##')]
+    assert [len(line) for line in rows] == [8, 8]
+    assert rows[1][:5] == ['chr1','100','.','A','G']
+    assert '##modal_aso_record_type=constructed_reference_variants' in source.read_text()
+    overlap = SuppliedSNVs({'vcf_path':source}).annotate({'Chrom':'chr1','Start':99,'End':100})
+    assert overlap['matches'] == [dict(chrom='chr1',pos_1based=100,ref='A',alt='G',id='.')]
+
+
+def test_variant_fact_legacy_constructed_record_is_not_an_observed_genotype(tmp_path):
+    source = tmp_path / 'moved.vcf'
+    source.write_text('##fileformat=VCFv4.2\n##reference=ref.fa\n'
+                      '##INFO=<ID=NS,Number=1,Type=Integer,Description="Number of Samples With Data">\n'
+                      '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+                      + _SAMPLE_HEADER + 'chr1\t100\t.\tA\tG\t.\tPASS\tNS=1\tGT\t1/1\n')
+    assert _variant_note(tmp_path, source) == 'chr1:100'
+    assert _variant_note(tmp_path, source, genotype='0|1') == 'one copy · chr1:100'
+
+
+@pytest.mark.parametrize('text', [
+    _SAMPLE_HEADER + _SAMPLE_ROW.replace('PASS', 'LowQual'),
+    _SAMPLE_HEADER + _SAMPLE_ROW.replace('0/1', '1/2'),
+    _SAMPLE_HEADER + _SAMPLE_ROW.replace('0/1', './1'),
+    _SAMPLE_HEADER + _SAMPLE_ROW.replace('0/1', '1'),
+    _SAMPLE_HEADER + _SAMPLE_ROW.replace('0/1', '1/0/0'),
+    _SAMPLE_HEADER + _SAMPLE_ROW.replace('GT\t0/1', 'GT:FT\t0/1:rejected'),
+    _SAMPLE_HEADER + _SAMPLE_ROW.replace('GT\t0/1', 'GT:GT\t0/1:1/1'),
+    _SAMPLE_HEADER + _SAMPLE_ROW.replace('GT\t0/1', 'DP\t12'),
+    _SAMPLE_HEADER + _SAMPLE_ROW.replace('\tG\t', '\tG,G\t'),
+    _SAMPLE_HEADER + _SAMPLE_ROW + _SAMPLE_ROW.replace('0/1', '1/1'),
+    _SAMPLE_HEADER.rstrip() + '\tB\n' + _SAMPLE_ROW.rstrip() + '\t1/1\n',
+    _SAMPLE_HEADER + _SAMPLE_ROW + 'bad row\n',
+    _SAMPLE_ROW,
+])
+def test_variant_fact_retains_only_position_when_genotype_is_uncertain(tmp_path, text):
+    source = tmp_path / 'patient.vcf'
+    source.write_text(text)
+    assert _variant_note(tmp_path, source) == 'chr1:100'
+
+
+def test_variant_fact_preserves_independent_unambiguous_copy_evidence(tmp_path):
+    source = tmp_path / 'calls.vcf'
+    source.write_text(_SAMPLE_HEADER + _SAMPLE_ROW.replace('chr1','1').replace('0/1','1|1'))
+    assert _variant_note(tmp_path, source) == 'both copies · chr1:100'
+    assert _variant_note(tmp_path, source, genotype='0/1', zygosity='homozygous') == 'chr1:100'
+    source.unlink()
+    assert _variant_note(tmp_path, source, zygosity='heterozygous') == 'one copy · chr1:100'
+    assert _variant_note(tmp_path, source) == 'chr1:100'
+
+
+def test_variant_fact_handles_small_archives_and_rejects_broken_files(tmp_path):
+    source = tmp_path / 'patient.vcf.gz'
+    data = (_SAMPLE_HEADER + _SAMPLE_ROW).encode()
+    source.write_bytes(gzip.compress(data))
+    assert _variant_note(tmp_path, source) == 'one copy · chr1:100'
+    for broken in (gzip.compress(data)[:-2], gzip.compress(data+b'#'*128000), b'\xff'):
+        source.write_bytes(broken)
+        assert _variant_note(tmp_path, source) == 'chr1:100'
+
+
+def test_variant_fact_refuses_sources_outside_the_run(tmp_path):
+    root=tmp_path/'run'
+    root.mkdir()
+    external=tmp_path/'private.vcf'
+    external.write_text(_SAMPLE_HEADER + _SAMPLE_ROW)
+    link=root/'linked.vcf'
+    link.symlink_to(external)
+    assert _variant_note(root, external) == _variant_note(root, link) == 'chr1:100'
 
 
 def test_executed_gc_receipt_retains_precision_and_open_bounds(tmp_path):
