@@ -189,6 +189,16 @@ asks for a correction. It never picks substitutes from another query. The
 reviewer sees the exact list before approval. A replacement still requires
 independent sources and evidence for each individual pick.
 
+If a replacement first falls short on its final slice during correction,
+MODAL-ASO checks the complete list of distinct results from the chosen offsets.
+The reviewer can approve a smaller comparison only when the same queries, picks
+and order still meet every requirement. The reviewer sees the original target,
+the number of repeats, the exact list and each entry's source. Approval requires
+the precise revised count and a new summary. If the reviewer declines, the
+regular correction remains available. The original proposal and count decision
+are saved together. This affects the number examined during review. It does
+not change the number requested in the final report.
+
 If an interrupted response uses the initial attempt, the first complete decision
 can still correct a validation error once using the evidence already available.
 When OpenRouter returns a temporary server error during exploration, the reviewer

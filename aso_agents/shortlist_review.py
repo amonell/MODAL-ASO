@@ -66,6 +66,7 @@ _IMPLEMENTATION_FINGERPRINT = {name: digest((Path(__file__).parent / name).read_
     'response_context.py', 'response_records.py', 'shortlist_workers.py', 'shortlist_measurements.py',
     'shortlist_review.py', 'shortlist_evidence.py', 'shortlist_paging.py', 'shortlist_query.py',
     'shortlist_exploration.py', 'shortlist_facts.py', 'report_attributes.py', 'candidate_presentation.py',
+    'shortlist_citation_repair.py', 'shortlist_prose.py', 'shortlist_endings.py', 'shortlist_count_review.py',
     'exon_nomenclature_context.py', 'exon_identity_clarification.py', 'curated_exon_nomenclature.py', 'report_exon_names.py',
     'region_panel_selection.py', 'role_selection.py', 'pipeline_tools.py', 'splice_reference_scope.py',
     'recommendation_status.py', 'shortlist_reference_review.py', 'shortlist_comparisons.py',
@@ -792,6 +793,9 @@ def _request_instructions(kind, payload):
     if kind == 'repair' and payload.get('repair_mode') == 'wording':
         return _instructions('wording')
     instructions = _instructions(kind)
+    if kind == 'membership_confirmation' and payload.get('count_revision'):
+        from .shortlist_count_review import INSTRUCTIONS
+        instructions += INSTRUCTIONS
     if kind == 'repair' and shortlist_endings.ending_options(payload):
         instructions += shortlist_endings.INSTRUCTIONS
     if kind == 'evidence_audit' and payload.get('panel_genomic_offsets'):
