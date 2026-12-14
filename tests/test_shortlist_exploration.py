@@ -95,6 +95,65 @@ def test_empty_or_unproductive_exploration_uses_full_review(tmp_path, monkeypatc
     assert receipt['reviewed_molecule_count'] == 129
     assert len(selected) == 3
     assert (tmp_path/'recommendation_review/exploration_fallback.json').exists()
+    assert 'screening_objection' not in receipt
+
+
+@pytest.mark.parametrize("decision", ["select", "rank"])
+def test_independent_objections_reach_full_ranking_separately_from_the_user_request(tmp_path, monkeypatch, decision):
+    from aso_agents.shortlist_evidence import digest
+
+    issue = "The proposed filter appears to exclude a required class. Verify the original request."
+    submitted = []
+    requests = []
+
+    def decline(phase, *args):
+        response, events = querying_model(phase, *args)
+        if phase == "challenge":
+            response.update(strategy_supported=False, blocking_issues=[issue])
+            submitted.append(deepcopy(response))
+        return response, events
+
+    def record(kind, payload, schema):
+        requests.append((kind, deepcopy(payload)))
+        return nomination_model(kind, payload, schema)
+
+    monkeypatch.setattr(exploration, "_run_model", decline)
+    monkeypatch.setattr(review, "_model_call", record)
+    if decision == "rank":
+        # Force detailed ranking instead of the smaller final comparison.
+        monkeypatch.setattr(review, "FINAL_PACKET_CHARACTERS", 1)
+    goal = {"candidate_limit": 3, "request_text": "Compare the eligible records without narrowing the scope."}
+    before = deepcopy(goal)
+    rows = large_pool(129)
+    selected, _, receipt = run(rows, tmp_path, goal, review_strategy="auto")
+    assert goal == before
+    assert receipt["status"] == "completed" and len(selected) == 3
+    assert receipt["reviewed_molecule_count"] == 129
+    assert len(submitted) == 1
+    fallback = json.loads((tmp_path / "recommendation_review/exploration_fallback.json").read_text())
+    assert fallback["strategy"] == "exhaustive"
+    expected = {"source": "independent_review_of_proposed_filters",
+                "blocking_issues": [issue], "response_sha256": digest(submitted[0])}
+    assert fallback["screening_objection"] == expected == receipt["screening_objection"]
+    for step in ("nominate", decision, "explain", "audit"):
+        packets = [payload for kind, payload in requests if kind == step]
+        assert packets, step
+        for packet in packets:
+            assert packet["screening_objection"] == expected
+            assert packet["goal"]["request_text"] == before["request_text"]
+            assert issue not in json.dumps(packet["goal"])
+            assert "unverified" in review._request_instructions(step, packet)
+
+    # The full review remains cached. Showing the objection must not cause a
+    # repeat of the model's judgment or a reordering of the returned panel.
+    def unexpected(*args):
+        pytest.fail("Unchanged input should reuse the completed review")
+
+    monkeypatch.setattr(exploration, "_run_model", unexpected)
+    monkeypatch.setattr(review, "_model_call", unexpected)
+    repeated, _, stored = run(rows, tmp_path, goal, review_strategy="auto")
+    assert [molecule_id(x) for x in repeated] == [molecule_id(x) for x in selected]
+    assert stored["screening_objection"] == expected
 
 
 def test_provider_outage_preserves_provisional_pool_without_starting_full_review(tmp_path, monkeypatch):
@@ -348,7 +407,8 @@ def test_contrary_finalist_evidence_reopens_selection_and_can_leave_empty_panel(
     assert (tmp_path/'recommendation_review/selection_reconsideration.json').exists()
 
 
-@pytest.mark.parametrize('fault', [None, 'missing_projection', 'duplicate_order', 'no_support', 'large_outsider'])
+@pytest.mark.parametrize('fault', [None, 'missing_projection', 'duplicate_order', 'no_support',
+                                   'large_outsider', 'rejected_filter'])
 def test_reopen_paged_selection_compares_entire_index_before_rereading_finalists(tmp_path, monkeypatch, fault):
     rows = large_pool(140)
     requested = {molecule_id(row) for row in rows}
@@ -357,6 +417,24 @@ def test_reopen_paged_selection_compares_entire_index_before_rereading_finalists
     # Exercise the multi-packet branch with small fixture records.
     monkeypatch.setattr(review, 'MAX_PACKET_CHARACTERS', 16_000)
     stages, first, revisited, full = [], [], [], []
+    issue = 'A filter used in the second comparison may omit relevant evidence.'
+    decisions = []
+
+    def challenge(phase, payload, *args):
+        response, events = querying_model(phase, payload, *args)
+        if phase == 'challenge' and first and fault == 'rejected_filter':
+            response.update(strategy_supported=False, blocking_issues=[issue])
+        return response, events
+
+    def record(kind, payload, schema):
+        if first:
+            assert issue not in json.dumps(payload.get('goal'))
+            if kind in {'nominate', 'select', 'rank', 'explain', 'audit'}:
+                decisions.append((kind, payload.get('screening_objection')))
+            else:
+                assert 'screening_objection' not in payload
+        return nomination_model(kind, payload, schema)
+
     source = {'candidate_id': molecule_id(rows[0]), 'problem': 'Check the alternate record.',
               'source_records': [{'exact': 'Retain the original source.'}]}
 
@@ -411,16 +489,25 @@ def test_reopen_paged_selection_compares_entire_index_before_rereading_finalists
                 assert context['selection_review_findings']['source_findings'] == [source]
         return original_rank(catalog, context, *args, **kwargs)
 
-    monkeypatch.setattr(exploration, '_run_model', querying_model)
+    monkeypatch.setattr(exploration, '_run_model', challenge)
     monkeypatch.setattr(exploration, 'explore', explore)
-    monkeypatch.setattr(review, '_model_call', nomination_model)
+    monkeypatch.setattr(review, '_model_call', record)
     monkeypatch.setattr(review, '_rank', rank)
     monkeypatch.setattr(review, '_explain', explain)
     selected, _, receipt = run(rows, tmp_path, {'candidate_limit': 4}, review_strategy='auto')
     assert receipt['status'] == 'completed' and len(selected) == 4
     assert set(receipt['ranked_ids']) == requested
     folder = tmp_path/'recommendation_review'
-    assert (folder/'exploration.json').exists() and (folder/'reconsideration_exploration.json').exists()
+    assert (folder/'exploration.json').exists()
+    if fault == 'rejected_filter':
+        note = receipt['screening_objection']
+        assert note['blocking_issues'] == [issue]
+        assert json.loads((folder/'reconsideration_fallback.json').read_text())['screening_objection'] == note
+        assert {'explain', 'audit'} <= {kind for kind, _ in decisions}
+        assert all(value == note for _, value in decisions)
+    else:
+        assert (folder/'reconsideration_exploration.json').exists()
+        assert all(value is None for _, value in decisions)
     if fault and fault != 'large_outsider':
         assert set(full) == requested and receipt['reconsideration']['comparison'] == 'exhaustive'
         assert (folder/'reconsideration_fallback.json').exists()

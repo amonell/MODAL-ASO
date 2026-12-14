@@ -844,7 +844,13 @@ def explore(catalog, context, directory, configuration, reserve_ids, *, compare_
             'proposed_ids': proposed, 'proposal': proposal, 'filters': index.operations,
             'outsider_ids': outside, 'outsider_evidence': outside_evidence}, index, directory, configuration)
         if not challenge['strategy_supported']:
-            raise ExplorationExhausted('Independent review requires a full-library comparison.')
+            raise ExplorationExhausted('Independent review requires a full-library comparison.', {
+                'screening_objection': {
+                    'source': 'independent_review_of_proposed_filters',
+                    'blocking_issues': list(challenge['blocking_issues']),
+                    'response_sha256': digest(challenge),
+                }
+            })
         withdrawn = [item['set_id'] for item in challenge['filter_decisions'] if not item['keep']]
         if withdrawn:
             proposed = list(dict.fromkeys(_response_ids(challenge, index) + list(reserve_ids)))
