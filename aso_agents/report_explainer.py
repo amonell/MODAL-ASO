@@ -1890,6 +1890,8 @@ def _render_report_body(
                 lines.append(f"- {label}: {text}")
         from .transcript_choice import choice_summary
         lines.extend(f"- {line}" for line in choice_summary(source_goal or meta))
+        from .exploratory_protection import coverage_note
+        lines.extend(f"- {line}" for line in coverage_note(source_goal or meta))
         lines.append("")
 
     source_search = _source_search_markdown(report_payload)
@@ -2763,6 +2765,8 @@ def _build_design_output_summary_markdown(
         lines.append(f"Target context: {_clean_report_sentence(context)}.")
     from .transcript_choice import choice_summary
     lines.extend(choice_summary(source_goal or meta))
+    from .exploratory_protection import coverage_note
+    lines.extend(coverage_note(source_goal or meta))
     lines.extend(_shared_review_lines(strategy_router))
     for program in meta.get("design_programs") or []:
         choice = program.get("delegated_site_comparison") if isinstance(program, dict) else None

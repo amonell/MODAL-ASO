@@ -4347,6 +4347,18 @@ def _derive_exploratory_steric_programs(
     if not anchor_entries:
         return [], {}
 
+    anchor_review = None
+    if (source_name == "splice_site_plan" and anchor_source == "directional_splice_sites"
+            and not delegated_site_choice and structured_goal.get("preservation_targets")):
+        from .exploratory_protection import review_centers
+        anchor_review = review_centers(
+            structured_goal, base_program, anchor_entries,
+            runtime=_goal_runtime_module(), direction_for=_routing_context_expected_site_direction,
+        )
+        if anchor_review:
+            excluded = set(anchor_review["excluded_centers"])
+            anchor_entries = [row for row in anchor_entries if _exploratory_site_label(row) not in excluded]
+
     up_bp, down_bp = _exploratory_window_flanks(structured_goal=structured_goal, base_program=base_program)
     merged_windows = _merge_exploratory_site_windows(anchor_entries, up_bp=up_bp, down_bp=down_bp)
     merged_windows = _expand_exploratory_windows_with_local_sites(merged_windows, site_entries)
@@ -4521,7 +4533,9 @@ def _derive_exploratory_steric_programs(
         f"Exploratory steric splice-modulation windows covering {window_preview or len(window_summaries)} regions"
     )
     note_bits = [
-        "Derived exploratory steric windows from non-conserved splice-site anchors and local overlapping splice sites.",
+        ("Checked site eligibility before choosing search regions. Distant protected sites remain unmeasured."
+         if anchor_review else
+         "Derived exploratory steric windows from non-conserved splice-site anchors and local overlapping splice sites."),
         f"Source={source_name or 'splice_context'}.",
         f"Anchor_source={anchor_source or 'splice_context'}.",
         f"Window_count={len(window_summaries)}.",
@@ -4586,6 +4600,7 @@ def _derive_exploratory_steric_programs(
     derivation_meta = {
         "source": source_name or "splice_context",
         "anchor_source": anchor_source or "splice_context",
+        **({"anchor_review": anchor_review} if anchor_review else {}),
         "window_count": len(merged_windows),
         "site_count": len(unique_site_labels),
         "site_labels": list(unique_site_labels),
@@ -48852,6 +48867,11 @@ def tool_derive_exploratory_steric_regions(
         if isoform_conversion_policy.get("enabled"):
             structured_goal["steric_exploration_plan"]["isoform_conversion_policy"] = deepcopy(isoform_conversion_policy)
         final_payload["steric_exploration_plan"] = deepcopy(structured_goal["steric_exploration_plan"])
+        if any(item.get("anchor_review") for item in derivations):
+            from .exploratory_protection import coverage_note
+            from .runtime_warnings import emit_warning
+            for message in coverage_note(structured_goal):
+                emit_warning(message, category="Preservation checks")
     else:
         reason = "explicit_user_regions"
         if not _resolve_run_splice_eval(run_dir):
