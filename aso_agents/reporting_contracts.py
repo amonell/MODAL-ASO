@@ -7,6 +7,12 @@ import re
 from typing import Any, Dict
 
 
+LOCATION_COUNT_RULE = (
+    "A genomic locus is a location. One location can have several gene labels or none. "
+    "The same gene can appear at several locations."
+)
+
+
 MISSING_RESULT_RULE = (
     "A blank or null field leaves the value unknown. A check can finish and its result can still "
     "be missing from the report. Use the status and reason for that same check to determine whether "
@@ -30,7 +36,7 @@ def report_field_definitions() -> Dict[str, str]:
             "reported category under those settings. Check off_target_search_status, "
             "off_target_count_status and off_target_mapping_capped. A partial or capped search "
             "cannot establish a complete result. Check off_target_exact_count_unit before "
-            "comparing hits, loci or distinct genes."
+            f"comparing hits, loci or distinct genes. {LOCATION_COUNT_RULE}"
         ),
         "Search scope": (
             "The species and reference determine where the search looks. A genomic search misses spliced "

@@ -71,6 +71,39 @@ def _whole_count(value):
     return (type(value) is int or (type(value) is float and value.is_integer())) and value >= 0
 
 
+def match_count_context(entries):
+    """Distinguish counted locations from listed IDs without estimating gene coverage."""
+    guide = {}
+    for entry in entries:
+        facts = entry['facts']
+        for index in range(len(entry.get('row_indices', []))):
+            root = f'/contexts/{index}/'
+            screen = root + 'candidate_assessment/off_target/'
+            budget = facts.get(screen + 'mismatch_budget')
+            counts = facts.get(screen + 'counts_by_mismatch')
+            if (facts.get(screen + 'unit') != 'loci'
+                    or facts.get(screen + 'status') != 'complete_within_declared_scope'
+                    or facts.get(screen + 'search_status') != 'complete'
+                    or facts.get(screen + 'incomplete_reasons')
+                    or type(budget) is not int or budget not in range(4)
+                    or not isinstance(counts, list)):
+                continue
+            for n, count in enumerate(counts[:budget + 1]):
+                if not _whole_count(count) or not count:
+                    continue
+                ids = facts.get(root + f'source_annotations/Off_target_gene_ids_by_mismatch/{n}mm')
+                if not isinstance(ids, list) or not ids or any(
+                        not isinstance(v, str) or v.strip().lower() in
+                        ('', '.', 'na', 'n/a', 'nan', 'none', 'null', 'unknown') for v in ids):
+                    continue
+                listed = len({v.strip() for v in ids})
+                if listed != count:
+                    guide.setdefault(entry['id'], []).append({
+                        'context': index, 'mismatches': n, 'reported_loci': int(count),
+                        'distinct_listed_gene_ids': listed})
+    return {'match_count_context': guide} if guide else {}
+
+
 def flat_binding_coordinates(entry, chrom, strand, start, end):
     """Relate a single source row to the inclusive interval actually exported.
 

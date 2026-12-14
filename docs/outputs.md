@@ -144,7 +144,7 @@ A blank or null field leaves the value unknown. A check can finish and its resul
 
 ### Off-target counts
 
-A zero in a completed search means no matching off-target hits were found in the reported category under those settings. Check off_target_search_status, off_target_count_status and off_target_mapping_capped. A partial or capped search cannot establish a complete result. Check off_target_exact_count_unit before comparing hits, loci or distinct genes.
+A zero in a completed search means no matching off-target hits were found in the reported category under those settings. Check off_target_search_status, off_target_count_status and off_target_mapping_capped. A partial or capped search cannot establish a complete result. Check off_target_exact_count_unit before comparing hits, loci or distinct genes. A genomic locus is a location. One location can have several gene labels or none. The same gene can appear at several locations.
 
 ### Search scope
 

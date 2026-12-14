@@ -25,7 +25,7 @@ from .shortlist_citation_repair import INSTRUCTIONS as CITATION_INSTRUCTIONS, So
 from .shortlist_prose import UNCHANGED, prose_issue as _prose_issue, style_notes
 from .overview_sources import attach_overview_sources
 from .shortlist_facts import (apply_mismatch_findings, audit_reference_errors, count_edit_requirements,
-    display_site_labels, focus_repair, has_fact_marker, merge_repair, missing_count_handles,
+    display_site_labels, focus_repair, has_fact_marker, match_count_context, merge_repair, missing_count_handles,
     FIELD_LIMIT, phrase_space, recorded_site_labels, repeats_panel_text, wording_draft,
     mismatch_citation_findings, render_phrases, repair_scope, resolve_citations, sourced_audit_edit, verified_phrases)
 from .candidate_presentation import molecule_key
@@ -786,6 +786,16 @@ def _request_instructions(kind, payload):
     if kind == 'repair' and payload.get('repair_mode') == 'wording':
         return _instructions('wording')
     instructions = _instructions(kind)
+    if kind in {'explain', 'repair', 'audit', 'evidence_audit'} and payload.get('match_count_context'):
+        from .reporting_contracts import LOCATION_COUNT_RULE
+        instructions += '\n' + LOCATION_COUNT_RULE + '''
+In match_count_context, reported_loci comes from counts_by_mismatch.
+distinct_listed_gene_ids counts unique IDs in Off_target_gene_ids_by_mismatch
+for that candidate, zero-based context and exact mismatch count. It describes
+the list only. Check each quantity against its own original field. The two
+counts can differ. Flag any claim that conflicts with its source or units.
+The guide adds no records or citations. Use the supplied source records.
+'''
     panel_coordinates = kind in {'explain', 'repair', 'audit'} and any(
         entry.get('source_coordinates') for entry in (payload.get('binding_geometry') or {}).values())
     page_coordinates = kind in {'evidence', 'evidence_audit'} and payload.get('source_coordinates')
@@ -1749,6 +1759,7 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
                                                 overview_links=overview_links))
             return errors
         payload = {'goal': context, 'selected_ids': ids, 'complete_panel': outline,
+            **match_count_context(batch),
             'explanation_scope': _explanation_scope(outline, ids, batch_number, len(batches)),
             'selection_contract_result': clean(selection), 'evidence': packet,
             'verified_phrases': {handle: {'candidate_id': fact['candidate_id'], 'text': fact['text']}
