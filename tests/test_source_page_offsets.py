@@ -39,7 +39,7 @@ def test_every_page_shows_verified_positions_and_signed_distances(monkeypatch, s
     entry, draft, ctx, geometry = example(strand)
     entry["facts"]["/contexts/0/description"] = "value " * 900
     before = deepcopy((entry, draft, ctx, geometry))
-    monkeypatch.setattr(pages, "evidence_pages", lambda records: [[r] for r in records])
+    monkeypatch.setattr(pages, "_source_pages", lambda records, *_: ([[r] for r in records], None))
     original = list(pages.source_audit_requests(entry, {}, draft, **ctx))
     result = packets(entry, draft, ctx, geometry)
     assert len(result) == len(original) > 1
