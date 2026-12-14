@@ -1326,7 +1326,10 @@ def _nominate(entries, context, directory, configuration, *, include_provenance=
         if levels and len(entries) <= FINAL_BATCH_MOLECULES and len(json.dumps(
                 packet_for(entries), separators=(',', ':'))) <= FINAL_PACKET_CHARACTERS:
             break
-        batches = _batches(entries, packet_builder=packet_for,
+        # Nomination sends a shared-column or field table when that is shorter.
+        # Size the same layout here. Keep the original, named fields in _call's
+        # receipt so a retry or split can rebuild each batch independently.
+        batches = _batches(entries, packet_builder=lambda batch: compact_screening_rows(packet_for(batch)),
             max_molecules=SCREEN_BATCH_MOLECULES, max_characters=SCREEN_PACKET_CHARACTERS)
         level = len(levels)
         reviewed = 0

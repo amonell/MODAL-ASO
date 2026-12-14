@@ -76,6 +76,11 @@ The canonical reference identifies the design target. A preference for sparing
 other isoforms requires recorded preservation targets. Ranking responses that
 introduce that preference receive a correction before panel selection.
 
+When a large library needs several rounds of review, the program measures
+the table as the model will receive it before splitting a batch. For example,
+several records can share a set of column names. The saved review keeps the
+original field names and source paths for every record.
+
 A separate model pass checks each explanation against the evidence, including
 comparisons, biological interpretation, uncertainty and clarity. Candidate identity,
 review coverage, structured responses and cited source paths are checked in code.
