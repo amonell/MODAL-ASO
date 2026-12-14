@@ -21,7 +21,7 @@ def compact(value):
 
 def isolate(monkeypatch):
     monkeypatch.setattr(pipeline, "_ensure_v2_request_metadata", lambda state: state)
-    monkeypatch.setattr(pipeline, "_derive_next_actions", lambda state: {"step": 4})
+    monkeypatch.setattr(pipeline, "_actions_for_current_request", lambda state: {"step": 4})
     monkeypatch.setattr(pipeline, "_timestamp", lambda: "time recorded")
 
 

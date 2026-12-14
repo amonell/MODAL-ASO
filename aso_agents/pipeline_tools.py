@@ -1,6 +1,7 @@
 from aso_agents.clarification_identity import match_caller_replies, preserve_reply_sources, request_replies
 from aso_agents.tile_table import write_tile_table
 from aso_agents.artifact_io import controller_json, write_intake_records
+from aso_agents.planning_inputs import planning_inputs, read_intake
 from aso_agents.table_merge import DistinctRows
 from aso_agents.report_inventories import EXPRESSION_FIELDS, collect_stage_inventories, comparison_rows
 from aso_agents.delimited_tables import csv_field_capacity, open_table
@@ -1926,11 +1927,12 @@ def _save_state(state_path: str, state: Dict[str, Any], snapshot_reason: str = "
     state["snapshot_seq"] = snapshot_seq
     state["last_snapshot_path"] = str(snapshot_path)
     state["last_snapshot_reason"] = snapshot_reason
-    _ensure_v2_request_metadata(state)
-    try:
-        state["planning"] = _derive_next_actions(state)
-    except Exception:
-        pass
+    with planning_inputs():
+        _ensure_v2_request_metadata(state)
+        try:
+            state["planning"] = _actions_for_current_request(state)
+        except Exception:
+            pass
     run_dir = state.get("run_dir")
     task_index = state.get("task_index")
     if isinstance(run_dir, str) and run_dir.strip() and isinstance(task_index, dict) and task_index:
@@ -14573,7 +14575,7 @@ def _load_goal_intake_payload(run_dir: str) -> Dict[str, Any]:
         goal_intake_path = None
     try:
         if goal_intake_path is not None:
-            payload = _read_json(goal_intake_path)
+            payload = read_intake(goal_intake_path, _read_json)
             if isinstance(payload, dict):
                 return payload
     except Exception:
@@ -40481,7 +40483,13 @@ def _deterministic_tool_failure_count(
 
 
 def _derive_next_actions(state: Dict[str, Any]) -> Dict[str, Any]:
-    _ensure_v2_request_metadata(state)
+    with planning_inputs():
+        _ensure_v2_request_metadata(state)
+        return _actions_for_current_request(state)
+
+
+def _actions_for_current_request(state: Dict[str, Any]) -> Dict[str, Any]:
+    """Propose actions from the request that the caller just refreshed."""
     status = str(state.get("status") or "").strip().lower()
     phase = str(state.get("phase") or "").strip().lower()
     run_dir_raw = state.get("run_dir")
