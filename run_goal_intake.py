@@ -572,6 +572,10 @@ class _CliNarrator:
         event_type = str(event.get("type") or "").strip().lower()
         if event_type == "model_installation":
             return self._offer_model_installation(event)
+        if event_type == "request_check":
+            from aso_agents.runtime_warnings import request_check_label
+            self._start_spinner(request_check_label(event) or "Reviewing the latest result")
+            return
         if event_type == "progress":
             message = str(event.get("message") or "").strip()
             if message:

@@ -16299,6 +16299,8 @@ async def _run_schema_validated_agent_once(
     max_attempts: int = 4,
     attempt_observer: Optional[Any] = None,
 ) -> Dict[str, Any]:
+    from .runtime_warnings import request_check
+
     attempts = max(1, int(max_attempts))
     validation_errors: List[str] = []
     last_contract_invalid_output: Optional[Dict[str, Any]] = None
@@ -16314,7 +16316,8 @@ async def _run_schema_validated_agent_once(
                 rejected_response,
             )
         )
-        result = await Runner.run(agent, input=active_prompt, max_steps=4)
+        with request_check(error_prefix, retry=attempt > 0):
+            result = await Runner.run(agent, input=active_prompt, max_steps=4)
         rejected_response = result.final_output
         if callable(attempt_observer):
             attempt_observer(attempt + 1, {'prompt': active_prompt, 'raw_response': result.final_output})

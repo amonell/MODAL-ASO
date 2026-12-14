@@ -14,7 +14,7 @@ from aso_agents.gui.config import ALL_EFFORTS, DEFAULT_OPENROUTER_MODEL, Setting
 from aso_agents.llm_provider import selected_provider_name
 from aso_agents.model_defaults import DEFAULT_ANTHROPIC_MODEL, uses_deepseek
 from aso_agents.gui.worker import start
-from aso_agents.gui.presentation import TYPING_HTML, result_message, tagline_html
+from aso_agents.gui.presentation import TYPING_HTML, request_indicator, result_message, tagline_html
 from aso_agents.gui import loading
 
 # Streamlit reruns this page but retains imported modules between reruns.
@@ -336,6 +336,8 @@ host.requestAnimationFrame(() => host.requestAnimationFrame(() => {
                     explanation = "\n\n".join(str(context[field]) for field in ("reason", "context", "why_this_matters", "recommendation") if context.get(field))
                     text = "I need your input to continue:\n\n" + "\n".join(f"- {question}" for question in value["questions"])
                     state.messages.append(("assistant", text + ("\n\n" + explanation if explanation else "")))
+                elif kind == "request_check":
+                    state.request_check = value
                 elif kind == "activity":
                     state.messages.append(("activity", value))
                 elif kind == "message":
@@ -362,6 +364,7 @@ host.requestAnimationFrame(() => host.requestAnimationFrame(() => {
                     else:
                         state.messages.append(("diagnostic", value))
                 elif kind == "done":
+                    state.pop("request_check", None)
                     started_at = state.pop("job_started_at", None)
                     elapsed = elapsed_text(monotonic() - started_at) if started_at is not None else None
                     if "result" in state:
@@ -420,7 +423,7 @@ host.requestAnimationFrame(() => host.requestAnimationFrame(() => {
                 if "job" in state:
                     if "questions" not in state:
                         with st.chat_message("assistant"):
-                            st.markdown(TYPING_HTML, unsafe_allow_html=True)
+                            st.markdown(request_indicator(state.get("request_check")), unsafe_allow_html=True)
                     else:
                         st.caption("Waiting for your answers.")
                 if state.get("result") and "job" not in state:
@@ -444,6 +447,7 @@ host.requestAnimationFrame(() => host.requestAnimationFrame(() => {
                     st.error(str(exc))
                     return
                 display_request = request or f"Resume {resume_path.strip()}"
+                state.pop("request_check", None)
                 state.job_started_at = started_at
                 state.messages.append(("user", display_request))
                 state.pop("result", None)

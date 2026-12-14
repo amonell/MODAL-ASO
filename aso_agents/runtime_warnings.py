@@ -47,3 +47,44 @@ def emit_progress(message: str) -> None:
         print(message, flush=True)
     else:
         handler({"type": "progress", "message": message})
+
+
+# The same closed vocabulary drives terminal and app status. Never use model
+# output, user text, validation errors or file names as an activity label.
+_REQUEST_CHECKS = {
+    "request_workbench_agent": "Organizing the requested tasks",
+    "request_clarification_review_agent": "Checking whether more information is needed",
+    "request_execution_completeness_review_agent": "Checking that every requested task is covered",
+    "request_graph_review_agent": "Checking the inputs and order of the requested tasks",
+    "design_goal_synthesis_agent": "Preparing the design plan",
+    "goal_contract_audit_agent": "Checking the plan against your request",
+    "resolved_target_consistency_agent": "Checking the target details",
+    "resolved_target_consistency_verification_agent": "Verifying the target details",
+    "resolved_target_consistency_adjudication_agent": "Reviewing conflicting target details",
+    "clarification_request_scope_agent": "Checking which task needs clarification",
+    "goal_unresolved_adjudication_agent": "Reviewing unresolved parts of the request",
+    "goal_validation_issue_localization_agent": "Finding which part of the plan needs correction",
+    "goal_contract_repair_agent": "Correcting the plan",
+}
+
+
+def request_check_label(event: dict[str, Any]) -> str | None:
+    stage = event.get("stage")
+    label = _REQUEST_CHECKS.get(stage) if isinstance(stage, str) else None
+    if label and event.get("retry") is True:
+        return "Retrying. " + label
+    return label
+
+
+@contextmanager
+def request_check(stage: str, *, retry: bool) -> Iterator[None]:
+    """Announce a nested request check only to the current run's UI."""
+    handler = _handler.get()
+    if handler is None or stage not in _REQUEST_CHECKS:
+        yield
+        return
+    handler({"type": "request_check", "stage": stage, "retry": retry})
+    try:
+        yield
+    finally:
+        handler({"type": "request_check", "stage": None})

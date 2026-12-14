@@ -21,6 +21,19 @@ and output directories at their original paths and propagate the exit status.
 An invalid launcher stops execution. With the setting unset, execution is local.
 The real-run suite records the launcher's path and SHA-256 for reproducibility.
 
+## Following a request
+
+During intake the terminal and the app show which check is running, such as
+“Checking the plan against your request.” Redirected terminal output shows
+the current check at the next elapsed-time update. Short checks may finish
+between updates. The app replaces the status as the work changes.
+
+“Retrying” means an earlier answer did not pass the program's checks. The
+program is asking the model to correct it. You can leave the run unattended
+while these checks proceed. When the program needs your input it displays a
+question separately. The activity label never contains the request, file
+names, or the model's response.
+
 ## OpenRouter
 
 ```bash
