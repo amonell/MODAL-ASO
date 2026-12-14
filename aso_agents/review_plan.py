@@ -99,16 +99,62 @@ def _observations(row, index):
             for m in metrics}
 
 
-def _table(path, plan=None, on_row=None):
+def _coverage_summary(total, complete, by_site):
+    """Report availability only. Bounds and shared context enter the separate row decision."""
+    absent = sorted(label for label, count in by_site.items() if not count)
+    if absent:
+        status = "missing_site_measurements"
+        message = (
+            "At least one site lacks the required measurements in every row. "
+            "Changing a threshold cannot supply missing measurements."
+        )
+    elif not complete:
+        status = "no_joint_measurements"
+        message = (
+            "Each site has the required measurements in at least one row. "
+            "No row has them at every site together. "
+            "Changing a threshold cannot supply missing measurements."
+        )
+    else:
+        status = "complete" if complete == total else "partial"
+        message = (
+            f"{complete:,} of {total:,} rows have all required measurements. "
+            "The separate row decisions show which rows meet the criteria."
+        )
+    return {
+        "status": status,
+        "message": message,
+        "rows_with_all_required_values": complete,
+        "rows_missing_required_values": total - complete,
+        "rows_with_required_values_by_site": dict(sorted(by_site.items())),
+        "sites_missing_required_values": absent,
+    }
+
+
+def _table(path, plan=None, on_row=None, *, coverage=False):
     counts = Counter()
     total = 0
+    complete = 0
+    required = {}
+    if coverage:
+        # The direction check can use either primary value. Preservation
+        # needs both values, even if one already violates the bound.
+        required = {plan["primary_site"]: 1, **{g["label"]: 2 for g in plan["safeguards"]}}
+    by_site = dict.fromkeys(required, 0)
 
     def visit(index, row):
-        nonlocal total
+        nonlocal total, complete
         total = index
         metrics = _observations(row, index)
+        present = 0
         for label, pair in metrics.items():
-            counts[label] += int(any(v is not None for v in pair))
+            values = sum(v is not None for v in pair)
+            counts[label] += int(values > 0)
+            if label in required and values >= required[label]:
+                by_site[label] += 1
+                present += 1
+        if coverage and present == len(required):
+            complete += 1
         if on_row is not None:
             on_row(index, row, metrics)
 
@@ -124,6 +170,7 @@ def _table(path, plan=None, on_row=None):
         "input_rows": total,
         "available_sites": sorted(counts),
         "measured_rows_by_site": dict(sorted(counts.items())),
+        **({"measurement_coverage": _coverage_summary(total, complete, by_site)} if coverage else {}),
     }
 
 
@@ -211,12 +258,13 @@ def _replay(table_path, plan, plan_sha, output_path):
                 json.dump(row, stream, ensure_ascii=False, allow_nan=False)
                 selected += 1
 
-        info = _table(table_path, plan, save)
+        info = _table(table_path, plan, save, coverage=True)
         measured = info["measured_rows_by_site"][plan["primary_site"]]
         stream.write("\n  ]")
         details = {
             "plan": plan, "plan_sha256": plan_sha, "input_rows": info["input_rows"],
             "primary_site_measured_rows": measured, "status": "measured" if measured else "unmeasured",
+            "measurement_coverage": info["measurement_coverage"],
             "selected_count": selected, "decisions": decisions,
         }
         for key, value in details.items():
@@ -241,6 +289,8 @@ def cli(argv):
     export.add_argument("--out", type=Path, required=True)
     validate = sub.add_parser("validate", help="Check the input digest, labels and bounds")
     validate.add_argument("plan", type=Path)
+    validate.add_argument("--coverage", action="store_true",
+                          help="Count rows with all measurements needed by the plan, before applying thresholds")
     run = sub.add_parser("run", help="Check every row against this exact plan")
     run.add_argument("plan", type=Path)
     run.add_argument("--out", type=Path, required=True)
@@ -270,7 +320,7 @@ def cli(argv):
     _validate(plan)
     table_path = args.plan.resolve().parent / plan["scored_table"]
     if args.action == "validate":
-        print(json.dumps({"valid": True, **_table(table_path, plan)}, indent=2))
+        print(json.dumps({"valid": True, **_table(table_path, plan, coverage=args.coverage)}, indent=2))
         return 0
     _replay(table_path, plan, plan_sha, args.out)
     return 0

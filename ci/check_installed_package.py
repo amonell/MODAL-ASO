@@ -28,8 +28,12 @@ def check_offline_example(root):
     plan("export", "scored.json", "--site", "event", "--direction", "increase",
          "--minimum-delta", "0.10", "--protect", "protected", "0.05", "--out", "plan.json")
     assert json.loads(plan("validate", "plan.json")) == {"valid": True, **info}
+    coverage = json.loads(plan("validate", "plan.json", "--coverage"))["measurement_coverage"]
+    assert coverage["status"] == "partial"
+    assert coverage["rows_with_all_required_values"] == 2
     plan("run", "plan.json", "--out", "result.json")
     report = json.loads((root / "result.json").read_bytes())
+    assert report["measurement_coverage"] == coverage
     assert len(report["decisions"]) == 4
     assert [r["aso_id"] for r in report["rows"]] == ["row-B"]
 
