@@ -145,4 +145,30 @@ A directional ranking or exact match is a computational observation. For a propo
 
 [Installation](installation.md) · [Run artifacts](outputs.md) · [Transcript and exon names](exon-nomenclature.md)
 
-New scored steric tiles also carry `supplied_variant_overlap`. When MODAL-ASO derives a VCF from the supplied record, the annotation compares the tile's zero-based half-open genomic interval with one-based SNV positions on the same reference contig. The result records the supplied VCF digest and alternate bases listed in passing or unfiltered records. An empty match list describes only that VCF. Missing calls, unreadable VCFs and unavailable tile coordinates have explicit status and null matches. The annotation does not estimate frequencies or clinical significance.
+## What does a listed variant mean?
+
+Open the scored table for a steric design and find `supplied_variant_overlap`. The
+software compares each continuous genomic interval with single-base substitutions
+in the run’s variant file (VCF). It uses rows marked PASS or unfiltered. Each match
+gives the chromosome label in the file, the one-based position, and the reference
+and alternate bases. The source digest identifies the exact file checked.
+
+| Result | Interpretation |
+| --- | --- |
+| A list of matches | These substitutions appear in the file inside the recorded interval. |
+| An empty list | This file lists no qualifying substitution in that interval. |
+| Null matches | The software could not make the comparison. Check the status for absent calls, an unreadable file, ambiguous chromosome labels or a missing or split interval. |
+
+The check uses the same assembly as the supplied reference. It accounts for the
+optional `chr` prefix on numbered chromosomes, X and Y when the label is
+unambiguous. It does not convert between assemblies. Native intervals start at
+zero and exclude the end. For example, the interval [10, 20) includes VCF
+positions 11 through 20. A one-based inclusive interval includes both endpoints.
+The check does not search a population database or estimate clinical significance.
+
+When MODAL-ASO constructs a reference from a sequence difference, it writes the
+site without a sample genotype. Older generated files could say `1/1` for every
+site. That placeholder does not establish the number of copies carrying a variant.
+The report accepts an explicit copy count or an unambiguous matching call in a
+small, single-sample file stored in the run. It omits inferred copy counts for
+recognized older generated files.

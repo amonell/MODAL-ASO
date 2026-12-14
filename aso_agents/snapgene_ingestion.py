@@ -1113,6 +1113,9 @@ def _write_patient_vcf(
         "##source=MODAL-ASO",
         "##modal_aso_record_type=constructed_reference_variants",
     ]
+    for contig in dict.fromkeys(str(var["chrom"]) for var in variants):
+        if re.fullmatch(r"[A-Za-z0-9_.-]+", contig):
+            header_lines.append(f"##contig=<ID={contig}>")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with open(output_path, "w", encoding="utf-8") as handle:
         for line in header_lines:

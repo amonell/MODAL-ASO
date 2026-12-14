@@ -250,6 +250,7 @@ def test_variant_fact_constructed_reference_is_not_an_observed_genotype(tmp_path
     assert [len(line) for line in rows] == [8, 8]
     assert rows[1][:5] == ['chr1','100','.','A','G']
     assert '##modal_aso_record_type=constructed_reference_variants' in source.read_text()
+    assert '##contig=<ID=chr1>' in source.read_text()
     overlap = SuppliedSNVs({'vcf_path':source}).annotate({'Chrom':'chr1','Start':99,'End':100})
     assert overlap['matches'] == [dict(chrom='chr1',pos_1based=100,ref='A',alt='G',id='.')]
 

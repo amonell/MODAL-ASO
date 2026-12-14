@@ -1,9 +1,113 @@
-"""Annotate contiguous scored BED intervals against SNVs called in the supplied record."""
+"""Check one contiguous genomic interval against the listed single-base variants."""
 from bisect import bisect_left
 from collections import defaultdict
 import gzip
 import hashlib
+import json
 from pathlib import Path
+import re
+import zlib
+
+
+_VCF_HEADER = "#CHROM POS ID REF ALT QUAL FILTER INFO".split()
+_BASES = frozenset("ACGT")
+_COORDINATES = {"bed0_half_open": 0, "0based_half_open": 0, "genomic_0based_half_open": 0,
+                "1based_inclusive": 1, "genomic_1based_inclusive": 1}
+
+
+def _chromosome(value):
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        raise ValueError("Missing chromosome")
+    label = str(value)
+    if label in {"", "."} or any(char.isspace() for char in label):
+        raise ValueError("Invalid chromosome")
+    return label
+
+
+def _number(value):
+    if not re.fullmatch(r"[0-9]+", str(value)):
+        raise ValueError("Expected an unsigned coordinate")
+    return int(value)
+
+
+def _single(value):
+    if isinstance(value, str):
+        value = json.loads(value)
+    if not isinstance(value, (list, tuple)) or len(value) != 1:
+        raise ValueError("Expected one contiguous interval")
+    return value[0]
+
+
+_INTERVAL_KEYS = {"chrom": "chrom", "chr": "chrom", "chromosome": "chrom",
+                  "start": "start", "chromstart": "start", "end": "end", "chromend": "end"}
+
+
+def _tile_fields(row):
+    fields = {}
+    for name, value in row.items():
+        key = _INTERVAL_KEYS.get(str(name).lower())
+        if key is None or value is None:
+            continue
+        converted = _chromosome(value) if key == "chrom" else _number(value)
+        if fields.setdefault(key, converted) != converted:
+            raise ValueError("Conflicting coordinate fields")
+    return fields
+
+
+def _tile_interval(row):
+    """Prefer recorded segments. A genomic span across a gap is not a binding interval."""
+    if not isinstance(row, dict) or any(row.get(k) is not None for k in
+            ("Genomic_chrom_2", "Genomic_start_2", "Genomic_end_2")):
+        raise ValueError("Missing or segmented interval")
+    physical = set()
+    if row.get("binding_intervals_bed0_half_open") is not None:
+        item = _single(row["binding_intervals_bed0_half_open"])
+        if not isinstance(item, (list, tuple)) or len(item) < 3:
+            raise ValueError("Invalid BED interval")
+        physical.add((_chromosome(item[0]), _number(item[1]), _number(item[2])))
+    for key in ("Genomic_segments", "genomic_segments"):
+        if row.get(key) is not None:
+            item = _single(row[key])
+            if not isinstance(item, dict):
+                raise ValueError("Invalid genomic segment")
+            physical.add((_chromosome(item.get("chrom")), _number(item.get("start"))-1, _number(item.get("end"))))
+    if physical:
+        (interval,) = physical
+        chrom, start, end = interval
+    else:
+        origins = {_COORDINATES[row[key]] for key in ("coordinate_system", "genomic_coordinate_system")
+                   if row.get(key) is not None}
+        if len(origins) > 1:
+            raise ValueError("Conflicting coordinate systems")
+        fields = _tile_fields(row)
+        chrom = fields["chrom"]
+        start = fields["start"] - next(iter(origins), 0)
+        end = fields["end"]
+    if start < 0 or end <= start:
+        raise ValueError("Invalid interval")
+    return chrom, start, end
+
+
+def _records(stream):
+    count = None
+    for line in stream:
+        if not line.strip() or (count is None and line.startswith("##")):
+            continue
+        fields = line.rstrip("\r\n").split("\t")
+        if count is None:
+            if fields[:8] != _VCF_HEADER or (len(fields) > 8 and (len(fields) < 10 or fields[8] != "FORMAT")):
+                raise ValueError("Invalid variant file header")
+            count = len(fields)
+            continue
+        if line.startswith("#") or len(fields) != count or not all(fields[:8]):
+            raise ValueError("Invalid variant file row")
+        chrom, coord, variant_id, ref, alt, _, quality = fields[:7]
+        pos = _number(coord)
+        if pos < 1:
+            raise ValueError("Invalid variant position")
+        yield _chromosome(chrom), pos, variant_id, ref.upper(), alt.upper(), quality
+    if count is None:
+        raise ValueError("Missing variant file header")
 
 
 class SuppliedSNVs:
@@ -12,57 +116,50 @@ class SuppliedSNVs:
         self.digest = None
         self.by_chrom = {}
         self.positions = {}
+        self.contigs = set()
         filename = patient_reference.get("vcf_path") if isinstance(patient_reference, dict) else None
         if not filename:
             return
-        path = Path(filename)
         entries = defaultdict(list)
         try:
+            path = Path(filename)
             with path.open("rb") as f:
                 self.digest = hashlib.file_digest(f, "sha256").hexdigest()
-            opener = gzip.open if path.suffix == ".gz" else open
-            with opener(path,"rt",encoding="utf-8") as f:
-                header = False
-                for line in f:
-                    if line.startswith("#CHROM\tPOS\tID\tREF\tALT\t"):
-                        header = True
-                    if line.startswith("#") or not line.strip():
+            opener = gzip.open if path.suffix.lower() in {".gz", ".bgz", ".bgzf"} else open
+            with opener(path, "rt", encoding="utf-8") as stream:
+                for chrom, pos, variant_id, ref, alt, quality in _records(stream):
+                    self.contigs.add(chrom)
+                    if quality not in {".", "PASS"} or ref not in _BASES:
                         continue
-                    fields = line.rstrip().split("\t")
-                    if len(fields)<8 or not header:
-                        raise ValueError("invalid VCF")
-                    chrom, coord, variant_id, ref, alt, _, quality = fields[:7]
-                    pos = int(coord)
-                    if pos < 1:
-                        raise ValueError("invalid VCF position")
-                    if quality not in {".","PASS"} or ref.upper() not in {"A","C","G","T"}:
-                        continue
-                    for base in alt.upper().split(","):
-                        if base in {"A","C","G","T"} and base != ref.upper():
-                            entries[chrom].append((pos,ref.upper(),base,variant_id))
-                if not header:
-                    raise ValueError("missing VCF header")
-        except (OSError,ValueError,EOFError):
-            self.status="supplied_variant_calls_unreadable"
+                    for base in alt.split(","):
+                        if base in _BASES and base != ref:
+                            entries[chrom].append((pos, ref, base, variant_id))
+        except (OSError, TypeError, ValueError, EOFError, zlib.error):
+            self.status = "supplied_variant_calls_unreadable"
             return
-        self.status="assessed_against_listed_snvs"
-        self.by_chrom={chrom:sorted(set(items)) for chrom,items in entries.items()}
-        self.positions={chrom:[row[0] for row in items] for chrom,items in self.by_chrom.items()}
+        self.status = "assessed_against_listed_snvs"
+        self.by_chrom = {chrom: sorted(set(items)) for chrom, items in entries.items()}
+        self.positions = {chrom: [row[0] for row in items] for chrom, items in self.by_chrom.items()}
 
     def annotate(self, row):
+        result = {"status": self.status, "matches": None, "source_sha256": self.digest}
         if self.status != "assessed_against_listed_snvs":
-            return {"status":self.status,"matches":None,"source_sha256":self.digest}
-        fields={str(k).casefold():v for k,v in row.items()}
-        chrom=fields.get("chrom") or fields.get("chr") or fields.get("chromosome")
-        start=fields.get("start",fields.get("chromstart"))
-        end=fields.get("end",fields.get("chromend"))
+            return result
         try:
-            start0,end0=int(str(start)),int(str(end))
-            if not chrom or start0<0 or end0<=start0:
-                raise ValueError()
-        except (TypeError,ValueError):
-            return {"status":"tile_interval_unavailable","matches":None,"source_sha256":self.digest}
-        positions=self.positions.get(str(chrom),[])
-        items=self.by_chrom.get(str(chrom),[])[bisect_left(positions,start0+1):bisect_left(positions,end0+1)]
-        return {"status":self.status,"source_sha256":self.digest,
-                "matches":[{"chrom":chrom,"pos_1based":pos,"ref":ref,"alt":alt,"id":vid} for pos,ref,alt,vid in items]}
+            chrom, start, end = _tile_interval(row)
+        except (KeyError, TypeError, ValueError):
+            return {**result, "status": "tile_interval_unavailable"}
+        # Only resolve a standard chromosome prefix within the same supplied
+        # reference. Never combine two labels used separately in a source.
+        if re.fullmatch(r"(?:chr)?(?:[1-9][0-9]*|X|Y)", chrom):
+            bare = chrom.removeprefix("chr")
+            labels = {bare, "chr" + bare} & self.contigs
+            if len(labels) > 1:
+                return {**result, "status": "ambiguous_chromosome_labels"}
+            if labels:
+                chrom = labels.pop()
+        positions = self.positions.get(chrom, [])
+        items = self.by_chrom.get(chrom, [])[bisect_left(positions, start+1):bisect_left(positions, end+1)]
+        result["matches"] = [{"chrom": chrom, "pos_1based": pos, "ref": ref, "alt": alt, "id": vid}
+                             for pos, ref, alt, vid in items]
+        return result
