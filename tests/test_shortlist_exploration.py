@@ -404,6 +404,8 @@ def test_contrary_finalist_evidence_reopens_selection_and_can_leave_empty_panel(
     assert receipt['status'] == 'completed'
     assert len(reopened) == 140 and selected == []
     assert selection['status'] == 'unfulfilled' and selection['selected_count'] == 0
+    assert selection['unselected_count'] == selection['eligible_count'] == len(rows)
+    assert receipt['selection_constraints'] == selection
     assert (tmp_path/'recommendation_review/selection_reconsideration.json').exists()
 
 

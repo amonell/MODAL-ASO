@@ -1,4 +1,4 @@
-"""Report a verified reference conflict separately from a negative library review."""
+"""Describe an empty selection and distinguish reference conflicts from review decisions."""
 from .shortlist_evidence import molecule_id
 from .splice_priority_scope import product_reference_limit
 
@@ -67,35 +67,63 @@ def check_empty_comparison(goal, context, eligible, projection, levels):
     raise ReferenceConflict(limit, compared)
 
 
-def unresolved_review(conflict, eligible_count, selection, configuration, pool_hash):
-    """Do not publish the reserve order or carry its successful selection into the result."""
-    reason = conflict.limit["error"]
-    compared = len(conflict.compared_ids)
+def empty_selection(selection, *, requested_minimum=None, reason="review_found_no_supported_research_panel"):
+    """Keep the input counts and constraints when review rejects every proposal."""
     # Preserve the eligibility counts and requested constraints, without copying
     # any earlier selections or the status of a nested allocation.
     def counts(original):
         fields = (
             "group_label",
+            "label",
             "group_scope",
             "selection_scope",
+            "count_unit",
+            "global_candidate_limit",
             "candidate_limit",
             "candidate_minimum",
             "minimum",
             "eligible_count",
             "eligible_pool_path",
+            "hard_nonoverlap",
+            "minimum_genomic_gap_nt",
+            "spacing_coordinate_space",
+            "spacing_definition",
+            "source_eligibility_preserved",
+            "evidence_scope",
         )
         info = {key: original[key] for key in fields if key in original}
         info.update(status="unfulfilled", selected_count=0, reason=reason)
         if "eligible_count" in info:
             info["unselected_count"] = info["eligible_count"]
-        if "minimum" in info or "candidate_minimum" in info:
-            info["shortfall_count"] = info.get("minimum") or info.get("candidate_minimum") or 0
+        if "selected_binding_records" in original:
+            info["selected_binding_records"] = 0
+        # A cap alone does not require filling every available slot.
+        minimum = info.get("minimum")
+        if minimum is None:
+            minimum = info.get("candidate_minimum")
+        if minimum is not None:
+            info["shortfall_count"] = minimum
         return info
 
+    # Some selectors record the maximum only. Keep an explicit minimum
+    # from the request at the panel level without applying it to each group.
+    if type(requested_minimum) is int and requested_minimum >= 0:
+        selection = {**selection, "candidate_minimum": requested_minimum}
     constraints = counts(selection)
     if "groups" in selection:
-        constraints["groups"] = [counts(group) for group in selection["groups"]]
+        constraints["groups"] = [counts(group) for group in selection["groups"] or []]
         constraints["group_count"] = len(constraints["groups"])
+    requested = selection.get("requested_physical_classes")
+    if isinstance(requested, list):
+        constraints.update(requested_physical_classes=list(requested), covered_physical_classes=[],
+                           uncovered_physical_classes=list(requested))
+    return constraints
+
+
+def unresolved_review(conflict, eligible_count, selection, configuration, pool_hash, *, requested_minimum=None):
+    """Do not publish the reserve order or carry its successful selection into the result."""
+    compared = len(conflict.compared_ids)
+    constraints = empty_selection(selection, reason=conflict.limit["error"], requested_minimum=requested_minimum)
     return {
         "summary": (
             f"{conflict.limit['message']} The model compared {compared:,} of "

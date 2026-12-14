@@ -20,7 +20,7 @@ from .artifact_io import write_json
 from .provider_recovery import ProviderInterruption, guard_provider_workers
 from .shortlist_workers import REVIEW_WORKERS as MAX_WORKERS, review_entries
 from .shortlist_timing import ReviewTiming, timed_component
-from .shortlist_reference_review import ReferenceConflict, check_empty_comparison, unresolved_review
+from .shortlist_reference_review import ReferenceConflict, check_empty_comparison, empty_selection, unresolved_review
 from .shortlist_comparisons import check_numeric_claim
 from . import shortlist_endings
 from .shortlist_citation_repair import INSTRUCTIONS as CITATION_INSTRUCTIONS, SourceCheck, apply_sources
@@ -829,9 +829,9 @@ to the selection.
     if kind == 'evidence_audit' and payload.get('selection_contract_result'):
         instructions += '''
 For the panel size, use the same selection_contract_result as the writer.
-Read eligible_count and selected_count at the stated level. Under per_site,
-the outer eligible_count is the number of input rows. Each group counts
-distinct entries separately. An entry can appear in more than one group.
+Read eligible_count and selected_count at the stated level. Follow count_unit
+when supplied. Input rows and distinct molecules can differ. Check each
+group separately. An entry can appear in more than one group.
 A nested global_selection describes the later selection across groups.
 Use explanation_scope.panel_count for the number of entries in the full
 panel. A number in a single member's measurements cannot
@@ -2545,11 +2545,7 @@ def recommend_panel(pool, goal, directory, *, select_panel, allow_model_calls=Fa
         ids = list(dict.fromkeys(molecule_id(row) for row in selected))
         if size == 0 and all(not r['preferred_ids'] for r in levels[-1]['reviews']):
             selected, ids = [], []
-            selection = {**selection, 'status': 'unfulfilled', 'selected_count': 0,
-                         'reason': 'review_found_no_supported_research_panel'}
-            selection['groups'] = [{**group, 'selected_count': 0,
-                'shortfall_count': group.get('minimum') or group.get('candidate_limit') or 0}
-                for group in selection.get('groups') or []]
+            selection = empty_selection(selection, requested_minimum=goal.get('candidate_minimum'))
         try:
             draft_ids = tuple(ids)
             reasons, summary, size_reason = _explain(catalog, ids,
@@ -2593,11 +2589,7 @@ def recommend_panel(pool, goal, directory, *, select_panel, allow_model_calls=Fa
             ids = list(dict.fromkeys(molecule_id(row) for row in selected))
             if size == 0 and all(not r['preferred_ids'] for r in levels[-1]['reviews']):
                 selected, ids = [], []
-                selection = {**selection, 'status': 'unfulfilled', 'selected_count': 0,
-                             'reason': 'review_found_no_supported_research_panel'}
-                selection['groups'] = [{**group, 'selected_count': 0,
-                    'shortfall_count': group.get('minimum') or group.get('candidate_limit') or 0}
-                    for group in selection.get('groups') or []]
+                selection = empty_selection(selection, requested_minimum=goal.get('candidate_minimum'))
             detailed = review_details.get('fully_reviewed_ids', order)
             if not set(ids).issubset(detailed):
                 raise ReviewUnavailable('incomplete_finalist_review')
@@ -2638,7 +2630,7 @@ def recommend_panel(pool, goal, directory, *, select_panel, allow_model_calls=Fa
     except ReferenceConflict as conflict:
         status = 'reference_conflict'
         result = unresolved_review(conflict, pending['eligible_molecule_count'], fallback_selection,
-                                   configuration, pool_sha256)
+                                   configuration, pool_sha256, requested_minimum=goal.get('candidate_minimum'))
         write_json(path, {'status': status, 'input_sha256': identity, 'result': result,
                           'result_sha256': digest(result)})
         _progress(directory, result['summary'], phase=status, reviewed=0,
