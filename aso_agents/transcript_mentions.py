@@ -19,6 +19,33 @@ def annotation_reference(notation):
     return match["accession"] if match else ""
 
 
+def gene_labeled_coordinate(goal, variant):
+    """Separate a supplied gene label from one transcript-qualified coordinate.
+
+    Keep the original notation intact. Never choose a transcript by gene or use
+    a separate design lock as evidence for the coordinate reference.
+    """
+    prefix, separator, expression = str(variant.get("notation") or "").strip().partition(":")
+    fields = prefix.split()
+    expression = expression.strip()
+    if (not separator or len(fields) != 2 or not _MENTION.fullmatch(fields[1])
+            or ":" in expression or len(expression.split()) != 1):
+        return None
+    symbol, reference = fields
+    query = f"{reference}:{expression}"
+    if not annotation_reference(query):
+        return None
+    symbols = {str(row["gene_symbol"]).strip().casefold() for row in (goal, variant)
+               if row.get("gene_symbol")}
+    if symbols != {symbol.casefold()}:
+        return "", {"status": "unresolved", "reason": "patient_variant_gene_label_unconfirmed"}
+    supplied = [str(variant[key]).strip() for key in ("reference_accession", "transcript_id")
+                if variant.get(key)]
+    if not unique_reference([reference, *supplied]):
+        return "", {"status": "unresolved", "reason": "patient_variant_transcript_mapping_unresolved"}
+    return query, {"status": "resolved", "method": "separate_gene_label", "reference": reference}
+
+
 def user_reference_mentioned(accession, text):
     """A bare user ID can resolve to a version. A different explicit version cannot."""
     candidate = accession.casefold()

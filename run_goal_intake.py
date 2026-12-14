@@ -5628,6 +5628,10 @@ def _source_backed_hgvs_query(
         and prefix.strip().casefold() == gene_symbol.casefold()
     )
     if separator and prefix.strip() and not prefix_is_gene:
+        from aso_agents.transcript_mentions import gene_labeled_coordinate
+        labeled = gene_labeled_coordinate(structured_goal, patient_variant)
+        if labeled is not None:
+            return labeled
         return notation, {}
 
     coordinate_kind = _hgvs_coordinate_kind(f"reference:{coordinate}")
@@ -5946,6 +5950,8 @@ def _resolve_patient_variant_context(
 
     from aso_agents.transcript_mentions import annotation_reference, consequence_for_coordinate, unique_reference
     coordinate_reference = annotation_reference(notation)
+    if hgvs_query_resolution.get("method") == "separate_gene_label":
+        coordinate_reference = hgvs_query_resolution["reference"]
     reference_accession = str(patient_variant.get("reference_accession") or "").strip()
     if _looks_like_refseq_transcript_accession(coordinate_reference):
         reference_accession = unique_reference([coordinate_reference, reference_accession or coordinate_reference])

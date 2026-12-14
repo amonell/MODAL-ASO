@@ -271,11 +271,13 @@ def test_do_not_fill_different_versions_or_count_lookalikes_as_variant_notation(
 
 @pytest.mark.parametrize("typed", [True, False])
 @pytest.mark.parametrize("design", [None, "NM_123456.1", "NM_987654.8"])
+@pytest.mark.parametrize("prefix", ["", "GENE "])
 def test_source_resolution_is_bound_to_the_annotation_and_cannot_create_a_design_lock(
-    monkeypatch, typed, design
+    monkeypatch, typed, design, prefix
 ):
     ref = "NM_123456.1"
-    goal = splice_goal(ref + ":c.12G>A")
+    original = prefix + ref + ":c.12G>A"
+    goal = splice_goal(original)
     goal["patient_variant"].update(ref="G", alt="A")
     if typed:
         goal["patient_variant"]["reference_accession"] = ref
@@ -289,6 +291,7 @@ def test_source_resolution_is_bound_to_the_annotation_and_cannot_create_a_design
     def fake(url):
         if "/vep/" in url:
             assert "NM_123456.1" in url
+            assert "GENE" not in url and "%20" not in url
             return [
                 {
                     "assembly_name": "GRCh38",
@@ -321,6 +324,10 @@ def test_source_resolution_is_bound_to_the_annotation_and_cannot_create_a_design
     assert goal["patient_variant"]["resolved_transcript_id"] == "ENST00000000001"
     assert envelope["patient_variant"] == goal["patient_variant"]
     assert goal["patient_variant"]["reference_accession"] == ref
+    assert goal["patient_variant"]["notation"] == original
+    if prefix:
+        assert result["hgvs_query_resolution"]["method"] == "separate_gene_label"
+        assert result["hgvs_query_resolution"]["reference"] == ref
     for scope in (goal, envelope):
         if design:
             assert scope["transcript_lock"] == previous
