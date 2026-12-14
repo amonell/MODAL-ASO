@@ -799,6 +799,16 @@ remaining disagreement against the evidence for that entry.
 '''
         if page_coordinates:
             instructions += 'This guide adds no records. Use the original record IDs and count only records.\n'
+        if kind in {'explain', 'repair'} and any(
+                'one-based inclusive' in fact.get('text', '')
+                for fact in (payload.get('verified_phrases') or {}).values()):
+            instructions += '''
+When an exact location matters, use the verified phrase for that candidate's
+reported interval. It already states the coordinate system and width.
+Do not append a raw start from a different coordinate system. If the two
+intervals cover the same bases, the two starts do not make placement uncertain.
+Keep any genuine uncertainty or disagreement visible.
+'''
     return instructions
 
 

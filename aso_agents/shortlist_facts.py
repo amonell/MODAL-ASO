@@ -164,8 +164,31 @@ def _genomic_counts(entry, screen, prefix):
     return phrase, [prefix+f'counts_by_mismatch/{i}' for i in range(budget+1)] + list(required)
 
 
+def _interval_phrase(entry, placement):
+    """Only quote a single exported interval that still agrees with its original columns."""
+    note = placement.get('source_coordinates')
+    bounds = placement.get('binding_interval_1based_inclusive')
+    chrom, strand = placement.get('chrom'), placement.get('strand')
+    if (not isinstance(note, dict) or not isinstance(bounds, list) or len(bounds) != 2
+            or any(type(v) is not int for v in bounds) or not 1 <= bounds[0] <= bounds[1]
+            or not isinstance(chrom, str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,39}', chrom)
+            or strand not in ('+', '-')):
+        return None
+    start, end = bounds
+    expected = flat_binding_coordinates(entry, chrom, strand, start, end)
+    if (expected != note or type(note.get('width_bp')) is not int
+            or any(type(v) is not int for k, pair in note.items()
+                   if k not in ('fields', 'width_bp') for v in pair)):
+        return None
+    width = end - start + 1
+    span = f'bases {start:,}–{end:,}' if width > 1 else f'base {start:,}'
+    unit = 'bases' if width > 1 else 'base'
+    return f'covers {chrom} {span} ({width:,} {unit}, one-based inclusive)'
+
+
 def verified_phrases(catalog, ids, geometry):
     """Only offer phrases whose underlying values resolve on the original rows."""
+    ids = tuple(ids)
     phrases = {}
     def add(owner, text, refs):
         if not refs:
@@ -237,6 +260,12 @@ def verified_phrases(catalog, ids, geometry):
                    'with exactly one mismatch' if mismatch == 1 else f'with exactly {mismatch} mismatches')
             add(key, f"the screen found {int(count)} {units[count != 1]} {how}", [(key, prefix + suffix) for suffix in
                 (f'counts_by_mismatch/{mismatch}', 'mismatch_budget', 'unit', 'status')])
+    # Append the additional phrases after all existing handles. Earlier
+    # handles can already be referenced in a partially written explanation.
+    for key in ids:
+        text = _interval_phrase(catalog[key], geometry.get(key, {}))
+        if text:
+            add(key, text, [(key, path) for path in catalog[key]['binding_sources'][0]])
     return phrases
 
 
