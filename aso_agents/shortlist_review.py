@@ -895,7 +895,9 @@ remaining disagreement against the evidence for that entry.
                 for fact in (payload.get('verified_phrases') or {}).values()):
             instructions += '''
 When an exact location matters, use the verified phrase for that candidate's
-reported interval. It already states the coordinate system and width.
+reported interval. It starts with “covers” and already states the coordinate
+system and width. Use it as the verb after a subject such as “This ASO”.
+After “binds at”, only the location and its units are inserted.
 Do not append a raw start from a different coordinate system. If the two
 intervals cover the same bases, the two starts do not make placement uncertain.
 Keep any genuine uncertainty or disagreement visible.

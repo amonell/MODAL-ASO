@@ -384,10 +384,29 @@ def verified_phrases(catalog, ids, geometry):
 FIELD_LIMIT = 450
 _EXPLANATION_FIELDS = ('why_chosen', 'tradeoff', 'panel_role')
 _FACT_HANDLE = re.compile(r'\[\[F[1-9][0-9]*\]\]')
+_VERIFIED_INTERVAL = re.compile(
+    r'covers [A-Za-z0-9][A-Za-z0-9_.-]{0,39} bases? [\d,]+(?:–[\d,]+)? '
+    r'\([\d,]+ bases?, one-based inclusive\)')
+_NEEDS_LOCATION = re.compile(r'\b(?:at|covers|covering|spans|spanning)\s+$', re.IGNORECASE)
+_PLACEMENT_OBJECT = re.compile(
+    r'\b(?:adds?|includes?|samples?|binds? (?:in|within)) (?:the|an?) '
+    r'(?:[\w@-]+ ){0,5}(?:window|interval|region|segment)\s+$', re.IGNORECASE)
 
 
 def _initial_capital(text):
     return text[0].upper() + text[1:]
+
+
+def _phrase_in_context(phrase, preceding, first):
+    """Inflect only a verified interval. Keep the complete location and units verbatim."""
+    if first and not preceding.strip():
+        return _initial_capital(phrase)
+    if phrase.startswith('covers ') and _VERIFIED_INTERVAL.fullmatch(phrase):
+        if _NEEDS_LOCATION.search(preceding):
+            return phrase[len('covers '):]
+        if _PLACEMENT_OBJECT.search(preceding):
+            return 'at ' + phrase[len('covers '):]
+    return phrase
 
 
 def _proposed_fields(response):
@@ -479,10 +498,11 @@ def phrase_space(payload):
             handles = _FACT_HANDLE.findall(text)
             if (handles and not own(owner, handles)) or has_fact_marker(_FACT_HANDLE.sub('', text)):
                 continue
-            used = sum(sizes[h] for h in handles)
-            if handles and text.lstrip().startswith(handles[0]):
-                first = phrases[handles[0]]['text']
-                used += len(_initial_capital(first)) - len(first)
+            used = end = 0
+            for match in _FACT_HANDLE.finditer(text):
+                before = text[end:match.start()]
+                used += len(_phrase_in_context(phrases[match[0]]['text'], before, end == 0))
+                end = match.end()
             length = len(text) - sum(map(len, handles)) + used
             if length > FIELD_LIMIT:
                 result.setdefault('over_limit', []).append({
@@ -525,9 +545,7 @@ def render_phrases(item, phrases):
                     "and exact source path in comparison_evidence. Use only this entry's own handles."
                 )
                 continue
-            phrase = fact['text']
-            if not ''.join(output).strip():
-                phrase = _initial_capital(phrase)
+            phrase = _phrase_in_context(fact['text'], output[-1], len(output) == 1)
             output.extend((phrase, tail))
             for ref in fact['sources']:
                 if ref['candidate_id'] == owner:
