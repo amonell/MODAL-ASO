@@ -62,7 +62,7 @@ unwrap $literal as data. Use the original field names, values and evidence
 paths for citations. These storage references are local to the input.
 '''
 _IMPLEMENTATION_FINGERPRINT = {name: digest((Path(__file__).parent / name).read_text()) for name in (
-    'response_context.py', 'shortlist_workers.py', 'shortlist_measurements.py',
+    'response_context.py', 'response_records.py', 'shortlist_workers.py', 'shortlist_measurements.py',
     'shortlist_review.py', 'shortlist_evidence.py', 'shortlist_paging.py', 'shortlist_query.py',
     'shortlist_exploration.py', 'shortlist_facts.py', 'report_attributes.py', 'candidate_presentation.py',
     'exon_nomenclature_context.py', 'exon_identity_clarification.py', 'curated_exon_nomenclature.py', 'report_exon_names.py',
@@ -896,7 +896,13 @@ def _model_call(kind, payload, schema):
         # Source pages are already partitioned. Keep their membership, record
         # IDs and per-page checks independent of the size on the wire.
         from .response_context import render_response_context
-        prompt = render_response_context(model_input, context_first=(kind == 'evidence'))
+        # A single source page is smaller than a full report but can repeat
+        # the same labels hundreds of times. Share them only when at least
+        # 10% smaller, with the expansion instructions inside the document.
+        prompt = render_response_context(
+            model_input, context_first=(kind == 'evidence'),
+            share_records=kind in {'evidence', 'evidence_audit'}, record_min_bytes=24_000,
+        )
     else:
         prompt = json.dumps(model_input, ensure_ascii=False, separators=(',', ':'))
     result = Runner._run_sync(agent, input=prompt, max_steps=1)
