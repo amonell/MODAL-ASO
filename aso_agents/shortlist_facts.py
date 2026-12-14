@@ -71,6 +71,49 @@ def _whole_count(value):
     return (type(value) is int or (type(value) is float and value.is_integer())) and value >= 0
 
 
+def audit_row_context(entry):
+    """Link the saved row and its reference fields across independent page reviews."""
+    from .shortlist_evidence import panel_binding_geometry
+
+    identity = entry.get('identity') or []
+    if not identity or len(entry.get('row_indices', [])) != 1:
+        return {}
+    key, facts = entry['id'], entry['facts']
+    geometry = panel_binding_geometry({key: entry}, [key]).get(key, {})
+    source = geometry.get('source_coordinates')
+    if not source:
+        return {}
+    root = '/contexts/0/'
+    ref = root + 'candidate_assessment/duplex_reference/'
+    if (facts.get(ref + 'status') != 'unmodified_reference_proxy'
+            or facts.get(root + 'sequence_role') != 'transcript_oriented_target_binding_site'
+            or facts.get(root + 'sequence_direction') != '5prime_to_3prime'):
+        return {}
+    width = source['width_bp']
+    target = facts.get(root + 'target_binding_sequence')
+    antisense = facts.get(root + 'synthesized_antisense_sequence')
+    recorded_rna = facts.get(ref + 'complementary_reference_rna_5to3')
+    if (not all(isinstance(s, str) and len(s) == width for s in (target, antisense, recorded_rna))
+            or identity[0] != antisense or facts.get(ref + 'reference_antisense_dna_5to3') != antisense
+            or target != recorded_rna.replace('U', 'T')
+            or facts.get(root + 'sequence') != target
+            or facts.get(root + 'reverse_complement_sequence') != antisense
+            or str(facts.get(root + 'length')) != str(width)):
+        return {}
+    for name, value in (('Sequence', target), ('Reverse_complement_sequence', antisense),
+                        ('Synthesis', antisense), ('Length', width)):
+        for alias in (name, name.lower()):
+            path = root + 'source_annotations/' + alias
+            if path in facts and str(facts[path]) != str(value):
+                return {}
+    return {'saved_row_identity': {
+        'context': 0, 'chrom': geometry['chrom'], 'strand': geometry['strand'],
+        'interval_1based_inclusive': geometry['binding_interval_1based_inclusive'],
+        'length_nt': width, 'same_antisense_as_duplex_reference': True,
+        'same_target_as_duplex_reference_after_u_t_normalization': True,
+    }}
+
+
 def match_count_context(entries):
     """Distinguish counted locations from listed IDs without estimating gene coverage."""
     guide = {}

@@ -532,14 +532,15 @@ def _audit_panel_context(key, draft, panel_numbers, explanation_scope):
 
 def source_audit_requests(entry, context, draft, *, panel_numbers=None, explanation_scope=None):
     """Each page checks the same frozen draft, independent of every other page."""
-    from .shortlist_facts import match_count_context
+    from .shortlist_facts import audit_row_context, match_count_context
     scope = _audit_panel_context(entry['id'], draft, panel_numbers, explanation_scope)
     counts = match_count_context([entry])
     records = review_fragments(entry['facts'])
     pages = evidence_pages(records)
+    identity = audit_row_context(entry) if len(pages) > 1 else {}
     candidate = next(item for item in draft['recommendations'] if item['candidate_id'] == entry['id'])
     for number, page in enumerate(pages, 1):
-        yield {'goal': context, 'candidate_id': entry['id'], **scope, **counts, **_record_guide(page),
+        yield {'goal': context, 'candidate_id': entry['id'], **scope, **counts, **identity, **_record_guide(page),
                **source_coordinate_guide(entry, page),
                'draft': {**candidate, 'summary': draft['summary'], 'size_reason': draft['size_reason']},
                'page': number, 'page_count': len(pages), 'record_count': len(page), 'records': page}

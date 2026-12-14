@@ -786,6 +786,14 @@ def _request_instructions(kind, payload):
     if kind == 'repair' and payload.get('repair_mode') == 'wording':
         return _instructions('wording')
     instructions = _instructions(kind)
+    if kind == 'evidence_audit' and payload.get('saved_row_identity'):
+        instructions += '''
+The saved_row_identity check links this candidate's single saved placement to
+the two sequences in its duplex reference, even on different pages. It checks
+agreement within the table. It cannot establish the exon, an external reference
+match or any effect. Flag contrary evidence and cite only the original records
+on this page. This context adds no record to the count.
+'''
     if kind in {'explain', 'repair', 'audit', 'evidence_audit'} and payload.get('match_count_context'):
         from .reporting_contracts import LOCATION_COUNT_RULE
         instructions += '\n' + LOCATION_COUNT_RULE + '''
