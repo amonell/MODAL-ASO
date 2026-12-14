@@ -17,6 +17,24 @@ class EvidencePagingError(ValueError):
     """An irreducible source path or invalid page budget cannot be represented."""
 
 
+def page_observations(findings):
+    """Carry original records and validated paths into a fresh check, without opinions."""
+    grouped = {}
+    seen = set()
+    for item in findings:
+        owner = item['source_molecule']
+        page = grouped.setdefault(owner, {'source_molecule': owner, 'source_records': [], 'sources': []})
+        for field in ('source_records', 'sources'):
+            for record in item.get(field, []):
+                # IDs are local. Match the entire record, including its type,
+                # within its owner, even when several reviewers cited it.
+                token = owner, field, digest(record)
+                if token not in seen:
+                    seen.add(token)
+                    page[field].append(record)
+    return list(grouped.values())
+
+
 RECORD_ID_GUIDE = """
 Identify each source by the id printed on its outer record on this page.
 Record IDs can start above zero or skip numbers. The reviewed_count is the

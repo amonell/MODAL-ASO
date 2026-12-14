@@ -1789,6 +1789,7 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
         remaining_rounds, verifying_final_edit = EDITORIAL_ROUNDS, False
         used_panel_citation_repair = False
         wording_repair_pending = False
+        page_evidence, source_findings = {}, []
         while remaining_rounds:
             if response is None:
                 # Validate the rendered text while retaining the original model
@@ -1873,7 +1874,11 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
                     repair_packet.pop('overview_sources', None)
                 source_errors = audit_reference_errors(corrections, allowed, expand_reference, reference_ids)
                 draft_input = wording_draft(response) if wording_only else {'previous_draft': response}
-                patch = _call('repair', {**payload, 'evidence': repair_packet, **draft_input,
+                # Only the editor of this draft needs the reviewers' proposed text.
+                # A later correction may concern a completely different field.
+                page_input = ({'source_page_findings': source_findings}
+                              if source_findings and not wording_only else page_evidence)
+                patch = _call('repair', {**payload, **page_input, 'evidence': repair_packet, **draft_input,
                     **({'required_count_handles': required_counts} if required_counts else {}),
                     **({'invalid_suggested_sources': source_errors} if source_errors else {}),
                     'review_corrections': corrections, 'repair_candidate_ids': sorted(repair_ids),
@@ -2020,7 +2025,7 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
                         value = fact_value(allowed[ref['candidate_id']], ref['path'])
                         values.append({**ref, **({'value': value} if len(json.dumps(value)) <= 512 else {})})
                     cited_measurements.append({'displayed_candidate': item['candidate_id'], 'citations': values})
-                return _call('audit', {**payload, 'evidence': audit_evidence,
+                return _call('audit', {**payload, **page_evidence, 'evidence': audit_evidence,
                     'selected_ids': part, 'draft': response, 'cited_measurements': cited_measurements,
                     'numeric_comparisons': numeric_comparisons,
                     'audit_scope': {'candidate_ids': part, 'include_panel_fields': include_panel}},
@@ -2048,7 +2053,11 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
                     for finding in source_findings)
                 if len(json.dumps(source_findings, separators=(',', ':'))) > MAX_PACKET_CHARACTERS:
                     raise ReviewUnavailable('source_audit_corrections_exceed_review_capacity')
-                payload['source_page_findings'] = source_findings
+                # Continue to expose the exact observations and their pointers
+                # without suggesting the previous verdict to the next reviewer.
+                # Each page is also independently revisited for the new text.
+                from .shortlist_paging import page_observations
+                page_evidence = {'additional_page_evidence': page_observations(source_findings)}
             edited = sourced_audit_edit(response, audit, allowed, expand_reference)
             if edited is not None:
                 required = count_edit_requirements(response, audit['issues'], phrases, expand_reference)
