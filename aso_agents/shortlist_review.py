@@ -19,6 +19,7 @@ import time
 from .artifact_io import write_json
 from .provider_recovery import ProviderInterruption, guard_provider_workers
 from .shortlist_workers import REVIEW_WORKERS as MAX_WORKERS, review_entries
+from .shortlist_paging import MAX_PACKET_CHARACTERS
 from .shortlist_timing import ReviewTiming, timed_component
 from .shortlist_reference_review import ReferenceConflict, check_empty_comparison, empty_selection, unresolved_review
 from .shortlist_comparisons import check_numeric_claim
@@ -40,7 +41,6 @@ from .shortlist_evidence import (citation, clean, compact_packet, compact_screen
 VERSION = 'evidence-reviewed-shortlist/3'
 MODEL = DEFAULT_MODEL
 MAX_BATCH_MOLECULES = 64
-MAX_PACKET_CHARACTERS = 180000
 EVIDENCE_UPDATE_SECONDS = 120
 SCREEN_BATCH_MOLECULES = 64
 SCREEN_PACKET_CHARACTERS = 160000

@@ -2,6 +2,8 @@
 from copy import deepcopy
 import json
 
+import pytest
+
 from aso_agents import shortlist_paging as paging
 from aso_agents import shortlist_review as review
 from test_shortlist_paging import large_rows, select_evidence
@@ -40,8 +42,12 @@ def test_original_records_survive_without_a_previous_verdict_or_replacement():
     assert paging.page_observations([]) == []
 
 
-def test_only_the_editor_gets_the_current_page_findings(tmp_path, monkeypatch):
+@pytest.mark.parametrize("extended", [False, True])
+def test_only_the_editor_gets_the_current_page_findings(tmp_path, monkeypatch, extended):
     rows = large_rows(1)
+    if extended:
+        # Keep a genuine multi-page review as well as the now joinable example.
+        rows[0]["long_text_evidence"] *= 5
     rows[0]["late_note"] = {"recorded_value": -0.99, "condition": "second observation"}
     checks, edits, pages = [], [], []
     first = "Every record agrees."
@@ -90,5 +96,10 @@ def test_only_the_editor_gets_the_current_page_findings(tmp_path, monkeypatch):
     assert "-0.99" in json.dumps(checks[1]["cited_measurements"])
     assert edits[1]["review_corrections"][0]["problem"] == "Identify which record differs."
     passes = [sorted(i for t, i in pages if t == text) for text in (first, second, final)]
-    assert passes[0] == passes[1] == passes[2] and len(passes[0]) > 1
+    assert passes[0] == passes[1] == passes[2]
+    if extended:
+        assert len(passes[0]) > 1
+    else:
+        assert passes[0] == [1]
+        assert next(iter(receipt["source_evidence_reviews"].values()))["source_pages_before_join"] == 2
     assert next(iter(receipt["recommendations"].values()))["why_chosen"] == final

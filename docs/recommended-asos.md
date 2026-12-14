@@ -154,6 +154,17 @@ records for comparison without generating replacement measurements or prose
 summaries. Further reduction is bounded and must make progress. Ordinary-sized
 records keep the existing review path.
 
+The final page may contain only a few records. MODAL-ASO can
+send it with the preceding page when the two lists together fit within
+180,000 characters before sharing and 120,000 characters after sharing.
+It measures the records separately from the question and draft. Both pages
+keep their original records, identifiers and excerpt boundaries. The reviewer
+can select as many records as the two pages previously allowed together.
+If that would exceed the limit for one request, the pages stay separate.
+When two pages share a request, `source_pages_before_join` gives the original
+page count and `source_pages_reviewed` gives the number actually sent.
+The final evidence check uses the same groups, including for custom page sizes.
+
 Every original page of each selected large molecule is checked again against its
 draft recommendation, including facts omitted from the comparison. Concrete
 counterevidence is supplied to the existing explanation-repair loop with its exact

@@ -8,6 +8,7 @@ import re
 from .shortlist_evidence import _leaves, compact_packet, digest, fact_value
 
 
+MAX_PACKET_CHARACTERS = 180000
 PAGE_CHARACTERS = 120000
 FRAGMENT_CHARACTERS = 3000
 COMPARISON_CHARACTERS = 24000
@@ -420,6 +421,38 @@ def projected_facts(records, original_facts):
     return result
 
 
+def _selection_limit(records, facts, share):
+    # Count the expanded source paths. A reduction must strictly shrink even
+    # when the reviewer uses every available nomination.
+    largest = max(encoded_size(projected_facts([record], facts)) for record in records)
+    fitting = max(1, (share - 2) // max(1, largest))
+    return min(FACTS_PER_SELECTION, fitting, max(1, len(records) // 2))
+
+
+def _source_pages(records, facts, page_limit=PAGE_CHARACTERS, comparison_limit=COMPARISON_CHARACTERS):
+    """Join the final two pages only if both original sets of choices still fit.
+
+    Preserve the raw records, including all IDs and excerpt boundaries. Measure
+    the records alone so a different draft or goal cannot change audit coverage.
+    Custom budgets, small inputs and reduction passes retain their original pages.
+    """
+    pages = evidence_pages(records, page_limit)
+    if len(pages) < 2 or page_limit != PAGE_CHARACTERS or comparison_limit != COMPARISON_CHARACTERS:
+        return pages, None
+    tail = pages[-2] + pages[-1]
+    if encoded_size(tail) > MAX_PACKET_CHARACTERS:
+        return pages, None
+    from .response_context import render_response_context
+    shared = render_response_context({'records': tail}, share_records=True, record_min_bytes=24_000)
+    if encoded_size(json.loads(shared)) > page_limit:
+        return pages, None
+    share = comparison_limit // len(pages)
+    combined_limit = sum(_selection_limit(page, facts, share) for page in pages[-2:])
+    if combined_limit > FACTS_PER_SELECTION:
+        return pages, None
+    return pages[:-2] + [tail], combined_limit
+
+
 def review_large_entry(entry, context, directory, configuration, call, *, page_limit=PAGE_CHARACTERS,
                        comparison_limit=COMPARISON_CHARACTERS):
     """Run the same review serially when only a single entry is requested."""
@@ -442,17 +475,16 @@ def entry_review_rounds(entry, context, directory, configuration, call, *, page_
     facts remain authoritative for citation export and numeric validation.
     """
     fragments = review_fragments(entry['facts'])
-    pages = evidence_pages(fragments, page_limit)
+    pages, tail_limit = _source_pages(fragments, entry['facts'], page_limit, comparison_limit)
+    original_count = len(pages) + int(tail_limit is not None)
     receipts = []
 
     def select(records, phase, page_number, page_count):
-        # Reduction must strictly shrink even when the model fills its quota.
-        # Account for expanded source paths, rather than sending several rounds
-        # merely to discover that a fixed nomination count is too large.
-        largest_record = max(encoded_size(projected_facts([record], entry['facts'])) for record in records)
-        share = comparison_limit // page_count if phase == 'source' else comparison_limit
-        fitting = max(1, (share - 2) // max(1, largest_record))
-        limit = min(FACTS_PER_SELECTION, fitting, max(1, len(records) // 2))
+        if phase == 'source' and page_number == page_count and tail_limit is not None:
+            limit = tail_limit
+        else:
+            share = comparison_limit // original_count if phase == 'source' else comparison_limit
+            limit = _selection_limit(records, entry['facts'], share)
         ids = {record['id'] for record in records}
         payload = {'goal': context, 'molecule': {'id': entry['id'], 'antisense_5to3': entry['identity'][0]},
                    'review_scope': {'phase': phase, 'page': page_number, 'pages': page_count,
@@ -503,6 +535,11 @@ def entry_review_rounds(entry, context, directory, configuration, call, *, page_
         'source_sha256': digest(entry['facts']), 'source_fact_count': len(entry['facts']),
         'source_fragment_count': len(fragments), 'source_pages_reviewed': len(pages),
         'selected_fragment_count': len(nominated), 'passes': receipts}
+    if tail_limit is not None:
+        result['evidence_review']['source_pages_before_join'] = original_count
+    if page_limit != PAGE_CHARACTERS or comparison_limit != COMPARISON_CHARACTERS:
+        result['evidence_review']['page_limit'] = page_limit
+        result['evidence_review']['comparison_limit'] = comparison_limit
     return result
 
 
@@ -611,9 +648,12 @@ def source_audit_requests(entry, context, draft, *, panel_numbers=None, explanat
         scope['selection_contract_result'] = selection_contract_result
     counts = screening_context([entry])
     records = review_fragments(entry['facts'])
-    pages = evidence_pages(records)
-    identity = audit_row_context(entry) if len(pages) > 1 else {}
-    if len(pages) > 1:
+    review = entry.get('evidence_review') or {}
+    pages, tail_limit = _source_pages(records, entry['facts'],
+        review.get('page_limit', PAGE_CHARACTERS), review.get('comparison_limit', COMPARISON_CHARACTERS))
+    was_paged = len(pages) > 1 or tail_limit is not None
+    identity = audit_row_context(entry) if was_paged else {}
+    if was_paged:
         scope.update(selected_site_context(entry['facts']))
     candidate = next(item for item in draft['recommendations'] if item['candidate_id'] == entry['id'])
     for number, page in enumerate(pages, 1):
