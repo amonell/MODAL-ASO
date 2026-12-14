@@ -6,6 +6,82 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from .run_layout import resolve_run_path as _run_path
 
 
+_SAVED_METRICS = (
+    ("phastcon", "Phastcon"),
+    ("phylop", "PhyloP"),
+    ("isoform_uniqueness_score", "isoform_uniqueness_score"),
+    ("isoform_uniqueness_count", "isoform_uniqueness_count"),
+)
+
+
+def _metric_key(row, start, end, sequence):
+    if not isinstance(row, dict):
+        return None
+    label = row.get(sequence)
+    if not isinstance(label, str) or not label:
+        return None
+    try:
+        return int(row.get(start)), int(row.get(end)), label
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _missing_metrics(targets, output_type):
+    pending = {}
+    for target in targets:
+        if not isinstance(target, dict) or output_type not in (target.get("output_types") or []):
+            continue
+        groups = target.get("recommended_asos_by_type")
+        subgroup = groups.get(output_type) if isinstance(groups, dict) else None
+        for group in (target.get("recommended_asos"), subgroup):
+            for item in group or []:
+                key = _metric_key(item, "start", "end", "sequence")
+                if key is not None and any(dest not in item for dest, _ in _SAVED_METRICS):
+                    pending.setdefault(key, []).append(item)
+    return pending
+
+
+def add_saved_metrics(run_dir, targets):
+    """Join only displayed entries. Apply nothing from an unreadable or partial table."""
+    from .splice_recommendations import finite_number
+    from .tile_stream import TileReadError, read_rows
+
+    sources = (
+        ("steric_tiling", ("tiling", "scored_tiles.json")),
+        ("gapmer_tiling", ("gapmer_tiling", "gapmer_scored_uniqueness.json")),
+    )
+    for kind, filename in sources:
+        pending = _missing_metrics(targets, kind)
+        if not pending:
+            continue
+        path = _run_path(run_dir, *filename)
+        if not path.is_file():
+            continue
+        matches = {}
+        try:
+            for row in read_rows(path, {}):
+                key = _metric_key(row, "Start", "End", "Sequence")
+                if key not in pending:
+                    continue
+                # Keep the final row for duplicate keys, just as the original index did.
+                matches[key] = {dest: row[source] for dest, source in _SAVED_METRICS if source in row}
+        except TileReadError:
+            continue
+        for key, values in matches.items():
+            for field, raw in values.items():
+                number = finite_number(raw)
+                if number is None:
+                    continue
+                if field == "isoform_uniqueness_count":
+                    if not number.is_integer():
+                        continue
+                    number = _optional_int(raw)
+                    if number is None:
+                        continue
+                for item in pending[key]:
+                    item.setdefault(field, number)
+
+
 def _optional_int(value: Any) -> Optional[int]:
     try:
         return int(value)

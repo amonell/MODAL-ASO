@@ -7989,82 +7989,9 @@ def _generate_goal_intake_html_report(
         "pipeline_decisions": pipeline_decisions,
     }
 
-    def load_metric_lookup(json_path: Path) -> Dict[Tuple[int, int, str], Dict[str, Any]]:
-        if not json_path.exists():
-            return {}
-        try:
-            data = _load_json_path(json_path)
-        except Exception:
-            return {}
-        if not isinstance(data, dict):
-            return {}
-        rows = data.get("rows") or []
-        lookup: Dict[Tuple[int, int, str], Dict[str, Any]] = {}
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            try:
-                start = int(row.get("Start"))
-                end = int(row.get("End"))
-                sequence = row.get("Sequence")
-            except (TypeError, ValueError):
-                continue
-            if not sequence:
-                continue
-            lookup[(start, end, sequence)] = row
-        return lookup
+    from aso_agents.report_rows import add_saved_metrics
+    add_saved_metrics(run_dir, report_payload.get("targets") or [])
 
-    def coerce_float(value: Any) -> Optional[float]:
-        try:
-            return float(value)
-        except (TypeError, ValueError):
-            return None
-
-    def coerce_int(value: Any) -> Optional[int]:
-        try:
-            return int(value)
-        except (TypeError, ValueError):
-            return None
-
-    def enrich_asos(asos: Optional[List[Dict[str, Any]]], lookup: Dict[Tuple[int, int, str], Dict[str, Any]]) -> None:
-        if not asos or not lookup:
-            return
-        fields = [
-            ("phastcon", "Phastcon", coerce_float),
-            ("phylop", "PhyloP", coerce_float),
-            ("isoform_uniqueness_score", "isoform_uniqueness_score", coerce_float),
-            ("isoform_uniqueness_count", "isoform_uniqueness_count", coerce_int),
-        ]
-        for aso in asos:
-            try:
-                key = (int(aso.get("start")), int(aso.get("end")), aso.get("sequence"))
-            except (TypeError, ValueError):
-                continue
-            row = lookup.get(key)
-            if not row:
-                continue
-            for dest, source, coerce in fields:
-                if dest in aso or source not in row:
-                    continue
-                value = coerce(row.get(source))
-                if value is None:
-                    continue
-                aso[dest] = value
-
-    steric_lookup = load_metric_lookup(resolve_run_path(run_dir, "tiling", "scored_tiles.json"))
-    gapmer_lookup = load_metric_lookup(resolve_run_path(run_dir, "gapmer_tiling", "gapmer_scored_uniqueness.json"))
-    for target in report_payload.get("targets", []):
-        if not isinstance(target, dict):
-            continue
-        output_types = target.get("output_types") or []
-        if "steric_tiling" in output_types:
-            enrich_asos(target.get("recommended_asos"), steric_lookup)
-            by_type = target.get("recommended_asos_by_type") or {}
-            enrich_asos(by_type.get("steric_tiling"), steric_lookup)
-        if "gapmer_tiling" in output_types:
-            enrich_asos(target.get("recommended_asos"), gapmer_lookup)
-            by_type = target.get("recommended_asos_by_type") or {}
-            enrich_asos(by_type.get("gapmer_tiling"), gapmer_lookup)
 
     if report_manifest is None:
         report_manifest = final_payload.get("report_payload") if isinstance(final_payload.get("report_payload"), dict) else {}
