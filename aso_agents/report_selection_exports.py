@@ -3,7 +3,7 @@
 SELECTION_EXPORT_SCRIPT = r'''
 function selectedMoleculeCsv(selected,byMolecule,contexts,attributeView,evidenceFilename='ASO_selection_contexts.json'){
  const fields=['name','antisense_5to3','ordering_notation','chemistry','binding_intervals_1based','strand','design_group','program_id','job_id','response_site','native_rank','display_order','predicted_splice_effect','deletion_prediction','replacement_prediction','gc_fraction','off_target_exact','off_target_1mm','off_target_2mm','off_target_mismatch_budget','off_target_unit','off_target_status','splice_checks','panel_order','selection_note','panel_role','recommendation_tradeoff',
- 'splice_predictor','simulation_settings','first_simulation','first_prediction','second_simulation','second_prediction','splice_message'];
+ 'splice_predictor','simulation_settings','first_simulation','first_prediction','second_simulation','second_prediction','splice_message','supplied_variant_check'];
  const activityFields=['value','transcript_id','species','context_basis','location','dosage_nm','transfection_method','dose_basis','method_basis','unmodeled_conditions','unresolved_conditions','status','reason','model_sha256','source_revision','input_id'];
  const attributes=attributeView.exportAttributes(),allAttributes=attributeView.allAttributes?.()||attributes,junctions=new Map();
  const detailAttributes=allAttributes.filter(a=>a.group==='Common attributes'||attributes.some(p=>p.id===a.id));
@@ -19,7 +19,8 @@ function selectedMoleculeCsv(selected,byMolecule,contexts,attributeView,evidence
    r.prediction_method?.operations?.[1]==='same_length_repeat_replacement'?r.predictions[1]:null,
    r.gc,...r.off_targets,r.off_target_budget,r.off_target_unit,r.off_target_status,r.guard.summary,r.panel_rank,r.selection_note,r.recommendation?.panel_role,r.recommendation?.tradeoff,
    r.prediction_method?.predictor,r.prediction_method?.settings,
-   r.prediction_method?.labels?.[0],r.predictions[0],r.prediction_method?.labels?.[1],r.predictions[1],r.splice_message];
+   r.prediction_method?.labels?.[0],r.predictions[0],r.prediction_method?.labels?.[1],r.predictions[1],r.splice_message,
+   r.variant_check?.detail];
  const perMethod=new Set(['predicted_splice_effect','deletion_prediction','replacement_prediction',
     'first_prediction','second_prediction','first_simulation','second_simulation','simulation_settings','splice_predictor']);
  const values=groups.map((group,i)=>{

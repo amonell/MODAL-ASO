@@ -1,6 +1,7 @@
 """Display only a stated copy count or a matching diploid call for one sample."""
 
 import gzip
+import json
 from pathlib import Path
 import re
 import zlib
@@ -98,3 +99,50 @@ def copy_label(root, reference, variant):
         except (OSError, EOFError, RuntimeError, ValueError, TypeError, zlib.error):
             return None
     return {1: "one copy", 2: "both copies"}.get(copies)
+
+
+_REASONS = {
+    "no_supplied_variant_calls": "No list of substitutions was available for this check.",
+    "tile_interval_unavailable": "The record does not identify one continuous genomic interval.",
+    "ambiguous_chromosome_labels": "The file uses more than one label for this chromosome.",
+    "supplied_variant_calls_unreadable": "The supplied file could not be read.",
+}
+
+
+def _substitution(item):
+    if not isinstance(item, dict):
+        return None
+    chrom, pos = item.get("chrom"), item.get("pos_1based")
+    ref, alt = item.get("ref"), item.get("alt")
+    if (not isinstance(chrom, str) or not chrom.strip() or type(pos) is not int or pos < 1
+            or ref not in ("A", "C", "G", "T") or alt not in ("A", "C", "G", "T") or ref == alt):
+        return None
+    return f"{chrom}:{pos:,} {ref}→{alt}"
+
+
+def overlap_display(record):
+    """Use the saved file check only. The report never opens a new variant database."""
+    if record is None:
+        return None
+    if isinstance(record, str):
+        try:
+            record = json.loads(record)
+        except ValueError:
+            record = {}
+    if not isinstance(record, dict):
+        record = {}
+    status = str(record.get("status") or "")
+    matches = record.get("matches")
+    label = "" if status == "no_supplied_variant_calls" else "Check unavailable"
+    detail = _REASONS.get(status, "The saved variant check could not be interpreted.")
+    if status == "assessed_against_listed_snvs" and isinstance(matches, list):
+        values = [_substitution(item) for item in matches]
+        if all(values):
+            if values:
+                label = f"{len(values)} listed substitution" + ("s" if len(values) != 1 else "")
+                detail = ", ".join(values) + ". Only the supplied file was checked."
+            else:
+                label = "No listed overlap"
+                detail = "No listed single-base substitution in the supplied file overlaps this interval."
+            detail += " This check does not search a population database."
+    return {"label": label, "detail": detail, "source_sha256": record.get("source_sha256")}

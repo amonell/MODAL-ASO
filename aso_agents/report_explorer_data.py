@@ -365,6 +365,8 @@ def _record(row, context, sites, order, panel_rank=None, *, activity=()):
         'motifs':[f.get('rule_id') for f in (assessment.get('motifs') or {}).get('flags') or [] if isinstance(f,dict)]}
     from .report_attributes import flatten_attributes, common_attributes
     from .report_junctions import junction_measurements, unscored_row
+    from .report_variant import overlap_display
+    record['variant_check'] = overlap_display(source.get('supplied_variant_overlap'))
     from .splice_method_report import explorer_method
     record['prediction_method'] = explorer_method(source) if values or context.get('site') else None
     skipped, reason = unscored_row(source)

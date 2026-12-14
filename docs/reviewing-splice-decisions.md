@@ -147,7 +147,10 @@ A directional ranking or exact match is a computational observation. For a propo
 
 ## What does a listed variant mean?
 
-Open the scored table for a steric design and find `supplied_variant_overlap`. The
+In the browser, look under the displayed position and open the ASO details for
+**Listed variants**. The selection CSV gives this information in
+`supplied_variant_check`. For the file digest and raw values, open the scored
+table for a steric design and find `supplied_variant_overlap`. The
 software compares each continuous genomic interval with single-base substitutions
 in the run’s variant file (VCF). It uses rows marked PASS or unfiltered. Each match
 gives the chromosome label in the file, the one-based position, and the reference

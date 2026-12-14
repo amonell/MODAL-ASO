@@ -293,11 +293,13 @@ function setup(root){
     r.guard.details.map(g=>`<p>${esc(g.text)}${g.reason?'<br>'+esc(g.reason):''}</p>`).join('');
    const chemistry=esc(r.chemistry.detail||r.chemistry.label);
    const recommendation=r.recommendation?.why_chosen?`<dt>Panel role</dt><dd>${esc(r.recommendation.panel_role)}</dd><dt>Tradeoff</dt><dd>${esc(r.recommendation.tradeoff)}</dd>`:'';
-   const targetSet=r.target_context?`<dt>Target selectivity and coverage</dt><dd>${esc(r.target_context.text)}</dd>`:'';
+   const variant=r.variant_check;
+   const targetSet=(r.target_context?`<dt>Target selectivity and coverage</dt><dd>${esc(r.target_context.text)}</dd>`:'')+
+    (variant?`<dt>Listed variants</dt><dd>${esc(variant.detail)}</dd>`:'');
    const screen=r.off_targets.map(v=>finite(v)?v.toLocaleString():'—').join(' / ');
    return `<tr data-record="${esc(r.id)}" data-panel="${r.panel_rank!==null}" aria-selected="${basket.has(r.molecule)}"><td><input type="checkbox" data-pick="${esc(r.id)}" aria-label="Select ${esc(r.name)}" ${basket.has(r.molecule)?'checked':''}></td>
    <td><span class="report-attribute-swatch" style="background:${attributeView.color(r)}" title="${esc(attributeView.describe(r))}" aria-hidden="true"></span><span class="report-sequence">${esc(r.aso)}</span>${r.panel_rank!==null?` <span class="report-badge report-badge-panel">${recommended?'Recommendation':'Panel'} ${r.panel_rank}</span>`:''}<div class="report-sub">${esc(r.chemistry.label)}</div></td>
-   <td data-column="start"><span class="report-sub">${esc(r.location)}</span>${q('context').value==='all'?'<div class="report-sub">'+esc(contexts.get(r.context)?.label)+'</div>':''}</td>
+   <td data-column="start"><span class="report-sub">${esc(r.location)}</span>${variant?.label?`<div class="report-sub" title="${esc(variant.detail)}">${esc(variant.label)}</div>`:''}${q('context').value==='all'?'<div class="report-sub">'+esc(contexts.get(r.context)?.label)+'</div>':''}</td>
    <td class="report-number" data-column="effect"><span class="report-effect" style="background:${color};color:${white?'#fff':'#1b1f23'}">${fmt(r.effect)}</span></td><td class="report-number" data-column="gc">${finite(r.gc)?(r.gc*100).toFixed(0)+'%':'—'}</td>
    <td data-column="off_targets"><span class="report-badge">${screen}</span><div class="report-sub">${esc(r.off_target_unit)}${r.off_target_complete?'':r.off_target_status==='unavailable'?' · search result missing':r.off_target_status==='failed'?' · search failed':' · search incomplete'}</div></td>
    <td data-column="oligoai" data-activity="${esc(r.id)}">${activityCell(r)}</td>
