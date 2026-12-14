@@ -9670,9 +9670,8 @@ def _build_safeguard_candidates_by_target(
 
 def _measured_safeguard_site_labels(scored_path: str) -> Set[str]:
     """Use the same site parser as execution to scope cache reconstruction."""
-    from aso_agents.splice_strategy_router_agent import _load_scored_tiles, _site_index
-    rows, _ = _load_scored_tiles(scored_path)
-    return set(_site_index(rows))
+    from aso_agents.splice_strategy_router_agent import _collect_available_labels
+    return _collect_available_labels(scored_path)
 
 
 def _routing_preservation_context(structured_goal: Dict[str, Any], splice_plan: List[Dict[str, Any]]):

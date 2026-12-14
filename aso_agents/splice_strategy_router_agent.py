@@ -18,6 +18,7 @@ from aso_agents.splice_recommendations import (
 )
 from aso_agents.splice_safeguards import DEFAULT_GUARD_TOLERANCE
 from aso_agents.route_checks import RouteChecks
+from aso_agents.route_table import label_rows, one_plan, scored_table as _load_scored_tiles, site_metrics
 
 
 SHARED_CONTEXT_ABS_LIMIT = 0.2
@@ -129,14 +130,6 @@ def _shared_context_blocked(
     return False
 
 
-def _load_scored_tiles(json_path: str) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-    with open(json_path, "r", encoding="utf-8") as handle:
-        data = json.load(handle)
-    rows = data.get("rows") or []
-    schema = data.get("schema") or {}
-    return rows, schema
-
-
 def _parse_site_metrics(row: Dict[str, Any]) -> List[Dict[str, Optional[float]]]:
     def cells(value):
         if isinstance(value, list):
@@ -205,8 +198,7 @@ def _safe_float(series: List[str], idx: int) -> Optional[float]:
 
 def _site_index(rows: List[Dict[str, Any]]) -> Dict[str, List[Tuple[int, Dict[str, Optional[float]]]]]:
     index: Dict[str, List[Tuple[int, Dict[str, Optional[float]]]]] = {}
-    for row_idx, row in enumerate(rows):
-        metrics = _parse_site_metrics(row)
+    for row_idx, metrics in enumerate(site_metrics(rows, _parse_site_metrics)):
         for metric in metrics:
             label = metric.get("label")
             if not label:
@@ -216,10 +208,9 @@ def _site_index(rows: List[Dict[str, Any]]) -> Dict[str, List[Tuple[int, Dict[st
 
 
 def _collect_available_labels(json_path: str) -> Set[str]:
-    rows, _ = _load_scored_tiles(json_path)
     labels: Set[str] = set()
-    for row in rows:
-        for metric in _parse_site_metrics(row):
+    for metrics in site_metrics(label_rows(json_path), _parse_site_metrics):
+        for metric in metrics:
             label = metric.get("label")
             if not label:
                 continue
@@ -310,9 +301,9 @@ def _canonicalize_labels_json_string(
     return json.dumps(parsed, ensure_ascii=False, separators=(",", ":"))
 
 
-def _metric_map_for_row(row: Dict[str, Any]) -> Dict[str, Dict[str, Optional[float]]]:
+def _metric_map(metrics) -> Dict[str, Dict[str, Optional[float]]]:
     mapping: Dict[str, Dict[str, Optional[float]]] = {}
-    for metric in _parse_site_metrics(row):
+    for metric in metrics:
         label = metric.get("label")
         if not label:
             continue
@@ -335,9 +326,7 @@ def _ensure_output_dir(base_path: str, output_path: Optional[str]) -> str:
 @function_tool
 def list_site_labels(json_path: str) -> Dict[str, List[str]]:
     """Return the set of splice-site labels available in delta_names."""
-    rows, _ = _load_scored_tiles(json_path)
-    labels = sorted(set(metric.get("label") for row in rows for metric in _parse_site_metrics(row) if metric.get("label")))
-    return {"labels": labels}
+    return {"labels": sorted(_collect_available_labels(json_path))}
 
 
 @function_tool
@@ -907,13 +896,9 @@ def auto_threshold_constrained_site_metrics(
         })
 
     rows, schema = _load_scored_tiles(json_path)
-    metric_maps: List[Dict[str, Dict[str, Optional[float]]]] = [_metric_map_for_row(row) for row in rows]
-    index = _site_index(rows)
+    metric_maps = [_metric_map(metrics) for metrics in site_metrics(rows, _parse_site_metrics)]
     primary_lead_label = primary_specs[0]["label"]
-    base_entries = index.get(primary_lead_label, [])
-    candidate_row_indices: Set[int] = set(range(len(rows)))
-    if base_entries:
-        candidate_row_indices = {row_idx for row_idx, _ in base_entries}
+    candidate_row_indices = {i for i, mapping in enumerate(metric_maps) if primary_lead_label in mapping}
     # Ensure candidates include only rows that have all required labels.
     candidate_row_indices = {
         row_idx
@@ -1840,6 +1825,7 @@ EXECUTOR_TOOL_MAP: Dict[str, Callable[..., Dict[str, Any]]] = {
 }
 
 
+@one_plan()
 def execute_router_plan(
     planner_plan: Dict[str, Any],
     scored_tiles_path: str,
