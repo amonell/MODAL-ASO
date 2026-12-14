@@ -5769,20 +5769,6 @@ def _tile_row_dedupe_key(row: Dict[str, Any]) -> str:
         return str(row)
 
 
-def _dedupe_tile_rows(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    deduped: List[Dict[str, Any]] = []
-    seen: Set[str] = set()
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        dedupe_key = _tile_row_dedupe_key(row)
-        if dedupe_key in seen:
-            continue
-        seen.add(dedupe_key)
-        deduped.append(row)
-    return deduped
-
-
 def _filter_tiles_json_to_output(
     *,
     source_json_path: str,
@@ -5806,73 +5792,59 @@ def _filter_tiles_json_to_output(
     if mature_binding_scope:
         from .mature_binding import BindingContext
         binding = BindingContext(_goal_runtime_module(), structured_goal or {}, mature_binding_scope)
-    if not region_rows:
-        if binding:
-            return {'error': 'mature_binding_search_rows_missing'}
-        if not allow_full_copy:
-            return {"error": "region_rows_missing"}
-        try:
-            payload = json.loads(source_path.read_text(encoding="utf-8"))
-        except Exception as exc:
-            return {"error": f"tiles_json_read_failed: {exc}"}
-        rows = payload.get("rows") if isinstance(payload, dict) and isinstance(payload.get("rows"), list) else []
-        payload["rows"] = _dedupe_tile_rows(rows)
-        write_tile_table(output_obj, payload)
-        return {"path": str(output_obj), "row_count": len(payload["rows"]), "copied": True}
+    if not region_rows and binding:
+        return {"error": "mature_binding_search_rows_missing"}
+    if not region_rows and not allow_full_copy:
+        return {"error": "region_rows_missing"}
+
+    from .tile_table import write_job_view
+    from .tile_stream import TileReadError
+    chemistry_group_id = str(chemistry_group_id or "").strip()
+    requirement = tile_overlap_requirement if tile_overlap_requirement != "mixed" else "any_overlap"
+    seen: Set[str] = set()
+
+    def select(row):
+        if region_rows:
+            row_group_id = str(row.get("chemistry_group_id") or "").strip()
+            if chemistry_group_id and row_group_id and row_group_id != chemistry_group_id:
+                return None
+            if binding:
+                evidence = binding.verify_row(row)
+                if not evidence:
+                    return None
+                row = {**row, "mature_rna_binding": evidence}
+            intervals = _tile_row_intervals(row)
+            if not (candidate_matches_regions(intervals, region_rows, requirement)
+                    and matches_constraint_filters(intervals, constraint_filters or [])):
+                return None
+        key = _tile_row_dedupe_key(row)
+        if key in seen:
+            return None
+        seen.add(key)
+        return row
 
     try:
-        payload = json.loads(source_path.read_text(encoding="utf-8"))
-    except Exception as exc:
+        read, count = write_job_view(
+            source_path, output_obj, select, write_empty=allow_empty_subset or not region_rows)
+    except TileReadError as exc:
         return {"error": f"tiles_json_read_failed: {exc}"}
-    rows = payload.get("rows") if isinstance(payload, dict) and isinstance(payload.get("rows"), list) else []
-    if not rows:
+    result = {"path": str(output_obj), "row_count": count}
+    if not region_rows:
+        return {**result, "copied": True}
+    if not count:
         if allow_empty_subset:
-            payload["rows"] = []
-            write_tile_table(output_obj, payload)
-            return {"path": str(output_obj), "row_count": 0, "empty_source": True}
-        return {"error": "tiles_json_empty"}
-
-    regions = _region_index_with_aliases(region_rows)
-    filtered_rows: List[Dict[str, Any]] = []
-    chemistry_group_id = str(chemistry_group_id or "").strip()
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        row_group_id = str(row.get("chemistry_group_id") or "").strip()
-        if chemistry_group_id and row_group_id and row_group_id != chemistry_group_id:
-            continue
-        if binding:
-            evidence = binding.verify_row(row)
-            if not evidence:
-                continue
-            row = {**row, 'mature_rna_binding': evidence}
-        intervals = _tile_row_intervals(row)
-        requirement = tile_overlap_requirement if tile_overlap_requirement != "mixed" else "any_overlap"
-        matched = candidate_matches_regions(intervals, region_rows, requirement)
-        if matched and matches_constraint_filters(intervals, constraint_filters or []):
-            filtered_rows.append(row)
-
-    if not filtered_rows:
-        if allow_empty_subset:
-            payload["rows"] = []
-            write_tile_table(output_obj, payload)
-            return {"path": str(output_obj), "row_count": 0, "empty_subset": True}
-        return {"error": "tile_subset_empty"}
-    payload["rows"] = _dedupe_tile_rows(filtered_rows)
-    write_tile_table(output_obj, payload)
-    return {"path": str(output_obj), "row_count": len(payload["rows"])}
+            return {**result, "empty_subset" if read else "empty_source": True}
+        return {"error": "tile_subset_empty" if read else "tiles_json_empty"}
+    return result
 
 
 def _tiles_json_row_count(json_path: str) -> int:
+    from .tile_stream import TileReadError, read_rows
     path_obj = Path(str(json_path or "")).expanduser()
-    if not path_obj.exists():
-        return 0
     try:
-        payload = json.loads(path_obj.read_text(encoding="utf-8"))
-    except Exception:
+        return sum(1 for _ in read_rows(path_obj, {}))
+    except TileReadError:
         return 0
-    rows = payload.get("rows") if isinstance(payload, dict) and isinstance(payload.get("rows"), list) else []
-    return len(rows)
 
 
 def _write_empty_tiles_json(
@@ -5889,12 +5861,15 @@ def _write_empty_tiles_json(
     if source_json_path:
         source_obj = Path(str(source_json_path)).expanduser()
         if source_obj.exists():
+            from .tile_stream import TileReadError, read_rows
+            source_payload = {}
             try:
-                source_payload = json.loads(source_obj.read_text(encoding="utf-8"))
-            except Exception:
+                for _ in read_rows(source_obj, source_payload):
+                    pass
+            except TileReadError:
                 source_payload = {}
-            if isinstance(source_payload, dict) and isinstance(source_payload.get("schema"), dict):
-                schema = deepcopy(source_payload.get("schema") or {})
+            if isinstance(source_payload.get("schema"), dict):
+                schema = source_payload["schema"]
 
     if not isinstance(schema, dict) or not schema:
         schema = {
