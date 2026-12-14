@@ -58,6 +58,8 @@ def explorer_html(data, *, filter_history=None):
     approaches = context_approaches(data)
     def option_label(context):
         choices = approaches[context['id']]
+        if len(choices) == 1 and choices[0].get('decision'):
+            return choices[0]['decision'] + ' · ' + context['label']
         rank = choices[0]['rank'] if len(choices) == 1 else None
         return (f'Approach rank {rank} · ' if rank is not None else '') + context['label']
     options = ''.join('<option value="'+esc(c['id'])+'">'+esc(option_label(c))+'</option>' for c in data['contexts'])

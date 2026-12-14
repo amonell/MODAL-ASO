@@ -6558,6 +6558,7 @@ def _compact_splicing_for_report(splicing: Any) -> Dict[str, Any]:
 
 
 def _compact_route_goal_for_report(goal: Any) -> Optional[Dict[str, Any]]:
+    from .route_attribution import DECISION_FIELDS
     if not isinstance(goal, dict):
         return None
     compact: Dict[str, Any] = {}
@@ -6570,6 +6571,7 @@ def _compact_route_goal_for_report(goal: Any) -> Optional[Dict[str, Any]]:
         "ranking_option_count",
         "ranking_evidence_basis",
         "ranking_model",
+        *DECISION_FIELDS,
         "routing_selection_source",
         "observed_max_abs_delta",
         "observed_mean_effect",
@@ -6644,9 +6646,10 @@ def _compact_strategy_routing_for_report(strategy_routing: Any) -> Dict[str, Any
         }
         ranking = planner_plan.get("ranking")
         if isinstance(ranking, dict):
+            from .route_attribution import COUNT_FIELDS
             compact_ranking = {
                 key: ranking.get(key)
-                for key in ("mode", "model", "summary", "candidate_count")
+                for key in ("mode", "model", "summary", "candidate_count", *COUNT_FIELDS)
                 if ranking.get(key) not in (None, "", [], {})
             }
             if compact_ranking:
@@ -9685,7 +9688,6 @@ def _omitted_objective_route_entries(
         annotated["ranking_confidence"] = str(annotated.get("ranking_confidence") or "low").strip().lower() or "low"
         if annotated["ranking_confidence"] not in {"high", "medium", "low"}:
             annotated["ranking_confidence"] = "low"
-        annotated["ranking_model"] = ROUTE_RANKER_MODEL
         annotated["routing_selection_source"] = str(
             annotated.get("routing_selection_source") or "omitted_objective_route_rescue"
         )
@@ -9806,8 +9808,12 @@ def _rank_routing_entries_with_llm(
                 {"responses": responses},
             )
 
+    from .route_attribution import exclusion_reasons, record_decision
+    exclusions = exclusion_reasons(llm_output.get("excluded_routes"))
     raw_ranked = llm_output.get("ranked_routes")
-    if not isinstance(raw_ranked, list) or not raw_ranked:
+    model_returned_ranking = isinstance(raw_ranked, list) and bool(raw_ranked)
+    review_summary = ""
+    if not model_returned_ranking:
         rescued_ranked = _aligned_contextual_rescue_ranked_routes(
             structured_goal=structured_goal,
             routing_entries=[entry_lookup[(entry["label"], entry["direction"])] for entry in serialized_entries],
@@ -9815,12 +9821,7 @@ def _rank_routing_entries_with_llm(
         )
         if rescued_ranked:
             raw_ranked = rescued_ranked
-            llm_output["ranked_routes"] = rescued_ranked
-            llm_output["ranking_summary"] = (
-                str(llm_output.get("ranking_summary") or "").strip()
-                or "Rescued contextual route candidates whose isoform-level effects matched the requested objectives."
-            )
-            llm_output.setdefault("excluded_routes", [])
+            review_summary = "MODAL-ASO retained additional options to check against the requested objectives."
             llm_output["contextual_rescue_applied"] = True
         else:
             rescued_ranked = _explicit_user_requested_rescue_ranked_routes(
@@ -9834,22 +9835,11 @@ def _rank_routing_entries_with_llm(
                     routing_entries=[entry_lookup[(entry["label"], entry["direction"])] for entry in serialized_entries],
                     runtime=runtime,
                 )
-        if rescued_ranked and not raw_ranked:
-            raw_ranked = rescued_ranked
-            llm_output["ranked_routes"] = rescued_ranked
-            llm_output["ranking_summary"] = (
-                str(llm_output.get("ranking_summary") or "").strip()
-                or "Retained fixed target windows for review with low confidence."
-            )
-            llm_output.setdefault("excluded_routes", [])
-            llm_output["explicit_user_requested_rescue_applied"] = True
-        if rescued_ranked:
-            if debug_dir:
-                output_path = _write_json_artifact(
-                    os.path.join(debug_dir, "llm_route_ranking_output.json"),
-                    llm_output,
-                ) or output_path
-        else:
+            if rescued_ranked:
+                raw_ranked = rescued_ranked
+                review_summary = "MODAL-ASO retained fixed target windows for review with low confidence."
+                llm_output["explicit_user_requested_rescue_applied"] = True
+        if not rescued_ranked:
             excluded_routes = llm_output.get("excluded_routes")
             if isinstance(excluded_routes, list) and excluded_routes:
                 return {
@@ -9878,6 +9868,7 @@ def _rank_routing_entries_with_llm(
     )
     ordered_entries: List[Dict[str, Any]] = []
     seen: Set[Tuple[str, str]] = set()
+    review_routes = []
     for _, item in ranked_items:
         label = str(item.get("label") or "").strip()
         direction = str(item.get("direction") or "").strip().lower()
@@ -9890,7 +9881,10 @@ def _rank_routing_entries_with_llm(
         annotated["ranking_rationale"] = rationale
         if confidence in {"high", "medium", "low"}:
             annotated["ranking_confidence"] = confidence
-        annotated["ranking_model"] = ROUTE_RANKER_MODEL
+        record_decision(annotated, key, ranked=model_returned_ranking, rank=item.get("rank"),
+                        model=ranking_model, exclusions=exclusions)
+        if not model_returned_ranking:
+            review_routes.append({**item, "model_disposition": annotated["model_disposition"]})
         ordered_entries.append(annotated)
         seen.add(key)
 
@@ -9915,31 +9909,34 @@ def _rank_routing_entries_with_llm(
             key = (label, direction)
             if not label or direction not in {"increase", "decrease"} or key in seen:
                 continue
+            record_decision(entry, key, ranked=False, model=ranking_model, exclusions=exclusions)
             ordered_entries.append(entry)
+            review_routes.append({
+                "label": label, "direction": direction, "rationale": entry["ranking_rationale"],
+                "confidence": entry["ranking_confidence"], "model_disposition": entry["model_disposition"],
+            })
             seen.add(key)
         llm_output["omitted_objective_route_rescue_applied"] = True
         llm_output["omitted_objective_route_rescue_count"] = len(omitted_rescues)
-        if debug_dir:
-            output_path = _write_json_artifact(
-                os.path.join(debug_dir, "llm_route_ranking_output.json"),
-                llm_output,
-            ) or output_path
+    if review_routes and debug_dir:
+        output_path = _write_json_artifact(
+            os.path.join(debug_dir, "llm_route_ranking_output.json"),
+            {**llm_output, "review_routes": review_routes},
+        ) or output_path
 
     strategy_priority = _strategy_priority_route_labels(structured_goal)
     strategy_priority_applied = False
     # The plan predates measured route evidence. Keep it as context, not a
     # silent override of the accepted model ranking and its rationale.
 
-    for idx, entry in enumerate(ordered_entries, 1):
-        entry["llm_route_rank"] = idx
-        entry["ranking_model"] = ranking_model
+    for entry in ordered_entries:
         entry["ranking_option_count"] = len(serialized_entries)
         raw = str(entry.get("ranking_rationale") or "")
         entry["ranking_rationale"] = response_evidence(entry, raw)
         if entry["ranking_rationale"] != raw:
             entry["ranking_evidence_basis"] = "site_attribution_unverified"
 
-    ranking_summary = response_summary(str(llm_output.get("ranking_summary") or "").strip())
+    ranking_summary = response_summary(str(llm_output.get("ranking_summary") or "").strip() or review_summary)
     if strategy_priority_applied:
         ordered = ", ".join(strategy_priority[: min(4, len(strategy_priority))])
         ranking_summary = (
@@ -10105,7 +10102,7 @@ def _build_routing_job_summary(
     job_id = str(job_state.get("job_id") or "").strip() or "routing_job"
     job_label = str(job_state.get("job_label") or job_id).strip() or job_id
     planner_plan = job_state.get("planner_plan") if isinstance(job_state.get("planner_plan"), dict) else {}
-    ranking = planner_plan.get("ranking") if isinstance(planner_plan.get("ranking"), dict) else {}
+    from .route_attribution import summary_metadata
     summary: Dict[str, Any] = {
         "job_id": job_id,
         "job_label": job_label,
@@ -10120,8 +10117,7 @@ def _build_routing_job_summary(
             "deterministic_router": False,
             "atomic_routing": True,
             "per_job": True,
-            "llm_ranked_routes": True,
-            "ranking_model": ranking.get("model") or ROUTE_RANKER_MODEL,
+            **summary_metadata(job_state.get("goals") or []),
         },
     }
     executor_errors = _routing_executor_errors(summary["steps"])
@@ -51310,6 +51306,7 @@ def _build_atomic_routing_plan(
     debug_dir: Optional[str] = None,
     plan_label: str = "",
 ) -> Dict[str, Any]:
+    from .route_attribution import DECISION_FIELDS, attribution, decision_label
     from .splice_recommendations import resolve_routing_exon_objectives
     exon_objectives = resolve_routing_exon_objectives(structured_goal)
     runtime = _goal_runtime_module()
@@ -51455,7 +51452,8 @@ def _build_atomic_routing_plan(
             "ranking_option_count": target.get("ranking_option_count"),
             "ranking_evidence_basis": target.get("ranking_evidence_basis"),
             "ranking_confidence": str(target.get("ranking_confidence") or "").strip() or None,
-            "ranking_model": str(target.get("ranking_model") or ranking_result.get("ranking_model") or ROUTE_RANKER_MODEL),
+            "ranking_model": target.get("ranking_model"),
+            **{field: target.get(field) for field in DECISION_FIELDS},
             "routing_selection_source": str(target.get("routing_selection_source") or "").strip() or None,
             "observed_max_abs_delta": target.get("observed_max_abs_delta"),
             "observed_directional_max_delta": target.get("observed_directional_max_delta"),
@@ -51466,7 +51464,7 @@ def _build_atomic_routing_plan(
             "candidate_count_assessed": target.get("candidate_count_assessed"),
             "observed_directional_support": target.get("observed_directional_support"),
             "observed_opposite_support": target.get("observed_opposite_support"),
-            "notes": "LLM-ranked routing target",
+            "notes": decision_label(target),
         }
         if strategy_label:
             goal_meta["target_strategy_label"] = strategy_label
@@ -51534,13 +51532,13 @@ def _build_atomic_routing_plan(
         "safeguard_selection_audit": deepcopy(structured_goal.get("safeguard_selection_audit")),
         "excluded_preservation_routes": excluded_preservation_routes,
         "route_audits": route_audits,
-        "plan_summary": "Atomic routing plan generated from observed per-job splice effects and LLM-ranked site priorities.",
+        "plan_summary": "The plan lists each response to check in execution order.",
         "steps": steps,
-        "notes": "Atomic routing mode: candidate sites are harvested deterministically, ranked by an LLM with rationale, then executed one goal per tool call.",
+        "notes": "Each step records whether the model ranked it or MODAL-ASO added it for review.",
         "max_steps": max_steps,
         "ranking": {
-            "mode": "llm",
-            "model": str(ranking_result.get("ranking_model") or ROUTE_RANKER_MODEL),
+            **attribution([step["goal"] for step in steps]),
+            "model": ranking_result.get("ranking_model"),
             "summary": str(ranking_result.get("ranking_summary") or "").strip() or None,
             "candidate_count": len(ranked_entries),
             "prompt_path": ranking_result.get("prompt_path"),
@@ -51572,7 +51570,7 @@ def tool_build_routing_plan(
     force_rerun: bool = False,
     issue_summary: str = "",
 ) -> Dict[str, Any]:
-    """Atomic routing tool: build LLM-ranked route goals from splice-site plan."""
+    """Build the plan and record which options the model ranked or the software added."""
     prepared = _prepare_execution_stage(
         state_path=state_path,
         tool_name="tool_build_routing_plan",
@@ -52321,6 +52319,7 @@ def tool_summarize_routes(
         if isinstance(goal, dict):
             goal["rank"] = rank_idx
 
+    from .route_attribution import summary_metadata
     aggregate_summary: Dict[str, Any] = {
         "jobs": manifest_jobs,
         "steps": aggregate_steps,
@@ -52335,8 +52334,7 @@ def tool_summarize_routes(
             "atomic_routing": True,
             "per_job": True,
             "job_count": len(manifest_jobs),
-            "llm_ranked_routes": True,
-            "ranking_model": ROUTE_RANKER_MODEL,
+            **summary_metadata(aggregate_goals),
         },
     }
     routing_policy = _routing_policy_from_goal(structured_goal, aggregate_summary)

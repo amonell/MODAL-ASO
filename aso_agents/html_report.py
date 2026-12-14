@@ -2483,7 +2483,7 @@ def render_goal_intake_html(report_payload: Dict[str, Any]) -> str:
         const root = document.getElementById("strategy-routing");
         const goals = Array.isArray(routing.goals) ? routing.goals : [];
         if (!goals.length) {
-          root.innerHTML = '<div class="empty">No ranked strategy routes recorded.</div>';
+          root.innerHTML = '<div class="empty">No splice options recorded.</div>';
           return;
         }
         const planner = routing.planner_plan || {};
@@ -2491,11 +2491,13 @@ def render_goal_intake_html(report_payload: Dict[str, Any]) -> str:
         if (planner.plan_summary) headerFacts.push({ label: "Plan", value: planner.plan_summary });
         if (planner.job_count !== undefined) headerFacts.push({ label: "Jobs", value: planner.job_count });
         if (planner.goal_count !== undefined) headerFacts.push({ label: "Goals", value: planner.goal_count });
-        if (planner.ranking && planner.ranking.model) headerFacts.push({ label: "Model", value: planner.ranking.model });
+        if (planner.ranking && planner.ranking.model) headerFacts.push({ label: "Model consulted", value: planner.ranking.model });
         const goalCards = goals.slice(0, 18).map((goal) => {
           const warningText = goal.warning || "";
           const facts = [
-            { label: "Rank", value: goal.rank },
+            { label: "Plan order", value: goal.rank },
+            { label: "Decision", value: goal.decision_label },
+            { label: "Reason for exclusion", value: goal.model_exclusion_reason },
             { label: "Confidence", value: goal.ranking_confidence },
             { label: "Candidates", value: goal.count },
             { label: "Threshold", value: goal.threshold_used },
@@ -2518,7 +2520,7 @@ def render_goal_intake_html(report_payload: Dict[str, Any]) -> str:
         root.innerHTML = `
           ${headerFacts.length ? `<div style="margin-bottom:14px">${renderFacts(headerFacts)}</div>` : ""}
           <div class="record-list">${goalCards}</div>
-          ${goals.length > 18 ? `<p class="subtle" style="margin-top:12px">Showing 18 of ${goals.length} ranked routes.</p>` : ""}
+          ${goals.length > 18 ? `<p class="subtle" style="margin-top:12px">Showing 18 of ${goals.length} recorded options.</p>` : ""}
         `;
       }
 
@@ -5173,8 +5175,7 @@ def _build_help_texts(
             f"It includes intake, clarification, routing, chemistry, and context-specific steps for {gene_symbol}."
         ),
         "decisions_routing": (
-            f"Strategy routing summarizes ranked splice route goals. "
-            f"This run retained {route_count} route goal(s) after routing."
+            f"This run recorded {route_count} splice options. The cards follow the order in the plan."
         ),
         "decisions_strategy_analysis": (
             "This panel shows the LLM-written splice strategy analysis that motivated junction choice, tradeoffs, and fallback routes."

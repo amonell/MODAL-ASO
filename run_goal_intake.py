@@ -6794,6 +6794,7 @@ def _route_goal_primary_labels(goal: Dict[str, Any]) -> List[str]:
 
 
 def _compact_route_goal_for_html(goal: Any) -> Optional[Dict[str, Any]]:
+    from aso_agents.route_attribution import DECISION_FIELDS, decision_label
     if not isinstance(goal, dict):
         return None
     compact: Dict[str, Any] = {}
@@ -6804,6 +6805,7 @@ def _compact_route_goal_for_html(goal: Any) -> Optional[Dict[str, Any]]:
         "rationale",
         "ranking_confidence",
         "ranking_model",
+        *DECISION_FIELDS,
         "routing_selection_source",
         "observed_max_abs_delta",
         "observed_mean_effect",
@@ -6825,6 +6827,8 @@ def _compact_route_goal_for_html(goal: Any) -> Optional[Dict[str, Any]]:
         value = goal.get(key)
         if value not in (None, "", [], {}):
             compact[key] = value
+    if decision_label(goal):
+        compact["decision_label"] = decision_label(goal)
     primary_labels = _route_goal_primary_labels(goal)
     if primary_labels:
         compact["primary_targets"] = primary_labels
@@ -6837,6 +6841,7 @@ def _compact_route_goal_for_html(goal: Any) -> Optional[Dict[str, Any]]:
 
 
 def _compact_strategy_routing_for_html(strategy_routing: Any) -> Dict[str, Any]:
+    from aso_agents.route_attribution import COUNT_FIELDS
     if not isinstance(strategy_routing, dict):
         return {}
     compact: Dict[str, Any] = {}
@@ -6852,7 +6857,7 @@ def _compact_strategy_routing_for_html(strategy_routing: Any) -> Dict[str, Any]:
         if isinstance(ranking, dict):
             compact_ranking = {
                 key: ranking.get(key)
-                for key in ("mode", "model", "summary", "candidate_count", "scope", "job_rankings")
+                for key in ("mode", "model", "summary", "candidate_count", "scope", "job_rankings", *COUNT_FIELDS)
                 if ranking.get(key) not in (None, "", [], {})
             }
             if compact_ranking:
@@ -6876,7 +6881,7 @@ def _compact_strategy_routing_for_html(strategy_routing: Any) -> Dict[str, Any]:
     if isinstance(meta, dict):
         compact_meta = {
             key: meta.get(key)
-            for key in ("llm_ranked_routes", "ranking_model", "job_count")
+            for key in ("llm_ranked_routes", "ranking_model", "job_count", "ranking_mode", *COUNT_FIELDS)
             if meta.get(key) not in (None, "", [], {})
         }
         if compact_meta:

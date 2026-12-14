@@ -2,6 +2,8 @@
 from collections import defaultdict
 import html
 
+from .route_attribution import decision_label
+
 
 def project_approaches(goal, contexts, routing=None):
     from .report_explorer_data import collection, number, site_name
@@ -94,6 +96,8 @@ def project_approaches(goal, contexts, routing=None):
         group['approaches'].append({
             'rank': int(rank) if rank is not None and rank > 0 and rank.is_integer() else None,
             'label': label, 'rationale': item.get('rationale') or '',
+            'decision': decision_label(item), 'ranking_source': item.get('ranking_source'),
+            'model_exclusion_reason': item.get('model_exclusion_reason'),
             'confidence': item.get('ranking_confidence') or '',
             'retained_count': int(count) if count is not None and count >= 0 and count.is_integer() else None,
             'context_ids': [c['id'] for c in matches]})
@@ -130,6 +134,7 @@ def approach_html(data):
         return ''
     esc = lambda value: html.escape(str(value), quote=True)
     groups = data.get('approach_rankings') or []
+    has_additions = any(c.get('ranking_source') == 'rule' for g in groups for c in g['approaches'])
     matched = context_approaches(data)
     contexts = data['contexts']
     by_id = {c['id']: c for c in contexts}
@@ -141,42 +146,55 @@ def approach_html(data):
         if len(choices) == 1:
             choice = choices[0]
             rank = choice['rank']
-            heading = 'Why it ranks first' if rank == 1 else f'Why it has approach rank {rank}' if rank else 'Saved approach reasoning'
+            heading = choice.get('decision') or (
+                'Why it ranks first' if rank == 1 else f'Why it has approach rank {rank}' if rank else 'Saved approach reasoning')
             confidence = choice['confidence']
             parts.append('<p class="report-approach-name"><strong>' + esc(choice['label']) + '</strong></p>'
                          '<h3>' + esc(heading) + (' <span class="report-confidence">' + esc(str(confidence).capitalize())
                          + ' confidence</span>' if confidence else '') + '</h3><p>'
                          + esc(choice['rationale'] or 'The reason for this position is unavailable in the saved results.') + '</p>')
         elif choices:
-            parts.append('<p>This target appears in several ranked approaches. Their reasons are listed below.</p>')
+            parts.append('<p>This target appears in several approaches. Their reasons are listed below.</p>')
         else:
             parts.append('<p><strong>' + esc(context['label']) + '</strong></p><p>'
                          + esc('This run evaluated one target and approach.' if len(contexts) == 1 and not groups else
                                      'A comparison rank for this approach is unavailable in the saved results.') + '</p>')
         parts.append('</div>')
     parts.append('<div data-approach-context="all" hidden><p>'
-                 + ('Each design objective keeps its own approach ranking below.' if groups else
+                 + ('Each design objective has its own list of approaches.' if groups else
                     'A comparison ranking across these approaches is unavailable in the saved results.') + '</p></div>')
     if groups:
         count = sum(len(g['approaches']) for g in groups)
-        parts.append('<p class="report-sub">Approach ranks compare targets within each design objective. '
-                     'Analysis ranks in the ASO table compare candidates within an approach.</p>'
+        if has_additions:
+            explanation = ('MODAL-ASO added options for review. Each label identifies who included the option '
+                           'and whether the model excluded it.')
+            title = f'Compare all {count} approaches' if count > 1 else 'Approach details'
+        else:
+            explanation = 'Approach ranks compare targets within each design objective.'
+            title = f'Compare all {count} ranked approaches' if count > 1 else 'Approach ranking details'
+        parts.append('<p class="report-sub">' + explanation
+                     + ' Analysis ranks in the ASO table compare candidates within an approach.</p>'
                      '<details class="report-approach-comparison"><summary>'
-                     + (f'Compare all {count} ranked approaches' if count > 1 else 'Approach ranking details') + '</summary>')
+                     + title + '</summary>')
         for group in groups:
             parts.append('<section class="report-approach-group"><h3>' + esc(group['label']) + '</h3>')
             if group['summary']:
                 parts.append('<p class="report-sub">' + esc(group['summary']) + '</p>')
             if group['model']:
-                parts.append('<p class="report-sub">Ranking model: ' + esc(group['model']) + '.</p>')
+                parts.append('<p class="report-sub">Model consulted · ' + esc(group['model']) + '</p>')
             parts.append('<ol class="report-approach-list">')
             for choice in group['approaches']:
                 rank = f'Approach rank {choice["rank"]}' if choice['rank'] is not None else 'Rank unavailable'
+                if choice.get('decision'):
+                    rank = choice['decision']
                 confidence = choice['confidence']
                 parts.append('<li><div class="report-approach-title"><strong>' + esc(rank + ' · ' + choice['label'])
                              + '</strong>' + ('<span class="report-confidence">' + esc(str(confidence).capitalize())
                              + ' confidence</span>' if confidence else '') + '</div><p>'
                              + esc(choice['rationale'] or 'The ranking reason is unavailable in the saved results.') + '</p>')
+                if choice.get('model_exclusion_reason'):
+                    parts.append('<p class="report-sub">Reason the model gave for exclusion · '
+                                 + esc(str(choice['model_exclusion_reason'])) + '</p>')
                 if choice['retained_count'] is not None:
                     parts.append('<span class="report-sub">' + f'{choice["retained_count"]:,}' + ' candidates retained.</span> ')
                 for context_id in choice['context_ids']:
