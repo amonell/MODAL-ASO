@@ -9,6 +9,8 @@ from aso_agents.reporting_contracts import generated_sequence_fields, exact_gene
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
 from aso_agents.run_layout import resolve_run_path
+from aso_agents.route_checks import empty_route_reason, no_panel_reason
+from aso_agents.route_outcomes import primary_viability
 
 
 REPORT_TOOLTIP_TARGETS: Dict[str, str] = {
@@ -1709,8 +1711,30 @@ def _summary_first_markdown(markdown: str) -> str:
     return '\n\n'.join(parts).strip() + '\n'
 
 
-def render_report_markdown(explainer: Dict[str, Any], report_payload: Dict[str, Any]) -> str:
-    deterministic_summary = _build_design_output_summary_markdown(report_payload)
+def render_report_markdown(
+    explainer: Dict[str, Any],
+    report_payload: Dict[str, Any],
+    source_goal: Optional[Dict[str, Any]] = None,
+) -> str:
+    # The compact manifest omits transcript records. Read the local selection
+    # receipt here without adding those records to the model's input.
+    markdown = _render_report_body(explainer, report_payload, source_goal)
+    conflicts = report_payload.get("preservation_conflicts") if isinstance(report_payload, dict) else None
+    if isinstance(conflicts, list):
+        missing = ["- " + " ".join(note.splitlines()) for note in conflicts
+                   if isinstance(note, str) and note.strip() and note not in markdown]
+        if missing:
+            first, _, body = markdown.partition("\n")
+            markdown = "\n".join([first, "", *missing, "", body])
+    return markdown
+
+
+def _render_report_body(
+    explainer: Dict[str, Any],
+    report_payload: Dict[str, Any],
+    source_goal: Optional[Dict[str, Any]] = None,
+) -> str:
+    deterministic_summary = _build_design_output_summary_markdown(report_payload, source_goal)
     if deterministic_summary:
         from .reference_provenance import reference_markdown
         from .binding_region_reports import binding_region_markdown
@@ -1864,6 +1888,10 @@ def render_report_markdown(explainer: Dict[str, Any], report_payload: Dict[str, 
             text = _stringify(value)
             if text:
                 lines.append(f"- {label}: {text}")
+        from .transcript_choice import choice_summary
+        lines.extend(f"- {line}" for line in choice_summary(source_goal or meta))
+        from .exploratory_protection import coverage_note
+        lines.extend(f"- {line}" for line in coverage_note(source_goal or meta))
         lines.append("")
 
     source_search = _source_search_markdown(report_payload)
@@ -1897,7 +1925,9 @@ def _build_transcript_context(structured_goal: Dict[str, Any], final_payload: Di
         if transcript_id in seen_transcript_ids:
             continue
         seen_transcript_ids.add(transcript_id)
-        match_info = entry.get("match_info") if isinstance(entry.get("match_info"), dict) else {}
+        from .transcript_choice import choice_text, reported_choice
+        name, match_info = reported_choice(structured_goal, entry)
+        planned = choice_text(name or transcript_id, match_info)
         parts = [f"{label}: {transcript_id}"]
         if match_info.get("method"):
             parts.append(f"method={match_info.get('method')}")
@@ -1909,7 +1939,7 @@ def _build_transcript_context(structured_goal: Dict[str, Any], final_payload: Di
                 "transcript_id": transcript_id,
                 "match_method": _stringify(match_info.get("method")),
                 "confidence": _stringify(match_info.get("confidence")),
-                "summary": "; ".join(parts),
+                "summary": planned or "; ".join(parts),
                 "exon_nomenclature_resolutions": entry.get("exon_nomenclature_resolutions") or (entry.get("metadata") or {}).get("exon_nomenclature_resolutions") or {},
                 "curated_exon_nomenclature": (entry.get("metadata") or {}).get("curated_exon_nomenclature") or {},
             }
@@ -2508,11 +2538,18 @@ def _route_goal_rows(strategy_router: Dict[str, Any], run_root: Optional[Path], 
                 "rank": goal.get("rank"),
                 "goal_label": goal.get("goal_label"),
                 "count": goal.get("count"),
-                "directional_delta": goal.get("observed_directional_max_delta"),
-                "opposite_delta": goal.get("observed_opposite_max_delta"),
+                "measurement_count": goal.get("measurement_count", goal.get("observed_support")),
+                "candidate_count_assessed": goal.get("candidate_count_assessed"),
+                "directional_delta": (None if goal.get("observed_support") == 0
+                                      else goal.get("observed_directional_max_delta")),
+                "opposite_delta": (None if goal.get("observed_support") == 0
+                                   else goal.get("observed_opposite_max_delta")),
                 "confidence": goal.get("ranking_confidence"),
+                "ranking_option_count": goal.get("ranking_option_count"),
+                "ranking_evidence_basis": goal.get("ranking_evidence_basis"),
                 "csv_path": _relative_report_path(goal.get("csv_path") or goal.get("output_path"), run_root),
                 "rationale": goal.get("rationale"),
+                "empty_reason": empty_route_reason(goal),
             }
         )
     return rows
@@ -2522,13 +2559,14 @@ def _render_route_goal_table(rows: Sequence[Dict[str, Any]]) -> List[str]:
     if not rows:
         return []
     lines = [
-        "| rank | route | candidates | directional delta | opposite delta | confidence | file |",
-        "|---:|---|---:|---:|---:|---|---|",
+        "| rank | route | candidates | measured/input rows | directional delta | opposite delta | confidence | file |",
+        "|---:|---|---:|---:|---:|---:|---|---|",
     ]
     for row in rows:
         lines.append(
             f"| {_fmt_report_int(row.get('rank'))} | {_stringify(row.get('goal_label')) or 'route'} | "
-            f"{_fmt_report_int(row.get('count'))} | {_fmt_report_float(row.get('directional_delta')) or 'NA'} | "
+            f"{_fmt_report_int(row.get('count'))} | {_fmt_report_int(row.get('measurement_count')) or 'NA'}/"
+            f"{_fmt_report_int(row.get('candidate_count_assessed')) or 'NA'} | {_fmt_report_float(row.get('directional_delta')) or 'NA'} | "
             f"{_fmt_report_float(row.get('opposite_delta')) or 'NA'} | {_stringify(row.get('confidence')) or 'NA'} | "
             f"`{_stringify(row.get('csv_path')) or 'see artifacts/design/strategy_routes/'}` |"
         )
@@ -2646,7 +2684,42 @@ def _candidate_shortfall_lines(
     return lines
 
 
-def _build_design_output_summary_markdown(report_payload: Dict[str, Any]) -> str:
+def _shared_review_lines(router):
+    """Distinguish agreement on a rule from evidence that a site was preserved."""
+    if not isinstance(router, dict):
+        return []
+    records = router.get("jobs") or [router.get("meta")]
+    reviewed = pairs = rules = total = 0
+    for record in records:
+        data = record.get("shared_policy_review") if isinstance(record, dict) else None
+        if not isinstance(data, dict):
+            continue
+        counts = [data.get(key) for key in ("case_count", "reviewed_count", "confirmed_pairs", "confirmed_groups")]
+        if any(type(x) is not int for x in counts) or not counts[0] >= counts[1] >= counts[2] >= counts[3] >= 0:
+            continue
+        total += counts[0]
+        reviewed += counts[1]
+        pairs += counts[2]
+        rules += counts[3]
+    lines = []
+    if pairs:
+        lines.append(
+            f"The model reviewed {pairs:,} pairs of sites using {rules:,} shared "
+            f"{'rule' if rules == 1 else 'rules'}. For each pair, the two sites had predictions "
+            "for different candidates. No candidate had predictions at both sites. "
+            "These decisions cannot establish that a site was preserved."
+        )
+    if total > reviewed:
+        lines.append(
+            f"The model left {total - reviewed:,} of {total:,} site comparisons unreviewed "
+            "in jobs with grouped review. Those comparisons retained the default rules."
+        )
+    return lines
+
+
+def _build_design_output_summary_markdown(
+    report_payload: Dict[str, Any], source_goal: Optional[Dict[str, Any]] = None
+) -> str:
     if not isinstance(report_payload, dict):
         return ""
     run_root = _infer_report_run_root(report_payload)
@@ -2667,6 +2740,8 @@ def _build_design_output_summary_markdown(report_payload: Dict[str, Any]) -> str
     generated_filter_trace = _run_artifact_json(run_root, "generated_filter_trace.json")
     strategy_router = _run_artifact_json(run_root, "strategy_router_summary.json")
     route_rows = _route_goal_rows(strategy_router, run_root)
+    no_splice_panel = bool(route_rows) and not gapmer and primary_viability(strategy_router) is False
+    first_has_candidates = bool(route_rows and (_as_int(route_rows[0].get("count")) or 0) > 0)
     binding_sets = report_payload.get("binding_region_candidate_sets") or {}
     has_requested_bindings = bool(binding_sets.get("sets"))
     splice_design = bool(route_rows or meta.get("run_splice_eval") or str(meta.get("intent")) == "splice_modulation")
@@ -2679,12 +2754,32 @@ def _build_design_output_summary_markdown(report_payload: Dict[str, Any]) -> str
     request_text = _run_request_text(run_root)
     if run_root and run_root.name:
         lines.append(f"Output folder: `{run_root.name}`.")
-    lines.append(
-        f"This run designed {modality} ASO candidates for {gene}"
-        f"{f' ({species})' if species else ''}, with intent `{intent}`."
-    )
+    if no_splice_panel:
+        lines.append(f"No {gene} ASOs qualified for the requested splice changes.")
+    else:
+        lines.append(
+            f"This run designed {modality} ASO candidates for {gene}"
+            f"{f' ({species})' if species else ''}, with intent `{intent}`."
+        )
     if context:
         lines.append(f"Target context: {_clean_report_sentence(context)}.")
+    from .transcript_choice import choice_summary
+    lines.extend(choice_summary(source_goal or meta))
+    from .exploratory_protection import coverage_note
+    lines.extend(coverage_note(source_goal or meta))
+    lines.extend(_shared_review_lines(strategy_router))
+    for program in meta.get("design_programs") or []:
+        choice = program.get("delegated_site_comparison") if isinstance(program, dict) else None
+        if not isinstance(choice, dict) or choice.get("initial_site_kind") not in ("donor", "acceptor"):
+            continue
+        reference = _stringify(choice.get("reference_transcript_id"))
+        if not reference or program.get("site_kind") != "both":
+            continue
+        lines.append(
+            f"The original request left the site choice open. The first plan proposed the {choice['initial_site_kind']}. "
+            f"The search included both the donor and the acceptor of the same exon on {reference}. "
+            "Either boundary can still lack a qualifying candidate."
+        )
     lines.append("")
 
     lines.append("## How To Read The Rankings")
@@ -2710,6 +2805,8 @@ def _build_design_output_summary_markdown(report_payload: Dict[str, Any]) -> str
                     "- `off_target_gene_count` counts distinct off-target genes. `Off_target_exact_count` is the workflow exact-hit count (inspect its count unit and source loci/gene lists); `repeat_hit_count_exact` counts alternate exact repeat loci. Do not equate loci, transcripts and genes.",
                 ]
             )
+    elif no_splice_panel:
+        lines.append("- The table describes the splice sites examined. No ASO passed all required checks.")
     elif splice_design:
         lines.extend(
             [
@@ -2755,9 +2852,10 @@ def _build_design_output_summary_markdown(report_payload: Dict[str, Any]) -> str
         emitted_path |= _append_report_file_line(
             lines,
             _run_artifact_path(run_root, "strategy_router_summary.json"),
+            "splice sites and selection checks" if no_splice_panel else
             "route-level ranking summary; start here for splice-switching route choice",
         )
-        if route_rows and not has_requested_bindings:
+        if first_has_candidates and not has_requested_bindings:
             emitted_path |= _append_report_file_line(
                 lines,
                 _stringify(route_rows[0].get("csv_path")),
@@ -2920,6 +3018,8 @@ def _build_design_output_summary_markdown(report_payload: Dict[str, Any]) -> str
             lines.append("- Review the recorded cross-species matches alongside selection ranks. Conservation is optional: candidates without a supported cross-species match remain eligible when they satisfy the other requested constraints. Missing species evidence remains unknown.")
         else:
             lines.append("- Cross-species sequence comparisons were outside this analysis.")
+    elif no_splice_panel:
+        lines.append("- The output contains no qualifying splice candidates. The raw predictions show what the model evaluated.")
     elif route_rows:
         router_rel = _run_artifact_path(run_root, "strategy_router_summary.json") or "artifacts/design/strategy_router_summary.json"
         routes_rel = _run_artifact_path(run_root, "strategy_routes") or "artifacts/design/strategy_routes"
@@ -2935,7 +3035,14 @@ def _build_design_output_summary_markdown(report_payload: Dict[str, Any]) -> str
     if route_rows:
         lines.append("## Predicted Splice-Response Candidate Sets")
         lines.extend(_render_route_goal_table(route_rows))
+        lines.append("Coverage counts candidates with a recorded readout at the route site. "
+                     "NA means no measured effect is available. A measured zero is shown numerically. "
+                     "The scored table records the model, perturbation and reference for each new prediction.")
         lines.append("")
+        if len(strategy_router.get("goals") or []) > 1:
+            for route in route_rows:
+                if route["empty_reason"]:
+                    lines.extend([f"**{_stringify(route['goal_label']) or 'Splice site'}**. {route['empty_reason']}", ""])
 
     if gapmer:
         from .candidate_presentation import distinct_ranked_rows
@@ -2956,7 +3063,9 @@ def _build_design_output_summary_markdown(report_payload: Dict[str, Any]) -> str
         top_splice_rows = _top_splice_effect_candidates(rows, limit=8)
         if top_splice_rows:
             lines.append("## Strongest Raw Splice-Effect Rows")
-            lines.append("Use these as a signal check only; route CSV/XLSX files are the better final chooser views.")
+            lines.append("These rows show the largest predicted changes at any site. None qualified for the requested panel."
+                         if no_splice_panel else
+                         "These rows show model predictions. Use the selected panel to identify the final candidates.")
             lines.append("")
             lines.extend(_render_splice_effect_table(top_splice_rows))
             lines.append("")
@@ -2986,14 +3095,26 @@ def _build_design_output_summary_markdown(report_payload: Dict[str, Any]) -> str
             lines.append("Because this run required cross-species identity, do not promote candidates that lack the required species evidence even if their sequence metrics look good.")
         elif conservation["active"]:
             lines.append("Cross-species sequence matches contribute to the requested prioritization. Candidates can remain eligible when species references are unavailable.")
+    elif no_splice_panel:
+        lines.append(no_panel_reason(strategy_router))
+        from .preservation_window import confirmed_window_messages
+        windows = _run_artifact_json(run_root, "preservation_windows.json")
+        for message in confirmed_window_messages(windows, strategy_router):
+            lines.extend(["", message])
     elif route_rows:
         lines.append(
             f"The splicing model groups {gene} ASOs by their predicted effect on splice-site use. Each group lists the ASO binding sites and the affected splice site."
         )
-        if route_rows:
+        if first_has_candidates:
             rationale = _stringify(route_rows[0].get("rationale"))
             if rationale:
-                lines.extend(["", "### Why this predicted response ranked first", "", rationale])
+                options = route_rows[0].get("ranking_option_count")
+                heading = "Why this predicted response ranked first"
+                if type(options) is int and options == 1:
+                    heading = "Only one predicted response reached this ranking step"
+                elif route_rows[0].get("ranking_evidence_basis") == "site_attribution_unverified":
+                    heading = "Evidence for the first predicted response"
+                lines.extend(["", "### " + heading, "", rationale])
     else:
         lines.append(f"These ASOs are designed to occupy the requested sites in {gene} RNA. The tables show each sequence and its binding position.")
     lines.append("")
@@ -3005,6 +3126,8 @@ def _build_design_output_summary_markdown(report_payload: Dict[str, Any]) -> str
             continue
         status = _stringify(outcome.get("status")).lower()
         reason = _stringify(outcome.get("reason"))
+        if no_splice_panel and branch == "steric" and reason == no_panel_reason(strategy_router):
+            continue
         if status in {"no_candidates_after_constraints", "no_candidates_found", "skipped", "failed"} and reason:
             caveats.append(f"{_humanize_key(branch)}: {reason}")
     if caveats:

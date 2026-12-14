@@ -18,6 +18,8 @@ with zipfile.ZipFile(wheels[0]) as archive:
                 "aso_agents/resources/gui/mechanisms.png", "aso_agents/resources/gui/mechanisms-mobile.png",
                 "aso_agents/resources/gui/test_run/preview.json", "aso_agents/resources/gui/test_run/report.html.gz",
                 "aso_agents/cli.py", "aso_agents/encode_rbp_peaks.py", "aso_chemistry.py",
+                "aso_agents/review_plan.py", "aso_agents/saved_table.py",
+                "aso_agents/resources/tutorial/scored.json",
                 "aso_agents/safeguard_review.py",
                 "aso_agents/splice_recovery.py",
                 "aso_agents/splice_measurement_windows.py",

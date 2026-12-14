@@ -143,6 +143,62 @@ def test_bundles_preserve_all_source_facts_and_reduce_repeated_paths():
     assert projected_facts(bundled, entry['facts']) == entry['facts']
 
 
+def test_bundled_catalog_descriptions_keep_their_single_original_pointer():
+    rows = pool(1)
+    location = '/' + 'pipeline_output/' * 10
+    sequence = 'ACGU' * 150
+    rows[0]['source~/column'] = {'location': location, 'long_sequence': sequence,
+                                'details': {'length': 20, 'measured': None}}
+    entry = next(iter(evidence_catalog(rows).values()))
+    root = '/contexts/0/source~0~1column'
+    facts = entry['facts']
+    records = bundle_fragments(evidence_fragments(facts))
+    # Reopen the saved representation, where references to the same Python
+    # object no longer exist. Never put a hidden path or sequence in the prompt.
+    saved = json.dumps(records)
+    assert location not in saved and sequence not in saved
+    view = projected_facts(json.loads(saved), facts)
+    assert view == facts
+    assert view[root + '/details/length'] == 20
+    assert view[root + '/details/measured'] is None
+    for name in ('location', 'long_sequence'):
+        pointer = root + '/' + name
+        assert view[pointer]['representation'] == 'bulk_sequence_or_local_artifact_location'
+        assert citation(entry, pointer)['value'] == view[pointer]
+        with pytest.raises(KeyError):
+            fact_value(entry, pointer + '/length')
+
+
+def test_bundle_does_not_complete_partial_structured_values():
+    path = '/contexts/0/extra'
+    facts = {path: {'unavailable': None, 'measured': 0}}
+    records = [{'kind': 'fact_bundle', 'path': '/contexts/0',
+                'value': {'extra': {'measured': 0}}}]
+    assert projected_facts(records, facts) == {path + '/measured': 0}
+    records[0]['value']['extra'] = {'unavailable': None, 'measured': False}
+    assert path not in projected_facts(records, facts)
+
+
+def test_page_correction_can_reference_a_complete_saved_description(tmp_path):
+    from aso_agents.shortlist_paging import audit_source_page, source_audit_requests
+    path = '/contexts/0/source'
+    entry = {'id': 'A', 'facts': {path: {'stored_value_sha256': 'f' * 64,
+             'length': 842, 'representation': 'bulk_sequence_or_local_artifact_location'}}}
+    draft = {'recommendations': [{'candidate_id': 'A'}], 'summary': '', 'size_reason': ''}
+    page, = source_audit_requests(entry, {}, draft)
+
+    def audit(kind, payload, schema, check, *args):
+        issues = [{'field': 'why_chosen', 'problem': 'Check provenance.', 'record_ids': [0],
+                   'source_paths': [key]} for key in (path, path + '/length')]
+        response = {'reviewed_count': 1, 'issues': issues}
+        assert not check(response)
+        return response
+
+    findings, _ = audit_source_page(entry, page, tmp_path, {}, audit)
+    assert findings[0]['sources'] == [{'candidate_id': 'A', 'path': path}]
+    assert findings[1]['sources'] == []
+
+
 @pytest.mark.parametrize('bad', ['count', 'foreign_id', 'duplicate', 'quota'])
 def test_incomplete_or_invalid_source_review_cannot_publish_recommendations(tmp_path, monkeypatch, bad):
     def invalid(kind, payload, schema):
@@ -181,6 +237,14 @@ def test_oversized_records_finish_selection_explanation_and_audit(tmp_path, monk
     for kind, payload in calls:
         if 'evidence' in payload:
             assert encoded_size(payload['evidence']) <= review.MAX_PACKET_CHARACTERS
+        if kind == 'evidence_audit':
+            order = {key: n for n, key in enumerate(receipt['selected_ids'], 1)}
+            assert payload['panel_numbers'] == order
+            assert payload['candidate_panel_order'] == order[payload['candidate_id']]
+            assert payload['candidate_id'] in payload['explanation_scope']['draft_ids']
+            assert payload['explanation_scope']['panel_count'] == len(order)
+        elif kind == 'evidence':
+            assert 'panel_numbers' not in payload
     for item in receipt['recommendations'].values():
         assert item['evidence'][0]['value'] == 'complete_within_declared_scope'
         assert item['evidence'][0]['source_pointer'].startswith('/rows/')
@@ -196,7 +260,7 @@ def test_oversized_records_finish_selection_explanation_and_audit(tmp_path, monk
     assert reopened['status'] == 'completed'
 
 
-def test_ordinary_reviews_keep_original_call_sequence(tmp_path, monkeypatch):
+def test_short_draft_has_one_audit_and_no_source_pages(tmp_path, monkeypatch):
     calls = []
     def recording(kind, payload, schema):
         calls.append(kind)
@@ -204,22 +268,20 @@ def test_ordinary_reviews_keep_original_call_sequence(tmp_path, monkeypatch):
     monkeypatch.setattr(review, '_model_call', recording)
     _, _, receipt = run(pool(4), tmp_path, {'candidate_limit': 3})
     assert receipt['status'] == 'completed'
-    assert calls == ['rank', 'explain', 'audit', 'audit']
+    assert calls == ['rank', 'explain', 'audit']
     assert receipt['source_evidence_reviews'] == {}
 
 
 def test_selected_original_source_audits_run_concurrently(tmp_path, monkeypatch):
     from threading import Barrier, get_ident
-    from aso_agents import shortlist_paging
     barrier = Barrier(2, timeout=5)
-    original = shortlist_paging.audit_large_entry
     threads = set()
-    def audit(*args, **kwargs):
-        threads.add(get_ident())
-        barrier.wait()
-        return original(*args, **kwargs)
-    monkeypatch.setattr(shortlist_paging, 'audit_large_entry', audit)
-    monkeypatch.setattr(review, '_model_call', select_evidence)
+    def audit(kind, payload, schema):
+        if kind == 'evidence_audit' and payload['page'] == 1:
+            threads.add(get_ident())
+            barrier.wait()
+        return select_evidence(kind, payload, schema)
+    monkeypatch.setattr(review, '_model_call', audit)
     _, _, receipt = run(large_rows(2), tmp_path, {'candidate_limit': 2})
     assert receipt['status'] == 'completed' and len(threads) == 2
     assert all(entry['explanation_audit']['source_pages_checked'] == entry['source_pages_reviewed']

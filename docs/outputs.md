@@ -80,6 +80,20 @@ The `artifacts/candidates/` directory includes `candidate_assessments.json` (the
 
 Shortlists include genomic coordinates, producing programs and jobs, response-site predictions and the recorded rank with its scope. Junction-spanning ASOs retain every binding segment. Named rank components accompany the original ranking vectors for compatibility. `design_qualification.json` records filter thresholds from execution receipts, including inclusive or exclusive GC bounds where recorded. Older runs retain an explicit unavailable status for missing receipts.
 
+**Why can two start positions differ by one?** The native tile table uses zero-based, half-open intervals unless a row declares another convention. For example, `Start=100` and `End=115` cover 15 bases. The report counts from one and includes both endpoints, so it shows positions 101 through 115 on either strand. Only the start changes.
+
+During review, `source_coordinates` names the original fields and gives the genomic width when one source record establishes the interval. A page receives this guide only if it contains both endpoints. Check the original fields for split placements, multiple source records or conflicting values. Generic `start` and `end` columns alone do not establish a counting convention.
+
+To read the ranking in a new export, check these columns in `design_panel.csv` and `recommended_shortlist.csv`.
+
+- `recommendation_order` gives the position on the saved shortlist, starting at 1. The panel can show one molecule in several contexts. Those rows share its position.
+- `recommendation_review_status` tells you whether the model finished reviewing that list. For `pending`, `unavailable` or `skipped`, treat the order as provisional. A completed review does not establish experimental activity.
+- `native_rank` describes the original ordering within a source group. It can be blank even when the shortlist has a first choice. The panel's `candidate` number identifies a row.
+
+For an older export that lacks the shortlist position, read `recommendation_order` in the original `recommended_shortlist.csv`. Check the review status in `recommended_shortlist.json`. Match entries by sequence and chemistry.
+
+The ranked `recommended_shortlist.csv` includes `chemistry_description`, `chemistry_export_status` and the full saved `molecule_specification` as JSON. Use the specification to distinguish molecules with identical letters and different chemistry. The CSV checks each specification against its own selected row. A status of `vendor_notation_unsupported` retains the chemistry even when the software lacks a supplier ordering format. With `unavailable`, `inconsistent` or `chemistry_unspecified`, the two chemistry fields stay blank. Inspect the underlying records before using that entry. Older exports can lack these columns.
+
 An exact requested count sets both a minimum and a maximum. A minimum-only request sets the required minimum. Global totals and independently requested per-site bounds retain their own scope. When the panel size is unspecified, the review chooses and explains a compact count while preserving required minimums and region coverage. An all-eligible request includes every eligible molecule. The complete assessed library stays available alongside the panel.
 
 Genomic tiling evidence identifies the configured reference indexes by their contents, the searched substitution budget and the counting unit. Its genomic search does not cover spliced transcript junctions. A censored search retains unknown higher-mismatch counts; it cannot be treated as a complete clean screen. Mature-transcript searches retain their separate mapping provenance.
@@ -94,7 +108,21 @@ Published sequence motifs are context-dependent flags; explicit user motif exclu
 
 ## Predictions
 
+If you ask to preserve a transcript, MODAL-ASO excludes direct suppression
+of its annotated junctions before requesting a model review. Those junctions
+remain in the required checks for other proposed actions. If this excludes
+every proposed site for a job, the report names the affected job and explains
+why no site was selected. Check the transcript assignments and whether the
+measured sites distinguish the RNA products you named. The saved route audit
+retains the measurements and exclusion reasons.
+
 Splice scores describe modeled changes at the evaluated junctions. OligoAI scores describe predicted in vitro inhibition under the reported dose, delivery and chemistry conditions. Reports separate these predictions from sequence matches, off-target evidence and experimental measurements.
+
+## Check the evidence sent for review
+
+Large reports for supplied panels can repeat the same fields across thousands of records. The run retains the full source. In a saved model request, `lossless_shared_json_v3` lists recurring fields once in `record_columns`. Each `$record` names its field list first, then gives the corresponding values in order. Every row of a `$table` includes that table's `common` fields. Different rows can still distinguish a missing field, a null value and a measured zero.
+
+To check an archived request, parse the JSON string in its `prompt` field. For a document with a supported `context_encoding`, call `aso_agents.response_context.decode_response_context(document)`. The expanded data contain the original observation IDs and citation paths. A document without an encoding already contains the data directly. Check an individual observation against the saved source for that part of the report.
 
 ## Resume a paused request
 
@@ -105,3 +133,31 @@ modal-aso --agentic-state-path /path/to/run_state.json
 ```
 
 The existing calculations stay with the run. Resuming keeps its original output directory, including when you open a new terminal.
+
+## How to read report fields
+
+The answer agent uses these definitions when you ask about a report. For a particular run, check its saved settings and evidence.
+
+### Missing and numeric values
+
+A blank or null field leaves the value unknown. A check can finish and its result can still be missing from the report. Use the status and reason for that same check to determine whether it ran, failed or was skipped. If the record gives no cause, leave the cause open. A reported zero is a numeric result for that field. It cannot fill another missing measurement.
+
+### Off-target counts
+
+A zero in a completed search means no matching off-target hits were found in the reported category under those settings. Check off_target_search_status, off_target_count_status and off_target_mapping_capped. A partial or capped search cannot establish a complete result. Check off_target_exact_count_unit before comparing hits, loci or distinct genes. A genomic locus is a location. One location can have several gene labels or none. The same gene can appear at several locations.
+
+### Search scope
+
+The species and reference determine where the search looks. A genomic search misses spliced junctions. A transcript search covers its catalog. Off_target_mismatch_budget is the maximum number of mismatches allowed. When the maximum rises, exact matches still qualify and near matches can qualify too. In complete searches of the same reference with all other settings fixed, the exact count stays the same. A column for one mismatch counts only matches with exactly one difference. A total through one mismatch also includes exact matches. Check off_target_reference_coverage and the count unit. Counts alone cannot establish biological safety.
+
+### Sequence roles
+
+Check sequence_role before interpreting a source string. target_binding_sequence describes the target site and synthesized_antisense_sequence describes the oligo, each written from 5′ to 3′. An unresolved role remains ambiguous.
+
+### Splice predictions
+
+Read each predicted change with its transcript, site, prediction model and simulated perturbation. Deletion and masking can yield different estimates. A single site score cannot establish the measured change in exon inclusion.
+
+### Rank and evidence
+
+Rank orders the evaluated alternatives within the reported comparison. Panel membership records selection. Neither establishes experimental activity. A prediction or an untested hypothesis still needs validation.

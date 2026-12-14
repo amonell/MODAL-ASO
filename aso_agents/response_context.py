@@ -6,18 +6,76 @@ delivered artifacts keep their original data and identifiers.
 from collections import Counter
 from copy import deepcopy
 import hashlib
+from itertools import groupby
 import json
+
+from .response_records import RECORD_ENCODING, compact_records, record_fields
 
 
 ENCODING = "lossless_shared_json_v1"
+SEGMENTED_ENCODING = "lossless_shared_json_v2"
 _MARKERS = {"$ref", "$table", "$literal"}
+_SEGMENT_MARKERS = _MARKERS | {"$concat"}
+_CONCAT_RULE = (
+    "Apply the lossless_shared_json_v1 rules for $ref, $literal and $table. "
+    "For $concat, read the enclosed lists and tables in order as one list. "
+    "Each table has its own columns. An absent field stays absent."
+)
+# Two references cost 66 bytes, plus a key and separators in shared_values.
+_MIN_SHARED_BYTES = 80
+_TABLE_OVERHEAD = len('{"$table":{"columns":[],"rows":[]}}') - len('[]')
 
 
 def _dump(value):
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
 
 
-def encode_response_context(payload, *, min_shared_bytes=192):
+def _table_columns(rows):
+    """Choose a table when repeated field names offset its wrapper."""
+    if len(rows) < 2 or not isinstance(rows[0], dict) or not rows[0]:
+        return None
+    keys = rows[0].keys()
+    # A plain list and a table have identical cell values and row delimiters.
+    # Count only the difference in column names and structural punctuation.
+    if not all(isinstance(key, str) for key in keys):
+        return None
+    if (len(rows) - 1) * sum(len(key) + 3 for key in keys) <= _TABLE_OVERHEAD:
+        return None
+    if all(isinstance(row, dict) and row.keys() == keys for row in rows):
+        return list(keys)
+    return None
+
+
+def _group_adjacent_rows(rows):
+    """Use each run's own columns. Never pad irregular records with nulls."""
+    if len(rows) < 3 or not all(isinstance(row, dict) and row.keys().isdisjoint(_SEGMENT_MARKERS)
+                                for row in rows):
+        return rows
+    parts = []
+    # Bound the extra punctuation for a list of lists. Count only field
+    # names, so wide evidence values need no second serialization.
+    saved = -len('{"$concat":[]}')
+    for _, group in groupby(rows, key=dict.keys):
+        run = list(group)
+        cols = _table_columns(run)
+        if cols:
+            saved += (len(run)-1)*sum(len(k)+3 for k in cols) - _TABLE_OVERHEAD
+            parts.append((run, cols))
+        elif parts and parts[-1][1] is None:
+            parts[-1][0].extend(run)
+        else:
+            parts.append((run, None))
+    # Avoid another decoding step for a marginal reduction. The smallest
+    # accepted saving also covers the once-per-request decoding rule.
+    if len(parts) < 2 or saved-2*len(parts) < 1024:
+        return rows
+    return {"$concat": [
+        {"$table": {"columns": cols, "rows": [[row[k] for k in cols] for row in run]}}
+        if cols else run for run, cols in parts
+    ]}
+
+
+def encode_response_context(payload, *, min_shared_bytes=_MIN_SHARED_BYTES, group_mixed=True):
     """Store identical values once and encode rectangular object lists as tables.
 
     References are local JSON pointers, never filesystem or network resources.
@@ -38,17 +96,28 @@ def encode_response_context(payload, *, min_shared_bytes=192):
         return result
 
     def count(value):
-        if isinstance(value, dict):
-            for child in value.values():
-                count(child)
-        elif isinstance(value, list):
-            for child in value:
-                count(child)
-        elif not isinstance(value, str):
+        if not isinstance(value, (dict, list, str)):
             return
         key, size = fingerprint(value)
         if size >= min_shared_bytes:
             counts[key] += 1
+            # A shared parent emits its contents once. Counting them again
+            # creates references with only one use in the rendered prompt.
+            if counts[key] > 1:
+                return
+        if isinstance(value, dict):
+            for child in value.values():
+                count(child)
+        elif isinstance(value, list):
+            columns = _table_columns(value)
+            if columns:
+                # Table rows emit their cells, never a reference to a row.
+                for row in value:
+                    for column in columns:
+                        count(row[column])
+            else:
+                for child in value:
+                    count(child)
 
     count(payload)
     shared, identifiers = {}, {}
@@ -65,31 +134,43 @@ def encode_response_context(payload, *, min_shared_bytes=192):
             return {"$ref": "#/shared_values/" + identifiers[key]}
         return encode_value(value)
 
+    segmented = False
+    markers = _SEGMENT_MARKERS if group_mixed else _MARKERS
+
     def encode_value(value):
+        nonlocal segmented
         if isinstance(value, dict):
             encoded = {key: encode(child) for key, child in value.items()}
-            if _MARKERS.intersection(value):
+            if markers.intersection(value):
                 return {"$literal": encoded}
             return encoded
         if isinstance(value, list):
-            if (len(value) >= 4 and isinstance(value[0], dict) and value[0]
-                    and all(isinstance(row, dict) and row.keys() == value[0].keys()
-                            for row in value)):
-                columns = list(value[0])
+            columns = _table_columns(value)
+            if columns:
                 return {"$table": {"columns": columns,
                                    "rows": [[encode(row[key]) for key in columns]
                                             for row in value]}}
-            return [encode(child) for child in value]
+            rows = [encode(child) for child in value]
+            if group_mixed:
+                grouped = _group_adjacent_rows(rows)
+                if grouped is not rows:
+                    segmented = True
+                return grouped
+            return rows
         return value
 
     context = encode(payload)
+    if segmented:
+        return {"context_encoding": SEGMENTED_ENCODING, "decoding": _CONCAT_RULE,
+                "context": context, "shared_values": shared}
     return {"context_encoding": ENCODING, "context": context,
             "shared_values": shared}
 
 
 def decode_response_context(document):
     """Expand our local representation for diagnostics and round-trip checks."""
-    if document.get("context_encoding") != ENCODING:
+    version = document.get("context_encoding")
+    if version not in (ENCODING, SEGMENTED_ENCODING, RECORD_ENCODING):
         raise ValueError("Unknown response context encoding")
     shared = document["shared_values"]
 
@@ -108,29 +189,57 @@ def decode_response_context(document):
             if identifier in stack or identifier not in shared:
                 raise ValueError("Cyclic or missing evidence reference")
             return decode(shared[identifier], (*stack, identifier))
+        if version == RECORD_ENCODING and set(value) == {"$record"}:
+            return {name: decode(cell, stack) for name, cell in record_fields(document, value["$record"])}
+        if version in (SEGMENTED_ENCODING, RECORD_ENCODING) and set(value) == {"$concat"}:
+            parts = value["$concat"]
+            if not isinstance(parts, list) or not parts:
+                raise ValueError("Evidence segments must be a nonempty list")
+            rows = []
+            for part in parts:
+                if not (isinstance(part, list) or isinstance(part, dict) and set(part) == {"$table"}):
+                    raise ValueError("Expected a list or table in evidence segments")
+                rows.extend(decode(part, stack))
+            return rows
         if set(value) == {"$table"}:
             table = value["$table"]
             columns = table["columns"]
+            common = table.get("common", {}) if version == RECORD_ENCODING else {}
+            if not isinstance(common, dict) or set(columns).intersection(common):
+                raise ValueError("Invalid or overlapping common table fields")
             if len(set(columns)) != len(columns):
                 raise ValueError("Duplicate evidence table columns")
             rows = []
             for row in table["rows"]:
                 if len(row) != len(columns):
                     raise ValueError("Evidence table width mismatch")
-                rows.append({key: decode(child, stack) for key, child in zip(columns, row)})
+                row_data = {key: decode(child, stack) for key, child in zip(columns, row)}
+                row_data.update({key: decode(child, stack) for key, child in common.items()})
+                rows.append(row_data)
             return rows
         return {key: decode(child, stack) for key, child in value.items()}
 
     return decode(document["context"])
 
 
-def render_response_context(payload):
+def render_response_context(payload, *, group_mixed=True, share_records=False, context_first=False):
     """Keep ordinary inputs plain and use sharing only when it saves context."""
     plain = _dump(payload)
-    if len(plain.encode("utf-8")) < 24_000:
+    reserved = isinstance(payload, dict) and payload.get("context_encoding") in (ENCODING, SEGMENTED_ENCODING, RECORD_ENCODING)
+    if not reserved and len(plain.encode("utf-8")) < 24_000:
         return plain
-    encoded = _dump(encode_response_context(payload))
-    return encoded if len(encoded.encode("utf-8")) < len(plain.encode("utf-8")) else plain
+    document = encode_response_context(payload, group_mixed=group_mixed)
+    if context_first:
+        # Pages for the same request can switch encoding when the columns
+        # change. Keep the user's goal before the page-specific format tag.
+        document = {"context": document["context"], **document}
+    encoded = _dump(document)
+    best = encoded if reserved or len(encoded.encode("utf-8")) < len(plain.encode("utf-8")) else plain
+    if share_records and group_mixed and len(best.encode("utf-8")) >= 240_000:
+        compact = _dump(compact_records(document))
+        if len(compact.encode("utf-8")) * 10 <= len(best.encode("utf-8")) * 9:
+            return compact
+    return best
 
 
 def panel_reference_alignment_summary(row):
@@ -185,7 +294,8 @@ def evaluation_response_batches(payload, *, target_context_bytes=240_000):
     summary = payload.get("evaluation_summary") or {}
     rows = summary.get("provided_asos") or []
     if (payload.get("task_type") != "evaluate_existing_aso_set" or len(rows) < 2
-            or len(render_response_context(payload).encode("utf-8")) <= target_context_bytes):
+            # Keep observation boundaries stable when only the wire format changes.
+            or len(render_response_context(payload, group_mixed=False).encode("utf-8")) <= target_context_bytes):
         return [payload]
     ids = [row.get("input_row_id") for row in rows]
     if not all(ids) or len(set(ids)) != len(ids):
@@ -209,12 +319,10 @@ def evaluation_response_batches(payload, *, target_context_bytes=240_000):
     for row in rows:
         part = {key: deepcopy(value) for key, value in payload.items() if key != "evaluation_summary"}
         part_summary = deepcopy(shared_summary)
-        part_summary.update(
-            provided_asos=[deepcopy(row)], provided_aso_count=1,
-            full_panel_observation_count=len(rows), panel_comparison_overview=deepcopy(overview),
-            measurement_evidence={key: deepcopy(value) for key, value in evidence.items()
-                                  if value.get("input_row_id") == row["input_row_id"]},
-        )
+        # Put the shared panel before the record that differs on every call.
+        # The source rows, comparison order and per-row citations stay intact.
+        part_summary.update(provided_aso_count=1, full_panel_observation_count=len(rows),
+                            panel_comparison_overview=deepcopy(overview))
         part_summary["assessment_scope"] = (
             "Return an assessment only for the observation in provided_asos. Its complete retained "
             "alignment evidence and original citation tokens are supplied. The panel_comparison_overview "
@@ -224,6 +332,11 @@ def evaluation_response_batches(payload, *, target_context_bytes=240_000):
             "for those other rows. Use recorded panel ranks only in their stated scope; if the available "
             "comparison evidence is insufficient, leave the ranking uncertain. No observation is discarded."
         )
+        part_summary["provided_asos"] = [deepcopy(row)]
+        part_summary["measurement_evidence"] = {
+            key: deepcopy(value) for key, value in evidence.items()
+            if value.get("input_row_id") == row["input_row_id"]
+        }
         part["evaluation_summary"] = part_summary
         batches.append(part)
     return batches

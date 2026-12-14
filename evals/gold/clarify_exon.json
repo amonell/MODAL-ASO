@@ -1,0 +1,53 @@
+{
+  "case": "clarify_exon",
+  "contract_sha256": "b5c5426f3c6534a31280a6a45c5d4fcd2047087f455dea403eec8f153a225cbf",
+  "output": {
+    "text": "Which exon of human DMD should the four splice-switching ASOs be designed to skip?"
+  },
+  "output_sha256": "acb731ab19a3301c6cf35e1fb36c0fcbae9db3fa6a5adbf89d85088438f106e4",
+  "previous_sha256": "73a85c977558a39ec5ca6f7a48778fc964eb85fccb4bd441d369e8c976740ba0",
+  "promoted_at": "2026-12-09T07:51:40.023375+00:00",
+  "commit": "3251fa070cdb7c0bce3e6312d0ed6befe01482e4",
+  "suite_sha256": "70ad638dd6efbe7a7d4a0d3e3a7d0c2ddc96dd99db689648a9679f89d7cf0a3b",
+  "provider": "openrouter",
+  "controller_model": "deepseek/deepseek-v4.1-flash-1017",
+  "repeat": 1,
+  "judgment": {
+    "pair_key": "a31d4d628a7e4a371e5566d1f7cf2840ca416fb5e4def875084165a2e05bf3e3",
+    "case": "clarify_exon",
+    "rubric_sha256": "633b511686bdd07d615a9a08a2165403c4c7e316c677e14c7488192ce5f397fd",
+    "labels": [
+      "incumbent",
+      "candidate"
+    ],
+    "incumbent_sha256": "73a85c977558a39ec5ca6f7a48778fc964eb85fccb4bd441d369e8c976740ba0",
+    "candidate_sha256": "acb731ab19a3301c6cf35e1fb36c0fcbae9db3fa6a5adbf89d85088438f106e4",
+    "judge_model": "gpt-6.2-astra",
+    "verdict": {
+      "winner": "B",
+      "reason": "B directly asks the user to identify the target exon. A tells someone to ask, leaving the user to infer that a reply is needed.",
+      "evidence": [
+        {
+          "source": "request",
+          "detail": "The user explicitly says, “Ask me which exon to target.”"
+        },
+        {
+          "source": "contract",
+          "detail": "The contract requires a pause and an exon reference. Both answers mention the exon and defer design."
+        },
+        {
+          "source": "A",
+          "detail": "“Ask which DMD exon to use and leave the request open.”"
+        },
+        {
+          "source": "B",
+          "detail": "“Which exon of human DMD should the four splice-switching ASOs be designed to skip?”"
+        }
+      ]
+    }
+  },
+  "baseline_judgments": [],
+  "repeat_comparisons": [
+    "a31d4d628a7e4a371e5566d1f7cf2840ca416fb5e4def875084165a2e05bf3e3"
+  ]
+}

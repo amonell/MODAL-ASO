@@ -243,6 +243,28 @@ def test_display_ordinals_have_correct_suffixes():
         'eighth', '21st', '22nd', '23rd', '24th', '111th', '112th', '113th']
 
 
+@pytest.mark.parametrize('negative', [True, False])
+def test_product_description_without_fixed_id_requires_complete_exact_chain(negative):
+    root, entry = fixture(negative=negative)
+    record = root.find('.//transcript[@accession="NM_999999.4"]')
+    record.set('source', 'RefSeq')
+    record.attrib.pop('fixed_id')
+    ET.SubElement(record, 'long_name').text = 'Example transcript variant Alpha'
+    parsed = parse(root, entry)
+    assert parsed['refseq_product_annotation'] == {
+        'accession': 'NM_999999.4', 'name': 'Example transcript variant Alpha'}
+    assert parsed['refseq_accession'] is None
+    record.set('fixed_id', 't9')
+    assert parse(root, entry)['refseq_product_annotation'] is None
+    record.attrib.pop('fixed_id')
+    coord = record.find('exon/coordinates')
+    coord.set('start', '2')
+    assert parse(root, entry)['refseq_product_annotation'] is None
+    coord.set('start', '1')
+    root.find('.//db_xref').set('accession', 'NM_999999.3')
+    assert parse(root, entry)['refseq_product_annotation'] is None
+
+
 def test_refseq_alias_requires_an_explicit_pair_and_matching_structure(monkeypatch):
     root, entry = fixture(); mock_sources(monkeypatch, root)
     result = naming.resolve_curated_label(naming.ensure_entry_nomenclature(entry), 2)
@@ -261,6 +283,56 @@ def test_refseq_alias_requires_an_explicit_pair_and_matching_structure(monkeypat
     assert parse(root, entry)['refseq_accession'] is None
 
 
+def test_pinned_sources_use_original_parser_without_live_fallback(tmp_path, monkeypatch):
+    from aso_agents import exon_sources
+    from evals import run
+    root, entry = fixture()
+    monkeypatch.delenv(exon_sources.ENV, raising=False)
+    with monkeypatch.context() as m:
+        calls = mock_sources(m, root)
+        manifest = exon_sources.snapshot(tmp_path, ["test", "TEST"])
+        assert calls == [naming.INDEX_URL, naming.LRG_URL.format("LRG_99999")]
+        with pytest.raises(FileExistsError):
+            exon_sources.snapshot(tmp_path, ["test"])
+    digest = hashlib.sha256(manifest.read_bytes()).hexdigest()
+    assert exon_sources.verify(manifest) == digest
+    monkeypatch.setenv(exon_sources.ENV, str(manifest))
+    monkeypatch.setattr(naming, "_download", lambda *a: pytest.fail("No network access expected"))
+    monkeypatch.setattr("aso_agents.runtime_binaries.ensure_run_runtime", lambda **kw: {"status": "ok"})
+    monkeypatch.setenv("ASO_LLM_PROVIDER", "openrouter")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "offline-test")
+    assert run.configuration(None)["exon_sources_sha256"] == digest
+    receipt = naming.ensure_entry_nomenclature(entry)
+    assert receipt["status"] == "verified"
+    assert receipt["ordered_biological_labels"] == ["1", "2a", "2"]
+    with pytest.raises(OSError, match="absent"):
+        naming._read(naming.LRG_URL.format("LRG_99998"), 5)
+    (tmp_path / receipt["source_sha256"]).write_bytes(b"changed")
+    with pytest.raises(OSError, match="digest"):
+        run.configuration(None)
+    assert naming.ensure_entry_nomenclature(fixture()[1])["status"] == "unresolved"
+
+
+@pytest.mark.parametrize("where", ["missing", "malformed", "symlink"])
+def test_exon_manifest_cannot_redirect_reads(tmp_path, monkeypatch, where):
+    from aso_agents import exon_sources
+    monkeypatch.delenv(exon_sources.ENV, raising=False)
+    mock_sources(monkeypatch, fixture()[0])
+    manifest = exon_sources.snapshot(tmp_path, ["TEST"])
+    payload = json.loads(manifest.read_bytes())
+    if where == "missing":
+        del payload["records"][naming.INDEX_URL]
+    if where == "malformed":
+        payload["records"][naming.INDEX_URL] = "../external_file"
+    if where == "symlink":
+        index = tmp_path / payload["records"][naming.INDEX_URL]
+        target = index.rename(tmp_path / "moved")
+        index.symlink_to(target)
+    manifest.write_text(json.dumps(payload))
+    with pytest.raises((ValueError, OSError)):
+        exon_sources.verify(manifest)
+
+
 def test_source_outage_is_bounded_across_transcripts(monkeypatch):
     naming._download.cache_clear()
     calls = []
@@ -274,6 +346,53 @@ def test_source_outage_is_bounded_across_transcripts(monkeypatch):
         assert naming.ensure_entry_nomenclature(entry)['status'] == 'unresolved'
     assert calls == [15]
     naming._download.cache_clear()
+
+
+@pytest.mark.parametrize("failure", [502, 503, 504, 429, "reset"])
+def test_short_reference_outage_gets_one_retry_within_the_read_allowance(monkeypatch, failure):
+    calls, waits = [], []
+    naming._download.cache_clear()
+    monkeypatch.setattr(naming.time, "sleep", waits.append)
+    def get(url, *, headers, timeout):
+        calls.append(timeout)
+        if len(calls) == 1 and failure == "reset":
+            raise requests.ConnectionError("reset")
+        response = requests.Response()
+        response.status_code = failure if len(calls) == 1 else 200
+        response._content = b"verified-record"
+        response.headers["Retry-After"] = "1"
+        return response
+    monkeypatch.setattr(requests, "get", get)
+    try:
+        for _ in range(3):
+            assert naming._read("https://example.org/source", 15) == (
+                "verified-record", hashlib.sha256(b"verified-record").hexdigest())
+        assert len(calls) == 2 and calls[0] == 15 and 0 < calls[1] < 15
+        assert waits == ([1.0] if failure != "reset" else [0.5])
+    finally:
+        naming._download.cache_clear()
+
+
+@pytest.mark.parametrize("status,delay,count", [(404, None, 1), (429, "30", 1), (503, "1", 2)])
+def test_missing_or_persistent_source_does_not_retry_per_transcript(monkeypatch, status, delay, count):
+    calls = []
+    naming._download.cache_clear()
+    monkeypatch.setattr(naming.time, "sleep", lambda _: None)
+    def get(*args, **kwargs):
+        calls.append(kwargs["timeout"])
+        response = requests.Response()
+        response.status_code = status
+        if delay:
+            response.headers["Retry-After"] = delay
+        return response
+    monkeypatch.setattr(requests, "get", get)
+    try:
+        for _ in range(3):
+            with pytest.raises(OSError, match="HTTPError"):
+                naming._read("https://example.org/source", 15)
+        assert len(calls) == count
+    finally:
+        naming._download.cache_clear()
 
 
 def test_modified_transcript_cannot_inherit_curated_names(monkeypatch):
@@ -377,3 +496,77 @@ def test_changed_transcript_ends_keep_exact_internal_names(monkeypatch, explicit
     assert [e['label'] for e in names['exons']] == ['first annotated exon', 'Exon 2a', 'third annotated exon']
     assert '1 of 3 exons' in names['exon_naming']['description']
     assert receipt['refseq_accession'] is None
+
+
+@pytest.mark.parametrize("unavailable", ["index", "record"])
+def test_saved_outage_recovers_when_missing_local_file_is_supplied(tmp_path, monkeypatch, unavailable):
+    from aso_agents import exon_sources
+
+    root, entry = fixture()
+    monkeypatch.delenv(exon_sources.ENV, raising=False)
+    with monkeypatch.context() as local:
+        mock_sources(local, root)
+        manifest = exon_sources.snapshot(tmp_path, ["TEST"])
+    monkeypatch.setenv(exon_sources.ENV, str(manifest))
+    monkeypatch.setattr(naming, "_download", lambda *_: pytest.fail("A pin cannot fall back to the network."))
+    records = json.loads(manifest.read_bytes())["records"]
+    key = naming.INDEX_URL if unavailable == "index" else naming.LRG_URL.format("LRG_99999")
+    missing = tmp_path / records[key]
+    saved = missing.rename(tmp_path / "aside")
+    first = naming.ensure_entry_nomenclature(entry)
+    assert first["status"] == "unresolved"
+    reopened = json.loads(json.dumps(entry))
+    saved.rename(missing)
+    actual = naming.ensure_entry_nomenclature(reopened)
+    assert actual == naming.ensure_entry_nomenclature(fixture()[1])
+    assert actual["status"] == "verified"
+    assert first == entry["metadata"]["curated_exon_nomenclature"]
+    assert "source_sha256" not in first
+
+
+@pytest.mark.parametrize("unavailable", ["index", "record"])
+def test_saved_network_outage_obeys_shared_retry_window(monkeypatch, unavailable):
+    from aso_agents import exon_sources
+
+    root, entry = fixture()
+    monkeypatch.delenv(exon_sources.ENV, raising=False)
+    calls, clock = [], [30]
+    monkeypatch.setattr(naming.time, "time", lambda: clock[0])
+    naming._download.cache_clear()
+    missing = naming.INDEX_URL if unavailable == "index" else naming.LRG_URL.format("LRG_99999")
+
+    def read(url, **kwargs):
+        calls.append(url)
+        if url == missing and clock[0] < 300:
+            raise requests.Timeout("simulated outage")
+        response = requests.Response()
+        response.status_code = 200
+        response._content = (b"#tax_id\tSymbol\tLRG\tRNA\tRSG\tt\n9606\tTEST\tLRG_99999\tNM_999999.4\tNG_999999.1\tt1\n"
+                             if url == naming.INDEX_URL else ET.tostring(root, encoding="utf-8"))
+        return response
+
+    monkeypatch.setattr(requests, "get", read)
+    try:
+        first = naming.ensure_entry_nomenclature(entry)
+        assert first["status"] == "unresolved"
+        for _ in range(3):
+            assert naming.ensure_entry_nomenclature(entry) == first
+        assert calls.count(missing) == 1
+        clock[0] += 300
+        assert naming.ensure_entry_nomenclature(entry)["status"] == "verified"
+        assert calls.count(missing) == 2
+        clock[0] += 300
+        assert naming.ensure_entry_nomenclature(entry)["status"] == "verified"
+        assert calls.count(missing) == 2
+    finally:
+        naming._download.cache_clear()
+
+
+def test_known_absence_is_not_an_outage(monkeypatch):
+    root, entry = fixture()
+    entry["metadata"]["gene_symbol"] = "UNLISTED"
+    calls = mock_sources(monkeypatch, root)
+    first = naming.ensure_entry_nomenclature(entry)
+    assert first["status"] == "unresolved" and not first.get("exception_type")
+    assert naming.ensure_entry_nomenclature(entry) == first
+    assert calls == [naming.INDEX_URL]

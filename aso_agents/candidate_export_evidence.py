@@ -44,11 +44,19 @@ def with_native_ranks(rows):
     return result
 
 
+def primary_effect_index(row):
+    """Return the actual record used to populate the displayed objective fields."""
+    effects = row.get('selected_effect_evidence') or []
+    return next((i for i, item in enumerate(effects) if item.get('label') == row.get('route_label')),
+                0 if len(effects) == 1 else None)
+
+
 def export_context(row):
     source = source_row(row)
     intervals = coordinates(row)
     effects = row.get('selected_effect_evidence') or []
-    primary = next((item for item in effects if item.get('label')==row.get('route_label')),effects[0] if len(effects)==1 else {})
+    index = primary_effect_index(row)
+    primary = effects[index] if index is not None else {}
     prediction = primary.get('prediction') or {}
     values = prediction.get('values') or []
     rank_field = next((key for key in ('selection_rank','native_rank') if number(row.get(key)) is not None),None)

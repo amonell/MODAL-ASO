@@ -11,6 +11,62 @@ from aso_agents.analysis_execution import execute_analysis_program
 from aso_agents.analysis_process import analysis_timeout_seconds, run_program, TIMEOUT_ENV
 
 
+def test_generated_python_and_its_children_do_not_inherit_controller_secrets(tmp_path, monkeypatch):
+    private = ['OPENROUTER_API_KEY', 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN',
+               'OPENAI_API_KEY', 'ASO_EVAL_BUDGET_FILE', 'ASO_EVAL_LIVE_EVENTS',
+               'HTTP_PROXY', 'Unrelated_Private_Value']
+    for name in private:
+        monkeypatch.setenv(name, 'test-only-placeholder')
+    monkeypatch.setenv('TMPDIR', str(tmp_path))
+    monkeypatch.setenv('OMP_NUM_THREADS', '2')
+    child = 'import json, os; print(json.dumps(sorted(os.environ.keys())))'
+    code = (
+        "import json, os, subprocess, sys\nfrom pathlib import Path\n"
+        f"keys = json.loads(subprocess.check_output([sys.executable, '-c', {child!r}]))\n"
+        "data = dict(keys=list(os.environ), child_keys=keys, temp=os.environ['TMPDIR'], "
+        "threads=os.environ['OMP_NUM_THREADS'])\n"
+        "Path('sandbox_result.json').write_text(json.dumps(data))\n"
+        "Path('sandbox_summary.md').write_text('Inspected environment names.')\n"
+    )
+    result = execute_analysis_program(
+        directory=tmp_path, payload={}, required_outputs=[],
+        generate=lambda _: {'python_code': code}, max_attempts=1)
+    assert result['ok']
+    data = result['result']
+    for keys in (data['keys'], data['child_keys']):
+        assert not {k.upper() for k in private}.intersection(k.upper() for k in keys)
+    assert data['temp'] == str(tmp_path) and data['threads'] == '2'
+    assert all(os.environ[k] == 'test-only-placeholder' for k in private)
+
+
+@pytest.mark.skipif(os.name != 'posix', reason='Uses a POSIX executable script')
+def test_launcher_gets_an_argument_vector_and_sets_exit_status(tmp_path, monkeypatch):
+    from aso_agents.analysis_process import LAUNCHER_ENV
+    wrapper = tmp_path / 'launch with spaces'
+    wrapper.write_text('#!/bin/sh\n[ -z "$OPENROUTER_API_KEY" ] || exit 95\n'
+                       '[ -z "$ASO_ANALYSIS_LAUNCHER" ] || exit 94\n'
+                       'export WRAPPED_ANALYSIS=yes\nexec "$@"\n')
+    wrapper.chmod(0o700)
+    monkeypatch.setenv('OPENROUTER_API_KEY', 'dummy')
+    monkeypatch.setenv(LAUNCHER_ENV, str(wrapper))
+    code = "import os, sys; print(os.environ['WRAPPED_ANALYSIS'], sys.argv[1]); sys.exit(7)"
+    result = run_program([sys.executable, '-c', code, 'literal ; $HOME'], directory=tmp_path,
+                         timeout=10, stdout_path=tmp_path / 'out', stderr_path=tmp_path / 'err')
+    assert result.returncode == 7 and result.stdout.strip() == 'yes literal ; $HOME'
+
+
+def test_invalid_analysis_launcher_never_falls_back_to_unrestricted_execution(tmp_path, monkeypatch):
+    from aso_agents.analysis_process import LAUNCHER_ENV
+    existing = tmp_path / 'not-executable'
+    existing.write_text('unusable')
+    for value in ('relative', str(tmp_path), str(tmp_path / 'missing'), str(existing) + ' --arg'):
+        monkeypatch.setenv(LAUNCHER_ENV, value)
+        with pytest.raises(ValueError, match=LAUNCHER_ENV):
+            run_program([sys.executable, '-c', 'raise AssertionError()'], directory=tmp_path,
+                        timeout=10, stdout_path=tmp_path / 'out', stderr_path=tmp_path / 'err')
+        assert not (tmp_path / 'out').exists()
+
+
 @pytest.mark.parametrize('value', ['0', '-1', 'nan', 'inf', '86401', 'invalid', '', True])
 def test_invalid_execution_budgets_are_rejected(value, monkeypatch):
     monkeypatch.delenv(TIMEOUT_ENV, raising=False)

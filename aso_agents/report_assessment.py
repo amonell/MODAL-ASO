@@ -15,6 +15,7 @@ EVIDENCE_LABELS = {
     'target_RNA_accessibility': 'prediction of how exposed the target RNA site is',
     'splice_safeguard_measurements': 'predictions for the protected splice sites',
     'splice_safeguard_review': 'biological review of the splice safeguards',
+    'distinct_product_references': 'a reference feature that distinguishes the requested RNA products',
 }
 
 
@@ -71,13 +72,47 @@ def prediction_note(record):
     return ' '.join(parts)
 
 
-def render_shortlist_markdown(shortlist, pool_molecule_count, *, include_rationale=True):
+def _empty_shortlist(shortlist, pool_count, include_rationale):
+    """Describe the saved outcome without implying there are rows to inspect."""
+    lines = ['# Recommendation outcome' if include_rationale else '## Selection checks']
+    review = shortlist.get('review') or {}
+    if shortlist.get('status') == 'reference_conflict':
+        if include_rationale:
+            lines[0] = '# Check the transcript assignments'
+        else:
+            lines.append((shortlist.get('product_reference_limit') or {}).get('message') or review.get('summary', ''))
+    if include_rationale:
+        lines.extend(review[key] for key in ('summary', 'size_reason') if review.get(key))
+    if not isinstance(shortlist.get('records'), list):
+        lines.append('Shortlist records are unavailable.')
+    elif shortlist.get('status') == 'awaiting_size_preference':
+        lines.append('Choose a shortlist size to complete selection. The full assessed pool is available.')
+    else:
+        if shortlist.get('status') == 'reference_conflict':
+            lines.append('No ASOs were selected.')
+        elif include_rationale and type(pool_count) is int and pool_count > 0:
+            unit = 'ASO' if pool_count == 1 else 'ASOs'
+            lines.append(f'The assessed pool contained {pool_count} eligible {unit}. No ASOs were selected.')
+        elif include_rationale and pool_count == 0 and type(pool_count) is int:
+            lines.append('The assessed pool contained no eligible ASOs.')
+        else:
+            lines.append('No ASOs were selected.')
+        shortfall = shortlist.get('minimum_count_shortfall')
+        if type(shortfall) is int and shortfall > 0:
+            unit = 'ASO' if shortfall == 1 else 'ASOs'
+            lines.append(f'The requested minimum of {shortfall} {unit} was not met.')
+    return '\n\n'.join(lines) + '\n'
+
+
+def render_shortlist_markdown(shortlist, pool_molecule_count, *, include_rationale=True, goal=None):
     """Render the recorded order, missing checks and chemistry-scoped flags.
 
     Reports with recommendation cards can render checks alone by setting
     include_rationale=False. Both views retain the same evidence table.
     """
     records = shortlist.get('records') or []
+    if not records:
+        return _empty_shortlist(shortlist, pool_molecule_count, include_rationale)
     reviews = any(prediction_note(record) for record in records)
     guarded = any(record.get('safeguard_status') != 'not_requested' for record in records)
     headers = ['Order', 'ASO (5′→3′)', 'Status', 'Evidence gaps']
@@ -88,19 +123,28 @@ def render_shortlist_markdown(shortlist, pool_molecule_count, *, include_rationa
     headers += ['Off-target screen', 'Motif flags', 'Reference Tm (°C)', 'Reference ΔG (kcal/mol)']
     review = shortlist.get('review') or {}
     reviewed = review.get('status') in {None, 'completed'}
-    introduction = []
+    from .report_exon_names import shortlist_exon_notes
+    introduction = [line for note in shortlist_exon_notes(goal) for line in (note, '')]
+    limit = shortlist.get('product_reference_limit')
+    if limit:
+        introduction += [limit['message'], '']
     if include_rationale and review.get('summary'):
         introduction += [review['summary'], '', review.get('size_reason') or '', '']
     for record in records:
         item = record.get('recommendation_review') or {}
+        explanation = (record.get('provisional_order') or {}).get('explanation')
+        if include_rationale and not reviewed and explanation:
+            introduction += [f"## {record['recommendation_order']}. {record['antisense_5to3']}", '',
+                             explanation, '']
         if include_rationale and item and reviewed:
             introduction += [f"## {record['recommendation_order']}. {record['antisense_5to3']}", '',
                 item['why_chosen'], '', '**Tradeoff:** ' + item['tradeoff'], '',
                 '**Panel role:** ' + item['panel_role'], '']
-    title = '# Recommended shortlist' if reviewed else '# Provisional panel'
+    title = '# Provisional panel' if not reviewed else '# Exploratory panel' if limit else '# Recommended shortlist'
+    scope = 'exploratory' if limit else 'recommended' if reviewed else 'provisional'
     lines = [title if include_rationale else '## Selection checks', '', *introduction,
         (f'{len(records)} distinct molecules selected; {pool_molecule_count} in the assessed eligible pool.'
-         if include_rationale else f'Checks for {len(records)} {"recommended" if reviewed else "provisional"} ASO{"s" if len(records) != 1 else ""}.'), '',
+         if include_rationale else f'Checks for {len(records)} {scope} ASO{"s" if len(records) != 1 else ""}.'), '',
         'This table gives the selection checks for the ASOs in panel order. Evidence gaps name the checks still missing.', '',
         'Off-targets are other sequences an ASO may also bind.' + (' Splice safeguards check whether predicted changes at protected splice sites stay within the specified limits.' if guarded else ''), '',
         'Motif flags identify short sequence patterns. Each flag names its study context; its relevance depends on the ASO chemistry.', '',

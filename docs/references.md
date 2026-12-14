@@ -71,6 +71,22 @@ Import verifies the assembly and annotation, then links files into the managed d
 
 The source directory can be read-only. It must remain accessible while the links are in use. Keep the managed data directory writable for indexes, locks and installation records.
 
+## Which transcript did the program use?
+
+If you describe a transcript, MODAL-ASO can select an accession by checking the reference annotations. The summary identifies the transcript and lists the fields it checked. The saved selection basis is `requested_description`. A transcript ID in the completed plan can therefore come from the software. If you also ask to use that transcript’s exon numbering, the software carries the verified reference through design and evaluation for the exons you named. A separate accession or a conflicting exon location still needs its own check.
+
+For an exploratory splice request that leaves the transcript open, the default lookup first checks for an eligible **MANE Select** transcript, then a transcript marked **canonical**. If neither flag is available, it uses the longest recorded genomic span, including introns. A tie goes to the first matching entry in the reference list. With no usable lengths or flags it starts with the first eligible transcript. If the first record lacks usable exon data, the report identifies the alternative used.
+
+Check the reference ID, version and selection reason in the design summary. The structured record stores the reason in `isoform_transcripts` under `match_info.selection_basis`. This rule describes annotation priority. Tissue abundance needs evidence for the specific transcript or junction.
+
+When you specify an Ensembl or RefSeq accession, include the version when it matters. The program checks the request against the available annotation. If a version cannot be verified, check the reference release or provide the corresponding annotation. A transcript that appears only in a variant description identifies the coordinate system. Specify the product to study separately.
+
+## Checking assignments for several products
+
+When you name two products of the same gene and request different outcomes, the transcript mapper sees which product you want to increase, decrease or preserve. It distinguishes a proposed match from one already assigned. Each search and keyword check uses the details of the product being looked up.
+
+If the mapper proposes the same accession for products with different requested outcomes, check the confirmation message. A common parent transcript can be appropriate. The accession alone does not tell the products apart. Verify the feature that distinguishes them, or supply the relevant transcript records. Approving a reference does not establish a selective effect.
+
 ## Supplied isoform files
 
 Name the requested isoform and provide its SnapGene or GenBank path in the request. Quote paths containing spaces. Each requested isoform outcome retains its own file binding; a file listed as an attachment alone does not replace that biological objective. Structured requests use `artifact_ref_path` on the corresponding isoform objective and primary-outcome target.
@@ -80,6 +96,14 @@ Whether the supplied sequence also defines a patient genetic background is a sep
 A quoted instruction about increasing or decreasing an isoform does not choose its genetic background. Free-text requests need explicit background or annotation-only intent; a model-inferred Boolean is insufficient. Ambiguous or negated quotes trigger the per-file question. A later clear answer is bound to the file's sequence identity, and a changed sequence requires a new choice.
 
 Verified external accessions retain their mapping provenance when joined to the physical sequence catalog. The resolved transcript version and exon structure must agree; matching a stable accession alone does not erase a version conflict.
+
+### Check several transcript IDs against one annotation file
+
+A JSON transcript catalog can describe several products. In a structured request, declare the file in `artifact_refs` with `artifact_type` set to `transcript_models`. Give each product its own `isoform_label` and `transcript_id`. Use the same `artifact_ref_path` for entries that refer to the same catalog. Each entry keeps its own requested direction.
+
+Key the JSON object by transcript ID. Each record needs `chrom`, `strand` and `exons`. Give the exons in transcript order as pairs of 1-based inclusive genomic bounds. Use a versioned ID if the catalog contains several versions of the same transcript. MODAL-ASO checks the selected record against the reference annotation. When the records disagree, the question identifies which information to check.
+
+For each verified entry, `metadata.annotation_catalog` stores the file path, SHA-256 digest, transcript ID and number of checked exons. An agreement verifies record identity and structure. Tissue relevance and expression require separate evidence. Supply any custom sequence or edits explicitly.
 
 ## Check stored files
 

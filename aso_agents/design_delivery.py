@@ -4,7 +4,9 @@ from __future__ import annotations
 import csv
 import json
 from pathlib import Path
-from .candidate_presentation import molecule_key, ordered_rows, distinct_ranked_rows
+
+from aso_agents.delimited_tables import open_table
+from .candidate_presentation import distinct_in_order, molecule_key, ordered_rows
 
 
 def _physical_element_explanation(elements):
@@ -355,7 +357,7 @@ def translation_start_panel_evidence(goal, panel_csv):
     panel_csv = Path(panel_csv) if panel_csv else None
     if not panel_csv or not panel_csv.is_file():
         return ""
-    with panel_csv.open(newline="", encoding="utf-8") as handle:
+    with open_table(panel_csv) as handle:
         rows = list(csv.DictReader(handle))
     if not rows:
         return ""
@@ -604,22 +606,32 @@ def write_design_panel(candidate_set, goal, output_directory):
     markdown_path = directory / "design_panel.md"
     role_selection = candidate_set.get("candidate_selection") or {}
     ordered_roles = role_selection.get("method") == "ordered_role_local_lexicographic_selection"
-    reviewed_order = (candidate_set.get('recommendation_review') or {}).get('status') == 'completed'
-    rows = list(candidate_set.get("rows") or []) if ordered_roles or reviewed_order else ordered_rows(candidate_set.get("rows") or [])
-    if ordered_roles or reviewed_order:
-        seen, distinct = set(), []
-        for row in rows:
-            key = molecule_key(row)
-            if key not in seen:
-                distinct.append(row)
-                seen.add(key)
-    else:
-        distinct = distinct_ranked_rows(rows)
+    review_status = (candidate_set.get("recommendation_review") or {}).get("status")
+    reviewed_order = review_status == "completed"
+    selected = list(candidate_set.get("rows") or [])
+    # The shortlist records distinct molecules in selection order. The panel
+    # can also include several contexts for one molecule, sorted by local rank.
+    # Keep the recorded positions separate from both local rank and row number.
+    positions = {}
+    if review_status in {"completed", "pending", "unavailable", "skipped"}:
+        for position, selected_row in enumerate(distinct_in_order(selected), 1):
+            key = molecule_key(selected_row)
+            if key[0] != "unverified":
+                positions[key] = position
+    rows = selected if ordered_roles or reviewed_order else ordered_rows(selected)
+    distinct = distinct_in_order(rows)
     preview = distinct if len(distinct) <= 20 else distinct[:10]
     exported = []
     order_description = ("requested role order" if ordered_roles else "recommendation order" if reviewed_order else "recorded rank order"
                          if all(row.get('selection_rank') is not None for row in preview) else "panel order")
-    lines = ["# Candidate panel", "", f"Selected candidate rows: {len(rows)}. Distinct molecules (antisense sequence plus chemistry): {len(distinct)}. Preview: {len(preview)} molecules in {order_description}.", "",
+    note = []
+    if positions:
+        note = ["The CSV column `recommendation_order` gives the position in the shortlist. "
+                "Rows for the same molecule share a position. Native rank applies within the source group."]
+        if not reviewed_order:
+            note.append(f"The recommendation review is {review_status}. These positions are provisional.")
+        note.append("")
+    lines = ["# Candidate panel", "", *note, f"Selected candidate rows: {len(rows)}. Distinct molecules (antisense sequence plus chemistry): {len(distinct)}. Preview: {len(preview)} molecules in {order_description}.", "",
              "ASO sequences are written 5′→3′.", "",
              "| Candidate | Native rank / scope | Antisense oligo (5′→3′) | Physical binding interval(s), BED0 | Target genomic strand | Physical splice element | Predicted response site | Genomic screening |",
              "|---|---|---|---|---|---|---|---|"]
@@ -716,6 +728,10 @@ def write_design_panel(candidate_set, goal, output_directory):
                   "requested_anchor_distance_bp": row.get("requested_anchor_distance_bp")}
         if ordered_roles:
             record["role_assignments"] = json.dumps(row.get("role_assignments") or [], sort_keys=True)
+        if positions:
+            record["recommendation_order"] = positions.get(molecule_key(row))
+        if review_status:
+            record["recommendation_review_status"] = review_status
         exported.append(record)
         if any(row is item for item in preview):
             scope = row.get("ranking_scope") or row.get("job_id") or "source ordering"
@@ -738,6 +754,11 @@ def write_design_panel(candidate_set, goal, output_directory):
             writer.writeheader(); writer.writerows(exported)
     else:
         csv_path.write_text("candidate,antisense_5to3,target_5to3\n")
+        outcome = ("No ASOs were selected." if candidate_set.get("rows") == []
+                   else "Selection records are unavailable.")
+        lines = ["## Panel availability", "", outcome,
+                 "The [design panel CSV](design_panel.csv) has column headings only.",
+                 "See the [selection record](generated_aso_set.json) for the saved details."]
     chemistry_summaries = set()
     for row in rows:
         molecule = row.get("molecule_specification")
@@ -761,6 +782,9 @@ def write_design_panel(candidate_set, goal, output_directory):
         lines.extend(["", "Exact ranking values, skipped reused molecules and role assignments are recorded in "
             "[generated_aso_set.json](generated_aso_set.json). The complete pool after hard eligibility is retained in "
             "[role_selection_eligible_pool.json](role_selection_eligible_pool.json). This pool contains the candidates that passed the eligibility filters."])
+    if not rows:
+        markdown_path.write_text("\n".join(lines) + "\n")
+        return {"design_panel_csv": str(csv_path), "design_panel_md": str(markdown_path)}
     lines.extend(["", "## Selection and evidence", "",
                   "Selection policy: " + str((candidate_set.get("candidate_selection") or {}).get("method") or "recorded native ranking") + ".",
                   "", "The preview shows each distinct ASO once. The CSV includes all binding sites and prediction results for each molecule. Ranks apply within the named design group. Splice-element labels identify the exons, introns or boundaries covered by an ASO. Response coordinates identify the splice site whose model score changed; binding coordinates identify where the ASO pairs with RNA.",

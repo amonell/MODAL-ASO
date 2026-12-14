@@ -2948,6 +2948,7 @@ def test_goal_intake_clarification_defers_to_complete_verified_intake_restart(
     monkeypatch: Any,
     clarification_kind: str,
 ) -> None:
+    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: False)
     request_text = "Use an 18-nt steric design for the supplied target."
     envelope = {
         "schema_version": "v3",
@@ -9471,7 +9472,8 @@ def test_route_ranker_rescues_explicit_user_window_when_llm_excludes_all(monkeyp
     assert "error" not in result
     assert result["ranked_entries"][0]["position"] == 100
     assert result["ranked_entries"][0]["ranking_confidence"] == "low"
-    assert "User-requested explicit target window" in result["ranked_entries"][0]["ranking_rationale"]
+    assert "Fixed target window" in result["ranked_entries"][0]["ranking_rationale"]
+    assert "User-requested" not in result["ranked_entries"][0]["ranking_rationale"]
     output = json.loads((tmp_path / "llm_route_ranking_output.json").read_text(encoding="utf-8"))
     assert output["explicit_user_requested_rescue_applied"] is True
 
@@ -10223,7 +10225,8 @@ def test_resolve_isoforms_leaves_other_isoform_bucket_unresolved_without_confirm
     assert aggregate_keys <= set(goal["aggregate_isoform_classes"])
 
 
-def test_user_locked_transcript_anchors_aggregate_exon_objective(monkeypatch) -> None:
+@pytest.mark.parametrize("from_rule", [False, True])
+def test_user_locked_transcript_anchors_aggregate_exon_objective(monkeypatch, from_rule) -> None:
     transcript_id = "ENST00000000001"
     locked_id = f"{transcript_id}.12"
     transcripts = [
@@ -10297,6 +10300,14 @@ def test_user_locked_transcript_anchors_aggregate_exon_objective(monkeypatch) ->
     goal["exon_index"] = 4
     final_payload = deepcopy(goal)
 
+    if from_rule:
+        goal["transcript_lock"].update(source="resolved_user_rule", original_rule="canonical transcript")
+        goal["transcript_rule_resolution"] = {
+            "status": "resolved", "rule": "canonical transcript", "rule_quote": "Use the canonical transcript.",
+            "selected_transcript_id": transcript_id, "annotation": {"versioned_id": locked_id},
+            "plan": {"filters": {"is_canonical": True}},
+        }
+    initial_lock = dict(goal["transcript_lock"])
     result = run_goal_intake._resolve_isoform_transcripts(
         goal,
         final_payload,
@@ -10304,19 +10315,15 @@ def test_user_locked_transcript_anchors_aggregate_exon_objective(monkeypatch) ->
     )
 
     assert result["isoform_transcripts"][locked_id]["transcript_id"] == transcript_id
-    assert (
-        result["isoform_transcripts"][locked_id]["match_info"]["method"]
-        == "user_provided_transcript_id"
-    )
+    info = result["isoform_transcripts"][locked_id]["match_info"]
+    assert info["method"] == ("resolved_user_rule" if from_rule else "user_provided_transcript_id")
+    if from_rule:
+        assert "description" in info["rationale"] and "user-supplied" not in str(info)
+        assert info["selection_basis"] == "requested_description"
+    assert goal["transcript_lock"] == initial_lock
     assert result["splice_site_plan"]
     assert {entry["exon_indices"][locked_id] for entry in result["splice_site_plan"]} == {
         4
-    }
-    assert goal["transcript_lock"] == {
-        "kind": "explicit_id",
-        "value": locked_id,
-        "version": 12,
-        "source": "user_request",
     }
 
 
@@ -10960,6 +10967,7 @@ def test_apply_transcript_confirmation_keeps_unasked_pending_items_clean(
     tmp_path: Path,
     monkeypatch: Any,
 ) -> None:
+    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: False)
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     pending_items = [
@@ -12655,7 +12663,8 @@ def test_orphan_blocked_task_pauses_for_clarification_without_api_call() -> None
     assert repair["questions"] == ["Should I skip rat MAPT or provide/download the missing rat references?"]
 
 
-def test_request_text_intervals_and_union_answer_clear_binding_coverage_block() -> None:
+def test_request_text_intervals_and_union_answer_clear_binding_coverage_block(monkeypatch: Any) -> None:
+    monkeypatch.setattr(run_goal_intake, "provider_credentials_available", lambda: False)
     request_text = (
         "Design 20mer target-site blocker ASOs for human CDKN1B 3' UTR in Human HEK293T cells in an "
         "in vitro CDKN1B/p27 mRNA and protein upregulation assay. Target these hg38 intervals and "
@@ -12825,7 +12834,8 @@ def test_request_text_intervals_override_inferred_binding_sources() -> None:
     assert task["context"]["region_constraints"] == task["context"]["structured_goal"]["region_constraints"]
 
 
-def test_mixed_genome_build_interval_request_blocks_before_design() -> None:
+def test_mixed_genome_build_interval_request_blocks_before_design(monkeypatch: Any) -> None:
+    monkeypatch.setattr(run_goal_intake, "provider_credentials_available", lambda: False)
     request_text = (
         "Design steric ASOs for human CDKN1B in HEK293T cells using hg19 "
         "chr12:12721208-12721253 for one regulatory site and hg38 "

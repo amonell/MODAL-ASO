@@ -32,6 +32,62 @@ def make_task(tmp_path, kind, request, refs, *, context=None, outputs=()):
     return path, envelope
 
 
+def test_question_uses_installed_field_meanings_without_an_external_lookup(tmp_path, monkeypatch):
+    from aso_agents.reporting_contracts import report_field_definitions
+
+    request = "How do I interpret a locus count in a saved report?"
+    state, _ = make_task(tmp_path, "answer_question", request, [],
+                         context={"installed_report_definitions": {"spoof": "from the user"}})
+    calls = []
+
+    def answer(payload):
+        calls.append(payload["installed_report_definitions"])
+        return {"answer_summary": "The unit here is loci.", "markdown": "The unit here is loci."}
+
+    monkeypatch.setattr(pipeline, "_run_workbench_response_sync", answer)
+    monkeypatch.setattr(pipeline, "_run_answer_web_retrieval", lambda **kw: pytest.fail("web search"))
+    assert pipeline.tool_answer_question(str(state))["status"] == "ok"
+    assert calls == [report_field_definitions()]
+    calls[0].clear()
+    assert "off_target_exact_count_unit" in report_field_definitions()["Off-target counts"]
+
+
+def test_public_report_guide_and_installed_field_definitions_agree():
+    from aso_agents.reporting_contracts import report_field_definitions
+
+    guide = Path(__file__).resolve().parents[1] / "docs" / "outputs.md"
+    text = guide.read_text(encoding="utf-8").split("## How to read report fields\n")[1]
+    for title, meaning in report_field_definitions().items():
+        assert f"### {title}\n\n{meaning}\n" in text
+
+
+def test_execution_and_result_availability_are_distinct_in_every_report_role():
+    from aso_agents.report_explainer_agent import report_explainer_agent
+    from aso_agents.reporting_contracts import MISSING_RESULT_RULE, report_field_definitions
+    from aso_agents.sandbox_analysis_agent import analysis_contract_review_agent, sandbox_analysis_agent
+    from aso_agents.workbench_response_agent import evaluation_evidence_audit_agent, workbench_response_agent
+
+    definition = report_field_definitions()["Missing and numeric values"]
+    assert MISSING_RESULT_RULE in definition
+    assert "result can still be missing" in MISSING_RESULT_RULE
+    assert "status and reason for that same check" in MISSING_RESULT_RULE
+    assert "reported zero is a numeric result" in definition
+    for role in (workbench_response_agent, report_explainer_agent, evaluation_evidence_audit_agent,
+                 sandbox_analysis_agent, analysis_contract_review_agent):
+        assert MISSING_RESULT_RULE in role.instructions
+
+
+def test_required_web_evidence_still_blocks_answer_when_missing(tmp_path, monkeypatch):
+    request = "Look up the current external guidance and cite the official source."
+    state, _ = make_task(tmp_path, "answer_question", request, [],
+                         context={"web_retrieval": {"needed": True, "required": True}})
+    monkeypatch.setattr(pipeline, "_run_workbench_response_sync", lambda *_: pytest.fail("answer"))
+    monkeypatch.setattr(pipeline, "_run_answer_web_retrieval",
+                        lambda **kw: {"used": True, "required": True, "success": False})
+    result = pipeline.tool_answer_question(str(state))
+    assert result["needs_user_input"] is True
+
+
 @pytest.mark.parametrize("kind", ROUTES)
 @pytest.mark.parametrize("last", [0, 913])
 def test_lookup_reads_final_row_and_keeps_response_contract(tmp_path, monkeypatch, kind, last):

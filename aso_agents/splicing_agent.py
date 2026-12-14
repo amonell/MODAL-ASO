@@ -15,7 +15,9 @@ from Bio.Seq import Seq
 from pyfaidx import Fasta  # type: ignore
 from .species_config import get_species_config, normalize_species, try_normalize_species
 from .cryptic_splice_evidence import annotation_sites, paired_evidence
+from .splice_inputs import account_rows, prepare_rows, skipped
 from .splice_measurement_windows import delta_metrics, separate_measurement_windows
+from .splice_prediction_records import numeric_prediction
 
 # Optional progress callback (set by UI/orchestrator)
 PROGRESS_CALLBACK: Optional[Callable[[str], None]] = None
@@ -340,6 +342,9 @@ def _evaluate_with_openspliceai(
     species_key: str,
     model_path: Optional[str] = None,
 ) -> Dict[str, Any]:
+    valid, results = prepare_rows(rows)
+    if not valid:
+        return {"transcript_id": tx.get("id"), **account_rows(rows, results)}
     species_cfg = get_species_config(species_key)
     fasta_path = ref_fasta_path or os.fspath(species_cfg.genome_fasta)
     if not fasta_path or not os.path.exists(fasta_path):
@@ -349,13 +354,6 @@ def _evaluate_with_openspliceai(
         fasta = Fasta(fasta_path)
     except Exception as exc:
         return {"error": f"Failed to open FASTA {fasta_path}: {exc}"}
-
-    def map_col(row_keys: List[str], candidates: List[str]) -> Optional[str]:
-        lower = {k.lower(): k for k in row_keys}
-        for name in candidates:
-            if name.lower() in lower:
-                return lower[name.lower()]
-        return None
 
     def roi_rel_index(genomic_pos: int, left: int, right: int, strand_char: str) -> int:
         return int(genomic_pos - left) if strand_char == '+' else int(right - genomic_pos)
@@ -381,39 +379,11 @@ def _evaluate_with_openspliceai(
     requests_payload: List[Dict[str, Any]] = []
     contexts: List[Dict[str, Any]] = []
 
-    for idx, row in enumerate(rows, start=1):
-        if not isinstance(row, dict):
-            _log_skip("row is not a dict; skipping")
-            continue
-
-        keys = list(row.keys())
-        col_chrom = map_col(keys, ["Chrom", "chrom", "chromosome", "seq_region_name"])
-        col_start = map_col(keys, ["Start", "start", "chromstart"])
-        col_end = map_col(keys, ["End", "end", "chromend"])
-        col_strand = map_col(keys, ["Strand", "strand"])
-        col_seq = map_col(keys, ["Sequence", "sequence", "seq", "Seq", "Oligo", "ASO"])
-        col_name = map_col(keys, ["name", "Name", "ID", "id", "label"])
-
-        if not (col_chrom and col_start and col_end and col_strand and col_seq):
-            _log_skip("required columns missing; skipping row")
-            continue
-
-        chrom = str(row.get(col_chrom))
-        try:
-            start0 = int(row.get(col_start))
-            end_bp = int(row.get(col_end))
-        except Exception:
-            _log_skip("start/end not integers; skipping row")
-            continue
-
-        seq_value = str(row.get(col_seq) or "")
-        if not seq_value:
-            _log_skip("sequence column empty; skipping row")
-            continue
-
-        length = len(seq_value)
+    for tile in valid:
+        idx, chrom, start0, end_bp = tile.index, tile.chrom, tile.start, tile.end
+        length = tile.length
         offset = start0 + 1
-        strand_char = _normalize_strand_char(row.get(col_strand), strand_val)
+        strand_char = tile.strand
         mid = int((start0 + end_bp) // 2) + 1
 
         acc_j = None
@@ -434,7 +404,9 @@ def _evaluate_with_openspliceai(
                 acc_j, don_j = fixed_acc, fixed_don
             else:
                 if not ex_g:
-                    _log_skip("no exons_genomic data; skipping row")
+                    reason = "no exons_genomic data"
+                    _log_skip(reason)
+                    results.append(skipped(idx, tile.name, reason, "skipped_no_exons"))
                     continue
                 chosen_exon = None
                 min_dist = None
@@ -449,18 +421,24 @@ def _evaluate_with_openspliceai(
                         min_dist = dist
                         chosen_exon = ex
                 if not chosen_exon:
-                    _log_skip("no exon overlap for row; skipping")
+                    reason = "no exon overlap for row"
+                    _log_skip(reason)
+                    results.append(skipped(idx, tile.name, reason, "skipped_no_exon_overlap"))
                     continue
                 acc_j, don_j = compute_exon_junctions(chosen_exon)
             if acc_j is None or don_j is None:
-                _log_skip("unable to determine splice junctions; skipping row")
+                reason = "unable to determine splice junctions"
+                _log_skip(reason)
+                results.append(skipped(idx, tile.name, reason, "skipped_no_junctions"))
                 continue
             target_positions.extend([acc_j, don_j])
 
         target_positions.extend([offset, offset + length - 1])
 
         if not target_positions:
-            _log_skip("no nearby splice sites for ASO; skipping")
+            reason = "no nearby splice sites for ASO"
+            _log_skip(reason)
+            results.append(skipped(idx, tile.name, reason, "skipped_no_nearby_splice_site"))
             continue
 
         roi_left_row = max(1, min(target_positions) - site_window_max)
@@ -468,13 +446,17 @@ def _evaluate_with_openspliceai(
 
         roi_seq_genomic = fetch_sequence(chrom, roi_left_row, roi_right_row)
         if not roi_seq_genomic:
-            _log_skip(f"failed to fetch reference sequence for {chrom}:{roi_left_row}-{roi_right_row}")
+            reason = f"failed to fetch reference sequence for {chrom}:{roi_left_row}-{roi_right_row}"
+            _log_skip(reason)
+            results.append(skipped(idx, tile.name, reason, "skipped_reference_unavailable"))
             continue
 
         aso_offset = offset - roi_left_row
         aso_end_offset = aso_offset + length - 1
         if aso_offset < 0 or aso_end_offset >= len(roi_seq_genomic):
-            _log_skip("ASO bounds fall outside ROI; skipping row")
+            reason = "ASO bounds fall outside ROI"
+            _log_skip(reason)
+            results.append(skipped(idx, tile.name, reason, "skipped_outside_window"))
             continue
 
         alt_repeat = (motif * ((length + len(motif) - 1) // len(motif)))[:length]
@@ -577,7 +559,8 @@ def _evaluate_with_openspliceai(
         contexts.append(
             {
                 "id": tile_id,
-                "name": str(row.get(col_name)) if col_name else None,
+                "name": tile.name,
+                "row_index": idx,
                 "chrom": chrom,
                 "start": start0,
                 "end": end_bp,
@@ -596,7 +579,7 @@ def _evaluate_with_openspliceai(
 
     if not requests_payload:
         fasta.close()
-        return {"error": "No valid tiles available for OpenSpliceAI evaluation."}
+        return {"transcript_id": tx.get("id"), **account_rows(rows, results)}
 
     payload = {
         "model_path": str(model_path or OPENSPLICEAI_MODEL_PATH),
@@ -613,9 +596,14 @@ def _evaluate_with_openspliceai(
     if not isinstance(result_entries, list):
         return {"error": "openspliceai_result_invalid"}
 
-    result_map = {entry.get("id"): entry for entry in result_entries if isinstance(entry, dict)}
+    result_map = {}
+    requested = {ctx["id"] for ctx in contexts}
+    for entry in result_entries:
+        tile_id = entry.get("id") if isinstance(entry, dict) else None
+        if not isinstance(tile_id, str) or tile_id not in requested or tile_id in result_map:
+            return {"error": "openspliceai_invalid_result_id"}
+        result_map[tile_id] = entry
 
-    results: List[Dict[str, Any]] = []
     for ctx in contexts:
         tile_result = result_map.get(ctx["id"])
         if not tile_result:
@@ -626,7 +614,7 @@ def _evaluate_with_openspliceai(
 
         def _extract(metric_map: Dict[str, Any], key: str) -> Optional[float]:
             value = metric_map.get(key)
-            if isinstance(value, (int, float)):
+            if numeric_prediction(value):
                 return float(value)
             return None
 
@@ -665,6 +653,7 @@ def _evaluate_with_openspliceai(
 
         result_entry = {
             "name": ctx["name"],
+            "row_index": ctx["row_index"],
             "cryptic_splice_evidence":tile_result.get("cryptic_splice_evidence") or {
                 "status":"unavailable","reason":"backend_did_not_return_unannotated_gain_evidence"},
             "chrom": ctx["chrom"],
@@ -710,8 +699,7 @@ def _evaluate_with_openspliceai(
         "site_window_bp": default_site_window,
         "splice_sites": normalized_sites,
         "ref_fasta": fasta_path,
-        "count": len(results),
-        "results": results,
+        **account_rows(rows, results),
     }
 
 
@@ -855,36 +843,6 @@ def _log_skip(msg: str) -> None:
         except Exception:
             pass
 
-def _normalize_strand_char(value: Any, transcript_strand_int: int) -> str:
-    """Return '+' or '-' given a variety of strand encodings, defaulting to transcript strand."""
-    default_char = '+' if int(transcript_strand_int) == 1 else '-'
-    if value is None:
-        return default_char
-    # numeric case
-    if isinstance(value, (int, float)):
-        try:
-            return '+' if int(value) >= 1 else '-'
-        except Exception:
-            return default_char
-    # string case
-    s = str(value).strip()
-    if not s:
-        return default_char
-    if s in ('+', 'plus', '+1'):
-        return '+'
-    if s in ('-', 'minus', '-1'):
-        return '-'
-    # numeric string like '1' or '0' or '-1'
-    try:
-        v = int(s)
-        return '+' if v >= 1 else '-'
-    except Exception:
-        # sign prefix fallback
-        if s.startswith('+'):
-            return '+'
-        if s.startswith('-'):
-            return '-'
-        return default_char
 
 def set_progress_callback(cb: Optional[Callable[[str], None]]) -> None:
     global PROGRESS_CALLBACK
@@ -904,11 +862,15 @@ def evaluate_splice_shifts_on_tiles(
     site_window_bp: Optional[int] = None,
 ) -> Dict[str, Any]:
     """
-    Compute delta-inclusion shifts (deletion and replacement) for ASO candidates in tiles.json
-    using SpTransformerDriver, centred on user-supplied splice acceptor and donor sites.
+    Compute splice predictions for candidates in tiles.json using the selected species backend.
+    The returned perturbation_model specifies how this backend represents each perturbation.
 
     Inputs:
       - tiles_json_path: absolute path to tiles.json produced by tiling agent (collect_results_json)
+        Each row contains chrom, start (zero-based), end (exclusive), strand,
+        sequence (native tile) or antisense (5' to 3'), and optionally name.
+        Every supplied sequence must span exactly end minus start bases. If both
+        fields are present, specify sequence_role when the strand is known.
       - transcript_id: Ensembl transcript stable ID
       - structured_goal_json: JSON string with at least { intent: 'splice_modulation', exon_label: int }
       - ref_fasta_path: absolute path to hg38 fasta (defaults to repo copy)
@@ -931,10 +893,13 @@ def evaluate_splice_shifts_on_tiles(
         site_window_bp,
         splice_sites,
         ref_fasta,
-        count,
+        count,  # all submitted rows, in input order
+        evaluated_count,  # rows with an actual numeric observation
+        skipped_count,  # see each skipped row's splice_eval_skip_reason
         results: [
           {
-            name?, chrom, start, end, strand, length,
+            row_index, name?, chrom?, start?, end?, strand?, length?,
+            splice_eval_status?, splice_eval_skip_reason?,
             delta_inclusion_deletion,
             delta_inclusion_replacement,
             primary_splice_site_label?,
@@ -1283,7 +1248,7 @@ def evaluate_splice_shifts_on_tiles(
     except Exception as e:
         return {"error": f"Failed to read tiles JSON: {e}"}
 
-    rows = tiles.get("rows") or []
+    rows = tiles.get("rows") if isinstance(tiles, dict) else None
     if not isinstance(rows, list) or not rows:
         return {"error": "tiles.json contains no rows"}
 
@@ -1308,6 +1273,8 @@ def evaluate_splice_shifts_on_tiles(
             model_path=str(backend_info.get("model") or ""),
         )
         if isinstance(openspliceai_result, dict) and not openspliceai_result.get("error"):
+            openspliceai_result["perturbation_model"] = {"first": "length_preserving_N_mask",
+                "second": "same_length_repeat_replacement", "flanking_size_bp": OPENSPLICEAI_FLANKING_SIZE}
             openspliceai_result["splice_eval_backend"] = backend_info.get("backend")
             openspliceai_result["splice_eval_species"] = species_key
             openspliceai_result["splice_eval_model"] = backend_info.get("model")
@@ -1320,16 +1287,13 @@ def evaluate_splice_shifts_on_tiles(
             "backend": backend_info.get("backend"),
         }
 
-    total_rows = len(rows)
+    valid, results = prepare_rows(rows)
+    if not valid:
+        return {"transcript_id": transcript_id, "splice_eval_backend": backend_info.get("backend"),
+                "splice_eval_species": species_key, "splice_eval_model": backend_info.get("model"),
+                **account_rows(rows, results)}
+    total_rows = len(valid)
     _log_progress(f"SpliceTransformer: evaluating {total_rows} ASOs...")
-
-    # Column mapping helper (case-insensitive, allow synonyms)
-    def map_col(row_keys: List[str], candidates: List[str]) -> Optional[str]:
-        lower = {k.lower(): k for k in row_keys}
-        for name in candidates:
-            if name.lower() in lower:
-                return lower[name.lower()]
-        return None
 
     # Ensure SpliceTransformer can be imported and its relative weight paths resolve.
     st_root = str(splice_root())
@@ -1421,49 +1385,13 @@ def evaluate_splice_shifts_on_tiles(
     # Build fast structures for per-row exon lookup
     # exons_genomic order and intervals
     ex_g: List[Dict[str, int]] = tx.get("exons_genomic") or []
-    results: List[Dict[str, Any]] = []
-    evaluated_count = 0
-    skipped_count = 0
-    for idx, row in enumerate(_tqdm(rows, desc="SpliceTransformer: evaluating ASOs", unit="ASO"), start=1):
-        if idx == 1 or idx % 10 == 0 or idx == total_rows:
-            _log_progress(f"SpliceTransformer progress: {idx}/{total_rows} ASOs", stdout=False)
-
-        if not isinstance(row, dict):
-            _log_skip("row is not a dict; skipping")
-            continue
-
-        keys = list(row.keys())
-        col_chrom = map_col(keys, ["Chrom", "chrom", "chromosome", "seq_region_name"])
-        col_start = map_col(keys, ["Start", "start", "chromstart"])  # likely 0-based
-        col_end = map_col(keys, ["End", "end", "chromend"])          # likely 1-based
-        col_strand = map_col(keys, ["Strand", "strand"])
-        col_seq = map_col(keys, ["Sequence", "sequence", "seq", "Seq", "Oligo", "ASO"])  # try common names
-        col_name = map_col(keys, ["name", "Name", "ID", "id", "label"])  # optional
-
-        if not (col_chrom and col_start and col_end and col_strand and col_seq):
-            _log_skip("required columns missing; skipping row")
-            continue
-
-        chrom = str(row.get(col_chrom))
-        start_val = row.get(col_start)
-        end_val = row.get(col_end)
-        strand_val_aso = row.get(col_strand)
-        seq = str(row.get(col_seq) or "")
-
-        if not seq:
-            _log_skip("sequence column empty; skipping row")
-            continue
-
-        try:
-            start0 = int(start_val)
-            end_bp = int(end_val)
-        except Exception:
-            _log_skip("start/end not integers; skipping row")
-            continue
-
-        length = len(seq)
+    for n, tile in enumerate(_tqdm(valid, desc="SpliceTransformer: evaluating ASOs", unit="ASO"), start=1):
+        if n == 1 or n % 10 == 0 or n == total_rows:
+            _log_progress(f"SpliceTransformer progress: {n}/{total_rows} ASOs", stdout=False)
+        idx, chrom, start0, end_bp = tile.index, tile.chrom, tile.start, tile.end
+        length = tile.length
         offset = start0 + 1
-        strand_char = _normalize_strand_char(strand_val_aso, strand_val)
+        strand_char = tile.strand
         mid = int((start0 + end_bp) // 2) + 1
 
         acc_j = None
@@ -1492,7 +1420,7 @@ def evaluate_splice_shifts_on_tiles(
         if normalized_sites:
             if not local_sites:
                 skip_entry: Dict[str, Any] = {
-                    "name": str(row.get(col_name)) if col_name else None,
+                    "name": tile.name,
                     "chrom": chrom,
                     "start": start0,
                     "end": end_bp,
@@ -1515,7 +1443,6 @@ def evaluate_splice_shifts_on_tiles(
                     skip_entry["nearest_splice_site_exon_index"] = nearest_splice_site.get("exon_index")
                     skip_entry["nearest_splice_site_isoform_label"] = nearest_splice_site.get("isoform_label")
                 results.append(skip_entry)
-                skipped_count += 1
                 continue
             for site in local_sites:
                 try:
@@ -1539,7 +1466,9 @@ def evaluate_splice_shifts_on_tiles(
                 acc_j, don_j = fixed_acc, fixed_don
             else:
                 if not ex_g:
-                    _log_skip("no exons_genomic data; skipping row")
+                    reason = "no exons_genomic data"
+                    _log_skip(reason)
+                    results.append(skipped(idx, tile.name, reason, "skipped_no_exons"))
                     continue
                 chosen_exon = None
                 min_dist = None
@@ -1554,16 +1483,22 @@ def evaluate_splice_shifts_on_tiles(
                         min_dist = dist
                         chosen_exon = ex
                 if not chosen_exon:
-                    _log_skip("no exon overlap for row; skipping")
+                    reason = "no exon overlap for row"
+                    _log_skip(reason)
+                    results.append(skipped(idx, tile.name, reason, "skipped_no_exon_overlap"))
                     continue
                 acc_j, don_j = exon_junctions_for(chosen_exon)
             if acc_j is None or don_j is None:
-                _log_skip("unable to determine splice junctions; skipping row")
+                reason = "unable to determine splice junctions"
+                _log_skip(reason)
+                results.append(skipped(idx, tile.name, reason, "skipped_no_junctions"))
                 continue
             target_positions.extend([acc_j, don_j])
 
         if not target_positions:
-            _log_skip("no splice site positions available; skipping row")
+            reason = "no splice site positions available"
+            _log_skip(reason)
+            results.append(skipped(idx, tile.name, reason, "skipped_no_junctions"))
             continue
 
         target_positions.extend([offset, offset + length - 1])
@@ -1577,7 +1512,9 @@ def evaluate_splice_shifts_on_tiles(
                 ref_seq = sp.ref_fasta.get_seq(alt_chrom, offset, offset + length - 1).seq.upper()
                 chrom = alt_chrom
             except Exception:
-                _log_skip(f"failed to pull reference sequence for {chrom}:{offset}-{offset+length-1}")
+                reason = f"failed to pull reference sequence for {chrom}:{offset}-{offset+length-1}"
+                _log_skip(reason)
+                results.append(skipped(idx, tile.name, reason, "skipped_reference_unavailable"))
                 continue
 
         roi_left_row = max(1, min(target_positions) - site_window_max_row)
@@ -1714,7 +1651,8 @@ def evaluate_splice_shifts_on_tiles(
             return float(sum(vals) / len(vals))
 
         result_entry = {
-            "name": str(row.get(col_name)) if col_name else None,
+            "row_index": idx,
+            "name": tile.name,
             "chrom": chrom,
             "start": start0,
             "end": end_bp,
@@ -1736,7 +1674,6 @@ def evaluate_splice_shifts_on_tiles(
             result_entry["primary_splice_site_label"] = summary_site.get("label") if summary_site else None
 
         results.append(result_entry)
-        evaluated_count += 1
 
     _log_progress("SpliceTransformer evaluation complete.")
 
@@ -1765,13 +1702,12 @@ def evaluate_splice_shifts_on_tiles(
         "site_window_bp": default_site_window,
         "splice_sites": normalized_sites,
         "ref_fasta": ref_fasta_path,
-        "count": len(results),
-        "evaluated_count": evaluated_count,
-        "skipped_count": skipped_count,
+        **account_rows(rows, results),
+        "perturbation_model": {"first": "span_deletion_with_output_zero_padding",
+                               "second": "same_length_repeat_replacement", "context_len": 4000},
         "splice_eval_backend": backend_info.get("backend"),
         "splice_eval_species": species_key,
         "splice_eval_model": backend_info.get("model"),
-        "results": results,
     }
 
 

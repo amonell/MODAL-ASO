@@ -1,0 +1,50 @@
+{
+  "source": "Hand-calculated results from fixed assay and event-count tables with technical replicates, missing values and zero denominators; measurements.csv comes from the November 19 campaign.",
+  "cases": [
+    {
+      "id": "replicate_denominators",
+      "request": "From {input:assays.csv} count accepted rows and distinct biological replicates per condition. Save {output} with columns condition, accepted_rows, biological_replicates.",
+      "gold": {"type":"table","columns":["condition","accepted_rows","biological_replicates"],"rows":[["control",3,2],["treated",3,2]]}
+    },
+    {
+      "id": "pooled_inclusion",
+      "request": "In {input:assays.csv} pool the accepted included and excluded read counts within condition; calculate PSI as included divided by their sum. Save {output}, columns condition, included, excluded, psi. Round PSI to four decimal places.",
+      "gold": {"type":"table","columns":["condition","included","excluded","psi"],"rows":[["control",50,150,0.25],["treated",130,110,0.5417]]}
+    },
+    {
+      "id": "undefined_inclusion",
+      "request": "From {input:assays.csv}, return PSI separately for accepted samples S03 and S06 as included/(included+excluded). Leave PSI blank when its denominator is zero. Save {output}, columns sample, psi.",
+      "gold": {"type":"table","columns":["sample","psi"],"rows":[["S03",null],["S06",0.25]]}
+    },
+    {
+      "id": "concentration_units",
+      "request": "Using {input:assays.csv}, convert the measured signal for each accepted treated sample to nM. Include rows with missing signals as blank. Save {output}, columns sample, signal_nm.",
+      "gold": {"type":"table","columns":["sample","signal_nm"],"rows":[["S04",1000],["S05",500],["S06",null]]}
+    },
+    {
+      "id": "duplicate_observations",
+      "request": "Count nonblank measurement rows and distinct sample IDs contributing those rows in {input:measurements.csv}, by condition. Repeated sample IDs are distinct observations. Save {output}, columns condition, n_observations, n_distinct_samples.",
+      "gold": {"type":"table","columns":["condition","n_observations","n_distinct_samples"],"rows":[["vehicle",3,2],["treated",4,3]]}
+    },
+    {
+      "id": "paired_changes",
+      "request": "Compute within-subject PSI change between first and last visits in {input:event_counts.csv}. Give percentage-point change and relative percent change. Leave either undefined quantity blank. Save {output}, columns subject, change_pp, relative_pct.",
+      "gold": {"type":"table","columns":["subject","change_pp","relative_pct"],"rows":[["A",30,150],["B",null,null],["C",20,null]]}
+    },
+    {
+      "id": "evaluable_pairs",
+      "request": "Which subjects in {input:event_counts.csv} have positive total read counts at both visits? For those subjects return their two totals to {output}, columns subject, first_total, last_total.",
+      "gold": {"type":"table","columns":["subject","first_total","last_total"],"rows":[["A",50,50],["C",10,10]]}
+    },
+    {
+      "id": "weighted_observations",
+      "request": "Using the accepted control samples in {input:assays.csv}, calculate the mean signal across rows and the mean obtained by first averaging each biological replicate and then giving each replicate equal weight. Save {output} with one row and columns row_weighted, replicate_weighted.",
+      "gold": {"type":"table","columns":["row_weighted","replicate_weighted"],"rows":[[2,1.5]]}
+    },
+    {
+      "id": "effect_direction",
+      "request": "Account for every E1 row in {input:site_scores.csv} exactly once. Count positive, negative and exactly zero deltas among scored rows. Count E1 rows marked unavailable in a separate column. Write one row to {output} with columns positive, negative, zero, unavailable.",
+      "gold": {"type":"table","columns":["positive","negative","zero","unavailable"],"rows":[[0,1,1,1]]}
+    }
+  ]
+}

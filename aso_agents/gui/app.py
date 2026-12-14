@@ -12,6 +12,7 @@ import streamlit as st
 from aso_agents.cli_progress import elapsed_text
 from aso_agents.gui.config import ALL_EFFORTS, DEFAULT_OPENROUTER_MODEL, Settings, SetupError, credential_name, list_models, configuration_preview
 from aso_agents.llm_provider import selected_provider_name
+from aso_agents.model_defaults import DEFAULT_ANTHROPIC_MODEL, uses_deepseek
 from aso_agents.gui.worker import start
 from aso_agents.gui.presentation import TYPING_HTML, result_message, tagline_html
 from aso_agents.gui import loading
@@ -191,7 +192,7 @@ def main():
     if "validated" not in state:
         introduction()
         st.markdown('<h2 id="aso-get-started">Connect your language model</h2>', unsafe_allow_html=True)
-        providers = ["openrouter", "openai"]
+        providers = ["openrouter", "openai", "anthropic"]
         try:
             provider_index = providers.index(selected_provider_name()) if not test_mode else 0
         except ValueError as exc:
@@ -205,7 +206,7 @@ def main():
         identity = (provider, effective_key)
         if state.get("catalog_identity") != identity:
             state.pop("models", None)
-        if provider == "openrouter":
+        if provider in {"openrouter", "anthropic"}:
             if st.button("Load model catalog", disabled=not effective_key, key="load_compatible_models"):
                 loading_models = st.empty()
                 loading_models.markdown(
@@ -239,15 +240,29 @@ def main():
                     help="The default preserves the terminal's per-agent reasoning settings.")
                 timeout, retries = None, None
                 with st.expander("Advanced · timeout and retries"):
-                    st.caption("Leave controls unchecked to inherit existing CLI settings. Network timeouts are per API call, not a total analysis deadline.")
+                    chosen = model if model != "default" else (os.getenv("OPENROUTER_MODEL", "").strip() or DEFAULT_OPENROUTER_MODEL)
+                    deepseek = uses_deepseek(provider, chosen)
+                    st.caption("Leave controls unchecked to inherit terminal settings. Network timeouts apply to each API call.")
+                    if deepseek:
+                        st.caption("DeepSeek requests the available output allowance and has no default read deadline. "
+                                   "The provider still sets limits. Long replies and retries can incur charges.")
                     if st.checkbox("Set network timeout"):
                         timeout = st.number_input("Network timeout (seconds)", min_value=1.0, value=120.0, step=10.0)
-                    transport_retries = os.environ.get("ASO_LLM_TRANSPORT_RETRIES", "0")
-                    if transport_retries != "0":
+                    transport_retries = os.environ.get("ASO_LLM_TRANSPORT_RETRIES")
+                    if transport_retries is not None and (deepseek or transport_retries != "0"):
                         st.caption(f"Using the terminal's OpenRouter transport retry setting ({transport_retries}).")
+                    elif deepseek:
+                        if st.checkbox("Set transport retry count"):
+                            retries = st.number_input("Transport retries", min_value=0, max_value=20, value=3, step=1)
                     elif st.checkbox("Set SDK retry count"):
                         retries = st.number_input("SDK retries", min_value=0, value=0, step=1)
                 settings = Settings(provider, key, model, effort, timeout, retries)
+            elif provider == "anthropic":
+                choices = list(dict.fromkeys(["default", DEFAULT_ANTHROPIC_MODEL, *models]))
+                model = st.selectbox("Model", choices, accept_new_options=True, key="selected_anthropic_model",
+                    format_func=lambda value: "Use terminal setting" if value == "default" else value,
+                    help="Keep the terminal setting or enter a Claude API model ID.")
+                settings = Settings(provider, key, model)
             else:
                 settings = Settings(provider, key)
 
@@ -272,7 +287,7 @@ def main():
             st.iframe("""<script>
 const host = window.parent;
 host.requestAnimationFrame(() => host.requestAnimationFrame(() => {
-  const section = host.document.querySelector('.st-key-selected_router_model');
+  const section = host.document.querySelector('.st-key-selected_router_model, .st-key-selected_anthropic_model');
   if (section) {
     section.style.scrollMarginTop = '5rem';
     section.scrollIntoView({block:'start', behavior:host.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth'});

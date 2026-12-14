@@ -261,6 +261,30 @@ def test_scope_findings_require_evidence_from_their_declared_dimension():
         {'findings': [finding]}, response, assembly_source(payload, response)))
 
 
+def test_pending_review_page_survives_an_earlier_invalid_page(monkeypatch, tmp_path):
+    from aso_agents.provider_recovery import ProviderInterruption, interrupt, interruptible_turn
+    payload, response, _ = fixture()
+    response['limitations'] = ['Review pending. ' * 80 for _ in range(30)]
+    pages = narrative_pages(delivered_narrative_fields(response))
+    assert len(pages) > 1
+    seen = []
+
+    async def review(**kwargs):
+        page = json.loads(kwargs["prompt"])["draft_narrative_fields"]
+        seen.append(page)
+        if page == pages[0]:
+            raise ValueError("Invalid review")
+        interrupt("spending_limit", "Next page pending")
+
+    monkeypatch.setattr(p, "_run_schema_validated_agent_once", review)
+    with pytest.raises(ProviderInterruption) as paused, interruptible_turn():
+        asyncio.run(review_assembled_response(payload, response, artifact_dir=tmp_path))
+    assert paused.value.reason == "spending_limit"
+    assert len(seen) == len(pages)
+    assert not list(tmp_path.rglob("failure.json"))
+    assert not list(tmp_path.rglob("accepted.json"))
+
+
 def test_independent_pages_overlap_execution_without_changing_the_draft(monkeypatch):
     payload, response, _ = fixture()
     response['answer_summary'] = 'Both observations are assessed.'

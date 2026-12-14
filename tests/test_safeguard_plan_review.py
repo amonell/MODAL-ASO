@@ -187,12 +187,16 @@ def test_large_plan_batches_every_case_and_preserves_successes_on_outage(monkeyp
     calls = []
     def respond(payload, traces=None):
         calls.append(deepcopy(payload))
-        if len(calls)==2:
+        if payload['cases']==items[16:32]:
             raise ConnectionError('provider detail should stay out of report')
         return reviewer(payload)
     monkeypatch.setattr(review, '_review_batch', respond)
     result = review.review_plan({}, items)
-    assert [len(c['cases']) for c in calls] == [16,16,3]
+    assert len(calls)==3
+    assert sorted((p['cases'] for p in calls), key=lambda chunk: items.index(chunk[0])) == [
+        items[:16], items[16:32], items[32:]]
+    assert [b['case_ids'] for b in result['batches']] == [
+        [item['case_id'] for item in items[start:start+16]] for start in (0,16,32)]
     assert result['status']=='partial' and result['reviewed_count']==19
     assert len(result['unreviewed_case_ids']) == 16
     assert result['batches'][1]['attempts'] == [{'error_type':'ConnectionError'}]
@@ -204,6 +208,104 @@ def test_oversized_case_is_disclosed_without_losing_other_cases(monkeypatch):
     result = review.review_plan({}, [item,case(740)])
     assert result['status']=='partial' and result['reviewed_count']==1
     assert result['oversized_case_ids'] == [item['case_id']]
+
+
+@pytest.mark.parametrize('provider', ['openrouter','anthropic'])
+def test_resume_reuses_only_verified_review_turns(monkeypatch, tmp_path, provider):
+    from aso_agents.provider_recovery import ProviderInterruption
+    monkeypatch.setenv('ASO_LLM_PROVIDER', provider)
+    monkeypatch.setenv(provider.upper()+'_API_KEY', 'private-value-do-not-export')
+    items = [case(i) for i in range(440, 459)]
+    calls = []
+    # Both requests must have reached the provider before one is interrupted.
+    # Identify the interrupted work by its contents, independent of arrival order.
+    from threading import Barrier
+    started = Barrier(2, timeout=5)
+    first_run = True
+    def respond(payload, traces=None):
+        calls.append(deepcopy(payload))
+        if first_run:
+            started.wait()
+        if first_run and payload['cases']==items[16:]:
+            raise ProviderInterruption('spending_limit', 'no generation')
+        return reviewer(payload)
+    monkeypatch.setattr(review, '_review_batch', respond)
+    with pytest.raises(ProviderInterruption):
+        review.review_plan({}, items, checkpoint_directory=tmp_path)
+    first_run = False
+    assert len(calls)==2
+    complete, interrupted = sorted(calls, key=lambda p: -len(p['cases']))
+    assert complete['cases']==items[:16] and interrupted['cases']==items[16:]
+    first, = tmp_path.glob('*.json')
+    assert 'private-value-do-not-export' not in first.read_text()
+    result = review.review_plan({}, items, checkpoint_directory=tmp_path)
+    assert len(calls)==3 and calls[-1]==interrupted
+    assert result['status']=='completed' and result['reviewed_count']==19
+    assert [b['attempts'][0]['reused'] for b in result['batches']] == [True, False]
+    assert result['batches'][0]['attempts'][0]['checkpoint_key']==first.stem
+    # An edited response loses its digest. The other batch remains valid.
+    record = json.loads(first.read_text())
+    record['response']['decisions'][0]['rationale']='invented'
+    first.write_text(json.dumps(record))
+    assert review.review_plan({}, items, checkpoint_directory=tmp_path)['decisions']==result['decisions']
+    assert len(calls)==4 and calls[-1]==complete
+    first.write_text('{')
+    review.review_plan({}, items, checkpoint_directory=tmp_path)
+    assert len(calls)==5
+
+
+def test_resume_is_bound_to_run_provider_prompt_and_instructions(monkeypatch, tmp_path):
+    calls = []
+    def respond(payload, traces=None):
+        calls.append(payload)
+        return reviewer(payload)
+    monkeypatch.setattr(review, '_review_batch', respond)
+    monkeypatch.setenv('ASO_LLM_PROVIDER','openrouter')
+    def run(directory=tmp_path, goal=None):
+        result = review.review_plan(goal or {}, [case()], checkpoint_directory=directory)
+        assert result['status']=='completed'
+        return result['batches'][0]['attempts'][0]['reused']
+    assert not run() and run()
+    assert not run(tmp_path/'other')
+    assert not run(goal={'request':'changed request'})
+    monkeypatch.setenv('OPENROUTER_REASONING_EFFORT','low')
+    assert not run()
+    monkeypatch.setattr(review, 'INSTRUCTIONS', review.INSTRUCTIONS+' New rules.')
+    assert not run()
+    monkeypatch.setenv('ASO_LLM_PROVIDER','anthropic')
+    assert not run() and run()
+    assert len(calls)==6
+
+
+def test_checkpoint_revalidates_partial_reply_and_retries_only_missing(monkeypatch, tmp_path):
+    from aso_agents.provider_recovery import ProviderInterruption
+    monkeypatch.setenv('ASO_LLM_PROVIDER','anthropic')
+    items = [case(),case(740)]
+    calls = []
+    def respond(payload, traces=None):
+        calls.append(deepcopy(payload))
+        if len(calls)==2:
+            raise ProviderInterruption('output_limit','no reply')
+        return {'decisions':[decision(payload['cases'][0])]}
+    monkeypatch.setattr(review, '_review_batch', respond)
+    with pytest.raises(ProviderInterruption):
+        review.review_plan({}, items, checkpoint_directory=tmp_path)
+    result = review.review_plan({}, items, checkpoint_directory=tmp_path)
+    assert result['status']=='completed' and result['reviewed_count']==2
+    assert calls[1]==calls[2] and calls[2]['cases']==[items[1]]
+    assert [a['reused'] for a in result['batches'][0]['attempts']] == [True,False]
+
+
+def test_checkpoint_storage_error_does_not_discard_validated_results(monkeypatch, tmp_path):
+    def fail(*args):
+        raise OSError('private path')
+    monkeypatch.setenv('ASO_LLM_PROVIDER','anthropic')
+    monkeypatch.setattr(review,'write_json',fail)
+    monkeypatch.setattr(review,'_review_batch',reviewer)
+    result = review.review_plan({}, [case()], checkpoint_directory=tmp_path)
+    entry = result['batches'][0]['attempts'][0]
+    assert result['status']=='completed' and entry['checkpoint_error']=='OSError'
+    assert 'private path' not in json.dumps(result)
 
 
 def test_observation_keeps_measurements_without_filtering_or_rank_penalty(tmp_path):

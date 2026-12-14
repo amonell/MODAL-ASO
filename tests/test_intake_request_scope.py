@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,55 @@ from aso_agents import pipeline_tools
 
 
 DESIGN_REQUEST = "design human MAPT gapmers that reduce 4R"
+
+
+def test_assay_scope_is_consistent_across_intake_and_clarification() -> None:
+    from aso_agents.request_workbench_agent import request_graph_review_agent
+    from aso_agents.task_capabilities import EXPERIMENTAL_DATA_SCOPE
+
+    for agent in (
+        pipeline_tools.request_workbench_agent,
+        request_graph_review_agent,
+        pipeline_tools.request_clarification_review_agent,
+        pipeline_tools.clarification_request_scope_agent,
+    ):
+        assert EXPERIMENTAL_DATA_SCOPE in agent.instructions
+
+
+def test_missing_assay_file_can_be_supplied_without_replacing_task(tmp_path, monkeypatch):
+    request = f'Summarize the assay replicates in "{tmp_path / "unavailable.tsv"}" by batch.'
+    question = "Where is the assay file?"
+    proposal = {
+        "status": "need_clarification", "request_envelope": None,
+        "questions": ["Please restate this as an ASO task."],
+    }
+
+    async def review(**kwargs):
+        body = json.loads(kwargs["prompt"])
+        assert request == body["request_evidence"]
+        assert body["proposed_questions"][0]["question"] == proposal["questions"][0]
+        return {
+            "blocking_question_indexes": [],
+            "additional_blocking_questions": [{
+                "missing_field": "artifact_refs", "question": question,
+                "reason": "The requested data are unavailable.",
+            }],
+            "reason": "Only the file is needed.",
+        }
+
+    monkeypatch.setattr(pipeline_tools, "_run_schema_validated_agent_once", review)
+    result = asyncio.run(pipeline_tools._review_request_clarifications_if_needed(request, proposal))
+    assert result["status"] == "need_clarification"
+    assert result["questions"] == [question]
+
+    replacement = tmp_path / "updated.tsv"
+    replacement.write_text("batch\treadout\nC\t8\n")
+    answer = f'Use "{replacement}" instead.'
+    history = [{"question": question, "answer": answer, "request_effect": "augment"}]
+    prompt = pipeline_tools._build_request_workbench_followup_prompt(request, history, None)
+    assert request in prompt and answer in prompt
+    assert pipeline_tools._effective_intake_request_text(request, history) == request
+    assert not pipeline_tools._intake_should_close_out_of_scope(request, history)
 
 
 def test_hi_with_empty_history_does_not_close() -> None:
@@ -222,6 +272,13 @@ def test_audit_transport_retry_resumes_preserved_workbench_envelope(
     tmp_path: Path,
     monkeypatch: Any,
 ) -> None:
+    import run_goal_intake
+
+    async def keep_reviewed(payload, user_request, qa_history):
+        return payload
+
+    monkeypatch.setattr(run_goal_intake, "_audit_request_obligations", keep_reviewed)
+    monkeypatch.setenv("ASO_BINDING_CONSTRAINT_REPAIR", "0")
     goal = {
         "gene_symbol": "GENE1",
         "species": "human",
@@ -338,6 +395,7 @@ def test_native_preseeded_design_task_reconciles_quoted_obligations(
 ) -> None:
     import run_goal_intake
 
+    monkeypatch.setenv("ASO_BINDING_CONSTRAINT_REPAIR", "0")
     request = "Design four gapmers whose entire binding sites lie within one coding exon."
     goal = {"gene_symbol": "GENE1", "species": "human", "target_context": "cells",
             "intent": "knockdown", "design_programs": [{"program_id": "p1",

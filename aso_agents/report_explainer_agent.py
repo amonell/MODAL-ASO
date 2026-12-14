@@ -1,4 +1,5 @@
 from aso_agents.model_defaults import DEFAULT_MODEL
+from aso_agents.reporting_contracts import MISSING_RESULT_RULE
 from agents import Agent, ModelSettings
 
 
@@ -18,7 +19,8 @@ report_explainer_agent = Agent(
         "- Organize the reading path around the user's question: the finding, the selected or supplied ASOs, what needs attention, and the supporting evidence. Each section should answer a distinct question.\n"
         "- Keep intent separate from observed results: label the requested biological effect as the goal, and describe model outputs as predictions. Explain an unresolved status by naming the missing evidence.\n"
         "- Give each number its unit and scope. Keep intermediate pool counts in selection details. Group repeated prediction contexts under their candidate; preserve every condition and reference without pooling values across them.\n"
-        "- A configured search limit describes the requested scope. Report completion separately from those settings. Use unavailable for missing results and reserve zero for a recorded zero.\n"
+        f"- {MISSING_RESULT_RULE} Use unavailable for missing results and reserve zero for a recorded zero.\n"
+        "- A configured search limit describes the requested scope. Report completion separately from those settings.\n"
         "- Prefer descriptive links such as off-target checks, ASO sequences and chemistry, or reference details. Avoid generic instructions to inspect artifacts or review evidence.\n"
         "- Say directly what something is. Never use contrastive wording such as 'X, not Y' or generic disclaimers such as 'does not establish safety/activity'. Give concrete findings, missing checks and their reasons. Omit commentary about what a candidate count or rank cannot prove.\n"
         "- Define off-targets at first use as other sequences an ASO may also bind. Explain a mismatch as a difference at one base. Routine search settings belong in methods; an incomplete search belongs beside the result it affects.\n"

@@ -320,3 +320,12 @@ def test_native_export_catches_missing_and_modified_ordering_notation():
     bound = attest_candidate_rows([row], goal)
     bound[0]["IDT"] = encode_idt_oligo("AGGT", "steric-hindrance")
     with pytest.raises(ValueError): attest_candidate_rows(bound, goal)
+
+
+@pytest.mark.parametrize(("value", "expected_field", "expected_value"), [
+    ("PMO","sugar","MORPHOLINO"), ("modified PMO","other","modified PMO")])
+def test_literal_pmo_from_other_retains_source(value, expected_field, expected_value):
+    from aso_agents.chemical_requirements import validate_requirement_response
+    body = recorder_body(requirement("other", value, quote=value))
+    recorded, = validate_requirement_response(body, [{"source_id":"/chemistry","text":"Use "+value}])
+    assert (recorded["field"], json.loads(recorded["value_json"]), recorded["quote"]) == (expected_field, expected_value, value)

@@ -6,6 +6,8 @@ import csv
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from aso_agents.delimited_tables import open_table
+
 
 def _cell(value: Any) -> str:
     return str(value if value is not None else "unknown").replace("|", "\\|").replace("\n", " ")
@@ -16,7 +18,7 @@ def _artifact_rows(payload: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
     panel_path = artifacts.get("design_panel_csv")
     if isinstance(panel_path, str) and panel_path:
         try:
-            with Path(panel_path).open(newline="") as stream:
+            with open_table(Path(panel_path)) as stream:
                 panel_rows = list(csv.DictReader(stream))
             if panel_rows and all(row.get("antisense_5to3") and row.get("target_5to3") for row in panel_rows):
                 generated_path = artifacts.get("generated_aso_set_json")

@@ -1,4 +1,5 @@
 from aso_agents.model_defaults import DEFAULT_SMALL_MODEL
+from aso_agents.tile_table import write_tile_table
 import json
 import hashlib
 import os
@@ -10,6 +11,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 import requests
 
 from agents import Agent, Runner, function_tool
+from .provider_recovery import ProviderInterruption
 from .species_config import normalize_species
 
 
@@ -796,6 +798,8 @@ def _select_dataset_with_llm(
             input=json.dumps(payload, ensure_ascii=False),
             max_steps=1,
         )
+    except ProviderInterruption:
+        raise
     except Exception:
         result = None
 
@@ -849,6 +853,8 @@ def _select_census_context_with_llm(
             input=json.dumps(payload, ensure_ascii=False),
             max_steps=1,
         )
+    except ProviderInterruption:
+        raise
     except Exception:
         result = None
     choice = result.final_output if result is not None else None
@@ -1673,8 +1679,7 @@ def _load_initial_filtering(path: str) -> Tuple[Dict[str, Any], List[Dict[str, A
 
 
 def _persist_updated_filtering(path: str, payload: Dict[str, Any]) -> None:
-    with open(path, "w", encoding="utf-8") as handle:
-        json.dump(payload, handle, ensure_ascii=False, indent=2)
+    write_tile_table(path, payload)
 
 
 @function_tool
@@ -1783,7 +1788,8 @@ def annotate_off_target_expression(
     try:
         import cellxgene_census  # type: ignore
     except Exception as exc:
-        return {"error": f"cellxgene_census_not_available: {exc}"}
+        # Import paths and service errors can contain private environment details.
+        return {"error": f"cellxgene_census_not_available: {type(exc).__name__}"}
 
     # Use default if not set
     if max_cells is None:
@@ -2015,11 +2021,19 @@ def annotate_off_target_expression(
             "cell_types": selected_cell_types,
             "selection_reason": "broad_baseline_context" if broad_baseline_context else "target_context_match",
         }
+    except ProviderInterruption:
+        raise
     except Exception as exc:
-        print(f"[cellxgene] census query failed: {exc}", flush=True)
-        import traceback
-        traceback.print_exc()
-        return {"error": f"census_query_failed: {exc}"}
+        # The optional lookup can be unavailable offline. Keep the diagnostic
+        # category, without copying a signed URL or stack trace into the run.
+        if isinstance(exc, (requests.Timeout, TimeoutError)):
+            explanation = "The CELLxGENE Census query timed out."
+        elif isinstance(exc, (requests.ConnectionError, ConnectionError)):
+            explanation = "Could not reach the CELLxGENE Census."
+        else:
+            explanation = "The CELLxGENE Census query failed."
+        print(f"{explanation} Off-target expression was not measured.", flush=True)
+        return {"error": f"census_query_failed: {type(exc).__name__}"}
 
     if not selected_dataset:
         return {"error": "No selected dataset available after expression query."}

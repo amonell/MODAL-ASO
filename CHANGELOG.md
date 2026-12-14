@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Both splice predictors now account for every submitted row. The tool identifies inconsistent inputs and missing predictions. The saved workflow and spreadsheets count a measured zero and leave unmeasured results blank or marked unavailable.
+
+- Select direct Claude Messages with `ASO_LLM_PROVIDER=anthropic` and an API key. The runner preserves tool history, handles transient interruptions and checks structured responses locally. An optional [spending plan](docs/llm-providers.md#evaluation-spending-plan) accounts for attempts across local workers.
+- OpenRouter DeepSeek requests use the endpoint's advertised output allowance by default. Interrupted turns recover before tool execution and pause at the saved run state if the provider still cannot complete the request.
+
 ## 1.1.1 — 2026-12-07
 
 - MODAL-ASO scores conserved gapmers on the required mature transcripts in each species before choosing a panel. The full-library CSV ranks candidates by their lowest predicted inhibition across these transcripts. It identifies missing predictions and records each candidate’s GC content and target RNA accessibility.

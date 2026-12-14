@@ -56,11 +56,18 @@ def test_checker_receives_source_bound_output_contract(monkeypatch):
 def test_native_bounded_repair_keeps_profile_and_corrects_supported_issue(monkeypatch):
     initial = proposal('The profile alone guarantees inclusion.')
     final = proposal('RNase-H-silent steric binding; the chosen site determines any splice effect.')
-    goal = {'intent': 'splice_modulation', 'aso_length_nt': 21, 'target_context': 'general baseline'}
-    prompts, audits = [], []
+    expected = {'intent': 'splice_modulation', 'aso_length_nt': 21, 'target_context': 'general baseline',
+                'constraints': {'context_payload': 'retain this user field'},
+                'splice_strategy_analysis': {'analysis': {'decision': 'preserve target'}, 'model': 'test'}}
+    goal = deepcopy(expected)
+    goal['splice_strategy_analysis'].update(agent_trace=[{'text': 'x' * 100_000}],
+                                           context_prompt='planner prompt', context_payload={'notes': 'history'})
+    original = deepcopy(goal)
+    prompts, audits, adjudications = [], [], []
     async def run(agent, *, input, **kwargs):
         body = json.loads(input)
         if getattr(agent, 'name', None) == 'Chemistry Finding Adjudicator':
+            adjudications.append(body)
             return SimpleNamespace(final_output=json.dumps({'decisions': [
                 {'finding_index': index, 'decision': 'uphold', 'reason': item['reason']}
                 for index, item in enumerate(body['issues'])]}))
@@ -74,7 +81,9 @@ def test_native_bounded_repair_keeps_profile_and_corrects_supported_issue(monkey
     result = pipeline_tools._run_chemistry_agent_for_goal(object(), goal)
     assert result['recommendation'] == final['recommendation']
     assert len(prompts) == len(audits) == 2
-    assert all(a['structured_goal'] == goal for a in audits)
+    assert len(adjudications) == 1
+    assert all(a['structured_goal'] == expected for a in prompts + audits + adjudications)
+    assert goal == original
     assert 'does not determine site action' in prompts[1]['output_contract_feedback']['validation_errors'][0]
     assert result['mechanism_review']['recommendation_sha256'] == recommendation_digest(result)
     assert result['mechanism_review']['independent_validation'] is False

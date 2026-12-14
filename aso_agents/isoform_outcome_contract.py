@@ -1,8 +1,10 @@
 """Keep every declared isoform outcome in the executable objective catalog."""
 from copy import deepcopy
 
+from .annotation_catalog import catalog_path
 
-def _identities(record):
+
+def _identities(record, goal):
     # A cohort/exon context is not one identified isoform. Its transcript ID
     # locates an event and can legitimately support opposing product outcomes.
     if record.get('objective_scope') in {'aggregate_class', 'default_exon_context'}:
@@ -10,6 +12,9 @@ def _identities(record):
     aliases = {('identity', str(record.get(key)).strip().casefold()) for key in
             ('isoform_label', 'transcript_id')
             if record.get(key)}
+    # Multiple products can share a catalog. Only their names and IDs distinguish them.
+    if catalog_path(record, goal):
+        return aliases
     # Filesystem paths are case-sensitive and are not transcript aliases.
     return aliases | {('artifact', str(record[key]).strip()) for key in
                       ('artifact_ref_path', 'snapgene_path') if record.get(key)}
@@ -53,7 +58,7 @@ def complete_isoform_outcomes(goal):
         if candidate.get('transcript_id') or candidate.get('artifact_ref_path'):
             candidate['objective_scope'] = 'specific_transcript'
         matches = [item for item in objectives if isinstance(item, dict)
-                   and _identities(item) & _identities(candidate)]
+                   and _identities(item, goal) & _identities(candidate, goal)]
         if not target.get('isoform_label'):
             target['isoform_label'] = ((matches[0].get('isoform_label') if len(matches) == 1 else None)
                                       or candidate['isoform_label'])

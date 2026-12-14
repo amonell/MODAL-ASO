@@ -59,7 +59,9 @@ For an offline preview, append `--test`. [GUI setup](docs/installation.md#option
 
 ## Output files
 
-Open `report.html` at the path printed when the run finishes. The run folder also contains a Markdown report, candidate tables and supporting evidence. [Output guide](docs/outputs.md)
+Open `report.html` at the path printed when the run finishes. The run folder also contains a Markdown report, candidate tables and supporting evidence. [Output guide](docs/outputs.md) · [How to read report fields](docs/outputs.md#how-to-read-report-fields)
+
+To see why a row meets or misses a stated cutoff, try the [offline walkthrough](docs/reviewing-splice-decisions.md). It includes a four-row example, an editable plan and a decision for every row. After installation it needs no API key or reference download.
 
 ## More
 

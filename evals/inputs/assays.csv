@@ -1,0 +1,8 @@
+sample,condition,bio_rep,tech_rep,included,excluded,signal,unit,status
+S01,control,C1,1,20,80,2,nM,accepted
+S02,control,C1,2,30,70,4,nM,accepted
+S03,control,C2,1,0,0,0,nM,accepted
+S04,treated,T1,1,50,50,1,uM,accepted
+S05,treated,T1,2,70,30,0.5,uM,accepted
+S06,treated,T2,1,10,30,,nM,accepted
+S07,treated,T2,2,100,0,20,nM,excluded

@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -16,6 +17,14 @@ from aso_agents.response_artifacts import digest, write_json
 from aso_agents.runtime_warnings import warning_handler
 from test_cli_progress import Terminal
 from test_oligoai import reference, row
+
+
+def stub_run(monkeypatch, module, handler):
+    # check_output uses the real module's run internally for Git provenance.
+    # Only replace the direct launch in the module being exercised.
+    local = SimpleNamespace(**vars(subprocess))
+    local.run = handler
+    monkeypatch.setattr(module, "subprocess", local)
 
 
 @pytest.fixture
@@ -50,8 +59,17 @@ def missing_model(tmp_path, monkeypatch):
         })
 
     monkeypatch.setattr(ready, "_install_for_run", install)
-    monkeypatch.setattr(oligoai.subprocess, "run", infer)
+    stub_run(monkeypatch, oligoai, infer)
     return root, calls
+
+
+def test_version_probe_is_independent_of_the_inference_stub(missing_model):
+    _, calls = missing_model
+    # Exercise the same subprocess boundary when tests run outside a checkout.
+    assert oligoai.subprocess.check_output(
+        [sys.executable, "-c", "print('revision')"], text=True
+    ).strip() == "revision"
+    assert calls == []
 
 
 def test_install_choice_runs_predictions_before_cli_completion(missing_model, tmp_path, monkeypatch):
@@ -204,7 +222,7 @@ def test_run_installer_uses_pinned_setup_and_captures_subprocess_output(tmp_path
         assert "PYTHONHOME" not in kwargs["env"]
         kwargs["stdout"].write("Installer output\n")
 
-    monkeypatch.setattr(ready.subprocess, "run", launch)
+    stub_run(monkeypatch, ready, launch)
     monkeypatch.setenv("PYTHONHOME", "/unrelated/runtime")
     ready._install_for_run(root, log_path)
     assert len(observed) == 1

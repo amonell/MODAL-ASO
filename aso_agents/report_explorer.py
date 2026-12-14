@@ -48,7 +48,8 @@ def explorer_html(data, *, filter_history=None):
         return history
     data = {**data, 'contexts': ordered_contexts(data)}
     esc = lambda value: html.escape(str(value if value is not None else ''), quote=True)
-    panel_label = ('Recommended ASOs' if (data.get('recommendation_review') or {}).get('status') == 'completed'
+    recommended = not data.get('product_reference_limit') and (data.get('recommendation_review') or {}).get('status') == 'completed'
+    panel_label = ('Exploratory panel' if data.get('product_reference_limit') else 'Recommended ASOs' if recommended
                    else 'Design panel' if data.get('kind') == 'design' else 'Saved panel')
     anchor = 'report-' + esc(data['id'])
     facts = ''.join('<div class="report-fact"><span class="report-fact-label">'+esc(f['label'])
@@ -111,7 +112,7 @@ def explorer_html(data, *, filter_history=None):
 <button type="button" class="report-button" data-action="reset">Reset all filters</button></div>'''
     navigation = ('<nav class="report-section-nav" data-role="section-nav" aria-label="Report sections">'
         + ('<a class="report-jump" href="#'+anchor+'-recommendations">'
-           + ('Recommendations' if (data.get('recommendation_review') or {}).get('status') == 'completed' else 'Panel review')
+           + ('Recommendations' if recommended else 'Panel review')
            + '</a>' if data.get('recommendation_review') else '')
         + '<a class="report-jump" data-role="map-jump" href="#'+anchor+'-binding" hidden>Binding map</a>'
         + '<a class="report-jump" href="#'+anchor+'-asos">ASO table</a>'
@@ -191,7 +192,8 @@ function setup(root){
  const byMolecule=new Map();rows.forEach(r=>{if(!byMolecule.has(r.molecule))byMolecule.set(r.molecule,[]);byMolecule.get(r.molecule).push(r);});
  const basket=new Map(),storageKey='modal-aso-selection:'+data.id;
  const panelRows=rows.filter(r=>r.panel_rank!==null).sort((a,b)=>a.panel_rank-b.panel_rank);
- const panelLabel=data.recommendation_review?.status==='completed'?'Recommended ASOs':data.kind==='design'?'Design panel':'Saved panel';
+ const recommended=!data.product_reference_limit && data.recommendation_review?.status==='completed';
+ const panelLabel=data.product_reference_limit?'Exploratory panel':recommended?'Recommended ASOs':data.kind==='design'?'Design panel':'Saved panel';
  let clearedBasket=null;
  const activityViews=new Map();let activityScenarios=[];
  let page=0,mapPage=0,pageSize=25,sort='effect',ascending=false,filtered=[],mapHits=[],mapSiteHits=[],mapAnnotationHits=[],mapScope=null,mapSitesHTML='',mapFrame=0,printing=false;
@@ -289,7 +291,7 @@ function setup(root){
    const targetSet=r.target_context?`<dt>Target selectivity and coverage</dt><dd>${esc(r.target_context.text)}</dd>`:'';
    const screen=r.off_targets.map(v=>finite(v)?v.toLocaleString():'—').join(' / ');
    return `<tr data-record="${esc(r.id)}" data-panel="${r.panel_rank!==null}" aria-selected="${basket.has(r.molecule)}"><td><input type="checkbox" data-pick="${esc(r.id)}" aria-label="Select ${esc(r.name)}" ${basket.has(r.molecule)?'checked':''}></td>
-   <td><span class="report-attribute-swatch" style="background:${attributeView.color(r)}" title="${esc(attributeView.describe(r))}" aria-hidden="true"></span><span class="report-sequence">${esc(r.aso)}</span>${r.panel_rank!==null?` <span class="report-badge report-badge-panel">${data.recommendation_review?.status==='completed'?'Recommendation':'Panel'} ${r.panel_rank}</span>`:''}<div class="report-sub">${esc(r.chemistry.label)}</div></td>
+   <td><span class="report-attribute-swatch" style="background:${attributeView.color(r)}" title="${esc(attributeView.describe(r))}" aria-hidden="true"></span><span class="report-sequence">${esc(r.aso)}</span>${r.panel_rank!==null?` <span class="report-badge report-badge-panel">${recommended?'Recommendation':'Panel'} ${r.panel_rank}</span>`:''}<div class="report-sub">${esc(r.chemistry.label)}</div></td>
    <td data-column="start"><span class="report-sub">${esc(r.location)}</span>${q('context').value==='all'?'<div class="report-sub">'+esc(contexts.get(r.context)?.label)+'</div>':''}</td>
    <td class="report-number" data-column="effect"><span class="report-effect" style="background:${color};color:${white?'#fff':'#1b1f23'}">${fmt(r.effect)}</span></td><td class="report-number" data-column="gc">${finite(r.gc)?(r.gc*100).toFixed(0)+'%':'—'}</td>
    <td data-column="off_targets"><span class="report-badge">${screen}</span><div class="report-sub">${esc(r.off_target_unit)}${r.off_target_complete?'':r.off_target_status==='unavailable'?' · search result missing':r.off_target_status==='failed'?' · search failed':' · search incomplete'}</div></td>

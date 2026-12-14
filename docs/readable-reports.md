@@ -187,6 +187,17 @@ reverse-strand alignments and explicit intronic insertions/deletions. Conflictin
 names, exonic alignment gaps and incompatible references retain annotation-order
 wording, such as “Acceptor of the eighth annotated exon.”
 
+When a request says to use a transcript's own exon numbering, the tool checks
+the ordinal against any verified biological name on that transcript. If the
+two identify different exons, the clarification gives the transcript version,
+assembly and both intervals. A complete exon span or an explicit ordinal
+counted from the 5′ end identifies the intended exon for that run. If the
+public naming service is unavailable, the clarification identifies the known
+transcript-order interval and asks the user to confirm the physical exon. For
+a single requested exon, a reply such as “ordinal 8” records the user's choice
+on the selected transcript. An index produced by the request parser still
+requires that confirmation when the biological name is ambiguous or unavailable.
+
 The report's **Exon names and reference** section shows the name, order within
 the selected transcript, coordinates and source links. Plot labels and splice
 site labels use the same evidence. A scored splice site must also match the

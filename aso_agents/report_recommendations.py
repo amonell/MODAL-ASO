@@ -10,24 +10,40 @@ def recommendations_html(data):
         return ''
     esc = lambda value: html.escape(str(value or ''), quote=True)
     completed = review.get('status') == 'completed'
-    title = 'Recommended ASOs' if completed else 'Provisional panel'
-    if review.get('status') == 'no_eligible_candidates':
-        title = 'Recommendation outcome'
+    limit = data.get('product_reference_limit')
+    title = 'Exploratory panel' if limit else 'Recommended ASOs' if completed else 'Provisional panel'
+    adjective = 'exploratory' if limit else 'recommended' if completed else 'provisional'
     panel = {}
     for row in data['records']:
         if row.get('panel_rank') is not None:
             panel.setdefault(row['panel_rank'], row)
+    if not panel or review.get('status') == 'no_eligible_candidates':
+        title = 'Recommendation outcome'
     parts = ['<section class="report-recommendations" aria-label="ASO recommendations" data-role="recommendations" '
         'id="report-' + esc(data['id']) + '-recommendations" tabindex="-1">',
-        '<h2>' + title + '</h2><p>' + esc(review.get('summary')) + '</p>']
-    if completed:
+        '<h2>' + title + '</h2>']
+    if panel:
+        if limit:
+            parts.append('<p>' + esc(limit['message']) + '</p>')
+        parts.extend('<p>' + esc(note) + '</p>' for note in data.get('shortlist_exon_notes', []))
+    parts.append('<p>' + esc(review.get('summary')) + '</p>')
+    if completed and panel:
+        action = 'selected' if limit else 'recommended'
         coverage = review.get('review_coverage') or {}
         if coverage:
             count = coverage.get('indexed_molecule_count', review.get('eligible_molecule_count', 0))
-            parts.append('<p class="report-sub">' + f'{len(panel):,} recommended from {count:,} eligible ASOs.</p>')
+            parts.append('<p class="report-sub">' + f'{len(panel):,} {action} from {count:,} eligible ASOs.</p>')
         else:
             count = review.get('reviewed_molecule_count', 0)
-            parts.append('<p class="report-sub">' + f'{len(panel):,} recommended from {count:,} ASOs reviewed.</p>')
+            parts.append('<p class="report-sub">' + f'{len(panel):,} {action} from {count:,} ASOs reviewed.</p>')
+    elif completed:
+        # A view may omit the panel rows. Only the saved review establishes coverage.
+        coverage = review.get('review_coverage') or {}
+        eligible = coverage.get('indexed_molecule_count', review.get('eligible_molecule_count'))
+        reviewed = review.get('reviewed_molecule_count')
+        for label, count in [('Eligible ASOs', eligible), ('ASOs reviewed', reviewed)]:
+            if type(count) is int and count >= 0:
+                parts.append(f'<p class="report-sub">{label} · {count:,}</p>')
     if panel:
         parts.append('<ol class="report-recommendation-list">')
         for rank, row in sorted(panel.items())[:8]:
@@ -35,7 +51,7 @@ def recommendations_html(data):
             parts.extend(['<li><div class="report-recommendation-heading"><strong>' + str(rank)
                 + '. <span class="report-sequence">' + esc(row['aso']) + '</span></strong>',
                 '<span class="report-sub">' + esc(row['chemistry']['label']) + '</span></div>',
-                '<p>' + esc(item.get('why_chosen') if completed else
+                '<p>' + esc(item.get('why_chosen') if completed else row.get('provisional_order_note') or
                     'Provisional ASO selected using the saved analysis ranking and panel constraints.') + '</p>',
                 '<details><summary>' + ('Why this ASO belongs in the panel' if completed else 'Recorded evidence') + '</summary>',
                 '<p><strong>Panel role:</strong> ' + esc(item.get('panel_role') if completed else 'Awaiting recommendation review') + '</p>',
@@ -59,9 +75,9 @@ def recommendations_html(data):
         parts.append('</ol>')
         if panel:
             parts.append('<button type="button" class="report-button" data-action="add-recommendations">Add '
-                         + ('recommended' if completed else 'provisional') + ' panel to basket</button>')
+                         + adjective + ' panel to basket</button>')
             parts.append(' <button type="button" class="report-button" data-action="show-recommendations">Explore '
-                         + ('recommended' if completed else 'provisional') + ' ASOs</button>')
+                         + adjective + ' ASOs</button>')
         if len(panel) > 8:
             parts.append('<p class="report-sub">The first 8 panel entries are shown here. '
                 'Explore the panel to read the reasons and tradeoffs for all ' + str(len(panel)) + ' ASOs.</p>')
@@ -75,8 +91,8 @@ def recommendations_html(data):
     if completed:
         reviewer = review.get('reviewer') or {}
         process = review.get('selection_process') or {}
-        parts.append('<details><summary>How these ASOs were chosen</summary><p>'
-            + esc(review.get('size_reason')) + '</p>')
+        heading = 'How these ASOs were chosen' if panel else 'Selection review'
+        parts.append('<details><summary>' + heading + '</summary><p>' + esc(review.get('size_reason')) + '</p>')
         if process:
             parts.append('<p>' + esc(process.get('summary')) + '</p>')
             coverage = review.get('review_coverage') or {}
@@ -104,7 +120,7 @@ def recommendations_html(data):
                         parts.append('<p class="report-sub">' + '; '.join(counts) + '.</p>')
                     parts.append('</li>')
                 parts.append('</ol></details>')
-        else:
+        elif panel:
             parts.append('<p>The model reviewed the eligible ASOs in groups, compared the leading choices, '
                 'and checked each explanation against the saved evidence. Requested counts, regions, '
                 'spacing and explicit ranking priorities were applied during selection.</p>')

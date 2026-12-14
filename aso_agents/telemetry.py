@@ -190,7 +190,12 @@ class PendingLLMCall:
     call_id: str
     span_id: str
     started_at: float
-    attribution: dict[str, str | None]
+    attribution: dict[str, str | int | None]
+
+    def record_dispatch_limit(self, tokens: int) -> None:
+        """Record the SDK argument after all provider-specific adjustments."""
+        if type(tokens) is int and tokens > 0:
+            self.attribution["dispatched_max_output_tokens"] = tokens
 
 
 _CURRENT_TRACE: ContextVar[EvaluationTrace | None] = ContextVar(
@@ -337,10 +342,27 @@ def instrument_openrouter_request(
     prepared: MutableMapping[str, Any],
     pending: PendingLLMCall | None,
 ) -> None:
-    """Opt in to OpenRouter routing metadata for one evaluation call."""
+    """Record prepared generation settings and opt in to OpenRouter routing metadata."""
 
-    if pending is None or pending.attribution.get("provider") != "openrouter":
+    if pending is None:
         return
+    if pending.attribution.get("provider") == "anthropic":
+        if type(prepared.get("max_tokens")) is int:
+            pending.attribution["requested_max_output_tokens"] = prepared["max_tokens"]
+        # Direct Messages uses output_config for both format and effort.
+        # Preserve only the prepared effort, never the schema or prompt.
+        config = prepared.get("output_config")
+        if isinstance(config, Mapping):
+            effort = config.get("effort")
+            if effort in ("low", "medium", "high", "max", "xhigh", "minimal"):
+                pending.attribution["requested_reasoning_effort"] = effort
+        return
+    if pending.attribution.get("provider") != "openrouter":
+        return
+    allowance = prepared.get("max_output_tokens")
+    if type(allowance) is int:
+        pending.attribution["requested_max_output_tokens"] = allowance
+        pending.record_dispatch_limit(allowance)
 
     extra_headers_value = prepared.get("extra_headers")
     if isinstance(extra_headers_value, Mapping):

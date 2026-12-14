@@ -10,6 +10,36 @@ import subprocess
 
 DEFAULT_TIMEOUT_SECONDS = 300.0
 TIMEOUT_ENV = 'ASO_ANALYSIS_TIMEOUT_SECONDS'
+LAUNCHER_ENV = 'ASO_ANALYSIS_LAUNCHER'
+
+# Generated programs need the local interpreter, scientific software and data
+# directories. They never need the controller's credentials, its spending plan,
+# tracing settings or unrelated variables inherited from the launching shell.
+_ANALYSIS_ENV = frozenset({
+    'PATH', 'HOME', 'USERPROFILE', 'SYSTEMROOT', 'WINDIR', 'PATHEXT', 'COMSPEC',
+    'TMPDIR', 'TMP', 'TEMP', 'LANG', 'LANGUAGE', 'TZ', 'LC_ALL', 'LC_CTYPE',
+    'LC_MESSAGES', 'LC_NUMERIC', 'LC_TIME', 'LD_LIBRARY_PATH', 'DYLD_LIBRARY_PATH',
+    'PYTHONHOME', 'PYTHONPATH', 'PYTHONNOUSERSITE', 'PYTHONUNBUFFERED',
+    'PYTHONDONTWRITEBYTECODE', 'PYTHONHASHSEED', 'PYTHONUTF8', 'PYTHONIOENCODING',
+    'VIRTUAL_ENV', 'CONDA_PREFIX', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME',
+    'MPLBACKEND', 'MPLCONFIGDIR', 'NUMBA_CACHE_DIR', 'TORCH_HOME', 'HF_HOME',
+    'CUDA_VISIBLE_DEVICES', 'OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS',
+    'MKL_NUM_THREADS', 'NUMEXPR_NUM_THREADS', 'VECLIB_MAXIMUM_THREADS',
+    'MODAL_ASO_CACHE_DIR', 'MODAL_ASO_DATA_DIR', 'MODAL_ASO_SKIP_RUNTIME_INSTALL',
+    'ASO_REFERENCE_DATA_ROOT', 'ASO_RESOURCE_LOCK_ROOT', 'ASO_SHARED_GPU_LOCK',
+    'ASO_SPLICETRANSFORMER_ROOT', 'ASO_OLIGOAI_ROOT',
+})
+
+
+def analysis_launcher() -> Path | None:
+    """Accept a trusted operator's executable, never a shell command or generated setting."""
+    value = os.environ.get(LAUNCHER_ENV, '')
+    if not value:
+        return None
+    path = Path(value)
+    if not path.is_absolute() or not path.is_file() or not os.access(path, os.X_OK):
+        raise ValueError(f'{LAUNCHER_ENV} must name an executable file by absolute path.')
+    return path
 
 
 def analysis_timeout_seconds(value: float | None = None) -> float:
@@ -37,8 +67,12 @@ def run_program(command: list[str], *, directory: Path, timeout: float,
     """
     timeout = analysis_timeout_seconds(timeout)
     timed_out = False
+    env = {k: v for k, v in os.environ.items() if k.upper() in _ANALYSIS_ENV}
+    launcher = analysis_launcher()
+    if launcher is not None:
+        command = [str(launcher), *command]
     with stdout_path.open('wb') as stdout, stderr_path.open('wb') as stderr:
-        with subprocess.Popen(command, cwd=directory, stdout=stdout, stderr=stderr,
+        with subprocess.Popen(command, cwd=directory, env=env, stdout=stdout, stderr=stderr,
                               start_new_session=os.name == 'posix') as process:
             try:
                 process.wait(timeout=timeout)

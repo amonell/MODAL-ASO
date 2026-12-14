@@ -40,6 +40,20 @@ chemical_requirement_agent = Agent(
     ), tools=[], model=DEFAULT_SMALL_MODEL)
 
 
+def chemistry_review_goal(goal):
+    """Keep the strategy decision, without resending the planner's inputs and trace.
+
+    Only the three generated records inside splice_strategy_analysis are
+    redundant. Keep the original goal intact for source checks and reporting.
+    """
+    strategy = goal.get("splice_strategy_analysis")
+    if not isinstance(strategy, dict):
+        return goal
+    decision = {key: value for key, value in strategy.items()
+                if key not in {"agent_trace", "context_prompt", "context_payload"}}
+    return {**goal, "splice_strategy_analysis": decision}
+
+
 def requirement_sources(goal):
     """Only descriptive chemistry fields need semantic recording; typed profiles are validated directly."""
     result = []
@@ -66,7 +80,7 @@ FIELD_TYPES = {
     'stereochemistry': {'type':'string','description':'Explicit stereochemical requirement verbatim.'},
     'terminal_modifications': {'type':'array','items':{'type':'string'}},
     'conjugates': {'type':'array','items':{'type':'string'}, 'description':'All explicitly attached groups, including delivery conjugates; an unconjugated request is an empty array.'},
-    'other': {'type':'string','description':'Any other physical chemical requirement, verbatim; exclude target biology and activity hypotheses.'}}
+    'other': {'type':'string','description':'Unrepresented physical chemical requirements. Record PMO as MORPHOLINO sugar and PHOSPHORODIAMIDATE backbone.'}}
 
 
 def requirement_schema(sources):
@@ -91,6 +105,12 @@ def validate_requirement_response(payload, sources):
             raise ValueError('Chemical requirement lacks an exact supporting source quote.')
         value=entry['value']
         validate(value, FIELD_TYPES[field] if entry['operator']=='equals' else {'type':'array','items':FIELD_TYPES[field]})
+        # When intake puts the exact supported PMO abbreviation under "other",
+        # keep its physical sugar identity. Compound or modified requests still
+        # require their own evidence and pass through the full capability check.
+        if (field == "other" and entry["operator"] == "equals" and isinstance(value, str)
+                and value.strip().casefold() == entry["quote"].strip().casefold() == "pmo"):
+            field, value = "wing_chemistry", "MORPHOLINO"
         aliases = {'wing_chemistry': {'MOE': '2MOE', 'OMe': '2OME', 'PMO': 'MORPHOLINO'},
                    'gap_chemistry': {'dna': 'DNA'},
                    'backbone': {'ps': 'PS', 'po': 'PO', 'phosphorodiamidate': 'PHOSPHORODIAMIDATE'},

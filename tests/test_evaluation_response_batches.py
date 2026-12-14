@@ -59,6 +59,23 @@ def test_every_row_and_its_original_citations_are_preserved_without_panel_sampli
         assert all("near_match_candidates" not in r and r["alignment_inventory_counts"]["retained_near_match_count"] == 240 for r in overview)
 
 
+def test_panel_observation_requests_put_shared_information_before_individual_records():
+    from aso_agents.response_context import render_response_context
+    payload = panel()
+    frozen = deepcopy(payload)
+    batches = evaluation_response_batches(payload, target_context_bytes=1)
+    assert len(batches) == 3 and payload == frozen
+    for part in batches:
+        before = deepcopy(part)
+        wire = render_response_context(part)
+        parsed = json.loads(wire)
+        actual = decode_response_context(parsed) if "context_encoding" in parsed else parsed
+        assert actual == before and part == before
+        for key in ("assessment_scope", "panel_comparison_overview", "full_panel_observation_count"):
+            assert wire.index(f'"{key}":') < wire.index('"provided_asos":')
+            assert wire.index(f'"{key}":') < wire.index('"measurement_evidence":')
+
+
 def test_assembly_preserves_first_judgments_uncertainties_and_original_input_order():
     payload = panel()
     responses = [answer(row) for row in payload["evaluation_summary"]["provided_asos"]]
@@ -88,6 +105,50 @@ def test_ordinary_small_evaluation_and_other_task_types_keep_one_request():
     for payload in ({"task_type": "evaluate_existing_aso_set", "evaluation_summary": {"provided_asos": []}},
                     {"task_type": "compare_aso_sets", "evaluation_summary": panel()["evaluation_summary"]}):
         assert evaluation_response_batches(payload) == [payload]
+
+
+@pytest.mark.parametrize("reason", ["max_output_tokens", "server_error", "spending_limit"])
+def test_report_components_keep_provider_pauses_pending(monkeypatch, reason):
+    from aso_agents import pipeline_tools
+    from aso_agents.provider_recovery import ProviderInterruption, interrupt, interruptible_turn
+
+    finished = set()
+
+    async def compose(batch, **kwargs):
+        row = batch["evaluation_summary"]["provided_asos"][0]["input_row_id"]
+        if row == "row_1":
+            interrupt(reason, "No complete provider response")
+        finished.add(row)
+        return {"finished": row}
+
+    monkeypatch.setattr(pipeline_tools, "_run_workbench_response_batch_once", compose)
+    with pytest.raises(ProviderInterruption) as paused, interruptible_turn():
+        asyncio.run(pipeline_tools._run_workbench_response_agent_once(panel()))
+    assert paused.value.reason == reason
+    assert finished == {"row_0", "row_2"}
+
+
+def test_parallel_report_distinguishes_cancellation_pause_and_invalid_response(monkeypatch):
+    from aso_agents import pipeline_tools
+    from aso_agents.provider_recovery import ProviderInterruption
+
+    outcomes = {"row_0": ValueError("Invalid response"), "row_1": ProviderInterruption("length", "No answer")}
+
+    async def compose(batch, **kwargs):
+        row = batch["evaluation_summary"]["provided_asos"][0]["input_row_id"]
+        if row in outcomes:
+            raise outcomes[row]
+        return {}
+
+    monkeypatch.setattr(pipeline_tools, "_run_workbench_response_batch_once", compose)
+    with pytest.raises(ProviderInterruption, match="No answer"):
+        asyncio.run(pipeline_tools._run_workbench_response_agent_once(panel()))
+    outcomes["row_1"] = asyncio.CancelledError()
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(pipeline_tools._run_workbench_response_agent_once(panel()))
+    del outcomes["row_1"]
+    with pytest.raises(RuntimeError, match="workbench_response_component_failed: Invalid response"):
+        asyncio.run(pipeline_tools._run_workbench_response_agent_once(panel()))
 
 
 def test_native_synchronous_model_io_runs_concurrently_and_merges_every_original_answer(monkeypatch):

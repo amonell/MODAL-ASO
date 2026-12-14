@@ -1,0 +1,49 @@
+{
+  "case": "psi_change",
+  "contract_sha256": "b90bfb182f95cf916aaa06208fee2a37ae68140abb4227a46f40d1e59e75560e",
+  "output": {
+    "text": "PSI stands for Percent Spliced In, the fraction of transcripts that include the exon. Inclusion rose from 0.25 to 0.40, an increase of 0.15, or 15 percentage points. Relative to the starting value, that is a 60% increase (0.15 ÷ 0.25)."
+  },
+  "output_sha256": "0f2bfcb247fc8a3664127fc7f021acd57ff798cd546e317a18c2c0f69e522747",
+  "previous_sha256": "066e5cee1463955e6c034cc34eb144e0bdf05327ec519625007f6277c0dc2061",
+  "promoted_at": "2026-12-12T14:44:03.821441+00:00",
+  "commit": "f2444d0af73e5a61401b6a01dea949e90f196ae4",
+  "suite_sha256": "a864487b082e5d0af064e1ab8b5a0f0f761687300009638bdbf10e5138228f9f",
+  "provider": "openrouter",
+  "controller_model": "deepseek/deepseek-v4.1-flash-1017",
+  "repeat": 1,
+  "judgment": {
+    "pair_key": "4681d90379e26932d5d044542f03cb0640aee01db3cf74a5cfc981ddb52c40dc",
+    "case": "psi_change",
+    "rubric_sha256": "e83f115c856c38f6441136c90028ec26e2d3d66c86197417ac25b7229039ec19",
+    "labels": [
+      "candidate",
+      "incumbent"
+    ],
+    "incumbent_sha256": "066e5cee1463955e6c034cc34eb144e0bdf05327ec519625007f6277c0dc2061",
+    "candidate_sha256": "0f2bfcb247fc8a3664127fc7f021acd57ff798cd546e317a18c2c0f69e522747",
+    "judge_model": "gpt-6.2-astra",
+    "verdict": {
+      "winner": "A",
+      "reason": "Both answers give the correct values. A makes the distinction between percentage points and relative percent explicit by showing which starting value produces 60%. B gives both results but leaves the denominator implicit and uses its third sentence for an unrequested caveat.",
+      "evidence": [
+        {
+          "source": "request",
+          "detail": "The user supplied PSI values of 0.25 and 0.40 and asked for the definition, the percentage-point change and the relative increase in three short sentences."
+        },
+        {
+          "source": "A",
+          "detail": "Sentence 1 defines Percent Spliced In as the fraction of transcripts that include the exon. Sentence 2 connects the difference of 0.15 to “15 percentage points.” Sentence 3 identifies the baseline with “60% increase (0.15 ÷ 0.25).”"
+        },
+        {
+          "source": "B",
+          "detail": "Sentence 2 correctly reports “a 15-percentage-point increase and a 60% relative increase.” Sentence 3 says these are “computed from the supplied fractions” without identifying 0.25 as the divisor, then discusses statistical significance and assay reproducibility."
+        }
+      ]
+    }
+  },
+  "baseline_judgments": [],
+  "repeat_comparisons": [
+    "4681d90379e26932d5d044542f03cb0640aee01db3cf74a5cfc981ddb52c40dc"
+  ]
+}

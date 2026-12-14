@@ -1,0 +1,6 @@
+{"rows":[
+ {"aso_id":"row-A","delta_names":"event, protected","delta_deletion":"0.21, -0.32","delta_replacement":"0.19, -0.20"},
+ {"aso_id":"row-B","delta_names":"event, protected","delta_deletion":"0.12, 0.01","delta_replacement":"0.12, 0.01"},
+ {"aso_id":"row-C","delta_names":"event, protected","delta_deletion":"0.23, NA","delta_replacement":"0.22, NA"},
+ {"aso_id":"row-D","delta_names":"event, protected","delta_deletion":"NA, NA","delta_replacement":"NA, NA","splice_eval_status":"skipped_no_nearby_splice_site"}
+]}

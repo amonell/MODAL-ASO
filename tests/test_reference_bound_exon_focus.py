@@ -81,6 +81,78 @@ def test_conflicting_exact_reference_version_cannot_select_a_default():
     assert runtime._collect_program_splice_plan_entries(goal, program) == []
 
 
+@pytest.mark.parametrize("strand", ["+", "-"])
+@pytest.mark.parametrize("effect,direction", [("inclusion", "increase"), ("skipping", "decrease")])
+def test_transcript_only_objective_retains_the_exact_catalog_identity(strand, effect, direction):
+    goal, _ = fixture(strand)
+    goal["isoform_transcripts"].pop("COMPARATOR")
+    goal["desired_effect"] = effect
+    objective = {"objective_scope": "default_exon_context", "exon_label": 2,
+                 "desired_effect": effect, "desired_abundance": direction, "transcript_id": "REFERENCE.4"}
+    goal["splice_isoform_objectives"] = [deepcopy(objective)]
+    plan, _ = runtime._compute_splice_site_plan(
+        goal["splice_isoform_objectives"], goal["isoform_transcripts"], goal)
+    assert plan and all(entry["delta_per_isoform"] == {"REFERENCE": direction} for entry in plan)
+    assert all(entry["exon_indices"] == {"REFERENCE": 3} for entry in plan)
+    assert goal["splice_isoform_objectives"] == [objective]
+
+
+@pytest.mark.parametrize("strand", ["+", "-"])
+@pytest.mark.parametrize("effect,direction", [("inclusion", "increase"), ("skipping", "decrease")])
+def test_default_exon_objective_uses_the_resolved_task_lock_only_for_its_computation(strand, effect, direction):
+    goal, _ = fixture(strand)
+    goal["transcript_id"] = "REFERENCE"
+    goal["desired_effect"] = effect
+    objective = {"objective_scope": "default_exon_context", "exon_label": "2", "exon_index": 3,
+                 "desired_effect": effect, "desired_abundance": direction, "role": "context"}
+    goal["splice_isoform_objectives"] = [deepcopy(objective)]
+    plan, _ = runtime._compute_splice_site_plan(
+        goal["splice_isoform_objectives"], goal["isoform_transcripts"], goal)
+    assert plan and all(row["delta_per_isoform"].get("REFERENCE") == direction for row in plan)
+    assert all(row["exon_indices"].get("REFERENCE") == 3 for row in plan)
+    assert goal["splice_isoform_objectives"] == [objective]
+
+
+@pytest.mark.parametrize("conflict", ["version", "duplicate", "artifact", "disagree", "no_lock", "other_scope"])
+def test_default_task_lock_cannot_leak_into_an_unbound_or_conflicting_context(conflict):
+    goal, _ = fixture()
+    goal["transcript_id"] = "REFERENCE"
+    objective = {"objective_scope": "default_exon_context", "exon_label": 2, "desired_abundance": "increase"}
+    if conflict == "version":
+        goal["transcript_lock"]["value"] = "REFERENCE.5"
+    elif conflict == "duplicate":
+        goal["isoform_transcripts"]["duplicate"] = deepcopy(goal["isoform_transcripts"]["REFERENCE"])
+    elif conflict == "artifact":
+        objective["artifact_ref"] = "user-supplied"
+    elif conflict == "disagree":
+        goal["transcript_id"] = "COMPARATOR"
+    elif conflict == "no_lock":
+        goal.pop("transcript_lock")
+    else:
+        objective["objective_scope"] = "specific_isoform"
+    goal["splice_isoform_objectives"] = [objective]
+    plan, _ = runtime._compute_splice_site_plan(
+        goal["splice_isoform_objectives"], goal["isoform_transcripts"], goal)
+    assert not any(row["delta_per_isoform"].get("REFERENCE") == "increase" for row in plan)
+
+
+@pytest.mark.parametrize("conflict", ["unknown", "duplicate", "other_label"])
+def test_transcript_alias_must_be_unique_and_cannot_replace_a_named_branch(conflict):
+    goal, _ = fixture()
+    entry = goal["isoform_transcripts"]["REFERENCE"]
+    objective = {"transcript_id": "REFERENCE.4", "desired_abundance": "increase"}
+    if conflict == "unknown":
+        objective["transcript_id"] = "REFERENCE.5"
+    elif conflict == "duplicate":
+        goal["isoform_transcripts"]["duplicate"] = deepcopy(entry)
+    else:
+        objective["isoform_label"] = "COMPARATOR"
+    goal["splice_isoform_objectives"] = [objective]
+    plan, _ = runtime._compute_splice_site_plan(
+        goal["splice_isoform_objectives"], goal["isoform_transcripts"], goal)
+    assert plan and not any(row["delta_per_isoform"].get("REFERENCE") == "increase" for row in plan)
+
+
 def test_single_reference_region_padding_uses_mapped_feature_once():
     goal, program = fixture()
     goal["isoform_transcripts"].pop("COMPARATOR")

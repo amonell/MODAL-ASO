@@ -1,0 +1,7 @@
+record_id,display_name,screen_status,reference,exact_hits,one_mismatch_hits,assay_percent
+R01,Sample A,complete,ref1,0,2,
+R02,Sample A,complete,ref1,2,0,0
+R03,Sample B,unavailable,ref1,,,
+R04,Sample C,complete,ref2,0,0,12
+R05,Sample D,partial,ref1,0,,
+R06,Sample E,complete,ref1,1,4,

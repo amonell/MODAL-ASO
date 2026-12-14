@@ -1,12 +1,15 @@
 """Bounded model-directed exploration and an independent exclusion challenge."""
+from aso_agents.structured_model_output import load_model_json
+from aso_agents.model_defaults import RoleOutputLimit
 from copy import deepcopy
 import json
 from pathlib import Path
 import time
 
 from .artifact_io import write_json
-from .shortlist_evidence import digest, fact_value, screening_packet
-from .shortlist_query import CandidateIndex, VERSION, normalized_path
+from .shortlist_evidence import catalog_digest, compact_screening_rows, digest, fact_value, screening_packet
+from .shortlist_query import CandidateIndex, EXISTENCE, VERSION, normalized_path
+from .shortlist_timing import timed_component
 
 
 class ExplorationExhausted(ValueError):
@@ -14,6 +17,20 @@ class ExplorationExhausted(ValueError):
     def __init__(self, message, details=None):
         super().__init__(message)
         self.details = details or {}
+
+
+class _DistinctCountShortfall(ValueError):
+    """The result is valid, but it cannot supply the requested distinct total."""
+
+    def __init__(self, number, set_id, previous, available, reached, target):
+        added = reached - previous
+        self.repeats = available - added
+        super().__init__(
+            f'Slice {number} from {set_id} reached {reached} distinct members out of {target} requested. '
+            f'It started with {previous} earlier picks. Of {available} available rows after the offset, '
+            f'there were {self.repeats} repeats and {added} new members. '
+            'Choose a different approved result, offset or total. Check the required minimum and maximum.'
+        )
 
 
 def obj(properties):
@@ -29,27 +46,42 @@ IDS = array(TEXT)
 INTEGER = {'type': 'integer', 'minimum': 0}
 SCALAR = {'anyOf': [{'type': 'string'}, {'type': 'number'}, {'type': 'boolean'}, {'type': 'null'}]}
 VALUE = {'anyOf': [*SCALAR['anyOf'], array(SCALAR)]}
-PREDICATE = obj({'field_id': TEXT, 'scope_ids': IDS,
-    'operator': {'type': 'string', 'enum': ['eq', 'ne', 'lt', 'lte', 'gt', 'gte', 'between', 'in', 'not_in', 'exists']},
-    'value': VALUE, 'aggregation': {'type': 'string', 'enum': ['any', 'all', 'min', 'max']},
-    'missing': {'type': 'string', 'enum': ['include', 'exclude', 'only']}})
-SORT = obj({'field_id': TEXT, 'scope_ids': IDS,
+ATTRIBUTE = {'type': 'string', 'pattern': '^a_[0-9a-f]{16}$',
+    'description': 'Copy the complete attribute ID returned by survey_candidates.'}
+STARTING_SET = 'Use input_sets=["all"] for the full library or supply IDs of existing query sets.'
+
+
+def predicate(operators, value, *, numeric_aggregation=True):
+    return obj({'field_id': ATTRIBUTE, 'scope_ids': IDS,
+        'operator': {'type': 'string', 'enum': operators}, 'value': value,
+        'aggregation': {'type': 'string', 'enum': ['any', 'all', 'min', 'max'] if numeric_aggregation else ['any', 'all']},
+        'missing': {'type': 'string', 'enum': ['include', 'exclude', 'only'] if numeric_aggregation else ['include', 'exclude']}})
+
+
+PREDICATE = {'anyOf': [
+    predicate(['exists'], {'type': 'boolean', 'description': EXISTENCE}, numeric_aggregation=False),
+    predicate(['eq', 'ne', 'lt', 'lte', 'gt', 'gte', 'between', 'in', 'not_in'], VALUE)]}
+SORT = obj({'field_id': ATTRIBUTE, 'scope_ids': IDS,
     'aggregation': {'type': 'string', 'enum': ['min', 'max']},
     'direction': {'type': 'string', 'enum': ['ascending', 'descending']}})
 TOOL_SCHEMAS = {
-    'survey_candidates': obj({'field_ids': array(TEXT, 12), 'terms': array(TEXT, 12),
+    'survey_candidates': obj({'field_ids': array(ATTRIBUTE, 12), 'terms': array(TEXT, 12),
         'offset': INTEGER, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 40}, 'scope_offset': INTEGER}),
-    'filter_candidates': obj({'input_sets': array(TEXT, 16),
+    'filter_candidates': obj({'input_sets': {**array(TEXT, 16), 'minItems': 1, 'description': STARTING_SET},
         'combine': {'type': 'string', 'enum': ['union', 'intersection', 'difference']},
         'predicates': array(PREDICATE, 12), 'join': {'type': 'string', 'enum': ['all', 'any']},
         'context_policy': {'type': 'string', 'enum': ['all', 'any']},
         'rationale': {'type': 'string', 'minLength': 1, 'maxLength': 600},
         'order_by': array(SORT, 4), 'offset': INTEGER,
         'limit': {'type': 'integer', 'minimum': 1, 'maximum': 128}}),
-    'compare_candidates': obj({'candidate_ids': IDS, 'field_ids': array(TEXT, 12),
+    'compare_candidates': obj({'candidate_ids': IDS, 'field_ids': array(ATTRIBUTE, 12),
         'offset': INTEGER, 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 32}}),
     'read_candidate_evidence': obj({'candidate_id': TEXT, 'page': INTEGER})}
-SUMMARY = {'type': 'string', 'minLength': 1, 'maxLength': 900}
+# This note stays with the internal decision. The report is written and
+# audited separately. Keep the complete rationale for the next reviewer.
+SUMMARY = {'type': 'string', 'minLength': 1,
+           'description': 'Explain the selection and uncertainty in one or two sentences. Aim for at most 900 characters.'}
+REVIEW_REASON = {'type': 'string', 'minLength': 1, 'maxLength': 900}
 FINDINGS = array({'type': 'string', 'maxLength': 600}, 8)
 COUNT = {'type': 'integer', 'minimum': 1, 'maximum': 128}
 SLICES = array({'anyOf': [obj({'set_id': TEXT, 'offset': INTEGER, size: COUNT})
@@ -81,10 +113,17 @@ fields, including newly introduced measurements. Query numeric ranges, categorie
 missing values and ordered alternatives with filter_candidates. Every query yields
 a reusable set ID; candidate_ids is a page of that set in the requested order.
 Use empty predicates to combine sets or sort the full library. Use separate queries
-for different units/doses. Explicit min/all aggregation requires every selected
-scope. Conditions joined with all must coexist in the same saved record. Each
+for different units/doses. Choose scope_ids separately for every filter and sort
+on a field with multiple conditions. Minimum and maximum require complete numeric
+values for the selected scopes. Use exists with any or all to test whether values
+are recorded. Conditions joined with all must coexist in the same saved record. Each
 binding context is assessed separately; context_policy controls any/all contexts.
 Unknowns can be retained with missing=include or explored with missing=only.
+For an empty result check the input count and empty_result.predicate_counts.
+Each zero-based predicate_index reports how many inputs satisfy that condition
+alone under the same context and missing-value rules. unknown_count counts
+inputs with an unresolved measurement in at least one context and can overlap
+matched_alone. Separate matches do not establish a match in one saved record.
 
 Filters are reversible review preferences. Keep useful alternatives for required
 regions, physical spacing, chemistry and programs. Count and eligibility contracts
@@ -97,10 +136,15 @@ Choose the comparison pool with query_slices: each slice names a returned set_id
 an offset and a take count in its stored sorted order. For example, offset=0 and
 take=48 selects its first 48 members exactly. This avoids copying long ID lists.
 Use candidate_ids for a few individually chosen additions; otherwise use [].
-When combining individuals or overlapping slices, the last slice can use
-fill_to_distinct instead of take. That number is the desired total of distinct
-members in this decision. It fills in the selected set's stored order from offset,
-skipping members already chosen. You will see the exact resulting membership for approval.
+An empty filter describes that query only. A reserve list is not the whole
+library. If a comparison preference leaves no matches, query or sort the
+original set again. Retain the user's required constraints and report gaps.
+When combining individuals or overlapping slices, use fill_to_distinct for the
+desired cumulative number of distinct members, including individual picks.
+Give any take slices first. Then one or more fill_to_distinct slices can reach
+increasing totals. Each must reach its own total from its set in stored order,
+starting at offset and skipping previously selected members. The independent
+reviewer will see the exact membership.
 The combined membership must fit working_limit. Aim for
 32 to 64 alternatives when that many match the chosen criteria. This pool supports
 the later final panel; a four-ASO request still benefits from a larger comparison.
@@ -149,9 +193,11 @@ and do not count against that additions limit. working_limit belongs to the init
 comparison proposal, whose final research panel is chosen in a later step.
 Use additional_query_slices to restore members from a stored query without copying
 their IDs; use an empty array when no such additions are needed.
-For a replacement, use fill_to_distinct on the final slice to reach the desired
-number of unique comparison members including your individual picks and earlier
-slices. For additions this count covers only the IDs and slices in this decision.
+For a replacement, inspect each individual pick. After any take slices, use
+fill_to_distinct on one or more final slices for increasing cumulative totals.
+Each slice must reach its own total in stored order from offset, counting each
+individual pick and earlier member once. For additions the total covers only
+the IDs and slices in this decision.
 Return reviewed_outsider_ids naming every supplied outsider exactly once. strategy_supported
 means the strategy and criteria are defensible after those additions. If assumptions
 remain invalid, set strategy_supported=false with concrete blocking_issues; the full-library reviewer
@@ -176,6 +222,23 @@ def _read(path):
         return {}
 
 
+def _query_correction(error):
+    if list(error.path) == ['input_sets'] and error.validator == 'minItems':
+        return STARTING_SET
+    if error.validator == 'pattern' and error.validator_value == ATTRIBUTE['pattern']:
+        return ATTRIBUTE['description']
+    if error.validator == 'anyOf' and isinstance(error.instance, dict):
+        if error.instance.get('operator') == 'exists' and (
+                type(error.instance.get('value')) is not bool or error.instance.get('aggregation') not in ('any', 'all')
+                or error.instance.get('missing') == 'only'):
+            return 'At /' + '/'.join(map(str, error.absolute_path)) + ': ' + EXISTENCE
+        # The predicate union can hide a more specific field error.
+        for nested in error.context:
+            if nested.validator == 'pattern' and nested.validator_value == ATTRIBUTE['pattern']:
+                return ATTRIBUTE['description']
+    return error.message[:250]
+
+
 def _tools(index, records, save):
     from agents import function_tool
     from jsonschema import Draft7Validator
@@ -190,7 +253,7 @@ def _tools(index, records, save):
                     return {'error': 'Tool operation allowance reached; finish the current comparison.'}
                 errors = list(Draft7Validator(TOOL_SCHEMAS[name]).iter_errors(query))
                 if errors:
-                    value = {'error': 'Invalid structured arguments.', 'corrections': [e.message[:250] for e in errors[:3]]}
+                    value = {'error': 'Invalid structured arguments.', 'corrections': [_query_correction(e) for e in errors[:3]]}
                 else:
                     try:
                         value = function(**query)
@@ -204,7 +267,8 @@ def _tools(index, records, save):
             invoke._tool_name = name
             invoke._tool_parameters_schema = obj({'query': TOOL_SCHEMAS[name]})
             invoke.__doc__ = {'survey_candidates': 'Discover saved attributes, their conditions and distributions. Use field_ids for distributions, or terms/offset for attribute discovery.',
-                'filter_candidates': 'Execute exact reversible filters and sorting over candidate sets. Missing values, context aggregation and scientific scope are explicit.',
+                'filter_candidates': ('Execute reversible filters and sorting. ' + STARTING_SET + ' '
+                    'Use predicates=[] to sort or combine sets without adding conditions. ' + EXISTENCE),
                 'compare_candidates': 'Inspect a page of individual ASOs with their binding and objective context and chosen attribute observations.',
                 'read_candidate_evidence': 'Read a bounded page of exact original evidence with source paths for one physical molecule.'}[name]
             return invoke
@@ -213,8 +277,11 @@ def _tools(index, records, save):
 
 
 def _can_finalize_from_observations(phase, records):
+    # A successful query can have zero matches. Corrections still need access
+    # to the original library if no query can supply any entries.
     return phase == 'challenge' or any(record['tool'] == 'filter_candidates'
-        and record.get('outcome') != 'error' for record in records)
+        and record.get('outcome') != 'error' and record['result'].get('matched_count', 0) > 0
+        for record in records)
 
 
 def _run_model(phase, payload, index, records, save, configuration):
@@ -227,15 +294,16 @@ def _run_model(phase, payload, index, records, save, configuration):
     budget = payload.get('_generation_budget', 8192)
     schema = CHALLENGE_SCHEMA if phase == 'challenge' else FINAL_SCHEMA
     decision_settings = ModelSettings(reasoning=reasoning,
-        max_output_tokens=max(16384, budget) if phase == 'challenge' else budget,
+        max_output_tokens=RoleOutputLimit(max(16384, budget) if phase == 'challenge' else budget),
         extra_body={'text': {'format': {'type': 'json_schema', 'name': 'shortlist_exploration',
             'strict': True, 'schema': portable_strict_json_schema(schema)}}})
     agent = Agent(name='ASO Library ' + phase.title(), instructions=instructions,
         tools=_tools(index, records, save), model=DEFAULT_MODEL, retry_failed_generation=True,
+        final_message_only=True,
         # The provider's JSON compatibility adapter adds a system instruction
         # demanding an immediate JSON value. Keep that contract on the final
         # decision boundary; native function arguments have their own schemas.
-        model_settings=ModelSettings(reasoning=reasoning, max_output_tokens=budget))
+        model_settings=ModelSettings(reasoning=reasoning, max_output_tokens=RoleOutputLimit(budget)))
     if (payload.get('corrections') and not payload.get('needs_more_queries')
             and _can_finalize_from_observations(phase, records)):
         from agents import _RunResult
@@ -248,7 +316,7 @@ def _run_model(phase, payload, index, records, save, configuration):
         result = Runner._run_sync(agent, input=json.dumps({**payload, 'output_schema': schema},
             ensure_ascii=False, separators=(',', ':')), max_steps=tool_turns)
     try:
-        decoded = json.loads(result.final_output) if isinstance(result.final_output, str) else None
+        decoded = load_model_json(result.final_output) if isinstance(result.final_output, str) else None
     except ValueError:
         decoded = None
     if decoded is None and (isinstance(result.final_output, str) or
@@ -277,14 +345,16 @@ def _run_model(phase, payload, index, records, save, configuration):
     if not isinstance(result.final_output, str):
         raise ExplorationExhausted('Exploration did not finish within its bounded turns.',
             {'completion': result.final_output, 'model_metadata': result.responses})
-    return json.loads(result.final_output), result.responses
+    return load_model_json(result.final_output), result.responses
 
 
+@timed_component
 def _session(phase, payload, index, directory, configuration):
     from jsonschema import Draft7Validator
     from .shortlist_review import RUBRIC, _instructions
     basis = {name: digest((Path(__file__).parent/name).read_text()) for name in
-             ('shortlist_exploration.py', 'shortlist_query.py', 'shortlist_evidence.py', 'report_attributes.py')}
+             ('shortlist_exploration.py', 'shortlist_query.py', 'shortlist_evidence.py',
+              'shortlist_measurements.py', 'report_attributes.py')}
     key = digest({'version': VERSION, 'phase': phase, 'payload': payload, 'configuration': configuration,
                   'implementation': basis, 'rubric': digest(RUBRIC),
                   'membership_instructions': digest(_instructions('membership_confirmation')),
@@ -304,8 +374,13 @@ def _session(phase, payload, index, directory, configuration):
             last = records[-1]
             if last['tool'] == 'filter_candidates' and last.get('outcome') != 'error':
                 result = last['result']
-                _progress(directory,
-                    f'Considering {result["matched_count"]:,} of {result["input_count"]:,} ASOs after checking recorded attributes.',
+                message = (f'Considering {result["matched_count"]:,} of {result["input_count"]:,} ASOs '
+                           'after checking recorded attributes.')
+                if result['matched_count'] == 0:
+                    message = (f'This filter matched none of its {result["input_count"]:,} inputs. '
+                               'The original library remains available.' if result['input_count'] else
+                               'The input set was empty. The original library remains available.')
+                _progress(directory, message,
                     phase='filtering', matched=result['matched_count'], total=result['input_count'])
     # Replay successful read-only operations against the current immutable
     # index. Validate exact output hashes before reusing an accepted decision.
@@ -328,16 +403,24 @@ def _session(phase, payload, index, directory, configuration):
         except (KeyError, ValueError, TypeError) as exc:
             raise ExplorationExhausted('A saved evidence query could not be replayed.') from exc
     def check(response):
-        nonlocal needs_queries, minimum_needed
+        nonlocal needs_queries, minimum_needed, overlap_shortfall
         needs_queries = False
         minimum_needed = None
+        overlap_shortfall = False
         schema = CHALLENGE_SCHEMA if phase == 'challenge' else FINAL_SCHEMA
-        errors = [error.message[:250] for error in Draft7Validator(schema).iter_errors(response)]
+        errors = ['At /' + '/'.join(map(str, error.absolute_path)) + ': '
+                  + str(error.validator) + ' requires ' + str(error.validator_value)[:160]
+                  for error in Draft7Validator(schema).iter_errors(response)]
         if errors:
             return errors
+        if not response['summary'].strip():
+            return ['Give a nonempty summary of the decision and its uncertainty.']
         slices = response.get('query_slices', response.get('additional_query_slices', []))
         try:
             ids = set(_response_ids(response, index))
+        except _DistinctCountShortfall as exc:
+            overlap_shortfall = exc.repeats > 0
+            return [str(exc)]
         except ValueError as exc:
             return [str(exc)]
         for set_id in response.get('basis_set_ids', []):
@@ -383,6 +466,13 @@ def _session(phase, payload, index, directory, configuration):
             minimum = min(32, min(sizes, default=len(index.ids)), payload['working_limit'])
             if len(ids) < minimum:
                 minimum_needed = minimum
+                if (not _can_finalize_from_observations(phase, records)
+                        and any(r['tool'] == 'filter_candidates' and r.get('outcome') != 'error' for r in records)):
+                    needs_queries = True
+                    errors.append(f'Your filters returned zero matches. The original set all still contains '
+                                  f'{len(index.ids)} entries. A reserve list is not the full library. '
+                                  'Recheck query assumptions and units, then use filter_candidates on all. '
+                                  'Keep the user’s required constraints. Report any unresolved gaps.')
                 errors.append(f'Return at least {minimum} comparison candidates from query results. The final panel is chosen later.')
         if phase == 'challenge':
             outsiders = set(payload['outsider_ids'])
@@ -397,21 +487,27 @@ def _session(phase, payload, index, directory, configuration):
             if not outsiders <= inspected:
                 needs_queries = True
                 errors.append('Retrieve comparison or source evidence for every supplied outsider before approving.')
-            if withdrawn and not set(response['additional_candidate_ids']) <= inspected:
+            uninspected = set(response['additional_candidate_ids']) - inspected - unknown
+            if withdrawn and uninspected:
                 needs_queries = True
-                errors.append('Inspect individually chosen replacement candidates or select them from independent query slices.')
+                errors.append('Inspect these individual replacement IDs with compare_candidates or '
+                              'read_candidate_evidence, or remove them and use independent query slices. '
+                              'Missing evidence for ' + ', '.join(sorted(uninspected)) + '.')
             if response['strategy_supported'] == bool(response['blocking_issues']):
                 errors.append('strategy_supported must agree with blocking_issues. Put ordinary measurement gaps in caveats.')
         return errors
     needs_queries, minimum_needed = False, None
+    overlap_shortfall = False
     if (reusable and previous.get('status') == 'accepted'
             and previous.get('response_sha256') == digest(previous.get('response'))
             and not check(previous['response'])
-            and (phase == 'explore' or not _uses_fill(previous['response']) or
+            and (phase == 'explore' or (not _uses_fill(previous['response']) and not previous.get('overlap_correction')) or
                  previous.get('approved_membership_sha256') == digest(_response_ids(previous['response'], index)))):
         return previous['response']
     correction, previous_decision = [], None
     allow_final_correction = False
+    resolving_overlap = False
+    previous_overlap = False
     declined = None
     for attempt in range(3):
         if attempt == 2 and not allow_final_correction:
@@ -451,9 +547,10 @@ def _session(phase, payload, index, directory, configuration):
             response = candidate
             state['membership_review_phase'] = 'challenge'
             state['submitted_decision'] = previous_submission
-        elif not correction and _uses_fill(candidate):
+        elif not correction and (_uses_fill(candidate) or (resolving_overlap and candidate['strategy_supported'])):
             from .shortlist_review import _call
-            members = _response_ids(candidate, index)
+            origins = _member_origins(candidate, index)
+            members = list(origins)
             before = _response_ids(response, index)
             preview = {'goal': payload['goal'], 'phase': phase, 'decision': candidate,
                 'ordered_members': members, 'distinct_count': len(members),
@@ -462,11 +559,15 @@ def _session(phase, payload, index, directory, configuration):
                 'changed_member_evidence': screening_packet(list(project(index,
                     [key for key in members if key not in before], candidate['attribute_ids']).values()),
                     local_ids=False) if set(members) - set(before) else None}
+            if resolving_overlap or sum('fill_to_distinct' in part for part in _slices(candidate)) > 1:
+                preview['member_origins'] = list(origins.values())
             approval = _call('membership_confirmation', preview,
-                obj({'approve': {'type': 'boolean'}, 'reason': SUMMARY}), lambda value: [],
+                obj({'approve': {'type': 'boolean'}, 'reason': REVIEW_REASON}), lambda value: [],
                 directory, configuration)
             if approval['approve']:
                 response = candidate
+                if resolving_overlap:
+                    state['overlap_correction'] = True
                 state['approved_membership_sha256'] = digest(members)
             else:
                 correction = ['The reviewer declined this exact comparison membership: ' + approval['reason']]
@@ -476,11 +577,19 @@ def _session(phase, payload, index, directory, configuration):
             # One last bounded turn can repair a malformed replacement query or
             # the first usable decision after truncation. The same evidence,
             # independence and membership checks apply to every attempt.
-            allow_final_correction = ((previous_decision is None and not needs_queries
+            # A revised, independent replacement may reveal overlap for the
+            # first time. Give the reviewer the exact arithmetic in a final
+            # tool-free turn. Never silently shrink or extend the selection.
+            resolving_overlap = (
+                phase == 'challenge' and overlap_shortfall and not previous_overlap and not needs_queries
+                and response['strategy_supported'] and any(not item['keep'] for item in response['filter_decisions'])
+            )
+            allow_final_correction = (resolving_overlap or (previous_decision is None and not needs_queries
                 and _can_finalize_from_observations(phase, records)) or
                 (phase == 'challenge' and needs_queries and isinstance(response, dict) and response.get('strategy_supported')
                  and any(not item['keep'] for item in response['filter_decisions'])
                  and any(r['tool'] == 'filter_candidates' and r.get('outcome') == 'error' for r in records)))
+        previous_overlap = overlap_shortfall
         previous_decision = response
         state['attempts'].append({'response': response, 'validation_errors': correction,
             'model_metadata': metadata, 'elapsed_seconds': time.monotonic()-started})
@@ -522,6 +631,11 @@ def _member_origins(response, index):
     for pick, key in enumerate(individuals):
         members.setdefault(key, {'candidate_id': key, 'set_id': None, 'source_index': pick, 'slice_index': None})
     slices = _slices(response)
+    first_fill = next((i for i, part in enumerate(slices) if 'fill_to_distinct' in part), len(slices))
+    if any('take' in part for part in slices[first_fill:]):
+        raise ValueError('Put take slices first. Use fill_to_distinct only on the final slice '
+                         'or a series of final slices with increasing totals.')
+    previous_total = None
     for position, item in enumerate(slices):
         ordered = index.ordered_sets.get(item['set_id'])
         if ordered is None:
@@ -534,9 +648,14 @@ def _member_origins(response, index):
             target = None
         else:
             target = item['fill_to_distinct']
-            if position != len(slices) - 1 or len(members) > target or offset >= len(ordered):
-                raise ValueError('Use fill_to_distinct only on the final slice, with a valid offset and a total covering all earlier picks.')
+            if previous_total is not None and target <= previous_total:
+                raise ValueError(f'Each fill_to_distinct total must increase. Already selected {previous_total} distinct members.')
+            if len(members) > target or offset >= len(ordered):
+                raise ValueError(f'Use a fill_to_distinct total covering all {len(members)} earlier picks '
+                                 f'and a valid offset within the {len(ordered)} stored results.')
+            previous_total = target
             end = len(ordered)
+        earlier = len(members)
         for source_index in range(offset, end):
             if target is not None and len(members) == target:
                 break
@@ -544,7 +663,7 @@ def _member_origins(response, index):
             members.setdefault(key, {'candidate_id': key, 'set_id': item['set_id'],
                                      'source_index': source_index, 'slice_index': position})
         if target is not None and len(members) < target:
-            raise ValueError(f'The chosen slice reached {len(members)} distinct members out of {target} requested. Choose another approved slice or offset.')
+            raise _DistinctCountShortfall(position + 1, item['set_id'], earlier, end - offset, len(members), target)
     return members
 
 
@@ -562,7 +681,7 @@ def _review_disputed_origins(preview, objection, index, directory, configuration
     row = obj({'candidate_id': TEXT, 'set_id': {'type': ['string', 'null']},
                'source_index': INTEGER, 'slice_index': {'type': ['integer', 'null'], 'minimum': 0}})
     schema = obj({'decision': {'type': 'string', 'enum': ['confirm_origins', 'uphold_objection']},
-                  'verified_origins': array(row), 'reason': SUMMARY})
+                  'verified_origins': array(row), 'reason': REVIEW_REASON})
     def check(value):
         if value['decision'] == 'confirm_origins':
             verified = value['verified_origins']
@@ -636,7 +755,7 @@ def project(index, candidate_ids, attribute_ids):
     return result
 
 
-def explore(catalog, context, directory, configuration, reserve_ids):
+def explore(catalog, context, directory, configuration, reserve_ids, *, compare_all=False):
     from .shortlist_review import _progress
     index = CandidateIndex(catalog, reserve_ids)
     desired = context.get('candidate_limit') or 6
@@ -648,7 +767,7 @@ def explore(catalog, context, directory, configuration, reserve_ids):
         and ('number' in field['kinds'] or '/candidate_assessment/' in field['path'])]
     descriptors = sorted(descriptors, key=lambda field: (len(field['path']), field['path']))[:120]
     payload = {'goal': context, 'working_limit': limit, 'library_count': len(index.ids),
-        'input_sha256': digest({key: entry['facts'] for key, entry in catalog.items()}),
+        'input_sha256': catalog_digest(catalog),
         'attribute_directory_preview': descriptors, 'attribute_count': len(index.fields),
         'constraint_reserve_ids': list(reserve_ids)}
     basic_names = {'gc_fraction', 'length', 'predicted_inhibition_percent', 'isoform_hit_count',
@@ -679,7 +798,7 @@ def explore(catalog, context, directory, configuration, reserve_ids):
         _progress(directory, message,
                   phase='challenging', total=len(outside))
         outside_projection = project(index, outside, attributes)
-        outside_evidence = screening_packet(list(outside_projection.values()), local_ids=False)
+        outside_evidence = compact_screening_rows(screening_packet(list(outside_projection.values()), local_ids=False))
         # Supply all source excerpts in one shared-column packet. Oversized
         # comparisons stay available through bounded individual tool pages.
         if len(json.dumps(outside_evidence, separators=(',', ':'))) <= 180000:
@@ -703,7 +822,12 @@ def explore(catalog, context, directory, configuration, reserve_ids):
     else:
         withdrawn = []
     attributes = list(dict.fromkeys(attributes+(challenge or {}).get('attribute_ids', [])))[:24]
-    projection = project(index, proposed, attributes)
+    # A selection challenge can invalidate the initial filter. In that case
+    # use the newly reviewed attributes for every eligible molecule, including
+    # the ones that neither query would have nominated.
+    if compare_all and not attributes:
+        raise ExplorationExhausted('No reviewed attributes for the complete comparison.')
+    projection = project(index, index.ids if compare_all else proposed, attributes)
     used_sets = [] if withdrawn else [item['set_id'] for item in proposal['query_slices']]
     if not withdrawn and proposal['candidate_ids']:
         used_sets.extend(proposal['basis_set_ids'])
@@ -717,5 +841,8 @@ def explore(catalog, context, directory, configuration, reserve_ids):
         'operations': index.operations, 'basis_set_ids': used_sets, 'withdrawn_set_ids': withdrawn,
         'summary': (challenge or proposal)['summary'],
         'source_sha256': payload['input_sha256']}
-    write_json(Path(directory)/'recommendation_review'/'exploration.json', receipt)
+    if compare_all:
+        receipt['comparison_scope'] = 'all_indexed'
+    name = 'reconsideration_exploration.json' if compare_all else 'exploration.json'
+    write_json(Path(directory)/'recommendation_review'/name, receipt)
     return projection, receipt

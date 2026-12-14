@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import random
 import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 
@@ -12,6 +13,29 @@ from aso_agents import tiling_agent
 from aso_agents.paths import resource_root
 from aso_agents.runtime_binaries import refresh_runtime_path
 import aso_chemistry
+
+
+def check_offline_example(root):
+    executable = Path(sys.executable).with_name("modal-aso")
+
+    def plan(*args):
+        return subprocess.run([str(executable), "plan", *args], cwd=root, check=True,
+                              text=True, stdout=subprocess.PIPE).stdout
+
+    plan("example", "--out", "scored.json")
+    info = json.loads(plan("inspect", "scored.json"))
+    assert info["measured_rows_by_site"] == {"event": 3, "protected": 2}
+    plan("export", "scored.json", "--site", "event", "--direction", "increase",
+         "--minimum-delta", "0.10", "--protect", "protected", "0.05", "--out", "plan.json")
+    assert json.loads(plan("validate", "plan.json")) == {"valid": True, **info}
+    coverage = json.loads(plan("validate", "plan.json", "--coverage"))["measurement_coverage"]
+    assert coverage["status"] == "partial"
+    assert coverage["rows_with_all_required_values"] == 2
+    plan("run", "plan.json", "--out", "result.json")
+    report = json.loads((root / "result.json").read_bytes())
+    assert report["measurement_coverage"] == coverage
+    assert len(report["decisions"]) == 4
+    assert [r["aso_id"] for r in report["rows"]] == ["row-B"]
 
 
 def main():
@@ -23,6 +47,7 @@ def main():
     refresh_runtime_path()
     with tempfile.TemporaryDirectory(prefix="modal-aso installed ") as work:
         root = Path(work)
+        check_offline_example(root)
         reference = root / "reference with spaces"
         reference.mkdir()
         rng = random.Random(401)

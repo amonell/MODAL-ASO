@@ -88,11 +88,77 @@ def test_model_changes_membership_preserves_pool_and_exports_sources(tmp_path, f
     assert receipt['status'] == 'completed'
     assert receipt['reviewed_molecule_count'] == 7
     assert rows == before
-    assert [call[0] for call in fake_model] == ['rank', 'explain', 'audit', 'audit']
+    assert [call[0] for call in fake_model] == ['rank', 'explain', 'audit']
+    assert fake_model[-1][1]['selected_ids'] == receipt['selected_ids']
     for entry in receipt['recommendations'].values():
         assert entry['evidence'][0]['value'] == 'complete_within_declared_scope'
         assert entry['evidence'][0]['source_pointer'].startswith('/rows/')
     assert all('_recommendation_order' not in row for row in selected)
+
+
+def test_direct_shortlist_interruption_does_not_retry_or_mark_review_unavailable(tmp_path, monkeypatch):
+    from aso_agents.provider_recovery import ProviderInterruption, interrupt
+    calls = []
+
+    def unavailable(kind, payload, schema):
+        calls.append(kind)
+        interrupt("incomplete_response", "Provider stopped before returning a complete answer.")
+
+    monkeypatch.setattr(review, '_model_call', unavailable)
+    with pytest.raises(ProviderInterruption) as caught:
+        run(pool(), tmp_path, {'candidate_limit': 3})
+    assert caught.value.reason == "incomplete_response"
+    assert calls == ['rank']
+    assert not (tmp_path / 'recommendation_review.json').exists()
+    assert not list(tmp_path.glob('recommendation_review/components/*.json'))
+
+
+@pytest.mark.parametrize('first', ['validation', 'transport'])
+@pytest.mark.parametrize('in_turn', [False, True])
+def test_concurrent_shortlist_review_preserves_account_pause(tmp_path, monkeypatch, first, in_turn):
+    from contextlib import nullcontext
+    from threading import Barrier
+    from aso_agents.provider_recovery import ProviderInterruption, interrupt, interruptible_turn
+
+    # This test requires two simultaneous requests to race for the pause.
+    monkeypatch.setattr(review, 'AUDIT_BATCH_MOLECULES', 2)
+    both = Barrier(2, timeout=15)
+    calls = []
+
+    def simultaneous(kind, payload, schema):
+        calls.append(kind)
+        if kind != 'audit':
+            return model(kind, payload, schema)
+        both.wait()
+        if payload['audit_scope']['include_panel_fields']:
+            if first == 'transport':
+                interrupt("transport", "No reply.")
+            raise review.IntentReviewUnavailable("Invalid answer.")
+        interrupt("spending_limit", "No funds for the next request.")
+
+    monkeypatch.setattr(review, '_model_call', simultaneous)
+    with pytest.raises(ProviderInterruption) as caught, (interruptible_turn() if in_turn else nullcontext()):
+        run(pool(), tmp_path, {'candidate_limit': 3})
+    assert caught.value.reason == 'spending_limit' and caught.value.pause_batch
+    assert calls == ['rank', 'explain', 'audit', 'audit']
+    assert not (tmp_path / 'recommendation_review.json').exists()
+    receipts = [json.loads(f.read_text()) for f in tmp_path.glob('recommendation_review/components/*.json')]
+    assert {r['kind'] for r in receipts if r['status'] == 'accepted'} == {'rank', 'explain'}
+    timing, = tmp_path.glob('recommendation_review/timings/*.json')
+    assert json.loads(timing.read_text())['status'] == 'interrupted'
+
+    resumed = []
+
+    def available(kind, payload, schema):
+        resumed.append(kind)
+        return model(kind, payload, schema)
+
+    monkeypatch.setattr(review, '_model_call', available)
+    _, _, result = run(pool(), tmp_path, {'candidate_limit': 3})
+    assert result['status'] == 'completed'
+    assert resumed == ['audit', 'audit']
+    assert json.loads(timing.read_text())['status'] == 'interrupted'
+    assert len(list(tmp_path.glob('recommendation_review/timings/*.json'))) == 2
 
 
 def test_review_uses_saved_request_and_keeps_child_task_scope(tmp_path, fake_model):
@@ -121,6 +187,103 @@ def test_nomination_note_uses_the_same_bounded_space_as_final_comparison():
     assert review._validate(response, review.NOMINATE_SCHEMA, lambda value: []) == []
     response['summary'] += note
     assert review._validate(response, review.NOMINATE_SCHEMA, lambda value: [])
+
+
+def test_citing_an_alternative_neither_adds_it_to_the_panel_nor_invents_missing_values():
+    metric, other = '/contexts/0/value', '/contexts/0/other'
+    allowed = {key: {'facts': values} for key, values in (
+        ('a', {metric: 9, other: 2}), ('b', {metric: 9}), ('alternative', {metric: 1, other: 3}))}
+    recs = [{'evidence_paths': [metric], 'comparison_evidence': [
+        {'candidate_id': 'alternative', 'path': path} for path in (metric, other)]}]
+    tables = review._numeric_comparisons(
+        recs, ['a', 'b'], allowed, lambda k, p: allowed[k]['facts'].get(p), lambda scope, path: True)
+    assert [row['path'] for row in tables] == [metric]
+    assert tables[0]['values'] == {'a': 9, 'b': 9}
+    assert tables[0]['descending_rank'] == {'a': 1, 'b': 1}
+
+
+def test_comparison_only_citations_supply_complete_arithmetic_to_every_auditor(tmp_path, monkeypatch):
+    rows = pool(4)
+    for row, value in zip(rows, [7, -4, -4, None]):
+        row['recorded_value'] = value
+    scalar = '/contexts/0/recorded_value'
+    counts = '/contexts/0/candidate_assessment/off_target/counts_by_mismatch'
+    seen = []
+
+    def compare(kind, payload, schema):
+        response, metadata = model(kind, payload, schema)
+        if kind == 'explain':
+            # Only one recommendation cites the other entry. The evidence is
+            # neither a self-citation nor a reason to restrict the comparison.
+            for item in response['recommendations']:
+                if item['candidate_id'] == molecule_id(rows[0]):
+                    item['comparison_evidence'] = [
+                        {'candidate_id': molecule_id(rows[1]), 'path': path} for path in (scalar, counts)]
+        if kind == 'audit':
+            assert all(path not in {scalar, counts}
+                       for item in payload['draft']['recommendations'] for path in item['evidence_paths'])
+            tables = {item['path']: item for item in payload['numeric_comparisons']}
+            assert len(tables) == len(payload['numeric_comparisons'])
+            first, second, third, missing = map(molecule_id, rows)
+            assert tables[scalar]['values'] == {first: 7, second: -4, third: -4}
+            assert tables[scalar]['ascending_rank'] == {first: 3, second: 1, third: 1}
+            assert tables[scalar]['absolute_descending_rank'] == {first: 1, second: 2, third: 2}
+            assert tables[counts + '/2']['values'] == {first: 0, second: 1, third: 2, missing: 3}
+            seen.extend(payload['selected_ids'])
+        return response, metadata
+
+    monkeypatch.setattr(review, '_model_call', compare)
+    _, _, receipt = run(rows, tmp_path, {'candidate_limit': 4})
+    assert receipt['status'] == 'completed'
+    assert sorted(seen) == sorted(molecule_id(row) for row in rows)
+
+
+@pytest.mark.parametrize("bad_rank", [False, True])
+def test_rank_of_another_selected_entry_in_a_separate_explanation_batch(tmp_path, monkeypatch, bad_rank):
+    rows = pool(3)
+    for row, measure in zip(rows, [4, 9, 6]):
+        row["recorded_quantity"] = measure
+    metric = "/contexts/0/recorded_quantity"
+    original = review._batches
+    def split(entries, **kwargs):
+        if kwargs.get("include_overviews"):
+            return [[entry] for entry in entries]
+        return original(entries, **kwargs)
+    monkeypatch.setattr(review, "_batches", split)
+    owner, subject = molecule_id(rows[2]), molecule_id(rows[1])
+    corrections, observed = [], []
+    def compare(kind, payload, schema):
+        response, metadata = model(kind, payload, schema)
+        if kind == "explain" and owner in payload["selected_ids"]:
+            item, = response["recommendations"]
+            item["panel_role"] = "ASO 2 has the larger value in this pair."
+            item["evidence_paths"].append(metric)
+            item["comparison_evidence"] = [{"candidate_id": subject, "path": metric}]
+        if kind == "audit" and payload["selected_ids"] == [owner] and not observed:
+            observed.append(payload)
+            response["quantitative_comparisons"] = [{
+                "candidate_id": owner, "source_candidate_id": subject,
+                "field": "panel_role", "path": metric, "scope_ids": [owner, subject],
+                "order": "descending", "claimed_rank": 2 if bad_rank else 1,
+            }]
+        if kind == "repair":
+            corrections.append(payload)
+            response["recommendations"][0]["panel_role"] = "Contributes a second comparison."
+        return response, metadata
+    monkeypatch.setattr(review, "_model_call", compare)
+    _, _, receipt = run(rows, tmp_path, {"candidate_limit": 3})
+    assert receipt["status"] == "completed"
+    first, = observed
+    assert first["selected_ids"] == [owner]
+    table, = [row for row in first["numeric_comparisons"] if row["path"] == metric]
+    assert table["values"] == {molecule_id(row): row["recorded_quantity"] for row in rows}
+    assert table["descending_rank"][subject] == 1 and table["descending_rank"][owner] == 2
+    if bad_rank:
+        repair, = corrections
+        assert repair["repair_candidate_ids"] == [owner]
+        assert "give rank 1" in str(repair["review_corrections"])
+    else:
+        assert not corrections
 
 
 def test_mismatch_arrays_supply_scalar_arithmetic_without_imputing_missing_bins(tmp_path, monkeypatch):
@@ -190,7 +353,6 @@ def test_plural_legacy_metric_names_keep_correct_grammar_and_values():
 
 @pytest.mark.parametrize('text', [
     'Blocks donor@123456 with the strongest recorded prediction.',
-    'This is a computational prediction, not an activity measurement.',
     'The search found three 2-mm matches.',
     'The off-target effect is unavoidable.',
     'Provides clean donor coverage.',
@@ -202,7 +364,7 @@ def test_plural_legacy_metric_names_keep_correct_grammar_and_values():
     'Best selection rank (294) among the selected panel.',
     'This ASO has the highest native ranking.',
 ])
-def test_visible_notation_and_contrastive_boilerplate_are_fixed_before_audit(tmp_path, monkeypatch, text):
+def test_visible_notation_and_overclaims_are_fixed_before_audit(tmp_path, monkeypatch, text):
     corrections, calls = [], []
     def wording(kind, payload, schema):
         calls.append(kind)
@@ -276,9 +438,12 @@ def test_canonical_target_alone_cannot_support_an_isoform_selectivity_preference
     assert review._prose_issue('Matches the target isoform and spares TX.2 for selectivity.', context=explicit) is None
 
 
-def test_ranking_reconsiders_unsupported_isoform_preference_before_selecting(tmp_path, monkeypatch):
+@pytest.mark.parametrize("overlong", [False, True])
+def test_ranking_reconsiders_unsupported_isoform_preference_before_selecting(tmp_path, monkeypatch, overlong):
     ranks = []
     def ranked(kind, payload, schema):
+        if kind == 'rank_summary':
+            return {'summary': 'Ranked by predicted inhibition.'}, []
         result, metadata = model(kind, payload, schema)
         if kind == 'rank':
             ranks.append(payload)
@@ -286,6 +451,8 @@ def test_ranking_reconsiders_unsupported_isoform_preference_before_selecting(tmp
                 result['ordered_ids'] = list(payload['evidence']['ids'])
                 result['preferred_ids'] = result['ordered_ids'][:payload['promotion_limit']]
                 result['summary'] = 'Ranked by isoform specificity, then predicted inhibition.'
+                if overlong:
+                    result['summary'] += ' Additional detail.' * 50
             else:
                 assert 'same-gene isoform matches' in ' '.join(payload['corrections_needed'])
         return result, metadata
@@ -631,11 +798,20 @@ def test_failure_is_bounded_across_report_stages_and_explicit_retry_resumes(tmp_
     monkeypatch.setattr(review, '_model_call', model)
     _, _, resumed = run(rows, tmp_path, {'candidate_limit': 2}, retry_failed=True)
     assert resumed['status'] == 'completed'
+    from scripts.summarize_shortlist_timings import summarize
+    timings = summarize([tmp_path, tmp_path])
+    assert timings['groups']['first']['statuses'] == {'unavailable': 1}
+    assert timings['groups']['continuation']['statuses'] == {'completed': 1}
+    second = timings['groups']['continuation']['slowest_completed']
+    assert second['attempt'] == 2
+    assert {'ranking', 'explanation', 'evidence_audit'} <= second['stage_wall_seconds'].keys()
+    assert all(0 <= value <= second['wall_seconds'] for value in second['stage_wall_seconds'].values())
 
 
 def test_completed_review_reopens_offline_and_evidence_change_invalidates_it(tmp_path, fake_model, monkeypatch):
     rows = pool(); first, _, receipt = run(rows, tmp_path, {'candidate_limit': 2})
     monkeypatch.setattr(review, '_model_call', lambda *a: pytest.fail('Must reuse accepted result'))
+    monkeypatch.setattr(review, 'evidence_catalog', lambda *a: pytest.fail('Export rebuilt the full evidence catalog'))
     again, _, saved = review.recommend_panel(rows, {'candidate_limit': 2}, tmp_path,
         select_panel=selector(tmp_path), allow_model_calls=False, review_strategy='exhaustive')
     assert again == first and saved['status'] == 'completed'
@@ -643,6 +819,12 @@ def test_completed_review_reopens_offline_and_evidence_change_invalidates_it(tmp
     _, _, changed = review.recommend_panel(rows, {'candidate_limit': 2}, tmp_path,
         select_panel=selector(tmp_path), allow_model_calls=False, review_strategy='exhaustive')
     assert changed['status'] == 'pending'
+    assert len(list((tmp_path / 'recommendation_review' / 'timings').glob('*.json'))) == 1
+
+
+def test_parallel_shortlist_components_count_wall_time_once():
+    from aso_agents.shortlist_timing import union_seconds
+    assert union_seconds([(1, 4), (2, 3), (3, 5), (6, 7)]) == 5
 
 
 def test_returning_to_default_model_rechecks_an_earlier_provider_review(tmp_path, fake_model, monkeypatch):
@@ -750,11 +932,35 @@ def test_extra_audit_metadata_cannot_approve_unreviewed_fields(tmp_path, monkeyp
     assert len(receipt['recommendations']) == 2
 
 
+def test_reconsideration_preserves_complete_membership_and_independent_audit_objections():
+    panel = [{'id': 'a'}, {'id': 'b'}, {'id': 'c'}]
+    draft = {'recommendations': [{'candidate_id': 'b'}]}
+    issues = [{'candidate_id': 'panel', 'problem': 'Incorrect size in summary.'}]
+    findings = [{'candidate_id': 'b', 'problem': 'Opposing evidence.', 'source_records': [1, 2]}]
+    payload = {'goal': {'candidate_limit': 3}, 'complete_panel': panel,
+               'explanation_scope': review._explanation_scope(panel, ['b'], 2, 3),
+               'selection_contract_result': {'selected_count': 3}, 'evidence': {'unneeded_copy': True}}
+    decision = review._selection_review_input(payload, draft, issues, findings)
+    assert decision['selection_contract_result']['selected_count'] == decision['explanation_scope']['panel_count'] == 3
+    assert decision['complete_panel'] == panel
+    assert decision['draft'] == draft and decision['explanation_scope']['draft_ids'] == ['b']
+    assert decision['findings'] == issues and decision['source_findings'] == findings
+    assert 'evidence' not in decision
+
+
 def test_each_explanation_batch_owns_its_fields_when_auditor_repeats_other_members(tmp_path, monkeypatch):
     monkeypatch.setattr(review, 'MAX_BATCH_MOLECULES', 2)
     audited = []
+    explanations = []
     def repeats_other_members(kind, payload, schema):
         result, metadata = model(kind, payload, schema)
+        if kind in {'explain', 'audit'}:
+            scope = payload['explanation_scope']
+            assert scope['panel_count'] == len(payload['complete_panel']) == 4
+            assert scope['batch_count'] == len(scope['draft_ids']) == 2
+            assert set(payload['selected_ids']) <= set(scope['draft_ids'])
+            if kind == 'explain':
+                explanations.append(scope['batch_number'])
         if kind == 'audit':
             audited.extend(payload['selected_ids'])
             other = next(item['id'] for item in payload['complete_panel'] if item['id'] not in payload['selected_ids'])
@@ -766,6 +972,7 @@ def test_each_explanation_batch_owns_its_fields_when_auditor_repeats_other_membe
     _, _, receipt = run(pool(4), tmp_path, {'candidate_limit': 4})
     assert receipt['status'] == 'completed'
     assert sorted(audited) == sorted(receipt['selected_ids'])
+    assert explanations == [1, 2]
 
 
 @pytest.mark.parametrize('pointer', ['panel_order', '/panel_order', '/complete_panel/0/panel_order'])
@@ -1111,3 +1318,136 @@ def test_empty_model_recommendation_is_preserved_when_reopened(tmp_path, monkeyp
     monkeypatch.setattr(review, '_model_call', lambda *a: pytest.fail('Reuse the empty recommendation'))
     selected, _, again = run(rows, tmp_path, {'candidate_limit': 2})
     assert not selected and again['status'] == 'completed'
+
+
+def test_fit_all_paths_in_one_comparison_before_splitting_into_smaller_tables(tmp_path, fake_model, monkeypatch):
+    from aso_agents.shortlist_evidence import _leaves, nested_packet, screening_packet
+
+    rows = pool(6)
+    for index, row in enumerate(rows):
+        row["repeat/context~" * 5] = {f"measurement_{j}": index + j for j in range(75)}
+        if index % 2:
+            row["optional"] = None if index == 1 else [0.0, False, 3.678912345]
+    catalog = evidence_catalog(rows)
+    batch = list(catalog.values())
+    before = deepcopy(batch)
+
+    def size(value):
+        return len(json.dumps(value, separators=(",", ":")))
+
+    def table(items):
+        return screening_packet(items, include_provenance=True, local_ids=False)
+
+    cap = max(size(nested_packet(batch)), size(table(batch[:3])), size(table(batch[3:])))
+    assert size(table(batch)) > cap
+    monkeypatch.setattr(review, "MAX_PACKET_CHARACTERS", cap)
+    order, _, levels = review._rank_detailed(catalog, {}, tmp_path, {})
+    assert set(order) == set(catalog)
+    assert len(levels) == 1
+    call, = [args[1] for args in fake_model if args[0] == "rank"]
+    packet = call["evidence"]
+    assert call["review_scope"]["is_final_comparison"]
+    assert size(packet) <= cap and packet["ids"] == list(catalog)
+    shared = {k: v for k, v in _leaves(packet["shared_facts"]) if k}
+    for item in packet["candidate_facts"]:
+        local = {k: v for k, v in _leaves(item["facts"]) if k}
+        actual = json.dumps({**shared, **local}, sort_keys=True)
+        assert actual == json.dumps(catalog[item["id"]]["facts"], sort_keys=True)
+    assert batch == before
+
+
+def test_small_comparison_keeps_its_existing_input_and_cache_key(tmp_path, fake_model):
+    from aso_agents.shortlist_evidence import screening_packet
+
+    catalog = evidence_catalog(pool(4))
+    review._rank_detailed(catalog, {}, tmp_path, {})
+    expected = screening_packet(list(catalog.values()), include_provenance=True, local_ids=False)
+    assert [args[1]["evidence"] for args in fake_model if args[0] == "rank"] == [expected]
+    review._rank_detailed(catalog, {}, tmp_path, {})
+    assert len(fake_model) == 1
+
+
+@pytest.mark.parametrize("parent_first", [False, True])
+@pytest.mark.parametrize("parent", [None, 0, [], {"recorded": True}])
+def test_nested_comparison_preserves_a_value_and_its_subfields(parent_first, parent):
+    from aso_agents.shortlist_evidence import nested_packet
+
+    paths = [("/fields/original~1label", parent), ("/fields/original~1label/0", False)]
+    if not parent_first:
+        paths.reverse()
+    entries = [{"id": "a", "facts": dict(paths)}, {"id": "b", "facts": {"/fields/separate": 1}}]
+    original = deepcopy(entries)
+    packet = nested_packet(entries)
+    node = packet["path_index"]["fields"]["original/label"]
+    assert isinstance(node, list) and len(node) == 2
+    for name, expected in ((node[0], parent), (node[1]["0"], False)):
+        data = packet["fact_values"][name]
+        assert data["available_for"] == [0]
+        assert json.dumps(data["values_in_id_order"][0]) == json.dumps(expected)
+    assert entries == original
+
+
+def test_shared_prefix_collision_does_not_change_the_value_for_other_rows():
+    from aso_agents.shortlist_evidence import nested_packet
+
+    rows = [{"id": "a", "facts": {"/check": {}, "/check/present": 1}},
+            {"id": "b", "facts": {"/check": {}}}]
+    untouched = deepcopy(rows)
+    packet = nested_packet(rows)
+    common, descendants = packet["path_index"]["check"]
+    assert packet["fact_values"][common]["shared"] == {}
+    assert packet["fact_values"][descendants["present"]]["available_for"] == [0]
+    assert rows == untouched
+
+
+def test_reuse_one_path_index_before_splitting_a_large_comparison(tmp_path, fake_model, monkeypatch):
+    from aso_agents.shortlist_evidence import indexed_packet, nested_packet, screening_packet
+
+    # Many changing measurements have exactly the same labels in every record.
+    # A nested layout still repeats each label for every ID.
+    entries = []
+    for i in range(12):
+        facts = {f"/context/measurements/recorded_value_{j}": j + i for j in range(50)}
+        if i % 2 == 0:
+            facts["/metric~1a/~0key"] = None if i == 0 else False
+        facts["/variant"] = 0.0 if i == 3 else 0
+        entries.append({"id": f"row_{i}", "eligible": True, "facts": facts})
+    original = deepcopy(entries)
+
+    def size(packet):
+        return len(json.dumps(packet, separators=(",", ":")))
+
+    indexed = indexed_packet(entries)
+    cap = size(indexed)
+    assert size(screening_packet(entries, include_provenance=True, local_ids=False)) > cap
+    assert size(nested_packet(entries)) > cap
+    monkeypatch.setattr(review, "MAX_PACKET_CHARACTERS", cap)
+    catalog = {row["id"]: row for row in entries}
+    order, _, levels = review._rank_detailed(catalog, {}, tmp_path, {})
+    assert set(order) == set(catalog)
+    assert len(levels) == 1
+    call, = [args[1] for args in fake_model if args[0] == "rank"]
+    assert call["review_scope"]["is_final_comparison"] and call["evidence"] == indexed
+    data = indexed["fact_values"][indexed["path_index"]["metric/a"]["~key"]]
+    assert data["available_for"] == [0, 2, 4, 6, 8, 10]
+    assert data["shared"] is False and data["overrides"] == {"0": None}
+    variant = indexed["fact_values"][indexed["path_index"]["variant"]]
+    assert type(variant["shared"]) is int and type(variant["overrides"]["3"]) is float
+    assert entries == original
+
+
+def test_split_when_no_detailed_representation_fits(monkeypatch):
+    from aso_agents.shortlist_evidence import indexed_packet, nested_packet, screening_packet
+
+    entries = [{"id": str(i), "facts": {"/data": str(i) * 2000}} for i in range(4)]
+    cap = 6000
+    monkeypatch.setattr(review, "MAX_PACKET_CHARACTERS", cap)
+
+    def size(packet):
+        return len(json.dumps(packet, separators=(",", ":")))
+
+    table = screening_packet(entries, include_provenance=True, local_ids=False)
+    assert all(size(packet) > cap for packet in [table, nested_packet(entries), indexed_packet(entries)])
+    groups = review._batches(entries, packet_builder=review._ranking_packet)
+    assert groups == [entries[:2], entries[2:]]
+    assert all(size(review._ranking_packet(group)) <= cap for group in groups)

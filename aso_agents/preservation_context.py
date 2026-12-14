@@ -2,6 +2,57 @@
 from copy import deepcopy
 
 
+def product_goals(objectives, current, selected, pending):
+    """Give a local transcript lookup the other requested outcomes, without assigning names by order."""
+    actions = {}
+    for item in objectives:
+        if not isinstance(item, dict) or item.get('objective_scope') not in (
+            'specific_transcript', 'specific_isoform'
+        ):
+            continue
+        name = item.get('isoform_label')
+        if not isinstance(name, str) or not name.strip():
+            continue
+        preserve = item.get('resolution_purpose') == 'preservation_reference'
+        action = 'preserve' if preserve else item.get('desired_abundance')
+        if action not in ('decrease', 'increase', 'preserve'):
+            continue
+        name = name.strip()
+        if name in actions and actions[name] != action:
+            return []
+        actions[name] = action
+    if current not in actions or len(set(actions.values())) < 2:
+        return []
+    proposals = {item['isoform_label']: item.get('suggested_transcript_id') for item in pending}
+    comparisons = []
+    for label, action in sorted(actions.items()):
+        row = {'isoform_label': label, 'action': action}
+        record = selected.get(label) or {}
+        assigned = record.get('versioned_id') or record.get('transcript_id')
+        if assigned:
+            row['assigned_transcript'] = assigned
+        elif proposals.get(label):
+            row['proposed_transcript'] = proposals[label]
+        comparisons.append(row)
+    return comparisons
+
+
+def shared_accession_labels(comparisons, current, identifier):
+    """Flag a shared base ID without equating versions or requiring separate IDs."""
+    def base(value):
+        return str(value or '').strip().partition('.')[0].upper()
+
+    accession = base(identifier)
+    action = next((r['action'] for r in comparisons if r['isoform_label'] == current), None)
+    if not action or not accession:
+        return []
+    return [
+        row['isoform_label'] for row in comparisons
+        if row['action'] != action
+        and base(row.get('assigned_transcript') or row.get('proposed_transcript')) == accession
+    ]
+
+
 def preservation_resolution_objectives(goal):
     objectives = []
     gene = str(goal.get('gene_symbol') or '').casefold()

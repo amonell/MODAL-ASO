@@ -10,6 +10,8 @@ import math
 from copy import deepcopy
 from pathlib import Path
 
+from aso_agents.delimited_tables import open_table
+
 
 def _workbook_report_table(path, sheet_name, header_row):
     """Read an explicitly identified rectangular sheet without evaluating formulas."""
@@ -177,7 +179,7 @@ def _replace_candidate_tables_with_marker(text, marker, source_row_count):
 
 def _validate_eligibility_reason_columns(path):
     """A reason for failure cannot accompany an observed pass or unknown result."""
-    with path.open(newline="", encoding="utf-8-sig") as handle:
+    with open_table(path) as handle:
         reader = csv.DictReader(handle, delimiter="\t" if path.suffix.lower() == ".tsv" else ",")
         if not {"eligibility", "fail_reasons"}.issubset(reader.fieldnames or []):
             return
@@ -224,7 +226,7 @@ def _validate_selection_report_views(texts, export_tables):
     """
     candidates = []
     for path in export_tables.values():
-        with path.open(newline="", encoding="utf-8-sig") as handle:
+        with open_table(path) as handle:
             rows = list(csv.DictReader(handle, delimiter="\t" if path.suffix.lower() == ".tsv" else ","))
         if rows and {"id", "set", "rank"}.issubset(rows[0]):
             keys = [(row["id"], row["set"]) for row in rows]
@@ -287,7 +289,7 @@ def _canonicalize_selection_report_views(texts, export_tables):
     """
     candidates = []
     for path in export_tables.values():
-        with path.open(newline="", encoding="utf-8-sig") as handle:
+        with open_table(path) as handle:
             rows = list(csv.DictReader(handle, delimiter="\t" if path.suffix.lower() == ".tsv" else ","))
         if rows and {"id", "set", "rank"}.issubset(rows[0]):
             keys = [(row["id"], row["set"]) for row in rows]
@@ -467,11 +469,11 @@ def render_report_tables(result, required_outputs, summary_path, *, required=Fal
     canonicalization = None
     if len(source_tables) == 1 and not export_tables and not workbook_sources and not computed_tables:
         source = Path(source_tables[0]).resolve()
-        with source.open(newline="", encoding="utf-8-sig") as handle:
+        with open_table(source) as handle:
             reader = csv.DictReader(handle, delimiter="\t" if source.suffix.lower() == ".tsv" else ",")
             fields = reader.fieldnames or []
             source_row_count = sum(1 for _ in reader)
-        preferred = ("candidate", "antisense_5to3", "target_5to3", "sequence",
+        preferred = ("candidate", "recommendation_order", "recommendation_review_status", "antisense_5to3", "target_5to3", "sequence",
                      "transcript_accession", "transcript_cdna_start", "transcript_cdna_end",
                      "exon_ordinal", "complete_coding_exon_site",
                      "genomic_chrom", "genomic_start_1based", "genomic_end_1based",
@@ -494,7 +496,8 @@ def render_report_tables(result, required_outputs, summary_path, *, required=Fal
             raise _unbound_markdown_table_error(texts)
         views = [{"id": view_id, "source_path": str(source),
                   "columns": columns,
-                  "rank_column": "native_rank" if "native_rank" in fields else "rank" if "rank" in fields else None,
+                  "rank_column": next((name for name in ("recommendation_order", "native_rank", "rank")
+                                       if name in fields), None),
                   "preview_limit": None}]
         declaration_path = "canonical_native_source"
         canonicalization = {"source_path": str(source),
@@ -570,7 +573,7 @@ def render_report_tables(result, required_outputs, summary_path, *, required=Fal
         originals = dict(texts)
     source_data = {}
     for source_key, source_path in tables.items():
-        with source_path.open(newline="", encoding="utf-8-sig") as handle:
+        with open_table(source_path) as handle:
             reader = csv.DictReader(handle, delimiter="\t" if source_path.suffix.lower() == ".tsv" else ",")
             source_data[source_key] = (reader.fieldnames or [], list(reader))
     source_data.update(workbook_sources)

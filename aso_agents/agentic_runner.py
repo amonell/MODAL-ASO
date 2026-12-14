@@ -12,13 +12,18 @@ from typing import Any, Callable, Dict, Iterator, Optional
 
 from agents import Runner
 from .chemistry_contracts import UnsupportedChemistryError
+from .provider_recovery import ProviderInterruption, interruptible_turn
 
 from .pipeline_controller_agent import pipeline_controller_agent
 from .pipeline_tools import (
     _derive_next_actions,
     _event,
+    _is_execution_tool_name,
     _load_state,
+    _record_clarification,
     _state_path_to_obj,
+    read_run_state,
+    request_clarification,
     submit_clarification_answers,
 )
 
@@ -260,6 +265,21 @@ def _canonical_state_path(value: Any) -> Optional[str]:
     return str(_state_path_to_obj(value.strip()))
 
 
+def _execute_tool(tool, name, arguments):
+    """Route an unsupported requirement to the user through either dispatch path."""
+    try:
+        return tool(**arguments)
+    except UnsupportedChemistryError as exc:
+        if not _is_execution_tool_name(name):
+            raise
+        return _record_clarification(
+            str(_live_state_path(arguments["state_path"])), from_execution=True,
+            questions=[f"{exc.reason} Which chemistry or design requirement would you like to change?"],
+            reason=exc.reason, context=exc.reason,
+            clarification_kind="goal_intake", restart_stage="intake",
+        )
+
+
 class _RunController:
     """Bind every model-dispatched tool and its trace to this invocation's state."""
 
@@ -267,31 +287,100 @@ class _RunController:
         self.path = _live_state_path(state_path)
         self.agent = copy(pipeline_controller_agent)
         self.agent.tools = [self._bind(tool) for tool in pipeline_controller_agent.tools]
+        self.agent.final_output_from_tool = self._verified_terminal
+
+    def planning_context(self) -> Dict[str, Any]:
+        """Use the public controller view of the current state, never the raw run file."""
+        try:
+            view = read_run_state(str(_live_state_path(self.path)))
+        except ProviderInterruption:
+            raise
+        except (OSError, ValueError, KeyError, TypeError):
+            # Keep a successful operation intact if the supplementary read
+            # fails. The controller still has its explicit state tool.
+            return {}
+        if view.get("status") != "ok" or not isinstance(view.get("planning"), dict):
+            return {}
+        return {"planning": view["planning"], "controller_state": view.get("state")}
+
+    def _verified_terminal(self, name: str, result: Any) -> Optional[str]:
+        """Return a saved question to the caller or a verified final result."""
+        if not isinstance(result, dict) or result.get("status") not in ("ok", "needs_user_input"):
+            return None
+        plan = result.get("planning")
+        asking = (
+            result.get("needs_user_input") is True or result.get("status") == "needs_user_input"
+            or (isinstance(plan, dict) and plan.get("terminal_status") == "needs_user_input")
+        )
+        completed = (
+            name == "finalize_run_state" and result.get("status") == "ok"
+            and result.get("terminal_status") == "run_complete"
+        )
+        if not (asking or completed):
+            return None
+        path = _live_state_path(self.path)
+        if _canonical_state_path(result.get("state_path")) != str(path):
+            return None
+        saved = _infer_status_from_state(path)
+        if asking:
+            # A tool can pause one part of a composite request while other
+            # tasks remain runnable. Only the saved run-level plan can stop it.
+            if (saved.get("status") != "needs_user_input" or not saved.get("pending_questions")
+                    or (saved.get("planning") or {}).get("terminal_status") != "needs_user_input"):
+                return None
+            return json.dumps({
+                "status": "needs_user_input", "terminal_status": "needs_user_input",
+                "state_path": str(path), "pending_questions": saved["pending_questions"],
+                "stop_reason": saved["planning"].get("stop_reason"),
+            }, ensure_ascii=False)
+        integrity = saved.get("integrity")
+        if (saved.get("status") != "run_complete" or saved.get("state_status") != "completed"
+                or saved.get("state_phase") != "pipeline_complete" or saved.get("pending_questions")
+                or not isinstance(integrity, dict) or integrity.get("ok") is not True
+                or integrity.get("blocking_errors")):
+            return None
+        # The caller rereads the canonical record for paths, planning, review
+        # status, integrity and warnings, just as for a model-written reply.
+        return json.dumps({
+            "status": "run_complete", "terminal_status": "run_complete",
+            "completion_source": "verified_run_state", "state_path": str(path),
+            "run_dir": saved.get("run_dir"),
+            "stop_reason": (saved.get("planning") or {}).get("stop_reason") or "integrity_ok",
+        }, ensure_ascii=False)
 
     def _bind(self, tool: Callable[..., Dict[str, Any]]) -> Callable[..., Dict[str, Any]]:
         signature = inspect.signature(tool)
         if "state_path" not in signature.parameters:
             return tool
+        # An old automatic runner record may still exist after an interruption.
+        # The model can request a saved question, never supply its content.
+        bound = set(signature.parameters) if tool is request_clarification else {"state_path"}
 
         @wraps(tool)
         def invoke(**arguments: Any) -> Dict[str, Any]:
             current = _live_state_path(self.path)
+            for key in bound:
+                arguments.pop(key, None)
             arguments["state_path"] = str(current)
-            result = tool(**arguments)
+            result = _execute_tool(tool, tool.__name__, arguments)
             # A host tool may move a legacy state into its managed run folder.
             if not current.exists() and isinstance(result, dict) and result.get("state_path"):
                 self.path = _live_state_path(result["state_path"])
+            if (isinstance(result, dict) and result.get("status") == "ok"
+                    and "planning" not in result and "controller_state" not in result
+                    and tool.__name__ not in {"read_run_state", "finalize_run_state"}):
+                result = {**result, **self.planning_context()}
             return result
 
         invoke.__signature__ = signature.replace(parameters=[
-            param for name, param in signature.parameters.items() if name != "state_path"
+            param for name, param in signature.parameters.items() if name not in bound
         ])
         schema = getattr(tool, "_tool_parameters_schema", None)
         if schema is not None:
             invoke._tool_parameters_schema = {
                 **schema,
-                "properties": {key: value for key, value in schema["properties"].items() if key != "state_path"},
-                "required": [key for key in schema.get("required", []) if key != "state_path"],
+                "properties": {key: value for key, value in schema["properties"].items() if key not in bound},
+                "required": [key for key in schema.get("required", []) if key not in bound],
             }
         return invoke
 
@@ -322,7 +411,7 @@ def _infer_status_from_state(state_path: Path) -> Dict[str, Any]:
                 if bool(exists.get(key))
             }
     planning = payload.get("planning")
-    from .recommendation_status import completion_review
+    from .recommendation_status import completion_review, unfulfilled_panel_notice
     recommendation_review = completion_review(run_dir, response.get('artifacts'))
     if recommendation_review:
         response['recommendation_review'] = recommendation_review
@@ -371,12 +460,17 @@ def _infer_status_from_state(state_path: Path) -> Dict[str, Any]:
         if reason:
             response["reason"] = reason
         return response
-    if planning_terminal == "fatal":
+    def failure(error):
         response["status"] = "fatal"
-        response["error"] = payload.get("last_error") or "controller_failed"
+        response["error"] = error or "controller_failed"
         if isinstance(payload.get("integrity"), dict):
             response["integrity"] = payload.get("integrity")
+        if message := unfulfilled_panel_notice(response):
+            response["error"] = {**response["error"], "message": message}
         return response
+
+    if planning_terminal == "fatal":
+        return failure(payload.get("last_error"))
     if planning_terminal == "run_complete":
         response["status"] = "run_complete"
         if isinstance(payload.get("integrity"), dict):
@@ -390,20 +484,14 @@ def _infer_status_from_state(state_path: Path) -> Dict[str, Any]:
         if integrity is not None:
             response["integrity"] = integrity
             if integrity.get("ok") is False:
-                response["status"] = "fatal"
-                response["error"] = {"kind": "integrity_check_failed", "blocking_errors": integrity.get("blocking_errors") or []}
-                return response
+                return failure({"kind": "integrity_check_failed", "blocking_errors": integrity.get("blocking_errors") or []})
         response["status"] = "run_complete"
         return response
     if state_status in {"intake_partial", "needs_user_input", "awaiting_user_input"}:
         response["status"] = "needs_user_input"
         return response
     if state_status in {"failed", "resolution_failed", "pipeline_failed", "intake_failed"}:
-        response["status"] = "fatal"
-        response["error"] = payload.get("last_error") or "controller_failed"
-        if isinstance(payload.get("integrity"), dict):
-            response["integrity"] = payload.get("integrity")
-        return response
+        return failure(payload.get("last_error"))
     if state_status in {"initialized", "intake_ready", "resolution_ready"}:
         response["status"] = "in_progress"
         return response
@@ -434,6 +522,22 @@ def _first_deterministic_action(planning: Dict[str, Any]) -> Optional[Dict[str, 
             continue
         return item
     return None
+
+
+def _provider_pause(state_path: Path, exc: ProviderInterruption, tool: str = "") -> Dict[str, Any]:
+    # Keep the last durable planning state. Advancing it or assigning a stage
+    # failure here would consume a scientific repair attempt on an empty turn.
+    live_path = _live_state_path(state_path)
+    if tool:
+        _mark_deterministic_tool_finished(live_path, tool, "interrupted")
+    result = _infer_status_from_state(live_path)
+    interruption = {"kind": "provider_interruption", "reason": exc.reason, "message": str(exc)}
+    if exc.pause_batch:
+        interruption["pause_batch"] = True
+    if tool:
+        interruption["tool"] = tool
+    result.update(status="interrupted", state_path=str(live_path), interruption=interruption)
+    return result
 
 
 def _run_planned_next_action_once(
@@ -474,8 +578,10 @@ def _run_planned_next_action_once(
     })
     tool_result: Any = {"status": "interrupted"}
     try:
-        with _termination_signal_guard():
-            tool_result = tool(**arguments)
+        with _termination_signal_guard(), interruptible_turn():
+            tool_result = _execute_tool(tool, tool_name, arguments)
+    except ProviderInterruption as exc:
+        return _provider_pause(state_path, exc, tool_name)
     except KeyboardInterrupt:
         live_path = _live_state_path(state_path)
         _mark_deterministic_tool_failed(
@@ -494,14 +600,6 @@ def _run_planned_next_action_once(
             message=f"controller received signal {exc.signum}",
         )
         raise KeyboardInterrupt(f"controller received signal {exc.signum}") from exc
-    except UnsupportedChemistryError as exc:
-        live_path = _live_state_path(state_path)
-        tool_result = tool_module.request_clarification(
-            state_path=str(live_path),
-            questions=["The requested chemistry cannot be used with these design requirements. "
-                       "Which chemistry or design requirement would you like to change?"],
-            reason=exc.reason, context=exc.reason,
-            clarification_kind="goal_intake", restart_stage="intake")
     except Exception as exc:
         live_path = _live_state_path(state_path)
         tool_result = {"status": "error", "error": str(exc)}
@@ -662,9 +760,16 @@ def run_agentic_pipeline(
         submit_result = submit_clarification_answers(
             state_path=existing_state_path_resolved,
             answers=clarification_answers,
+            from_caller=True,
             answer_summary=(clarification_answer_summary or "").strip(),
         )
         submit_status = str(submit_result.get("status") or "").strip().lower()
+        if submit_status == "needs_user_input":
+            return {
+                **_infer_status_from_state(Path(existing_state_path_resolved)),
+                **submit_result,
+                "state_path": existing_state_path_resolved,
+            }
         if submit_status != "ok":
             return {
                 "status": "fatal",
@@ -674,34 +779,6 @@ def run_agentic_pipeline(
                 },
                 "state_path": existing_state_path_resolved,
             }
-        # This path is entered only with answers supplied by the embedding host.
-        # Controller tool calls use submit_clarification_answers directly and
-        # must not acquire user-evidence provenance by answering themselves.
-        def _mark_external_answers(state: Dict[str, Any]) -> None:
-            clarification = state.get("clarification")
-            if isinstance(clarification, dict):
-                clarification["answer_source"] = "external_user"
-            history = state.get("clarification_history")
-            if isinstance(history, list) and history and isinstance(history[-1], dict):
-                history[-1]["answer_source"] = "external_user"
-
-        _mutate_runner_state(
-            Path(existing_state_path_resolved),
-            "external_clarification_provenance",
-            _mark_external_answers,
-        )
-        try:
-            marked = _load_state(str(_live_state_path(existing_state_path_resolved)))
-        except Exception:
-            marked = {}
-        if (marked.get("clarification") or {}).get("answer_source") != "external_user":
-            return {
-                "status": "fatal",
-                "error": {"kind": "external_clarification_provenance_not_recorded"},
-                "state_path": existing_state_path_resolved,
-            }
-        # Prevent the controller from re-submitting the same answers.
-        clarification_answers = None
         if not clarification_answer_summary:
             clarification_answer_summary = "Clarification answers were pre-applied by runner."
 
@@ -719,8 +796,6 @@ def run_agentic_pipeline(
     }
     if existing_state_path_resolved:
         controller_input["existing_state_path"] = existing_state_path_resolved
-    if isinstance(clarification_answers, list) and clarification_answers:
-        controller_input["clarification_answers"] = clarification_answers
     if clarification_answer_summary:
         controller_input["clarification_answer_summary"] = clarification_answer_summary
 
@@ -734,12 +809,17 @@ def run_agentic_pipeline(
             return deterministic
 
     controller = _RunController(existing_state_path_resolved)
-    run_result = Runner._run_sync(
-        controller.agent,
-        input=json.dumps(controller_input, ensure_ascii=False),
-        max_steps=max_steps,
-        event_callback=event_callback,
-    )
+    try:
+        with interruptible_turn():
+            controller_input.update(controller.planning_context())
+            run_result = Runner._run_sync(
+                controller.agent,
+                input=json.dumps(controller_input, ensure_ascii=False),
+                max_steps=max_steps,
+                event_callback=event_callback,
+            )
+    except ProviderInterruption as exc:
+        return _provider_pause(controller.path, exc)
     parsed = _parse_json_object(run_result.final_output)
     parsed.setdefault("controller_agent", pipeline_controller_agent.name)
     parsed.setdefault("controller_steps", len(run_result.responses or []))

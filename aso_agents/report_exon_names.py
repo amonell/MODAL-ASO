@@ -1,8 +1,47 @@
 """Offline, reference-bound exon naming for every report projection."""
 from .curated_exon_nomenclature import reference_context, reference_fingerprint, verified_mapping_for_entry
 import html
+import re
 from copy import deepcopy
 from urllib.parse import urlsplit
+
+
+def shortlist_exon_notes(goal):
+    """Put each resolved label beside its physical location, once per reference."""
+    from .exon_nomenclature_context import confirmed_exon_assignments, resolved_exon_requests
+
+    if not (goal or {}).get("isoform_transcripts"):
+        return []
+    features = resolved_exon_requests(goal)
+    confirmed = set()
+    if any(item.get("ordinal_confirmation_quote") for item in features):
+        confirmed = {(item["label"], item["transcript"], item["ordinal"], item["chrom"],
+                      item["start"], item["end"]) for item in confirmed_exon_assignments(goal)}
+    notes = []
+    for item in features:
+        if (item.get("identity_conflict") or item.get("coordinate_system") != "genomic_1based_inclusive"
+                or item.get("status") not in {"explicit_transcript_ordinal", "verified_biological_label",
+                                              "verified_structural_event", "explicit_feature_coordinates"}):
+            continue
+        label = item.get("requested_exon_label")
+        transcript = item.get("reference_transcript_id")
+        chrom = item.get("chrom")
+        ordinal, start, end = (item.get(k) for k in ("resolved_transcript_ordinal", "start", "end"))
+        if (not all(type(n) is int and n > 0 for n in (ordinal, start, end)) or end < start
+                or not all(isinstance(v, str) and re.fullmatch(r"[\w.-]+", v) for v in (transcript, chrom))):
+            continue
+        place = f"{transcript} ({chrom}:{start}–{end}, 1-based inclusive)"
+        if label is None:
+            note = f"Transcript ordinal {ordinal} on {place}."
+        elif type(label) in (int, str) and re.fullmatch(r"[\w.-]+", str(label)):
+            kind = ("confirmed" if (str(label), transcript, ordinal, chrom, start, end) in confirmed
+                    else "transcript")
+            note = f"Requested exon {label} corresponds to {kind} ordinal {ordinal} on {place}."
+        else:
+            continue
+        if note not in notes:
+            notes.append(note)
+    return notes
 
 
 def ordinal_word(value):

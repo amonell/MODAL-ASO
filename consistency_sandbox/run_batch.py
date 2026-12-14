@@ -34,7 +34,7 @@ def read_prompt(path):
     return path.read_bytes().decode("utf-8")
 
 
-def worker(run_dir, case, data_dir):
+def worker(run_dir, case, data_dir, *, scripted_reply=None):
     sys.path.insert(0, str(REPO))
     from aso_agents.cli import _run
 
@@ -51,7 +51,9 @@ def worker(run_dir, case, data_dir):
                               question, flags=re.IGNORECASE)
         )
         answer = read_prompt(run_dir / "reply.txt") if replay else None
-        reply_used = reply_used or bool(replay)
+        if scripted_reply and question and not reply_used and re.search(scripted_reply["match"], question, re.I):
+            answer = scripted_reply["text"]
+        reply_used = reply_used or answer is not None
         with (run_dir / "clarifications.jsonl").open("a", encoding="utf-8") as log:
             log.write(json.dumps({"questions": questions, "context": context, "reply": answer},
                                  default=str) + "\n")
@@ -98,6 +100,10 @@ def main():
     reply = read_prompt(SANDBOX / "prompts" / "mef2c_reply.txt") if "mef2c" in cases else None
     env = os.environ.copy()
     env["MODAL_ASO_SKIP_RUNTIME_INSTALL"] = "1"
+    sys.path.insert(0, str(REPO))
+    from aso_agents.llm_provider import get_provider_config
+    from aso_agents.model_defaults import DEFAULT_MODEL
+    provider = get_provider_config(env, require_credentials=False)
     batch.mkdir(parents=True)
     revision = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO,
                               capture_output=True, text=True, check=True).stdout.strip()
@@ -107,6 +113,7 @@ def main():
         "batch_id": batch_id, "plan": plan, "git_revision": revision,
         "git_status": working_tree, "python": sys.executable, "python_version": platform.python_version(),
         "platform": platform.platform(), "run_flags": RUN_FLAGS, "data_dir": data_dir,
+        "controller_model": {"provider": provider.name, "model": provider.resolve_model(DEFAULT_MODEL)},
         "model_environment": {key: env[key] for key in RECORDED_SETTINGS if key in env},
     })
     incomplete = 0

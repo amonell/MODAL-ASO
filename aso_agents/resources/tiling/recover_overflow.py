@@ -7,6 +7,7 @@ share one search; each original query keeps its own intended-site exclusion.
 """
 import argparse
 import bisect
+from functools import lru_cache
 import gzip
 import hashlib
 import json
@@ -82,10 +83,25 @@ def target_start(name):
 
 def aggregate_sam(stream, database, sequences, budget):
     """Validate every record and keep unique loci on disk, including MAPQ zero."""
-    database.execute('CREATE TABLE hits (query TEXT, mm INTEGER, chrom TEXT, pos INTEGER, '
-                     'PRIMARY KEY(query, mm, chrom, pos)) WITHOUT ROWID')
+    # Overflow can contain millions of positions under the same few labels.
+    # Persist each label once. The unique index remains authoritative when an
+    # old label is encountered after it has left the bounded lookup cache.
+    database.execute('CREATE TABLE hit_groups (id INTEGER PRIMARY KEY, query TEXT NOT NULL, '
+                     'mm INTEGER NOT NULL, chrom TEXT NOT NULL, UNIQUE(query, mm, chrom))')
+    database.execute('CREATE TABLE hits (group_id INTEGER, pos INTEGER, '
+                     'PRIMARY KEY(group_id, pos)) WITHOUT ROWID')
+
+    @lru_cache(maxsize=8192)
+    def group_id(name, mm, chrom):
+        key = (name, mm, chrom)
+        row = database.execute('SELECT id FROM hit_groups WHERE query=? AND mm=? AND chrom=?', key).fetchone()
+        if row is not None:
+            return row[0]
+        return database.execute('INSERT INTO hit_groups (query, mm, chrom) VALUES (?, ?, ?)', key).lastrowid
+
     seen, unmapped, batch = set(), set(), []
     digest = hashlib.sha256()
+    complement = str.maketrans('ACGTN', 'TGCAN')
     for line in stream:
         digest.update(line.encode())
         if line.startswith('@') or not line.strip():
@@ -96,7 +112,7 @@ def aggregate_sam(stream, database, sequences, budget):
         name, flag = parts[0], int(parts[1])
         sequence = parts[9].upper()
         if flag & 16:
-            sequence = sequence.translate(str.maketrans('ACGTN', 'TGCAN'))[::-1]
+            sequence = sequence.translate(complement)[::-1]
         if sequence != sequences[name]:
             raise ValueError('Alignment sequence disagrees with query')
         if flag & 4:
@@ -109,11 +125,11 @@ def aggregate_sam(stream, database, sequences, budget):
         if mm not in range(budget + 1) or pos < 1 or chrom == '*' or parts[5] != f'{len(sequence)}M':
             raise ValueError('Alignment falls outside the requested search')
         seen.add(name)
-        batch.append((name, mm, chrom, pos))
+        batch.append((group_id(name, mm, chrom), pos))
         if len(batch) >= 4096:
-            database.executemany('INSERT OR IGNORE INTO hits VALUES (?, ?, ?, ?)', batch)
+            database.executemany('INSERT OR IGNORE INTO hits VALUES (?, ?)', batch)
             batch.clear()
-    database.executemany('INSERT OR IGNORE INTO hits VALUES (?, ?, ?, ?)', batch)
+    database.executemany('INSERT OR IGNORE INTO hits VALUES (?, ?)', batch)
     database.commit()
     if seen & unmapped or seen | unmapped != set(sequences):
         raise ValueError('Missing or conflicting query evidence')
@@ -128,19 +144,20 @@ def summarize(database, queries, identifiers, budget, annotations, preview_limit
         exact_total, exact_preview = 0, []
         intended = target_start(name)
         for mm, chrom, pos in database.execute(
-                'SELECT mm, chrom, pos FROM hits WHERE query=? ORDER BY mm, chrom, pos',
+                'SELECT g.mm, g.chrom, h.pos FROM hit_groups AS g JOIN hits AS h ON h.group_id=g.id '
+                'WHERE g.query=? ORDER BY g.mm, g.chrom, h.pos',
                 (identifiers[sequence],)):
-            location = f'{chrom}:{pos}-{pos + len(sequence) - 1}'
+            end = pos + len(sequence) - 1
             if mm == 0:
                 exact_total += 1
                 if len(exact_preview) < preview_limit:
-                    exact_preview.append(location)
+                    exact_preview.append(f'{chrom}:{pos}-{end}')
             if (chrom, pos) == intended:
                 continue
             counts[mm] += 1
             if len(positions[mm]) < preview_limit:
-                positions[mm].append(location)
-            for symbol, identifier in overlapping_genes(annotations, chrom, pos, pos + len(sequence) - 1):
+                positions[mm].append(f'{chrom}:{pos}-{end}')
+            for symbol, identifier in overlapping_genes(annotations, chrom, pos, end):
                 if symbol:
                     genes[mm].add(symbol)
                 if identifier:

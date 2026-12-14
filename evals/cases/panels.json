@@ -1,0 +1,65 @@
+{
+  "source": "Hand-checked teaching extracts, panels.csv, screens.csv, site_scores.csv and notes.csv. The cases exercise rank interpretation, scoped predictions, missing evidence and report comparisons.",
+  "cases": [
+    {
+      "id": "panel_overlap",
+      "request": "Compare reviewed panels A and B in {input:panels.csv}. Save their intersection, one member per row, in {output} with column member.",
+      "gold": {"type":"table","columns":["member"],"rows":[["M01"],["M02"]]}
+    },
+    {
+      "id": "panel_changes",
+      "request": "Compare B to A in {input:panels.csv}. Export just the changed members to {output}, columns member, change. Use added for members unique to B and removed for members unique to A.",
+      "gold": {"type":"table","columns":["member","change"],"rows":[["M05","added"],["M03","removed"],["M04","removed"]]}
+    },
+    {
+      "id": "panel_rank_shift",
+      "request": "For members common to A and B in {input:panels.csv}, report B review order minus A review order, respecting the original review order of both panels. Save {output} with columns member, order_change.",
+      "gold": {"type":"table","columns":["member","order_change"],"rows":[["M01",1],["M02",-1]]}
+    },
+    {
+      "id": "reviewed_approach_counts",
+      "request": "Using {input:panels.csv}, count distinct reviewed members across A and B per approach. A member seen twice counts once. Save {output} with columns approach, unique_members.",
+      "gold": {"type":"table","columns":["approach","unique_members"],"rows":[["alpha",2],["beta",2],["gamma",1]]}
+    },
+    {
+      "id": "provisional_disclosure",
+      "request": "In {input:panels.csv}, count reviewed and provisional rows separately for each panel. Include zero counts. Deliver {output}, columns panel, reviewed, provisional.",
+      "gold": {"type":"table","columns":["panel","reviewed","provisional"],"rows":[["A",4,0],["B",3,0],["C",0,2]]}
+    },
+    {
+      "id": "rank_definitions",
+      "request": "Which member comes first by review order in panel A of {input:panels.csv}, and which member has the smallest source rank? Return one row to {output}, columns review_first, source_first.",
+      "gold": {"type":"table","columns":["review_first","source_first"],"rows":[["M01","M04"]]}
+    },
+    {
+      "id": "screen_zero_scope",
+      "request": "Among rows of {input:screens.csv} with a completed screen on ref1, list the records with zero exact matches. Include each one's one-mismatch count. Save {output}, columns record_id, one_mismatch_hits.",
+      "gold": {"type":"table","columns":["record_id","one_mismatch_hits"],"rows":[["R01",2]]}
+    },
+    {
+      "id": "unmeasured_assay",
+      "request": "Separate measured zeros from unavailable assay results in {input:screens.csv}. Across all six records, give counts measured_zero, measured_nonzero, missing in a single row in {output}.",
+      "gold": {"type":"table","columns":["measured_zero","measured_nonzero","missing"],"rows":[[1,1,4]]}
+    },
+    {
+      "id": "row_identity",
+      "request": "Two records share the display name Sample A in {input:screens.csv}. Give each one's exact_hits and assay_percent. Keep an unavailable assay cell empty. Save {output} with columns record_id, exact_hits, assay_percent.",
+      "gold": {"type":"table","columns":["record_id","exact_hits","assay_percent"],"rows":[["R01",0,null],["R02",2,0]]}
+    },
+    {
+      "id": "sibling_score_isolation",
+      "request": "Using {input:site_scores.csv}, write only task E1's three rows to {output} with columns row_id, site, observed_delta. Leave an unavailable E1 delta blank even when another task recorded a number for that ID.",
+      "gold": {"type":"table","columns":["row_id","site","observed_delta"],"rows":[["R1","A",0],["R2","B",null],["R3","A",-0.1]]}
+    },
+    {
+      "id": "binding_evidence_coverage",
+      "request": "In {input:notes.csv} summarize the three binding observations, including the experiment for which no file was available. Export columns biosample, conclusion, reference to {output}. Retain the source labels.",
+      "gold": {"type":"table","columns":["biosample","conclusion","reference"],"rows":[["K562","peak_called","study_1"],["HepG2","no_peak_called","study_2"],["GM12878","file_unavailable","study_3"]]}
+    },
+    {
+      "id": "measured_splicing",
+      "request": "Which study in {input:notes.csv} directly measured a splicing outcome? Report its biosample, observed result and reference. Save {output} with columns biosample, conclusion, reference.",
+      "gold": {"type":"table","columns":["biosample","conclusion","reference"],"rows":[["HepG2","no_change","study_5"]]}
+    }
+  ]
+}

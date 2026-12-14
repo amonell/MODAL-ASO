@@ -2,6 +2,7 @@
 """Lightweight CLI to run the goal intake agent and persist outputs under runs/."""
 
 from aso_agents.model_defaults import DEFAULT_MODEL, DEFAULT_SMALL_MODEL
+from aso_agents.tile_table import write_tile_table
 
 import argparse
 import asyncio
@@ -21,14 +22,21 @@ import time
 import textwrap
 import zipfile
 from copy import deepcopy
-from aso_agents.preservation_context import (preservation_resolution_objectives, preservation_reference_context, preserved_catalog_labels)
+from aso_agents.preservation_context import (
+    preservation_resolution_objectives, preservation_reference_context, preserved_catalog_labels,
+    product_goals, shared_accession_labels,
+)
 from dataclasses import replace as dataclass_replace
 from functools import lru_cache
 from pathlib import Path
 from aso_agents.reporting_contracts import generated_sequence_fields, exact_count_unit
 from aso_agents.ranking_contracts import gapmer_selection_key, gapmer_selection_order
 from aso_agents.splice_recommendations import recommendation_sort_key, report_recommendation_fields
-from aso_agents.transcript_metadata import resolved_transcript_metadata
+from aso_agents.transcript_metadata import reference_annotation_flags, resolved_transcript_metadata
+from aso_agents.transcript_choice import (
+    RequestedTranscriptUnavailable, choice_text, cross_reference_matches, default_basis,
+    existing_choice, genomic_span, locked_accession, provisional_listing_match, rule_choice, structure_matches_choice,
+)
 from aso_agents.splice_safeguards import DEFAULT_GUARD_TOLERANCE
 from aso_agents.cli_progress import TerminalProgress
 
@@ -73,7 +81,13 @@ if (
     )
 
 from agents import Agent, Runner
-from aso_agents.goal_contract import canonical_resolution_capability_catalog, canonical_gapmer_programs_exclude_splicing
+from aso_agents.reference_exon_identity import verified_reference_exon
+from aso_agents.goal_contract import (
+    canonical_resolution_capability_catalog,
+    canonical_gapmer_programs_exclude_splicing,
+    evaluation_target_direction_issues,
+    explicit_target_metadata,
+)
 from aso_agents.goal_intake_agent import (
     binding_site_constraint_repair_agent,
     physical_site_scope_agent,
@@ -97,6 +111,7 @@ from aso_agents.run_layout import canonical_run_path, ensure_run_parent, resolve
 from aso_agents.tiling_agent import emit_pipeline_config, collect_results_json
 from aso_agents.num_mismatch_agent import num_mismatch_agent
 from aso_agents.off_target_expression_agent import annotate_off_target_expression
+from aso_agents.provider_recovery import ProviderInterruption
 from aso_agents.parameter_constraints import (
     apply_parameter_constraints_to_goal,
     filter_tiles_json,
@@ -125,6 +140,7 @@ from aso_agents.snapgene_ingestion import (
     _write_patient_reference,
     _write_patient_vcf,
 )
+from aso_agents.annotation_catalog import AnnotationCatalogError, catalog_path, verify_catalogs
 from aso_agents.transcript_chooser_agent import (
     list_transcripts,
     local_reference_gene_transcripts,
@@ -140,6 +156,9 @@ from aso_agents.transcript_chooser_agent import (
     EnsemblServiceError,
     FrozenDependencyUnavailableError,
     _source_identifier_matches,
+    delegated_transcript_candidate,
+    product_catalog,
+    product_comparison,
     _transcript_reference_identity,
     web_search,
 )
@@ -660,14 +679,23 @@ class _CliNarrator:
 
     def show_failure(self, agentic_result: Dict[str, Any], captured_text: str = "") -> None:
         self.stop_spinner(clear=True)
-        self._stream_line("The run stopped before completion.")
+        from aso_agents.recommendation_status import unfulfilled_panel_notice
+        notice = unfulfilled_panel_notice(agentic_result)
+        self._stream_line(notice or "The run stopped before completion.")
         error = agentic_result.get("error")
         error_text = ""
         if isinstance(error, dict):
             error_text = str(error.get("message") or error.get("kind") or error).strip()
         else:
             error_text = str(error or "").strip()
-        if error_text:
+        if notice:
+            integrity = agentic_result["integrity"]
+            artifacts = agentic_result.get("artifacts")
+            if integrity.get("report_exists") is True and isinstance(artifacts, dict):
+                for key, label in (("report_md", "Report"), ("report_html", "HTML summary")):
+                    if integrity.get(key + "_exists") is True and artifacts.get(key):
+                        self._write(f"{label}: {artifacts[key]}\n")
+        elif error_text:
             self._write(f"Reason: {error_text}\n")
         highlights = _captured_log_highlights(captured_text)
         if highlights:
@@ -1906,6 +1934,12 @@ def _remove_unquoted_user_transcript_lock(
 ) -> bool:
     if not isinstance(structured_goal, dict):
         return False
+    from aso_agents.transcript_mentions import clear_coordinate_product_ids, user_reference_mentioned
+    clear_coordinate_product_ids(structured_goal, request_text)
+    if isinstance(final_payload, dict):
+        clear_coordinate_product_ids(final_payload, request_text)
+        if isinstance(final_payload.get("structured_goal"), dict):
+            clear_coordinate_product_ids(final_payload["structured_goal"], request_text)
     existing_lock = structured_goal.get("transcript_lock")
     if isinstance(existing_lock, dict) and str(existing_lock.get("source") or "") in {
         "user_request", "explicit_request_text",
@@ -1913,11 +1947,10 @@ def _remove_unquoted_user_transcript_lock(
         # A user-authored lock requires the accession in the actual request.
         # Intake may choose a public transcript but must not recast a model-
         # inferred accession as a user command and then exclude the resolved
-        # reference catalog. Compare accession identity without version so a
-        # user-supplied unversioned ID can resolve to an annotated version.
+        # reference catalog. A coordinate prefix alone identifies the record
+        # used to describe the variant, without choosing a design transcript.
         accession = str(existing_lock.get("value") or "").strip()
-        base_accession = accession.split(".", 1)[0].casefold()
-        if base_accession and base_accession not in str(request_text or "").casefold():
+        if accession and not user_reference_mentioned(accession, request_text):
             structured_goal.pop("transcript_lock", None)
             if str(structured_goal.get("transcript_policy") or "").strip() == "user_locked":
                 structured_goal.pop("transcript_policy", None)
@@ -1940,19 +1973,12 @@ def _apply_explicit_transcript_lock_from_request_text(
     existing_lock = structured_goal.get("transcript_lock")
     if isinstance(existing_lock, dict) and str(existing_lock.get("value") or "").strip():
         return False
-    accessions = _extract_explicit_transcript_accessions_from_text(request_text)
-    unique = []
-    seen: Set[str] = set()
-    for accession in accessions:
-        key = accession.split(".", 1)[0].upper()
-        if key in seen:
-            continue
-        seen.add(key)
-        unique.append(accession)
-    if len(unique) != 1:
+    from aso_agents.transcript_mentions import unique_reference, without_coordinate_prefixes
+    accessions = _extract_explicit_transcript_accessions_from_text(without_coordinate_prefixes(request_text))
+    accession = unique_reference(accessions)
+    if not accession:
         return False
 
-    accession = unique[0]
     kind = "reference_accession" if _looks_like_refseq_transcript_accession(accession) else "explicit_id"
     lock = {
         "kind": kind,
@@ -3492,6 +3518,10 @@ async def _audit_request_obligations(
         _normalize_requested_accessibility_provenance(goal, source_text)
         return intake_out
 
+    # Optional permission to compare sites. Silence or an unverified quotation
+    # leaves the planned scope intact and must never block a valid request.
+    from aso_agents.delegated_site_choice import quoted_delegation
+    delegation = quoted_delegation(audit.pop("delegated_site_choice", None), user_request, qa_history)
     from aso_agents.request_evidence_repair import repair_audit_quotes, reaudit_unattested_fields
     audit, quote_repair = await repair_audit_quotes(
         audit, source_text, {'original_request': user_request, 'clarification_history': qa_history},
@@ -3710,6 +3740,7 @@ async def _audit_request_obligations(
         "target_accessibility": accessibility if _quoted_request_obligation(accessibility, source_text) else None,
         "conditional_exon_skip_events": events,
         "program_obligations": program_obligations,
+        **({"delegated_site_choice": delegation} if delegation else {}),
         "quote_repair": quote_repair,
         "contract_completion": contract_completion,
     }
@@ -5597,6 +5628,10 @@ def _source_backed_hgvs_query(
         and prefix.strip().casefold() == gene_symbol.casefold()
     )
     if separator and prefix.strip() and not prefix_is_gene:
+        from aso_agents.transcript_mentions import gene_labeled_coordinate
+        labeled = gene_labeled_coordinate(structured_goal, patient_variant)
+        if labeled is not None:
+            return labeled
         return notation, {}
 
     coordinate_kind = _hgvs_coordinate_kind(f"reference:{coordinate}")
@@ -5709,7 +5744,7 @@ def _matching_refseq_transcript_from_vep(
     accession_text = str(accession or "").strip()
     if not accession_text:
         return None
-    accession_base, separator, accession_version = accession_text.partition(".")
+    from aso_agents.transcript_mentions import matches_refseq_record
     for transcript_id in transcript_ids:
         tx = str(transcript_id or "").strip().split(".", 1)[0]
         if not tx:
@@ -5722,15 +5757,7 @@ def _matching_refseq_transcript_from_vep(
         for row in rows if isinstance(rows, list) else []:
             if not isinstance(row, dict):
                 continue
-            display_id = str(row.get("display_id") or "").strip()
-            primary_id = str(row.get("primary_id") or "").strip()
-            display_base, display_separator, display_version = display_id.partition(".")
-            if accession_base.upper() not in {
-                display_base.upper(),
-                primary_id.split(".", 1)[0].upper(),
-            }:
-                continue
-            if separator and display_separator and accession_version != display_version:
+            if not matches_refseq_record(accession_text, row):
                 continue
             return {
                 "transcript_id": tx,
@@ -5921,8 +5948,17 @@ def _resolve_patient_variant_context(
             if item.get(key) not in (None, "", [], {})
         }
 
+    from aso_agents.transcript_mentions import annotation_reference, consequence_for_coordinate, unique_reference
+    coordinate_reference = annotation_reference(notation)
+    if hgvs_query_resolution.get("method") == "separate_gene_label":
+        coordinate_reference = hgvs_query_resolution["reference"]
     reference_accession = str(patient_variant.get("reference_accession") or "").strip()
-    if not reference_accession:
+    if _looks_like_refseq_transcript_accession(coordinate_reference):
+        reference_accession = unique_reference([coordinate_reference, reference_accession or coordinate_reference])
+        if not reference_accession:
+            return {"status": "unresolved", "reason": "patient_variant_transcript_mapping_unresolved",
+                    "source_url": url}
+    if not reference_accession and not coordinate_reference:
         lock = structured_goal.get("transcript_lock")
         if isinstance(lock, dict) and str(lock.get("kind") or "").strip() == "reference_accession":
             reference_accession = str(lock.get("value") or "").strip()
@@ -5931,25 +5967,29 @@ def _resolve_patient_variant_context(
         if reference_accession
         else None
     )
-    preferred_transcript_id = ""
+    coordinate_resolution = {}
+    if _looks_like_ensembl_transcript_accession(coordinate_reference):
+        coordinate_resolution = consequence_for_coordinate(coordinate_reference, transcript_evidence)
+        if not coordinate_resolution:
+            return {"status": "unresolved", "reason": "patient_variant_transcript_mapping_unresolved",
+                    "source_url": url}
+    preferred_transcript_id = coordinate_resolution.get("transcript_id", "")
     if isinstance(accession_resolution, dict):
         resolved_transcript_id = str(accession_resolution.get("transcript_id") or "").strip()
         if resolved_transcript_id:
+            if preferred_transcript_id and resolved_transcript_id.split(".", 1)[0] != preferred_transcript_id:
+                return {"status": "unresolved", "reason": "patient_variant_transcript_mapping_unresolved",
+                        "source_url": url}
             preferred_transcript_id = resolved_transcript_id.split(".", 1)[0]
             # Resolution supplies an alias for variant coordinates. Preserve
             # the requested reference/version used by programs and file bindings.
             # Its authoritative alias remains in patient_variant.resolution.
-            existing_lock = structured_goal.get("transcript_lock") or {}
-            if not existing_lock.get("value"):
-                structured_goal["transcript_policy"] = "user_locked"
-                structured_goal["transcript_lock"] = {
-                    "kind": "reference_accession", "value": reference_accession,
-                    "source": "patient_variant_reference",
-                }
             patient_variant["reference_accession"] = reference_accession
             patient_variant["transcript_id"] = resolved_transcript_id
 
-    if not preferred_transcript_id:
+    # The requested design reference and the variant can concern different
+    # transcripts. Never substitute a design or canonical ID for a failed mapping.
+    if not preferred_transcript_id and not coordinate_reference:
         transcript_lock = structured_goal.get("transcript_lock")
         if isinstance(transcript_lock, dict):
             lock_kind = str(transcript_lock.get("kind") or "").strip().lower()
@@ -5958,7 +5998,7 @@ def _resolve_patient_variant_context(
                 preferred_transcript_id = lock_value
 
     canonical_resolution: Dict[str, Any] = {}
-    if not preferred_transcript_id:
+    if not preferred_transcript_id and not coordinate_reference:
         canonical_url = (
             f"https://rest.ensembl.org/lookup/id/{quote(gene_id, safe='_-')}"
         )
@@ -6020,6 +6060,8 @@ def _resolve_patient_variant_context(
         resolution["hgvs_query_resolution"] = deepcopy(hgvs_query_resolution)
     if isinstance(accession_resolution, dict):
         resolution["reference_accession_resolution"] = deepcopy(accession_resolution)
+    if coordinate_resolution:
+        resolution["transcript_resolution"] = coordinate_resolution
     elif canonical_resolution:
         resolution["transcript_resolution"] = deepcopy(canonical_resolution)
     patient_variant["resolution"] = resolution
@@ -6030,7 +6072,7 @@ def _resolve_patient_variant_context(
         final_payload["patient_variant"] = deepcopy(patient_variant)
         final_payload["gene_id"] = gene_id
         final_payload["gene_symbol"] = gene_symbol
-        if isinstance(accession_resolution, dict):
+        if isinstance(accession_resolution, dict) and structured_goal.get("transcript_lock"):
             final_payload["transcript_policy"] = structured_goal.get("transcript_policy")
             final_payload["transcript_lock"] = deepcopy(structured_goal.get("transcript_lock"))
     return deepcopy(resolution)
@@ -6079,7 +6121,8 @@ def _transcript_match_requires_confirmation(
     normalized_method = str(method or "").strip().lower()
     if normalized_method in {"direct_id", "user_provided", "preseeded", "interactive"}:
         return False
-    if normalized_method in {"web_search", "web_search_primary", "llm_web_search", "fallback", "override"}:
+    if normalized_method in {"web_search", "web_search_primary", "web_search_cited", "uncited_model_proposal",
+                             "llm_web_search", "fallback", "override"}:
         return True
     return _confidence_requires_confirmation(confidence)
 
@@ -7840,23 +7883,10 @@ def _build_pipeline_decisions(
         if rbp_items:
             add_stage("RBP dataset selection", "ENCODE peak dataset used for RBP tiling.", rbp_items)
 
-    def _find_off_target_summary(container: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        for key in ("tiling_results", "gapmer_tiling_results"):
-            results = container.get(key)
-            if not isinstance(results, dict):
-                continue
-            initial = results.get("initial_filtering")
-            if isinstance(initial, dict) and isinstance(initial.get("off_target_expression"), dict):
-                return initial.get("off_target_expression")
-        return None
-
-    off_target_summary = None
-    if isinstance(payload, dict):
-        off_target_summary = _find_off_target_summary(payload)
-    if off_target_summary is None and isinstance(goal, dict):
-        off_target_summary = _find_off_target_summary(goal)
-    if isinstance(off_target_summary, dict):
+    from aso_agents.expression_report import expression_records, expression_warning
+    for scope, off_target_summary in expression_records(goal, payload):
         off_items: List[Dict[str, str]] = []
+        add_item(off_items, "Status", off_target_summary.get("status"))
         add_item(off_items, "Rows processed", off_target_summary.get("rows_processed"))
         add_item(off_items, "Rows with expression", off_target_summary.get("rows_with_expression"))
         add_item(off_items, "Cells total", off_target_summary.get("cells_total"))
@@ -7867,9 +7897,9 @@ def _build_pipeline_decisions(
             add_item(off_items, "Dataset", selected_dataset.get("dataset_title") or selected_dataset.get("dataset_id"))
             add_item(off_items, "Tissue", selected_dataset.get("tissue"))
             add_item(off_items, "Cell types", selected_dataset.get("cell_types"))
-        add_item(off_items, "Error", off_target_summary.get("error"))
-        if off_items:
-            add_stage("Cellxgene dataset selection", "Off-target expression dataset used for filtering.", off_items)
+        warning = expression_warning(scope, off_target_summary)
+        if warning or off_items:
+            add_stage(f"{scope} off-target expression", warning or "Recorded expression annotation.", off_items)
 
     routing = goal.get("strategy_routing") if isinstance(goal, dict) else None
     if isinstance(routing, dict):
@@ -11342,14 +11372,14 @@ const markerMap = {{}};
                 html = html.replace(/^## (.+)$/gm, '<h2>$1</h2>');
                 html = html.replace(/^# (.+)$/gm, '<h1>$1</h1>');
                 // Bold and italic
-                html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-                html = html.replace(/\*(.+?)\*/g, '<em>$1</em>');
+                html = html.replace(/\\*\\*(.+?)\\*\\*/g, '<strong>$1</strong>');
+                html = html.replace(/\\*(.+?)\\*/g, '<em>$1</em>');
                 // Code blocks
-                html = html.replace(/```([\s\S]*?)```/g, '<pre><code>$1</code></pre>');
+                html = html.replace(/```([\\s\\S]*?)```/g, '<pre><code>$1</code></pre>');
                 html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
                 // Lists
                 html = html.replace(/^- (.+)$/gm, '<li>$1</li>');
-                html = html.replace(/^(\d+)[\.\)] (.+)$/gm, '<li>$2</li>');
+                html = html.replace(/^(\\d+)[\\.\\)] (.+)$/gm, '<li>$2</li>');
                 // Wrap consecutive li in ul
                 html = html.replace(/(<li>.*<\\/li>\\n?)+/g, function(match) {{ return '<ul>' + match + '</ul>'; }});
                 // Paragraphs (lines not already wrapped)
@@ -11974,6 +12004,12 @@ def _extract_splice_sites(structure: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def _resolve_explicit_desired_delta(structured_goal: Dict[str, Any], target: Dict[str, Any]) -> Optional[str]:
+    # Typed targets carry their own direction contract. Missing or inconsistent
+    # values remain for validation on the original request, never a default.
+    if str(target.get("objective_type") or "").strip():
+        if evaluation_target_direction_issues(target):
+            return None
+        return str(target.get("desired_delta") or "").strip().lower() or None
     raw = target.get("desired_delta")
     if isinstance(raw, str):
         delta = raw.strip().lower()
@@ -11989,7 +12025,7 @@ def _resolve_explicit_desired_delta(structured_goal: Dict[str, Any], target: Dic
 
 def _infer_explicit_target_delta_from_goal(structured_goal: Dict[str, Any], target: Dict[str, Any]) -> Optional[str]:
     delta = _resolve_explicit_desired_delta(structured_goal, target)
-    if delta in {"increase", "decrease"}:
+    if delta is not None or str(target.get("objective_type") or "").strip():
         return delta
 
     target_transcript = _normalize_transcript_id(target.get("transcript_id") or target.get("isoform_label"))
@@ -12020,7 +12056,7 @@ def _evaluation_targets_to_explicit_splice_targets(structured_goal: Dict[str, An
     raw_targets = structured_goal.get("evaluation_targets")
     candidates = raw_targets if isinstance(raw_targets, list) else [raw_targets] if isinstance(raw_targets, dict) else []
     explicit_targets: List[Dict[str, Any]] = []
-    seen: Set[Tuple[str, int, int, str, str]] = set()
+    seen: Set[Tuple[Any, ...]] = set()
     for item in candidates:
         if not isinstance(item, dict):
             continue
@@ -12038,7 +12074,11 @@ def _evaluation_targets_to_explicit_splice_targets(structured_goal: Dict[str, An
         transcript_id = str(item.get("transcript_id") or "").strip()
         isoform_label = str(item.get("isoform_label") or transcript_id or "").strip()
         strand = _strand_char(item.get("strand") or structured_goal.get("strand") or "+", default="+")
-        key = (chrom, min(start, end), max(start, end), strand, transcript_id or isoform_label)
+        metadata = explicit_target_metadata(item)
+        desired_delta = _infer_explicit_target_delta_from_goal(structured_goal, item)
+        # One span may be requested for distinct reasons or in different references.
+        key = (chrom, min(start, end), max(start, end), strand, isoform_label,
+               tuple(metadata.items()), desired_delta)
         if key in seen:
             continue
         seen.add(key)
@@ -12048,11 +12088,9 @@ def _evaluation_targets_to_explicit_splice_targets(structured_goal: Dict[str, An
             "end": max(start, end),
             "strand": strand,
             "source": "evaluation_targets",
+            **metadata,
         }
-        if transcript_id:
-            target["transcript_id"] = transcript_id
-            target["isoform_label"] = isoform_label or transcript_id
-        elif isoform_label:
+        if isoform_label:
             target["isoform_label"] = isoform_label
         label = str(item.get("label") or item.get("name") or "").strip()
         if label:
@@ -12060,7 +12098,6 @@ def _evaluation_targets_to_explicit_splice_targets(structured_goal: Dict[str, An
         requested_exon = item.get("exon_label")
         if requested_exon not in (None, "", [], {}):
             target["requested_exon_label"] = requested_exon
-        desired_delta = _infer_explicit_target_delta_from_goal(structured_goal, item)
         if desired_delta in {"increase", "decrease"}:
             target["desired_delta"] = desired_delta
         explicit_targets.append(target)
@@ -12224,6 +12261,9 @@ def _explicit_target_base_isoform_label(
 ) -> Optional[str]:
     if not isinstance(target, dict) or not isinstance(isoform_transcripts, dict):
         return default_isoform_label
+    if "reference_exon_index" in target:
+        match = verified_reference_exon(target, isoform_transcripts)
+        return match[0] if match else None
     for key in ("base_isoform_label", "original_isoform_label"):
         label = str(target.get(key) or "").strip()
         if label and label in isoform_transcripts:
@@ -12545,7 +12585,12 @@ def _normalize_explicit_splice_targets(
         span_start = min(start_val, end_val)
         span_end = max(start_val, end_val)
 
-        iso_label = entry.get("isoform_label") or default_iso
+        reference_only = "reference_exon_index" in entry
+        if reference_only:
+            match = verified_reference_exon(entry, isoform_transcripts)
+            iso_label = match[0] if match else None
+        else:
+            iso_label = entry.get("isoform_label") or default_iso
         lookup_candidates = {
             _constraint_transcript_id_key(iso_label),
             _constraint_transcript_id_key(entry.get("base_isoform_label")),
@@ -12555,7 +12600,7 @@ def _normalize_explicit_splice_targets(
         # A constructed model is a separate catalog entry. Prefer its exact
         # identity before considering the annotated base used to construct it.
         iso_entry = isoform_transcripts.get(iso_label) if isinstance(isoform_transcripts, dict) else None
-        if not isinstance(iso_entry, dict) and isinstance(isoform_transcripts, dict):
+        if not reference_only and not isinstance(iso_entry, dict) and isinstance(isoform_transcripts, dict):
             for candidate_label, candidate_entry in isoform_transcripts.items():
                 if not isinstance(candidate_entry, dict):
                     continue
@@ -12579,7 +12624,7 @@ def _normalize_explicit_splice_targets(
             strand_raw = default_strand or structured_goal.get("strand") or "+"
         strand = _strand_char(strand_raw, default="+")
 
-        exon_label = entry.get("exon_label")
+        exon_label = entry.get("exon_label") if not reference_only or iso_label else None
         if not isinstance(exon_label, int):
             exon_label = None
         mapped_start: Optional[int] = None
@@ -12633,6 +12678,7 @@ def _normalize_explicit_splice_targets(
             "desired_delta": desired_delta,
             "label": label,
             "source_index": entry_index,
+            **explicit_target_metadata(entry),
         }
         if entry.get("requested_exon_label") not in (None, "", [], {}):
             normalized_entry["requested_exon_label"] = deepcopy(
@@ -12663,6 +12709,9 @@ def _apply_explicit_exon_overrides(
 
     overrides: List[Dict[str, Any]] = []
     for target in targets:
+        if "reference_exon_index" in target:
+            # A checked identity can cite annotation, never rewrite it.
+            continue
         iso_label = target.get("isoform_label")
         exon_label = target.get("exon_label")
         start = target.get("start")
@@ -13222,6 +13271,10 @@ def _build_safeguard_candidates_by_target(
     candidates: List[Dict[str, Any]],
     structured_goal: Optional[Dict[str, Any]] = None,
     measured_site_labels: Optional[Set[str]] = None,
+    *,
+    review_checkpoint_directory: Optional[str] = None,
+    review_primary_labels: Optional[Set[str]] = None,
+    measurement_coverage=None,
 ) -> Dict[str, List[Dict[str, Any]]]:
     """Bind derived guards to reference objectives, not an optional cache.
 
@@ -13229,6 +13282,8 @@ def _build_safeguard_candidates_by_target(
     Nearby reference junctions remain guards even if measurement is unavailable.
     Existing guards remain visible even when their measurements are missing.
     Explicit numeric policy is carried through separately from derived direction.
+    Restrict only the primary actions. Every original site remains available as
+    a safeguard on the surviving actions.
     """
     mapping: Dict[str, List[Dict[str, Any]]] = {}
     if not splice_plan:
@@ -13348,7 +13403,7 @@ def _build_safeguard_candidates_by_target(
         if not isinstance(site, dict):
             continue
         label = _canonical_site_label(site)
-        if not label:
+        if not label or (review_primary_labels is not None and label not in review_primary_labels):
             continue
         primary_entry = {**site, **(candidate_by_label.get(label) or {}), "label": label}
         mapping[label] = []
@@ -13376,7 +13431,8 @@ def _build_safeguard_candidates_by_target(
             review_cases.append(case)
             reviewed_case_ids.add(case['case_id'])
             entries.append((label, cand, action, reason, case))
-    review = review_plan({**goal, 'user_request': user_request}, review_cases, traces=trace_log)
+    review = review_plan({**goal, 'user_request': user_request}, review_cases, traces=trace_log,
+                         checkpoint_directory=review_checkpoint_directory, measurement_coverage=measurement_coverage)
     selections = []
     for label, cand, fallback_action, reason, case in entries:
         decision = review['decisions'].get(case['case_id'])
@@ -13390,6 +13446,7 @@ def _build_safeguard_candidates_by_target(
             'action': action, 'source': 'model_review' if decision else 'default_fallback',
             'reason': decision['rationale'] if decision else reason,
             'case_id': case['case_id'], 'locked': case['locked'],
+            **({'shared_review_id': decision['shared_review_id']} if decision and decision.get('shared_review_id') else {}),
             **({'paired_exon_objective': cand['paired_exon_objective']} if cand.get('paired_exon_objective') else {})})
     if isinstance(structured_goal, dict):
         structured_goal["safeguard_selection_audit"] = {
@@ -13739,7 +13796,30 @@ def _compute_native_splice_site_plan(
         if label in isoform_transcripts and isinstance(exon, int):
             _resolve_authoritative_transcript_exon_ordinal(isoform_transcripts[label], exon, structured_goal)
 
-    isoform_objectives = [{**obj, "isoform_label": resolved_label(obj.get("isoform_label"))}
+    def objective_label(objective: Dict[str, Any]) -> Optional[str]:
+        # An explicit reference can be the only supplied identity. Leaving it
+        # under None silently detaches the intended direction from its sites.
+        # Keep the user's original record and only bind a unique catalog alias.
+        label = objective.get("isoform_label")
+        if str(label or "").strip():
+            return resolved_label(label)
+        identifiers = [objective.get("transcript_id")]
+        if (objective.get("objective_scope") == "default_exon_context"
+                and not _splice_objective_has_transcript_or_artifact_reference(objective)
+                and isinstance(structured_goal, dict)
+                and not structured_goal.get("default_exon_context_reference")):
+            # A resolved task lock may carry the entire identity of an unnamed
+            # exon objective. Require the lock and materialized reference to
+            # identify the same unique entry, including any requested version.
+            lock = structured_goal.get("transcript_lock")
+            selected = structured_goal.get("transcript_id")
+            if (isinstance(lock, dict) and lock.get("kind") == "explicit_id"
+                    and lock.get("value") and selected):
+                identifiers = [lock["value"], selected]
+        matches = _declared_reference_isoform_labels(isoform_transcripts, *identifiers)
+        return next(iter(matches)) if len(matches) == 1 else None
+
+    isoform_objectives = [{**obj, "isoform_label": objective_label(obj)}
                          for obj in isoform_objectives if isinstance(obj, dict)]
     if isinstance(structured_goal, dict):
         structured_goal = {**structured_goal, "site_direction_hints": [
@@ -15615,6 +15695,8 @@ def _summarize_isoform_transcripts(
             "strand": data.get("strand"),
             "exon_count": len(data.get("exons_tx") or []),
         }
+        if data.get("versioned_id"):
+            entry["versioned_id"] = data["versioned_id"]
         if data.get("exons_tx"):
             entry["exons_tx"] = data.get("exons_tx")
         if data.get("sites"):
@@ -15646,28 +15728,12 @@ def _select_default_splice_context_transcript(
 ) -> Optional[Dict[str, Any]]:
     if not isinstance(transcripts, list) or not transcripts:
         return None
-    for entry in transcripts:
-        if (
-            _is_default_splice_context_transcript_candidate(entry)
-            and (entry.get("is_mane_select") or entry.get("mane_select"))
-        ):
-            return entry
-    for entry in transcripts:
-        if _is_default_splice_context_transcript_candidate(entry) and entry.get("is_canonical"):
-            return entry
-    best: Optional[Dict[str, Any]] = None
-    best_len = -1
-    for entry in transcripts:
-        if not _is_default_splice_context_transcript_candidate(entry):
-            continue
-        try:
-            length_val = int(entry.get("length") or 0)
-        except Exception:
-            length_val = 0
-        if length_val > best_len:
-            best_len = length_val
-            best = entry
-    return best
+    eligible = [entry for entry in transcripts if _is_default_splice_context_transcript_candidate(entry)]
+    for priority in ("mane_select", "canonical"):
+        for entry in eligible:
+            if default_basis(entry) == priority:
+                return entry
+    return max(eligible, key=genomic_span, default=None)
 
 
 def _default_splice_context_candidate_order(
@@ -15713,9 +15779,9 @@ def _default_splice_context_candidate_order(
 
     remaining.sort(
         key=lambda entry: (
-            int(bool(entry.get("is_mane_select") or entry.get("mane_select"))),
-            int(bool(entry.get("is_canonical"))),
-            int(bool(entry.get("is_mane_plus_clinical"))),
+            int(reference_annotation_flags(entry)["is_mane_select"] is True),
+            int(reference_annotation_flags(entry)["is_canonical"] is True),
+            int(reference_annotation_flags(entry)["is_mane_plus_clinical"] is True),
             _int_value(entry, "protein_length_aa"),
             _int_value(entry, "cdna_length", "length"),
             _int_value(entry, "exon_count"),
@@ -15801,49 +15867,31 @@ def _select_locked_default_splice_context_transcript(
     *,
     species: str,
 ) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
-    transcript_lock = structured_goal.get("transcript_lock")
-    if not isinstance(transcript_lock, dict):
-        return None, None
-    lock_values: List[str] = []
-    for raw in (
-        transcript_lock.get("value"),
-        transcript_lock.get("transcript_id"),
-        transcript_lock.get("reference_accession"),
-    ):
-        text = str(raw or "").strip()
-        if text and text not in lock_values:
-            lock_values.append(text)
-    if not lock_values:
+    lock_value = locked_accession(structured_goal)
+    if not lock_value:
         return None, None
 
-    for lock_value in lock_values:
-        if not _looks_like_ensembl_transcript_accession(lock_value):
-            continue
+    if _looks_like_ensembl_transcript_accession(lock_value):
         selected = _find_transcript_by_id(transcripts, lock_value)
+        if selected is None:
+            selected = provisional_listing_match(transcripts, lock_value)
         if selected:
-            return selected, {
+            return selected, rule_choice(structured_goal, selected.get("versioned_id") or lock_value) or {
                 "method": "transcript_lock",
                 "confidence": "user_locked",
-                "rationale": f"Used the user-locked transcript {lock_value} as the default splice context.",
+                "selection_basis": "supplied_id",
+                "requested_accession": lock_value,
+                "rationale": f"The request specified transcript {lock_value}.",
             }
 
-    for lock_value in lock_values:
-        if not _looks_like_refseq_transcript_accession(lock_value):
-            continue
-        external_match = None
-        try:
-            external_match = resolve_external_transcript_accession(
-                lock_value,
-                species=species,
-                candidate_transcripts=transcripts,
-            )
-        except EnsemblServiceError:
-            raise
-        except Exception as exc:
-            print(f"[warn] Failed to resolve locked transcript accession {lock_value}: {exc}")
-            external_match = None
-        if not isinstance(external_match, dict):
-            continue
+    if _looks_like_refseq_transcript_accession(lock_value):
+        external_match = resolve_external_transcript_accession(
+            lock_value,
+            species=species,
+            candidate_transcripts=transcripts,
+        )
+        if not cross_reference_matches(external_match, lock_value):
+            return None, None
         match_tid = external_match.get("transcript_id") or external_match.get("ensembl_transcript_id")
         selected = _find_transcript_by_id(transcripts, str(match_tid or ""))
         if selected:
@@ -15860,6 +15908,13 @@ def _select_locked_default_splice_context_transcript(
                 "confidence": confidence,
                 "rationale": rationale,
                 "reference_accession": lock_value,
+                "selection_basis": "supplied_cross_reference",
+                "requested_accession": lock_value,
+                "exact_accession_verified": (
+                    external_match.get("exact_accession_verified") is True
+                    or method == "local_gencode_refseq_xref" and external_match.get("requested_accession") == lock_value
+                    or str(external_match.get("matched_accession") or "").upper() == lock_value
+                ),
             }
 
     return None, None
@@ -15980,6 +16035,8 @@ def _ensure_default_splice_context(
     )
     isoform_transcripts: Dict[str, Dict[str, Any]] = deepcopy(existing_isoforms) if existing_isoforms else {}
     match_records: Dict[str, Dict[str, Any]] = {}
+    requested_id = locked_accession(structured_goal)
+    locked_default = bool(requested_id)
 
     if not isoform_transcripts:
         species = normalize_species(structured_goal.get("species"))
@@ -15990,17 +16047,24 @@ def _ensure_default_splice_context(
         try:
             tx_listing = _default_splice_context_transcript_listing(gene, species=species, gene_id=gene_id)
         except EnsemblServiceError as exc:
-            if str(structured_goal.get("transcript_policy") or "").strip().lower() == "user_locked":
+            if locked_default or str(structured_goal.get("transcript_policy") or "").strip().lower() == "user_locked":
                 raise
             print(f"[warn] Failed to list transcripts for default splice context: {exc}")
             return {}
         except Exception as exc:
+            if requested_id:
+                raise
             print(f"[warn] Failed to list transcripts for default splice context: {exc}")
             return {}
         if isinstance(tx_listing, dict) and tx_listing.get("error"):
+            if requested_id:
+                raise RuntimeError(f"Could not load the reference list for the requested transcript {requested_id}.")
             print(f"[warn] Transcript listing error for default splice context: {tx_listing.get('error')}")
             return {}
-        transcripts = tx_listing.get("transcripts") or []
+        transcripts = [
+            {**entry, "id": entry.get("id") or entry.get("transcript_id")}
+            for entry in tx_listing.get("transcripts") or [] if isinstance(entry, dict)
+        ]
         structures_by_id = (
             tx_listing.get("structures")
             if isinstance(tx_listing, dict) and isinstance(tx_listing.get("structures"), dict)
@@ -16012,21 +16076,22 @@ def _ensure_default_splice_context(
             species=species,
         )
         if selected_tx is None:
+            if requested_id:
+                raise RequestedTranscriptUnavailable(
+                    f"The requested transcript {requested_id} could not be verified in the reference list for {gene}."
+                )
             selected_tx = _select_default_splice_context_transcript(transcripts)
+            if not selected_tx:
+                return {}
             selection_record = {
                 "method": "default_splice_context",
                 "confidence": "resolver_inferred",
-                "rationale": (
-                    "No explicit isoform scope was provided; seeded a canonical transcript "
-                    "context for exploratory splice modulation."
-                ),
+                "selection_basis": default_basis(selected_tx),
             }
         if not isinstance(selected_tx, dict) or not selected_tx.get("id"):
             return {}
-        locked_default = (
-            isinstance(selection_record, dict)
-            and str(selection_record.get("confidence") or "").strip().lower() == "user_locked"
-        )
+        # A resolved external accession remains a user choice even when the
+        # confidence field describes the mapping between two catalogs.
         candidate_txs = (
             [selected_tx]
             if locked_default
@@ -16051,10 +16116,15 @@ def _ensure_default_splice_context(
                     raise
                 continue
             except Exception as exc:
+                if locked_default:
+                    raise
                 fetch_errors.append(f"{candidate_id}: {exc}")
                 continue
             if not isinstance(candidate_structure, dict) or not candidate_structure.get("exons_tx"):
                 fetch_errors.append(f"{candidate_id}: missing exons_tx")
+                continue
+            if not structure_matches_choice(candidate_structure, candidate_tx, requested_id):
+                fetch_errors.append(f"{candidate_id}: transcript identifier or version mismatch")
                 continue
             tx_id = candidate_id
             selected_tx = candidate_tx
@@ -16063,14 +16133,16 @@ def _ensure_default_splice_context(
                 selection_record = {
                     "method": "default_splice_context_fallback",
                     "confidence": "resolver_inferred",
-                    "rationale": (
-                        "The initially selected default transcript could not be fetched from Ensembl; "
-                        f"used alternate transcript {candidate_id} from the ranked transcript list."
-                    ),
+                    "selection_basis": "available_alternative",
+                    "initial_transcript": candidate_txs[0]["id"],
                     "failed_transcript_fetches": fetch_errors[:5],
                 }
             break
         if not tx_id or not structure:
+            if locked_default:
+                raise RequestedTranscriptUnavailable(
+                    f"Could not verify the identifier, version and exon structure of the requested transcript {requested_id}."
+                )
             if fetch_errors:
                 print(
                     "[warn] Failed to fetch any default splice-context transcript: "
@@ -16088,16 +16160,31 @@ def _ensure_default_splice_context(
             "chrom": structure.get("seq_region_name"),
             "strand": strand_char,
         }
-        match_records[tx_id] = selection_record or {
-            "method": "default_splice_context",
-            "confidence": "resolver_inferred",
-            "rationale": "Seeded a default transcript context for exploratory splice modulation.",
-        }
+        record = dict(selection_record or {})
+        identifier = isoform_transcripts[tx_id].get("versioned_id") or tx_id
+        if record.get("method") == "resolved_user_rule":
+            record = rule_choice(structured_goal, identifier) or record
+        reason = choice_text(identifier, record)
+        if reason:
+            record.setdefault("rationale", reason)
+        match_records[tx_id] = record
+        isoform_transcripts[tx_id]["match_info"] = deepcopy(record)
+        if record.get("selection_basis") == "supplied_cross_reference":
+            isoform_transcripts[tx_id]["metadata"]["reference_accession_resolution"] = {
+                "requested_accession": requested_id, "method": record["method"], "transcript_id": tx_id,
+                "exact_accession_verified": record["exact_accession_verified"],
+            }
 
     if not isoform_transcripts:
         return {}
 
-    default_isoform_label = next(iter(isoform_transcripts.keys()), "")
+    default_isoform_label = (
+        existing_choice(isoform_transcripts, requested_id) if existing_isoforms and requested_id
+        else next(iter(isoform_transcripts), "")
+    )
+    if existing_isoforms:
+        match_records = {label: deepcopy(item["match_info"]) for label, item in isoform_transcripts.items()
+                         if isinstance(item, dict) and isinstance(item.get("match_info"), dict)}
     _seed_default_splice_context_direction(structured_goal, default_isoform_label)
 
     structured_goal["isoform_transcripts"] = isoform_transcripts
@@ -16141,7 +16228,7 @@ def _ensure_default_splice_context(
         "isoform_transcripts": _summarize_isoform_transcripts(isoform_transcripts, match_records),
         "resolved_transcript_strategy": {
             "mode": "default_splice_context",
-            "source": "resolver_inferred",
+            "source": "user_locked" if locked_default else "resolver_inferred",
             "transcript_ids": sorted(
                 str(entry.get("transcript_id") or label)
                 for label, entry in isoform_transcripts.items()
@@ -17355,6 +17442,15 @@ def _generate_splice_strategy_analysis(
     beneficial_set: Set[str] = set(increase_isoforms) | protected_set
     pathogenic_set: Set[str] = set(decrease_isoforms)
 
+    from aso_agents.splice_priority_scope import eligible_priorities, no_priorities, unresolved_product_pair
+    conflict = unresolved_product_pair(
+        structured_goal, isoform_transcripts, splice_plan,
+        decrease_isoforms, increase_isoforms, protected_set,
+    )
+    if conflict:
+        structured_goal["safeguard_candidates"] = []
+        return conflict
+
     from aso_agents.splice_reference_scope import splice_site_reference_scope
     agent_trace: List[Dict[str, Any]] = []
     candidate_entries: List[Dict[str, Any]] = []
@@ -17571,6 +17667,12 @@ def _generate_splice_strategy_analysis(
     if isinstance(structured_goal, dict):
         structured_goal["safeguard_candidates"] = safeguard_candidates
 
+    from aso_agents.preservation import protected_junctions
+    protected = protected_junctions({**(structured_goal or {}), "isoform_transcripts": isoform_transcripts})
+    candidate_entries = eligible_priorities(candidate_entries, protected)
+    if not candidate_entries:
+        return no_priorities(agent_trace)
+
     analysis_context = {
         "gene_symbol": structured_goal.get("gene_symbol") if isinstance(structured_goal, dict) else None,
         "desired_effect": structured_goal.get("desired_effect") if isinstance(structured_goal, dict) else None,
@@ -17596,12 +17698,13 @@ def _generate_splice_strategy_analysis(
     }
 
     try:
-        context_json = json.dumps(analysis_context, ensure_ascii=False, indent=2)
+        context_json = json.dumps(analysis_context, ensure_ascii=False, separators=(",", ":"))
     except Exception as exc:
         return {"error": f"analysis_context_serialization_failed: {exc}"}
 
     analysis_prompt = (
-        "Deliberate carefully about the splice modulation strategy before answering. Think hard. "
+        "Only steric_site_candidates contains eligible priorities. Other site lists document reference context "
+        "and monitoring obligations. Never promote a site from those lists to a priority. "
         "Focus on which exon junctions (acceptor or donor) should be modulated to satisfy all or part of the user objectives, "
         "highlight why they are compelling, and acknowledge every viable backup option drawn from steric_site_candidates. "
         "Preservation constraints are not requests to increase an isoform. Assess every protected reference and the shared/unique feature evidence explicitly. "
@@ -17614,14 +17717,18 @@ def _generate_splice_strategy_analysis(
         "treated as proof of biological nomenclature or silently replaced by an ordinal. "
         "Always refer to donor and acceptor junctions using the 'donor@<position>' or 'acceptor@<position>' format.\n\n"
         "Context for analysis:\n"
-        f"{context_json}\n\n"
-        "Think step by step, then respond with natural language (no JSON) summarizing the recommended junctions, "
-        "referencing exon indices and isoform labels."
+        f"{context_json}"
     )
 
+    from aso_agents.splice_strategy_agent import InvalidPriorities
     try:
         analysis_text, strategy_trace = generate_splice_strategy_report(analysis_prompt, analysis_context)
         analysis_text = analysis_text.strip()
+    except InvalidPriorities as exc:
+        return {"error": "invalid_splice_priorities", "status": "invalid_priorities",
+                "message": "The model could not supply a valid list of splice-site priorities. "
+                           "The rejected list was withheld from the plan.",
+                "agent_trace": agent_trace + exc.traces}
     except Exception as exc:
         return {"error": f"analysis_failed: {exc}"}
 
@@ -17820,12 +17927,23 @@ def _run_splice_strategy_routing(
     if not isinstance(splice_plan, list) or not splice_plan:
         return None
 
+    from aso_agents.preservation import (partition_primary_routes, preservation_conflict_message,
+                                         required_routing_safeguards)
+    protected_sites, protected_labels = _routing_preservation_context(structured_goal, splice_plan)
+    targets, excluded_preservation_routes = partition_primary_routes(
+        splice_plan, protected_sites, label_for=_canonical_site_label,
+        direction_for=lambda site: str(site.get("delta_direction") or "").strip().lower(),
+    )
     safeguard_candidates = structured_goal.get("safeguard_candidates")
+    from aso_agents.safeguard_coverage import MeasurementCoverage
+    coverage = MeasurementCoverage.from_table(scored_path)
     safeguard_candidates_by_target = _build_safeguard_candidates_by_target(
         splice_plan,
         safeguard_candidates if isinstance(safeguard_candidates, list) else [],
         structured_goal=structured_goal,
-        measured_site_labels=_measured_safeguard_site_labels(scored_path),
+        measured_site_labels=coverage.labels,
+        measurement_coverage=coverage,
+        review_primary_labels={_canonical_site_label(target) for target in targets},
     )
 
     requested_binding_limit = _extract_requested_binding_limit(structured_goal)
@@ -17840,28 +17958,9 @@ def _run_splice_strategy_routing(
 
     steps: List[Dict[str, Any]] = []
     rank = 1
-    seen_targets: Set[Tuple[str, str]] = set()
-    from aso_agents.preservation import required_routing_safeguards
-    protected_sites, protected_labels = _routing_preservation_context(structured_goal, splice_plan)
-    excluded_preservation_routes = []
-
-    for target in splice_plan:
-        if not isinstance(target, dict):
-            continue
+    for target in targets:
         primary_label = _canonical_site_label(target)
         primary_direction = str(target.get("delta_direction") or "").strip().lower()
-        if not primary_label or primary_direction not in {"increase", "decrease"}:
-            continue
-
-        target_key = (primary_label, primary_direction)
-        if target_key in seen_targets:
-            continue
-        seen_targets.add(target_key)
-        if primary_direction == "decrease" and primary_label in protected_sites:
-            excluded_preservation_routes.append({"label": primary_label, "direction": primary_direction,
-                "reason": "Direct suppression of an annotated junction used by an explicitly preserved transcript.",
-                "reference_evidence": protected_sites[primary_label]})
-            continue
 
         safeguards = _default_safeguards_from_candidates(
             safeguard_candidates_by_target.get(primary_label, []),
@@ -17948,6 +18047,8 @@ def _run_splice_strategy_routing(
             "error": "router_no_directional_targets",
             "output_dir": output_dir,
             "scored_tiles_path": scored_path,
+            **({"message": preservation_conflict_message(len(excluded_preservation_routes))}
+               if excluded_preservation_routes else {}),
             "excluded_preservation_routes": excluded_preservation_routes,
             "route_audits": route_audits,
         }
@@ -18014,6 +18115,8 @@ def _run_splice_strategy_routing(
     summary.setdefault("meta", {})
     summary["meta"]["deterministic_router"] = True
     summary["meta"]["safeguard_selection_audit"] = structured_goal.get("safeguard_selection_audit")
+    from aso_agents.safeguard_coverage import shared_review_summary
+    summary["meta"].update(shared_review_summary(structured_goal.get("safeguard_selection_audit")))
     if requested_binding_limit is not None:
         summary["meta"]["requested_binding_limit"] = requested_binding_limit
     if requested_gc_min is not None or requested_gc_max is not None:
@@ -19091,10 +19194,8 @@ def _objective_uses_snapgene(objective: Dict[str, Any], structured_goal: Dict[st
     label = str(objective.get("isoform_label") or "").strip().lower()
     if "snapgene" in label or "snap gene" in label:
         return True
-    if label.startswith("snapgene:") or label.startswith("snap gene:"):
-        return True
-    if (objective.get("snapgene_path") or objective.get("artifact_ref_path")
-            or objective.get("source") == "snapgene"):
+    if (objective.get("snapgene_path") or objective.get("source") == "snapgene"
+            or (objective.get("artifact_ref_path") and not catalog_path(objective, structured_goal))):
         return True
     preseeded = structured_goal.get("preseeded_isoform_transcripts") or {}
     entry = preseeded.get(objective.get("isoform_label"))
@@ -24961,8 +25062,7 @@ def _annotate_gapmer_off_targets(
     tiles.setdefault("schema", {})["columns"] = columns
 
     try:
-        with open(tiles_json_path, "w", encoding="utf-8") as handle:
-            json.dump(tiles, handle, ensure_ascii=False, indent=2)
+        write_tile_table(tiles_json_path, tiles)
     except Exception as exc:
         return {"error": f"off_target_json_write_failed: {exc}"}
 
@@ -26011,8 +26111,7 @@ def _annotate_gapmer_conservation(
     tiles["schema"] = schema
 
     try:
-        with open(tiles_json_path, "w", encoding="utf-8") as handle:
-            json.dump(tiles, handle, ensure_ascii=False, indent=2)
+        write_tile_table(tiles_json_path, tiles)
     except Exception as exc:
         return {"error": f"tiles_json_write_failed: {exc}"}
 
@@ -26618,8 +26717,7 @@ def _annotate_gapmer_cross_species_matches(
     schema["columns"] = columns
     tiles["schema"] = schema
     try:
-        with open(tiles_json_path, "w", encoding="utf-8") as handle:
-            json.dump(tiles, handle, ensure_ascii=False, indent=2)
+        write_tile_table(tiles_json_path, tiles)
     except Exception as exc:
         return {
             "error": f"tiles_json_write_failed:{exc}",
@@ -26972,8 +27070,7 @@ def _annotate_steric_cross_species_matches(
     schema["columns"] = columns
     tiles["schema"] = schema
     try:
-        with open(tiles_json_path, "w", encoding="utf-8") as handle:
-            json.dump(tiles, handle, ensure_ascii=False, indent=2)
+        write_tile_table(tiles_json_path, tiles)
     except Exception as exc:
         return {"error": f"tiles_json_write_failed:{exc}", "requested_species": species_keys}
     return {
@@ -27142,8 +27239,7 @@ def _annotate_gapmer_genomic_coords(
     tiles["schema"] = schema
 
     try:
-        with open(tiles_json_path, "w", encoding="utf-8") as handle:
-            json.dump(tiles, handle, ensure_ascii=False, indent=2)
+        write_tile_table(tiles_json_path, tiles)
     except Exception as exc:
         return {"error": f"tiles_json_write_failed: {exc}"}
 
@@ -27183,8 +27279,7 @@ def _strip_cdna_location_columns(tiles_json_path: str) -> Optional[Dict[str, Any
     tiles["rows"] = rows
 
     try:
-        with open(tiles_json_path, "w", encoding="utf-8") as handle:
-            json.dump(tiles, handle, ensure_ascii=False, indent=2)
+        write_tile_table(tiles_json_path, tiles)
     except Exception as exc:
         return {"error": f"tiles_json_write_failed: {exc}"}
 
@@ -27227,8 +27322,7 @@ def _write_tiles_json_payload(
         "rows": rows,
     }
     json_path = os.path.join(output_dir, "tiles.json")
-    with open(json_path, "w", encoding="utf-8") as handle:
-        json.dump(payload, handle, ensure_ascii=False, indent=2)
+    write_tile_table(json_path, payload)
     return {"json_path": json_path}
 
 
@@ -27352,8 +27446,7 @@ def _ensure_tiles_json_rnafold_annotations(tiles_json_path: str) -> Dict[str, An
     tiles["rows"] = rows
 
     try:
-        with open(tiles_json_path, "w", encoding="utf-8") as handle:
-            json.dump(tiles, handle, ensure_ascii=False, indent=2)
+        write_tile_table(tiles_json_path, tiles)
     except Exception as exc:
         return {"error": f"tiles_json_write_failed: {exc}"}
 
@@ -28401,8 +28494,10 @@ def _postprocess_gapmer_tiles(
             initial_filter_json_path=initial_tiles_path,
             structured_goal_json=json.dumps(structured_goal, ensure_ascii=False),
         )
+    except ProviderInterruption:
+        raise
     except Exception as exc:
-        expression_summary = {"error": f"off_target_expression_failed: {exc}"}
+        expression_summary = {"error": f"off_target_expression_failed: {type(exc).__name__}"}
     if isinstance(expression_summary, dict):
         gapmer_results.setdefault("initial_filtering", {})["off_target_expression"] = expression_summary
 
@@ -28539,8 +28634,7 @@ def _filter_tiles_json_by_regions(
     tiles["rows"] = filtered
     out_path = os.path.join(os.path.dirname(tiles_json_path), output_name)
     try:
-        with open(out_path, "w", encoding="utf-8") as handle:
-            json.dump(tiles, handle, ensure_ascii=False, indent=2)
+        write_tile_table(out_path, tiles)
     except Exception:
         return None
     return out_path
@@ -28749,8 +28843,7 @@ def _annotate_gapmer_uniqueness(
     new_path = str(scored_table_output_path(tiles_json_path, output_name))
     try:
         Path(new_path).parent.mkdir(parents=True, exist_ok=True)
-        with open(new_path, "w", encoding="utf-8") as handle:
-            json.dump(tiles, handle, ensure_ascii=False, indent=2)
+        write_tile_table(new_path, tiles)
     except Exception:
         return None
     return new_path
@@ -29136,7 +29229,7 @@ def _ensure_isoform_transcripts_for_explicit_targets(structured_goal: Dict[str, 
         for entry in target_entries:
             if not isinstance(entry, dict):
                 continue
-            if entry.get("isoform_label"):
+            if entry.get("isoform_label") or "reference_exon_index" in entry:
                 continue
             entry["isoform_label"] = iso_label
 
@@ -29144,6 +29237,13 @@ def _ensure_isoform_transcripts_for_explicit_targets(structured_goal: Dict[str, 
     if isinstance(isoform_transcripts, dict) and isoform_transcripts:
         if len(isoform_transcripts) == 1:
             _attach_default_isoform_label(next(iter(isoform_transcripts.keys())))
+        return
+
+    if structured_goal.get("splice_isoform_objectives") and all(
+        isinstance(t, dict) and "reference_exon_index" in t for t in target_entries
+    ):
+        # Product resolution will supply the catalog. A temporary default
+        # can use a different ordinal for this very same physical interval.
         return
 
     transcript_id: Optional[str] = None
@@ -30081,8 +30181,7 @@ def _apply_initial_tiling_filters(tiles_json_path: str, constraints: Optional[Di
             "rows": sub_rows,
         }
         output_path = os.path.join(base_dir, filename)
-        with open(output_path, "w", encoding="utf-8") as subset_handle:
-            json.dump(subset_payload, subset_handle, ensure_ascii=False, indent=2)
+        write_tile_table(output_path, subset_payload)
         return output_path
 
     summary = {
@@ -30545,9 +30644,10 @@ def _sanitize_label(label: str) -> str:
 def _build_splice_sites_for_eval(structured_goal: Dict[str, Any], isoform_label: Optional[str], window_bp: int) -> List[Dict[str, Any]]:
     from aso_agents.preservation import include_preserved_exon_boundaries
     from aso_agents.splice_safeguards import include_neighborhood_measurements
-    def with_monitoring(sites):
+    def with_monitoring(sites, intervals=()):
         return include_neighborhood_measurements(structured_goal,
-            include_preserved_exon_boundaries(structured_goal, sites, window_bp=window_bp), window_bp=window_bp)
+            include_preserved_exon_boundaries(structured_goal, sites, window_bp=window_bp),
+            window_bp=window_bp, intervals=intervals)
     explicit_targets = _normalize_explicit_splice_targets(structured_goal, structured_goal.get("isoform_transcripts") or {})
     if explicit_targets:
         sites: List[Dict[str, Any]] = []
@@ -30601,7 +30701,9 @@ def _build_splice_sites_for_eval(structured_goal: Dict[str, Any], isoform_label:
                     },
                 })
         if sites:
-            return with_monitoring(sites)
+            intervals = [(str(t["chrom"]).removeprefix("chr"), t["strand"], t["start"], t["end"])
+                         for t in explicit_targets]
+            return with_monitoring(sites, intervals)
     plan = structured_goal.get("splice_site_plan") or []
     if not isinstance(plan, list) or not plan:
         return []
@@ -30865,6 +30967,7 @@ def _normalize_isoform_transcript_confirmation_items(raw: Any) -> List[Dict[str,
             "description",
             "note",
             "raw_answer",
+            "delegation_quote",
             "error",
         ):
             value = entry.get(field)
@@ -31055,6 +31158,10 @@ def _reconcile_inferred_splice_reference(
         if not inferred:
             return
 
+    if any(isinstance(obj, dict) and catalog_path(obj, structured_goal)
+           and str(obj.get("transcript_id") or "").strip() in inferred for obj in objectives):
+        raise AnnotationCatalogError("names a transcript absent from the resolved gene. Check the gene and transcript version.")
+
     user_accessions = {
         value.split(".", 1)[0].casefold()
         for value in _extract_explicit_transcript_accessions_from_text(user_evidence_text)
@@ -31130,7 +31237,9 @@ def _resolve_isoform_transcripts(
 ) -> Optional[Dict[str, Any]]:
     # A confirmed selection takes precedence over any cached inferred reference.
     # Apply before testing the resolution lock or reusing existing entries.
-    from aso_agents.clarification_identity import apply_confirmed_transcript_identities
+    from aso_agents.clarification_identity import (
+        apply_confirmed_transcript_identities, declared_product_scope, unclaimed_products,
+    )
     confirmations = _normalize_isoform_transcript_confirmation_items(
         structured_goal.get("isoform_transcript_confirmations")
         or final_payload.get("isoform_transcript_confirmations"))
@@ -31140,6 +31249,7 @@ def _resolve_isoform_transcripts(
     isoform_objectives = structured_goal.get("splice_isoform_objectives") or final_payload.get("splice_isoform_objectives") or []
     preservation_objectives = preservation_resolution_objectives(structured_goal)
     resolution_objectives = [*isoform_objectives, *preservation_objectives]
+    product_scope = declared_product_scope(user_request or user_evidence_text, isoform_objectives)
     has_explicit_targets = bool(explicit_context) or bool(structured_goal.get("explicit_splice_targets"))
     if not resolution_objectives and not has_explicit_targets:
         return {}
@@ -31147,10 +31257,12 @@ def _resolve_isoform_transcripts(
     existing_isoforms = structured_goal.get("isoform_transcripts")
     if (
         structured_goal.get("isoform_resolution_locked")
+        and not product_scope
         and isinstance(existing_isoforms, dict)
         and existing_isoforms
         and all(ref["resolution_status"] == "resolved" for ref in preservation_reference_context(structured_goal, existing_isoforms))
     ):
+        verify_catalogs(structured_goal, resolution_objectives, existing_isoforms)
         from aso_agents.exon_nomenclature_context import prepare_goal_exon_nomenclature
         prepare_goal_exon_nomenclature(structured_goal)
         from aso_agents.exon_identity_clarification import require_resolved_exon_identities
@@ -31287,6 +31399,13 @@ def _resolve_isoform_transcripts(
     confirmation_by_isoform = {
         item["isoform_label"]: item for item in confirmation_items if item.get("isoform_label")
     }
+    if product_scope:
+        ids = next(iter(product_scope.values()))
+        catalog = product_catalog(transcripts, ids)
+        if not catalog:
+            raise RuntimeError("isoform_resolution_failed: each declared product must match exactly "
+                               "one transcript in the gene catalog, including any requested version")
+        resolution_notes["declared_product_ids"] = list(ids)
 
     preseeded = structured_goal.get("preseeded_isoform_transcripts") or final_payload.get("preseeded_isoform_transcripts") or {}
     if isinstance(preseeded, dict):
@@ -31314,6 +31433,10 @@ def _resolve_isoform_transcripts(
         for iso_label, entry in existing_isoforms.items():
             iso_label_str = str(iso_label).strip()
             if not iso_label_str or iso_label_str not in objective_labels or iso_label_str in isoform_transcripts:
+                continue
+            if iso_label_str in product_scope:
+                # Recheck both membership and delegation against the current
+                # request and catalog, including after a resumed clarification.
                 continue
             if not isinstance(entry, dict):
                 continue
@@ -31576,6 +31699,11 @@ def _resolve_isoform_transcripts(
         }
         if note:
             match_info["note"] = note
+        if method == "user_provided_transcript_id":
+            identifier = isoform_transcripts[isoform_label].get("versioned_id") or tx_id
+            resolved = rule_choice(structured_goal, identifier)
+            if resolved:
+                match_info = {**resolved, "requested_label": isoform_label}
         match_records[isoform_label] = match_info
         recognized_isoforms.add(isoform_label)
         return True
@@ -31798,6 +31926,9 @@ def _resolve_isoform_transcripts(
         == "user_locked"
         and locked_transcript_kind == "explicit_id"
         and locked_transcript
+        # RefSeq accessions use the external mapping and verification path.
+        # Comparing them directly with Ensembl IDs creates spurious missing records.
+        and not _looks_like_external_accession(locked_transcript)
     ):
         locked_base = locked_transcript.partition(".")[0]
         resolution_label = locked_transcript
@@ -31947,6 +32078,13 @@ def _resolve_isoform_transcripts(
         skip_isoform = False
         user_confirmed_auto = False
         confirmation = confirmation_by_isoform.get(str(isoform_label))
+        declared_ids = product_scope.get(isoform_label, ())
+        choices = transcripts
+        matching_objective = objective
+        if declared_ids:
+            choices = unclaimed_products(catalog, product_scope, isoform_label, isoform_transcripts,
+                                         pending_confirmations, confirmation_by_isoform)
+            matching_objective = {**objective, "product_comparison": product_comparison(catalog, product_scope)}
         if confirmation:
             decision = str(confirmation.get("decision") or "").strip().lower()
             selected_tid = _extract_stable_transcript_id(
@@ -31963,6 +32101,28 @@ def _resolve_isoform_transcripts(
                     "User opted to upload SnapGene reference after transcript confirmation."
                 )
                 continue
+            if decision == "delegate":
+                candidate = delegated_transcript_candidate(confirmation, transcripts, declared_ids=declared_ids)
+                pinned = [_extract_stable_transcript_id(value) for value in (
+                    objective.get("ensembl_transcript_id"), objective.get("transcript_id"),
+                    objective.get("transcript"), isoform_label)]
+                if not candidate or any(_is_ensembl_transcript_id(tid) and not _source_identifier_matches(candidate, tid)
+                                        for tid in pinned):
+                    _queue_pending_confirmation(
+                        isoform_label, {"id": confirmation.get("suggested_transcript_id") or selected_tid},
+                        method=confirmation.get("method"), confidence=confirmation.get("confidence"),
+                        rationale=confirmation.get("rationale"),
+                        error="The delegated choice could not be verified against the current references and request. "
+                              "Please specify the reference to use.",
+                    )
+                    continue
+                method = "delegated"
+                confidence = confirmation.get("confidence") or "unknown"
+                rationale = confirmation.get("rationale") or "Proposed from the current transcript list."
+                note = "Provisional choice delegated by the user. Original method: " + str(confirmation.get("method") or "auto")
+                requested_reference_id = next((tid for tid in pinned if _is_ensembl_transcript_id(tid) and "." in tid),
+                                              confirmation["transcript_id"])
+                requires_confirmation = False
             if decision in {"accept", "user_selected"} and selected_tid:
                 requested_reference_id = str(selected_tid)
                 candidate = _find_transcript(str(selected_tid))
@@ -32046,11 +32206,16 @@ def _resolve_isoform_transcripts(
                             f" via {method} lookup (confidence={confidence})."
                         )
             if candidate is None:
+                contrast = product_goals(
+                    resolution_objectives, isoform_label, isoform_transcripts, pending_confirmations,
+                )
+                if contrast:
+                    matching_objective = {**matching_objective, "product_goals": contrast}
                 match = auto_match_isoform_transcript(
                     gene,
                     isoform_label,
-                    transcripts,
-                    objective=objective,
+                    choices,
+                    objective=matching_objective,
                     species=species,
                 )
                 if isinstance(match, dict):
@@ -32071,8 +32236,18 @@ def _resolve_isoform_transcripts(
                     match_tid_raw = match.get("transcript_id")
                     match_tid = _extract_stable_transcript_id(match_tid_raw)
                     if match_tid:
-                        candidate = _find_transcript(str(match_tid))
+                        candidate = _find_transcript_by_id(choices, str(match_tid))
                         if candidate:
+                            shared = shared_accession_labels(contrast, isoform_label, candidate["id"])
+                            if shared and method not in {"direct_id", "user_provided", "interactive", "delegated"}:
+                                requires_confirmation = True
+                                confidence = "unverified"
+                                rationale = (
+                                    f"The same transcript accession also appears for {', '.join(shared)}. "
+                                    "That accession alone cannot distinguish the requested products. "
+                                    "Check the feature that distinguishes them before relying on this choice. "
+                                    + str(rationale or "")
+                                ).strip()
                             print(
                                 f"Auto-matched isoform '{isoform_label}' to transcript {candidate['id']}"
                                 f" via {method} lookup (confidence={confidence})."
@@ -32082,10 +32257,22 @@ def _resolve_isoform_transcripts(
                                 f"Auto-matcher suggested transcript {match_tid} for '{isoform_label}',"
                                 " but it was not found in the transcript listing."
                             )
+        if declared_ids:
+            if not candidate or candidate not in choices:
+                raise RuntimeError("isoform_resolution_failed: the declared products need a distinct "
+                                   f"reference per label. Check the mapping for {isoform_label}.")
+            requested_reference_id = next(tid for tid, row in catalog.items() if row == candidate)
+            if (method not in {"interactive", "delegated"}
+                    and isoform_label.upper() != requested_reference_id):
+                # Membership is not evidence that the user assigned this label.
+                requires_confirmation = True
+                if method == "user_provided_transcript_id":
+                    method, confidence = "proposed_mapping", "unverified"
+                    rationale = "The request names this transcript but does not assign its product label."
         if candidate and not allow_interactive and method != "interactive" and bool(requires_confirmation):
             _queue_pending_confirmation(
                 isoform_label,
-                candidate,
+                {**candidate, "id": requested_reference_id} if declared_ids else candidate,
                 method=method,
                 confidence=confidence,
                 rationale=rationale,
@@ -32116,7 +32303,8 @@ def _resolve_isoform_transcripts(
         if skip_isoform:
             continue
 
-        if candidate and allow_interactive and (not user_confirmed_auto) and _confidence_requires_confirmation(confidence):
+        if (candidate and allow_interactive and not user_confirmed_auto and method != "delegated"
+                and _confidence_requires_confirmation(confidence)):
             candidate, method, confidence, rationale, note = _prompt_low_confidence_decision(
                 isoform_label,
                 candidate,
@@ -32258,6 +32446,7 @@ def _resolve_isoform_transcripts(
         materialize_junction_products(sys.modules[__name__], structured_goal, final_payload)
         isoform_transcripts = structured_goal["isoform_transcripts"]
 
+    verify_catalogs(structured_goal, resolution_objectives, isoform_transcripts)
     if not isoform_transcripts:
         print("[error] Isoform transcript resolution failed for all objectives; rerun with transcript IDs or SnapGene references.")
         raise RuntimeError("isoform_resolution_failed")
@@ -32549,7 +32738,20 @@ def main(*, argv=None, clarification_resolver=None, result_callback=None, event_
         controller_stalled_passes = 0
         last_progress_signature = _agentic_progress_signature(current_state_path)
         captured_cli_logs: List[str] = []
+        from aso_agents.clarification_identity import clarification_round_key
+
+        answered_rounds = set()
         while controller_passes < controller_pass_limit:
+            if pending_answers and agentic_result.get("status") == "needs_user_input":
+                signature = clarification_round_key(agentic_result, pending_answers)
+                if signature in answered_rounds:
+                    agentic_result = dict(agentic_result, stop_reason="repeated_clarification_answer",
+                                          progress="The same answer left this choice unresolved. "
+                                                   "Resume with a different answer or a specific reference.")
+                    if pretty_cli:
+                        print(agentic_result["progress"])
+                    break
+                answered_rounds.add(signature)
             controller_passes += 1
             if pretty_cli:
                 stdout_buffer = io.StringIO()
@@ -32762,6 +32964,9 @@ def main(*, argv=None, clarification_resolver=None, result_callback=None, event_
                 )
             elif final_status == "out_of_scope":
                 narrator.show_out_of_scope(agentic_result)
+            elif final_status == "interrupted":
+                print("Model request interrupted. " + agentic_result["interruption"]["message"])
+                print("Resume with --agentic-state-path " + json.dumps(agentic_result["state_path"]))
             elif final_status in {"fatal", "failed", "error"}:
                 narrator.show_failure(agentic_result, captured_text=final_captured_text)
         else:
@@ -32774,6 +32979,8 @@ def main(*, argv=None, clarification_resolver=None, result_callback=None, event_
         status = str(agentic_result.get("status") or "").strip().lower()
         if result_callback is not None:
             result_callback(dict(agentic_result))
+        if status == "interrupted":
+            raise SystemExit(75)
         if status in {"fatal", "failed", "error"}:
             raise SystemExit(1)
         return

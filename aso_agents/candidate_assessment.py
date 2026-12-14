@@ -12,7 +12,7 @@ import math
 from pathlib import Path
 import re
 
-from .candidate_presentation import molecule_key
+from .candidate_presentation import distinct_in_order, molecule_key
 
 VERSION = "candidate-assessment/2"
 IUPAC = {**dict(zip("ACGT", "ACGT")), "R":"AG", "Y":"CT", "S":"GC", "W":"AT",
@@ -169,6 +169,8 @@ def off_target_evidence(row):
 
 
 def assess_candidates(rows, goal):
+    from .splice_priority_scope import product_reference_limit
+    reference_limit = product_reference_limit(goal)
     result = []
     for original in rows:
         row = deepcopy(original)
@@ -212,6 +214,9 @@ def assess_candidates(rows, goal):
             missing.append('splice_safeguard_review')
         exploratory = native_status in {"opposing_predictions", "no_directional_support",
             "mixed_or_partial_predictions", "incomplete_prediction_evidence"} or guard_status in {"failed", "unmeasured"}
+        if reference_limit:
+            missing.append("distinct_product_references")
+            exploratory = True
         row["candidate_assessment"] = {"version":VERSION, "motifs":motifs,
             "splice_safeguards":{"status":guard_status, "priority":deepcopy(guard_priority),
                 "reports":deepcopy(row.get("safeguard_report") or []),
@@ -250,14 +255,20 @@ def evidence_sort_key(row):
             screen.get("status") != "complete_within_declared_scope")
 
 
+def search_comparison_scope(row):
+    """One search definition for both the ordering and its report."""
+    screen = (row.get("candidate_assessment") or {}).get("off_target") or {}
+    return json.dumps([screen.get("mismatch_budget"),screen.get("unit"),screen.get("references_by_species"),
+                       screen.get("expression_tissue"),
+                       row.get("program_id"),row.get("ranking_scope") or row.get("job_id")], sort_keys=True)
+
+
 def rank_candidates(rows):
     """Preserve native scientific order between incomparable evidence cohorts."""
     groups = {}
     for index, row in enumerate(rows):
         screen = (row.get("candidate_assessment") or {}).get("off_target") or {}
-        key = json.dumps([screen.get("mismatch_budget"),screen.get("unit"),screen.get("references_by_species"),
-                          screen.get("expression_tissue"),
-                          row.get("program_id"),row.get("ranking_scope") or row.get("job_id")], sort_keys=True)
+        key = search_comparison_scope(row)
         activity = row.get("oligoai_evaluation") or {}
         if activity.get("required_mature_transcripts"):
             # Activity remains comparable when a whole cohort lacks screen data.
@@ -290,6 +301,52 @@ def rank_candidates(rows):
     return sorted(ranked, key=evidence_sort_key)
 
 
+def _shortlist_chemistry(row, record):
+    """Use only the physical record for this selected row, even for identical base sequences."""
+    from aso_molecule import validate_candidate_molecule
+    from .design_delivery import molecule_chemistry_summary
+
+    blank = {"chemistry_description": "", "molecule_specification": ""}
+    if not record.get("molecule_specification"):
+        return {**blank, "chemistry_export_status": "unavailable"}
+    try:
+        molecule = validate_candidate_molecule(row)
+    except (ValueError, TypeError):
+        return {**blank, "chemistry_export_status": "inconsistent"}
+    if (molecule["antisense_5to3"] != record.get("antisense_5to3")
+            or molecule != record["molecule_specification"]):
+        return {**blank, "chemistry_export_status": "inconsistent"}
+    status = molecule["ordering_status"]
+    if status == "chemistry_unspecified":
+        return {**blank, "chemistry_export_status": status}
+    return {"chemistry_description": " ".join(molecule_chemistry_summary(molecule).split()),
+            "chemistry_export_status": status, "molecule_specification": molecule}
+
+
+def _write_shortlist_csv(csv_path, records, shortlisted, *, review_status=None, reference_limit=None):
+    """Append chemistry to the existing columns without changing the saved JSON or rank."""
+    fields = ["recommendation_order","antisense_5to3","native_rank","native_rank_basis","native_rank_scope",
+              "recommendation_rank_components","chrom","start","end","strand","coordinate_system","binding_intervals_1based",
+              "program_id","job_id","route_label","primary_objective_site","primary_objective_direction",
+              "primary_objective_delta_deletion","primary_objective_delta_replacement","primary_objective_directional_mean",
+              "binding_contexts","recommendation_status","off_target_status",
+              "off_target_counts","motif_flags","cryptic_splice_evidence","safeguard_status","safeguard_report","reference_tm_c","reference_delta_g_kcal_mol","thermodynamic_status","reason","panel_role","tradeoff","recommendation_review"]
+    fields.append("recommendation_review_status")
+    fields.extend(["chemistry_description", "chemistry_export_status", "molecule_specification"])
+    if reference_limit:
+        fields.append("product_reference_limit")
+    if any(record.get("provisional_order") for record in records):
+        fields.append("provisional_order")
+    with csv_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle,fieldnames=fields,extrasaction="ignore")
+        writer.writeheader()
+        for record, row in zip(records, shortlisted, strict=True):
+            exported = {**record, **_shortlist_chemistry(row, record), "recommendation_review_status": review_status}
+            if reference_limit:
+                exported["product_reference_limit"] = reference_limit["message"]
+            writer.writerow({k:json.dumps(v) if isinstance(v,(list,dict)) else v for k,v in exported.items()})
+
+
 def write_assessment_artifacts(pool, selected, goal, directory, *, review=None):
     """Retain full pre-selection evidence and a distinct, explained shortlist."""
     directory = Path(directory)
@@ -303,17 +360,14 @@ def write_assessment_artifacts(pool, selected, goal, directory, *, review=None):
         contexts_by_molecule.setdefault(molecule_key(member), []).append(export_context(member))
     pool_path, shortlist_path = directory / "candidate_assessments.json", directory / "recommended_shortlist.json"
     csv_path, md_path = directory / "recommended_shortlist.csv", directory / "recommended_shortlist.md"
-    seen, shortlisted = set(), []
-    for row in selected:
-        identity = molecule_key(row)
-        if identity not in seen:
-            seen.add(identity)
-            shortlisted.append(row)
+    shortlisted = distinct_in_order(selected)
     review = review or {}
     payload = {"version":VERSION,"pool_row_count":len(pool),"pool_molecule_count":len({molecule_key(r) for r in pool}),
         "scope":"native_hard_eligible_pool_before_final_panel_selection_and_explicit_motif_exclusions",
         "rows":pool}
     write_json(pool_path, payload)
+    from .provisional_order import provisional_order
+    order_notes = provisional_order(pool, shortlisted, review.get("status"))
     records = []
     for rank, row in enumerate(shortlisted, 1):
         a = row.get("candidate_assessment") or {}
@@ -336,7 +390,11 @@ def write_assessment_artifacts(pool, selected, goal, directory, *, review=None):
             reasons.append("Unavailable evidence: " + ", ".join(a["unavailable_evidence"]) + ".")
         from .shortlist_evidence import molecule_id
         recommendation = (review.get("recommendations") or {}).get(molecule_id(row)) or {}
+        order_note = order_notes.get(candidate_context_key(row))
+        if order_note:
+            reasons.insert(0, order_note["explanation"])
         records.append({"recommendation_order":rank,"antisense_5to3":row.get("synthesized_antisense_sequence"),
+            **({"provisional_order":order_note} if order_note else {}),
             "molecule_identity":molecule_key(row),"assessment":a,
             "molecule_specification":row.get("molecule_specification"),
             "reason":recommendation.get("why_chosen") or " ".join(reasons),
@@ -352,32 +410,29 @@ def write_assessment_artifacts(pool, selected, goal, directory, *, review=None):
             "thermodynamic_status":thermo.get("status"),"recommendation_status":a.get("recommendation_status")})
     minimum = goal.get("candidate_minimum")
     shortfall = max(0,minimum-len(records)) if type(minimum) is int else 0
-    shortlist = {"version":VERSION,"status":("no_recommended_candidates" if not shortlisted and pool and review.get("status") == "completed"
+    from .splice_priority_scope import product_reference_limit
+    blocked = review.get("status") == "reference_conflict" and not records
+    limit = product_reference_limit(goal) if records or blocked else None
+    shortlist = {"version":VERSION,"status":("reference_conflict" if blocked
+        else "no_recommended_candidates" if not shortlisted and pool and review.get("status") == "completed"
         else "no_eligible_candidates" if not shortlisted else "insufficient_eligible_candidates" if shortfall
-        else "provisional" if review.get('status') in {'pending', 'unavailable', 'skipped'} else "ready"),
+        else "provisional" if limit or review.get('status') in {'pending', 'unavailable', 'skipped'} else "ready"),
         "review": review,
         "ranking_use":{"off_target":"Comparable search scopes, count units and tissue evidence only",
             "motifs":"Only applicable or explicit user flags affect ordering; published flags never imply universal toxicity",
             "duplex_reference":"Descriptive reference proxy; never maximized as a potency score",
             "cryptic_splice_evidence":"Review flags with exact genomic scope; no validated biological cutoff is assumed"},
-        "selection_policy":("llm_evidence_review_with_checked_constraints" if review.get("status") == "completed"
+        "selection_policy":("awaiting_distinct_product_evidence" if blocked
+                            else "llm_evidence_review_with_checked_constraints" if review.get("status") == "completed"
                             else "hard_constraints_then_evidence_triage_with_explicit_objective_precedence"),
         "pool_artifact":str(pool_path),"pool_sha256":file_sha256(pool_path),
         "count":len(records),"requested_count":goal.get("candidate_limit"),"minimum_count_shortfall":shortfall,"records":records}
+    if limit:
+        shortlist["product_reference_limit"] = limit
     write_json(shortlist_path, shortlist)
-    fields = ["recommendation_order","antisense_5to3","native_rank","native_rank_basis","native_rank_scope",
-              "recommendation_rank_components","chrom","start","end","strand","coordinate_system","binding_intervals_1based",
-              "program_id","job_id","route_label","primary_objective_site","primary_objective_direction",
-              "primary_objective_delta_deletion","primary_objective_delta_replacement","primary_objective_directional_mean",
-              "binding_contexts","recommendation_status","off_target_status",
-              "off_target_counts","motif_flags","cryptic_splice_evidence","safeguard_status","safeguard_report","reference_tm_c","reference_delta_g_kcal_mol","thermodynamic_status","reason","panel_role","tradeoff","recommendation_review"]
-    with csv_path.open("w", newline="") as handle:
-        writer = csv.DictWriter(handle,fieldnames=fields,extrasaction="ignore")
-        writer.writeheader()
-        for record in records:
-            writer.writerow({k:json.dumps(v) if isinstance(v,(list,dict)) else v for k,v in record.items()})
+    _write_shortlist_csv(csv_path, records, shortlisted, review_status=review.get("status"), reference_limit=limit)
     from .report_assessment import render_shortlist_markdown
-    md_path.write_text(render_shortlist_markdown(shortlist, payload['pool_molecule_count']))
+    md_path.write_text(render_shortlist_markdown(shortlist, payload['pool_molecule_count'], goal=goal))
     return {**({"recommendation_review_json": review["receipt_path"]} if review.get("receipt_path") else {}),
             "candidate_assessments_json":str(pool_path),"recommended_shortlist_json":str(shortlist_path),
             "recommended_shortlist_csv":str(csv_path),"recommended_shortlist_md":str(md_path)}

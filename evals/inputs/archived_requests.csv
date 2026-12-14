@@ -1,0 +1,3 @@
+case,assembly,reference,exon_length_nt,frame_observed,cell_context
+ANGPT2,GRCh38,ENST00000629816.3,122,no,endothelial
+MEF2C,GRCh38,NC_000005.10,,no,

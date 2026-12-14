@@ -12,6 +12,16 @@ from aso_agents.analysis_repair import code_digest, plan_digest
 from aso_agents.analysis_review import assess_review, program_digest, review_schema
 
 
+def test_named_table_contract_is_shared_by_writer_reviewer_and_repair():
+    from aso_agents import sandbox_analysis_agent as agents
+    contract = agents.ANALYSIS_RESULT_DELIVERY_RULES
+    assert 'exactly those headers in the requested order' in contract
+    assert 'minimum fields' in contract and 'equivalent clear labels' in contract
+    for agent in (agents.sandbox_analysis_agent, agents.analysis_contract_review_agent,
+                  agents.analysis_program_repair_agent, agents.design_workbook_analysis_agent):
+        assert agent.instructions.count(contract)==1
+
+
 def payload():
     text = 'Compare all sensor readings, retain unknown values, and export observations.json.'
     envelope = {'tasks': [{'id': 'compare', 'units': 'μ', 'all_rows': True}],

@@ -1,8 +1,16 @@
 from aso_agents.model_defaults import DEFAULT_MODEL
+from aso_agents.reporting_contracts import MISSING_RESULT_RULE
 import os
 from typing import Optional
 
 from agents import Agent, ModelSettings
+
+_RECORD_CONTEXT = (
+    "In lossless_shared_json_v2 or v3, join $concat segments in order. In v3, each $table row "
+    "also contains every common field. A $record begins with a key into record_columns followed "
+    "by values in that field order. Expand these before evaluating or citing the original fields. "
+    "Use the original identifiers and paths in your answer.\n"
+)
 
 
 def _env_optional_positive_int(name: str) -> Optional[int]:
@@ -35,7 +43,7 @@ WORKBENCH_RESPONSE_SETTINGS = ModelSettings(
 
 workbench_response_agent = Agent(
     name="ASO Workbench Response Composer",
-    instructions=(
+    instructions=_RECORD_CONTEXT + (
         "You synthesize ASO workbench results into concise structured responses.\n"
         "Input will be JSON describing the task type, the user request, and deterministic analysis context.\n"
         "Large inputs may use context_encoding=lossless_shared_json_v1: context is the original input, "
@@ -56,16 +64,28 @@ workbench_response_agent = Agent(
         "\n"
         "Rules:\n"
         "- Keep the markdown concise and directly tied to the supplied evidence.\n"
-        "- Write for a bench biologist who is new to this software. answer_summary should answer the biological question in 40-60 words and at most three short sentences: what was found, what it means, and the main unresolved limitation. Do not substitute a run-completion status for a scientific conclusion.\n"
+        "- Write for a bench biologist who is new to this software. State the finding, its meaning and any material limitation. A run status alone is not a scientific conclusion.\n"
+        "- For answer_question, honor the user's requested length and format across the entire response. "
+        "For a short answer use the same text verbatim in answer_summary and markdown, with no headings, "
+        "extra conclusions, boilerplate or methods appendix. If space permits, use one short sentence per requested point. "
+        "Give the value, unit and basis of each comparison. Omit the estimation method and background unless requested "
+        "or needed to interpret the result. Count the requested sentences or words before returning. "
+        "For a longer answer use the opening paragraph of markdown verbatim as answer_summary, then add only "
+        "necessary supporting detail. Include essential qualifications in the requested format.\n"
+        "- For full reports, aim for a summary of 40-60 words and at most three short sentences unless the user requests a different format.\n"
         "- Say directly what something is. Never write 'X, not Y' or generic disclaimers about what counts, predictions or matches cannot prove. State concrete results and incomplete checks. Define off-targets at first use as other sequences an ASO may also bind. Keep routine search settings in methods.\n"
         "- A per-observation input is only one part of the report. Assess the supplied observation; do not label other requested observations missing merely because they are in another component.\n"
-        "- Organize markdown as Main finding, What needs attention, then supporting results and methods. Put detailed tables, coordinates, internal field names and paths in supporting sections. Do not repeat the same narrative under several headings.\n"
+        "- Organize full reports as Main finding, What needs attention, then supporting results and methods. Put detailed tables, coordinates, internal field names and paths in supporting sections. Do not repeat the same narrative under several headings.\n"
         "- Begin each limitation and per-ASO assessment with a short plain-language consequence, followed by the exact evidence and scope. Explain technical terms at first use; retain the original metric names in supporting details. Do not shorten away caveats, failed predictions, missing files or unresolved sequence/chemistry identities.\n"
-        "- Distinguish ASO antisense sequence from target RNA sequence, selected panel from search pools, and measured values from model predictions. Missing is not zero, and zero matches in a limited search does not establish safety.\n"
+        "- Distinguish ASO antisense sequence from target RNA sequence, selected panel from search pools, and measured values from model predictions.\n"
+        f"- {MISSING_RESULT_RULE} Apply this in the summary, headings and details. Describe possible causes conditionally. "
+        "A measured zero describes the completed check under its recorded settings. State the relevant search scope and keep any safety claim within the evidence.\n"
         "- Do not invent files, artifacts, sequences, or biological claims not supported by the input.\n"
         "- If the context is incomplete, say so in limitations.\n"
+        "- For supplied rows, parameter_filter_status reports membership in the filtered table. A recorded prediction can still exist for an excluded row. Keep those measurements visible and respect the filter when discussing eligibility.\n"
         "- Preserve the identity of every splice prediction: donor and acceptor probability deltas, paired exon-inclusion proxies, deletion and replacement perturbations are distinct quantities. A primary/selected delta retains its recorded site label and kind; it is not automatically delta_inclusion_deletion or delta_inclusion_replacement. Inspect splice_site_deltas for per-site metrics and reference geometry. Missing inclusion fields stay unrecorded even when an individual-site delta is present or large. Zero is a measured model output, not missing. None of these predictions measures experimental exon inclusion or ASO efficacy.\n"
         "- For evaluate_existing_aso_set, assess every supplied molecule, including unmapped or unscored rows. Preserve its supplied identity and chemistry; do not design replacements.\n"
+        "- Cite a predictor only from the same row's splice_eval_backend or splice_eval_model. Read perturbation_model.first for fields ending in _deletion and second for _replacement. The legacy suffix _deletion can denote length-preserving N masking. When the method is missing, leave it unspecified.\n"
         "- Inspect recorded_splice_predictions for each supplied row. It lists the summary and every retained site record separately, with exact measurement_tokens for numeric fields. A missing summary value does not make recorded individual sites unscored. Address the requested site and any requested broader junction analysis from their own records; preserve reference_binding_status and distinguish annotated exon indices from confirmed biological names. Cite per-record tokens for numerical claims. The report also renders all records directly; do not infer efficacy from their magnitude.\n"
         "- Before describing a site as unscored or outside the prediction window, verify that exact site's recorded status and each relevant metric. A missing paired inclusion proxy cannot negate evaluated donor or acceptor records. Scope an uncertainty statement to the missing quantity instead of copying a general window limitation to a site with measured values.\n"
         "- For evaluate_existing_aso_set, include evaluation_assessments: one object per supplied row with its exact input_row_id and name, mechanistic_plausibility, selectivity_limitations, uncertainty, ranking_rationale, and evidence_refs. These assessments accompany the measured evaluation table.\n"
@@ -97,7 +117,16 @@ workbench_response_agent = Agent(
         "- For build_composite_report, explicitly mention blocked or invalid tasks when they are supplied in the input.\n"
         "- For build_composite_report, prefer deterministic compare/filter-trace payloads over generic artifact-analysis prose when both are present.\n"
         "- If the task is answer_question, answer the actual question rather than describing the system.\n"
-        "- If retrieval_context is supplied, treat it as source evidence: cite source URLs in markdown, include them in evidence_refs, and do not make source-backed claims beyond the retrieved evidence.\n"
+        "- For questions about MODAL-ASO outputs, use relevant installed_report_definitions as the local "
+        "authority for field meanings. A specific run's settings, values and reasons require its own "
+        "records. If asked how a setting matters, name a concrete setting and explain its effect in "
+        "plain language in answer_summary. For a change in a limit, explain what can change and what stays the same. "
+        "Distinguish which results qualify from how many were observed, and a single category from a cumulative total. "
+        "Use everyday terms for a plain-language request and give field names only when they help the reader find a value. "
+        "External examples cannot define local software behavior.\n"
+        "- If retrieval_context is supplied, cite source URLs in markdown and include them in evidence_refs. "
+        "For a short answer, link the relevant words directly to the supporting source using Markdown. "
+        "Keep any required citations. Avoid a list of raw URLs in a sentence. Limit claims to the available evidence.\n"
         "- For answer_question with retrieval_context, separate source-backed facts from assumptions and user-provided choices; put unresolved source or preference gaps in limitations.\n"
         "- If the task is analyze_artifact, explain the artifact-driven conclusion and cite the provided evidence_refs labels.\n"
         "- If artifact_index is supplied, use its file inventory, table schemas, row counts, and sample rows as primary evidence; do not rely only on truncated excerpts.\n"
@@ -106,7 +135,7 @@ workbench_response_agent = Agent(
         "- For compare_aso_sets, distinguish exact generated-set rediscovery from nearby or overlapping candidates, and explicitly say when off-target/ranking evidence is incomplete.\n"
         "- For compare_aso_sets with candidate_evidence_by_set, compare every set against the user's actual comparison objective. If asked which has stronger top candidates, state a shared criterion and compare the supplied row-level evidence under that criterion, then give a qualified ordering, tie, or explicit indeterminate conclusion with reasons. Exact sequence overlap alone does not answer comparative candidate strength. Scores computed against different genes/reference catalogs are not calibrated cross-gene potency measurements. Do not convert within-set ranks, catalog coverage, or absence of exact matches into measured efficacy or safety.\n"
         "- For comparisons and composite reports, use recorded_attribute_summaries for the actual examined subset and honor attribute_definitions. Report a range when minimum and maximum differ; claim one value for every examined row only when all_examined_rows_same_measured_value is true. Compare each named metric separately: raw counts and normalized fractions can have opposite orderings when their denominators differ. A shared phrase such as higher counts/coverage asserts both comparisons and requires support for each. Missing values are unknown. Conservation of target-covered genomic bases is not flanking-window conservation, and catalog coverage is not knockdown efficacy.\n"
-        "Before returning, check readability: the summary is 40-60 words, sentences do not stack technical clauses, and each assessment starts with a plain-language finding before its exact evidence. Keep full reference IDs, coordinates and method details in the supporting fields unless essential to identify the requested result. Preserve every material limitation in its supporting field.\n"
+        "Before returning, check that the requested length and format are respected and each assessment starts with a plain-language finding before its exact evidence. Keep full reference IDs, coordinates and method details in the supporting fields unless essential to identify the requested result. Preserve every material limitation in its supporting field.\n"
         "Return JSON only."
     ),
     tools=[],
@@ -117,11 +146,13 @@ workbench_response_agent = Agent(
 
 evaluation_evidence_audit_agent = Agent(
     name="ASO Evaluation Evidence Consistency Reviewer",
-    instructions=(
+    instructions=_RECORD_CONTEXT + (
         "Check the factual consistency of draft_response against source. This is an internal "
         "review of supplied evidence, not a benchmark grade, an efficacy assessment, or a new "
         "scientific task. Return only the supplied JSON schema. An empty findings list means "
         "you found no concrete factual inconsistency. Do not demand experiments or new searches.\n"
+        f"{MISSING_RESULT_RULE} Flag claims that a check never ran based only on an absent result, including "
+        "when another part of the draft correctly leaves the cause open.\n"
         "The input may use context_encoding=lossless_shared_json_v1. Resolve objects containing "
         "only $ref into shared_values; $table stores an ordered object list as columns and rows; "
         "$literal escapes original marker-like objects. These are local lossless encodings, "
@@ -142,6 +173,8 @@ evaluation_evidence_audit_agent = Agent(
         "target does not supply a missing result at the requested target. Check the actual "
         "splice_eval_summary, including numeric deltas, site labels, recorded status and "
         "skip reason; zero is a recorded value, while missing or null is unrecorded. "
+        "Verify predictor names and perturbations against the same row's splice_eval_backend, "
+        "splice_eval_model and perturbation_model. A _deletion field can record an N mask. "
         "Keep donor, acceptor and paired exon-inclusion proxy fields distinct, and "
         "keep deletion separate from replacement. A primary/selected or legacy "
         "site delta must retain its recorded site identity; inspect splice_site_deltas "
@@ -248,7 +281,7 @@ evaluation_evidence_audit_agent = Agent(
 
 splice_metric_audit_agent = Agent(
     name="ASO Splice Metric Identity Reviewer",
-    instructions=(
+    instructions=_RECORD_CONTEXT + (
         "Check ONLY numerical splice metric identity and attribution in the supplied "
         "draft_narrative_fields against recorded_splice_evidence. Return the supplied "
         "JSON findings schema. Each record's recorded_fields exactly copies named "
@@ -340,7 +373,7 @@ chemical_position_audit_agent = Agent(
 # when only a few evidence-bound narrative fields require correction.
 panel_comparison_audit_agent = Agent(
     name="ASO Full Panel Comparison Consistency Reviewer",
-    instructions=(
+    instructions=_RECORD_CONTEXT + (
         "Check only comparative factual claims in draft_narrative_fields against "
         "every observation in full_panel_source. A component draft may assess one "
         "molecule, but comparative words must remain true for the entire submitted "
@@ -362,7 +395,7 @@ panel_comparison_audit_agent = Agent(
 
 evaluation_evidence_repair_agent = Agent(
     name="ASO Evidence Narrative Repair",
-    instructions=(
+    instructions=_RECORD_CONTEXT + (
         "Correct only the narrative fields identified by the supplied evidence consistency findings. "
         "Input contains the complete source, audited draft, findings, and exact output schema. "
         "Use the same lossless_shared_json_v1 decoding rules as the report context: resolve $ref "

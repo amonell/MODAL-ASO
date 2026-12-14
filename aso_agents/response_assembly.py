@@ -16,6 +16,7 @@ from .evaluation_response_audit import (
     response_audit_contract_errors, response_audit_repair_findings,
 )
 from .response_artifacts import ResponseArtifacts, digest, report_configuration
+from .provider_recovery import ProviderInterruption, propagate_worker_interruptions
 from .workbench_response_agent import WORKBENCH_RESPONSE_MODEL, WORKBENCH_RESPONSE_SETTINGS
 
 
@@ -462,8 +463,9 @@ async def review_assembled_response(payload, response, *, artifact_dir=None):
                 return asyncio.run(audit_page(index, page))
             page_results = await asyncio.gather(*(asyncio.to_thread(run_page, index, page)
                 for index, page in enumerate(narrative_pages(fields))), return_exceptions=True)
+            propagate_worker_interruptions(page_results)
             for result in page_results:
-                if isinstance(result, BaseException):
+                if isinstance(result, Exception):
                     raise result
             findings = []
             for reviewed in page_results:
@@ -508,6 +510,8 @@ async def review_assembled_response(payload, response, *, artifact_dir=None):
             if patch.get('error'):
                 raise RuntimeError('report_assembly_scope_repair_failed: ' + str(patch))
             response = apply_scope_edits(response, patch, findings, source)
+    except ProviderInterruption:
+        raise
     except Exception as exc:
         if archive:
             archive.record('failure', {'exception_type': type(exc).__name__, 'message': str(exc)})

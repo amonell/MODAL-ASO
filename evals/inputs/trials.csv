@@ -1,0 +1,9 @@
+trial,library,attempt,terminal,wall_seconds,filter_seconds,audit_seconds
+T1,L1,1,completed,240,80,100
+T2,L1,1,paused,60,20,
+T2,L1,2,completed,340,85,150
+T3,L1,1,completed,480,100,235
+T4,L2,1,completed,180,60,60
+T5,L2,1,failed,75,30,
+T6,L2,1,completed,300,80,110
+T7,L2,1,completed,301,90,130

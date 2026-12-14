@@ -207,7 +207,7 @@ def test_credential_availability_and_help_are_provider_specific(
     )
 
 
-@pytest.mark.parametrize("value", ["", "anthropic", "open-router"])
+@pytest.mark.parametrize("value", ["", "unknown-provider", "open-router"])
 def test_invalid_provider_fails_configuration(value: str) -> None:
     with pytest.raises(ValueError, match="ASO_LLM_PROVIDER"):
         llm_provider.get_provider_config(
@@ -1187,6 +1187,8 @@ def test_shared_reservation_wait_affects_only_the_key_with_an_active_cooldown(fa
         acquired.append(resource)
         yield {}
     def cooldown(resource):
+        if not resource.startswith("openrouter_reservations_"):
+            return 0
         checked.append(resource)
         return 120 if resource == checked[0] else 0
     monkeypatch.delenv('ASO_LLM_TRANSPORT_RETRIES', raising=False)

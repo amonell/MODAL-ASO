@@ -22,6 +22,8 @@ class Agent:
         log_tool_calls: bool = False,
         model_settings: Optional["ModelSettings"] = None,
         retry_failed_generation: bool = False,
+        final_output_from_tool: Optional[Callable[[str, Any], Optional[str]]] = None,
+        final_message_only: bool = False,
     ):
         self.name = name
         self.instructions = instructions
@@ -30,6 +32,8 @@ class Agent:
         self.log_tool_calls = log_tool_calls
         self.model_settings = model_settings
         self.retry_failed_generation = retry_failed_generation
+        self.final_output_from_tool = final_output_from_tool
+        self.final_message_only = final_message_only
 
 
 def _pytype_to_jsonschema(py_t) -> Dict[str, Any]:
@@ -122,6 +126,19 @@ def _serialize_model_setting(value: Any) -> Any:
     return value
 
 
+def _tool_arguments(raw: Any) -> Dict[str, Any]:
+    """Only an explicit, unambiguous JSON object can authorize a tool call."""
+    from aso_agents.structured_model_output import load_model_json
+
+    if isinstance(raw, str) and raw.lstrip().startswith("{"):
+        raw = load_model_json(raw)
+    if not isinstance(raw, dict) or not all(isinstance(key, str) for key in raw):
+        raise ValueError("Expected a JSON object")
+    # Also catches numeric overflow (e.g. 1e999) and non-finite SDK values.
+    json.dumps(raw, allow_nan=False)
+    return raw
+
+
 def _response_output_items(data: Dict[str, Any]) -> List[Any]:
     outputs = data.get("output")
     if outputs is None:
@@ -204,10 +221,13 @@ class ModelSettings:
     max_output_tokens: Optional[int] = None
     max_tokens: Optional[int] = None
     extra_body: Optional[Dict[str, Any]] = None
+    provider_reasoning_efforts: Optional[Dict[str, str]] = None
 
-    def apply(self, payload: Dict[str, Any]) -> None:
+    def apply(self, payload: Dict[str, Any], *, provider: str | None = None) -> None:
         if self.reasoning is not None:
             payload["reasoning"] = _serialize_model_setting(self.reasoning)
+        if self.provider_reasoning_efforts and provider in self.provider_reasoning_efforts:
+            payload["reasoning"] = {**payload.get("reasoning", {}), "effort": self.provider_reasoning_efforts[provider]}
         if self.verbosity is not None:
             payload["verbosity"] = self.verbosity
         if self.max_output_tokens is not None:
@@ -289,7 +309,7 @@ class Runner:
         if tools:
             payload["tools"] = tools
         if model_settings:
-            model_settings.apply(payload)
+            model_settings.apply(payload, provider=resolved_config.name)
         return Runner._responses(payload, config=resolved_config)
 
     @staticmethod
@@ -414,9 +434,16 @@ class Runner:
         if tools_spec:
             payload["tools"] = tools_spec
         if getattr(agent, "model_settings", None):
-            agent.model_settings.apply(payload)
+            agent.model_settings.apply(payload, provider=config.name)
 
-        def request_response(request_payload: Dict[str, Any]) -> Dict[str, Any]:
+        def final_message(step: int) -> bool:
+            return step == max_steps and bool(tools_spec) and getattr(agent, "final_message_only", False)
+
+        def request_response(request_payload: Dict[str, Any], step: int) -> Dict[str, Any]:
+            if final_message(step):
+                # Retain tool definitions and the complete history, including
+                # the last batch of results. No further query can execute.
+                request_payload["tool_choice"] = "none"
             Runner._emit_event(event_callback, {
                 "type": "model_call", "agent": agent.name, **attribution,
             })
@@ -434,35 +461,58 @@ class Runner:
                 })
 
         response_history: List[Dict[str, Any]] = []
-        data = request_response(payload)
+        data = request_response(payload, 0)
 
         # Each permitted continuation is already paid for. Inspect its response
         # even at the limit, without executing another tool batch or nudge.
         for step in range(max_steps + 1):
-            if config.continuation_mode == "stateless":
+            if hasattr(data, "replay_item"):
+                conversation_input.append(data.replay_item)
+            elif config.continuation_mode == "stateless":
                 conversation_input.extend(copy.deepcopy(_response_output_items(data)))
             parsed = Runner._parse_response_output(data)
             msg_content = parsed.get("content", "")
             tool_calls = parsed.get("tool_calls") or []
             response_history.append(_compact_history_entry(data, parsed, attribution))
 
-            if tool_calls:
+            # A length stop may carry a syntactically complete *prefix* of a
+            # tool batch. Never dispatch any tool from an unfinished turn.
+            status = str(data.get("status") or "").strip().lower()
+            if tool_calls and status != "incomplete":
                 if step == max_steps:
                     return _RunResult(
                         final_output={"error": "Max tool-calling steps exceeded"},
                         responses=response_history[:],
                     )
+                # Preflight every ID before any side effect. If a later call
+                # cannot be matched, the batch cannot safely be continued.
+                call_ids = [tc.get("call_id") for tc in tool_calls]
+                if any(not isinstance(token, str) or not token.strip() for token in call_ids):
+                    raise RuntimeError("Missing tool call id in model response")
+                if len(set(call_ids)) != len(call_ids):
+                    raise RuntimeError("Duplicate tool call id in model response")
                 tool_outputs: List[Dict[str, Any]] = []
-                for tc in tool_calls:
-                    call_id = tc.get("call_id")
-                    if not call_id:
-                        raise RuntimeError("Missing tool call id in model response")
+                for tc, call_id in zip(tool_calls, call_ids):
                     name = tc.get("name")
-                    arg_str = tc.get("arguments", "{}")
                     try:
-                        args = json.loads(arg_str) if isinstance(arg_str, str) else (arg_str or {})
-                    except Exception:
-                        args = {}
+                        args = _tool_arguments(tc.get("arguments"))
+                    except (TypeError, ValueError, RecursionError, OverflowError):
+                        # A bad request is a model decision. Return a matching
+                        # result for correction, without executing defaults or
+                        # treating the rejection as a committed tool result.
+                        Runner._emit_event(event_callback, {
+                            "type": "tool_call_rejected", "agent": agent.name, "tool": name,
+                            "call_id": call_id, "error": "invalid_tool_arguments",
+                        })
+                        tool_outputs.append({
+                            "call_id": call_id,
+                            "output": json.dumps({
+                                "error": "invalid_tool_arguments",
+                                "details": "Send one JSON object with unique keys and finite numbers. "
+                                           "Use {} for a call without arguments. This call did not run.",
+                            }),
+                        })
+                        continue
                     Runner._emit_event(
                         event_callback,
                         {
@@ -517,6 +567,16 @@ class Runner:
                             print(f"[TOOL RESULT] agent={agent.name} tool={name} result={result_str}")
                         except Exception:
                             print(f"[TOOL RESULT] agent={agent.name} tool={name} result=<unserializable>")
+                    # A trusted tool may have already committed the terminal
+                    # outcome. Never abandon a parallel batch or skip logging.
+                    finish = getattr(agent, "final_output_from_tool", None)
+                    if len(tool_calls) == 1 and func and callable(finish):
+                        terminal = finish(name, tool_result)
+                        if terminal is not None:
+                            Runner._emit_event(event_callback, {
+                                "type": "final_output", "agent": agent.name, "content": terminal,
+                            })
+                            return _RunResult(final_output=terminal, responses=response_history[:])
                     output_payload: Any
                     if isinstance(tool_result, str):
                         output_payload = tool_result
@@ -546,11 +606,10 @@ class Runner:
                 if tools_spec:
                     followup_payload["tools"] = tools_spec
                 if getattr(agent, "model_settings", None):
-                    agent.model_settings.apply(followup_payload)
-                data = request_response(followup_payload)
+                    agent.model_settings.apply(followup_payload, provider=config.name)
+                data = request_response(followup_payload, step + 1)
                 continue
 
-            status = data.get("status")
             if status == "incomplete":
                 rejection = data.get("structured_output_rejection")
                 if (
@@ -592,7 +651,9 @@ class Runner:
                 [
                     {
                         "role": "user",
-                        "content": "Continue. Either call the next tool or return your final JSON answer.",
+                        "content": ("Return your final JSON answer using the recorded evidence."
+                                    if final_message(step + 1) else
+                                    "Continue. Either call the next tool or return your final JSON answer."),
                     }
                 ]
             )
@@ -614,8 +675,8 @@ class Runner:
             if tools_spec:
                 followup_payload["tools"] = tools_spec
             if getattr(agent, "model_settings", None):
-                agent.model_settings.apply(followup_payload)
-            data = request_response(followup_payload)
+                agent.model_settings.apply(followup_payload, provider=config.name)
+            data = request_response(followup_payload, step + 1)
             continue
 
         return _RunResult(final_output={"error": "Max tool-calling steps exceeded"}, responses=response_history[:])

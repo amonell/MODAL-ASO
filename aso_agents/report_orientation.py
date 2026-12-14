@@ -165,7 +165,7 @@ def _recorded_cautions(sections, tables):
                           for line in section['lines'])
             if missing:
                 cautions.append((f"{missing} requested file{'s are' if missing != 1 else ' is'} unavailable in this report bundle.", source))
-        elif key == 'recommended shortlist':
+        elif key in {'recommended shortlist', 'exploratory panel'}:
             review_tables = [table for i, table in tables if i == index and 'review note' in table['headers']]
             if any('Safeguard review is incomplete; the recorded default checks were used.' in row[table['headers'].index('review note')]
                    for table in review_tables for row in table['rows']):

@@ -14,19 +14,39 @@ if str(ROOT) not in sys.path:
 # Importing a submodule initializes aso_agents.__init__, so seed the selected
 # test credential before package imports that may read configuration.
 _PROVIDER_HINT = str(os.environ.get("ASO_LLM_PROVIDER") or "openrouter").strip().lower()
-_CREDENTIAL_HINT = (
-    "OPENROUTER_API_KEY" if _PROVIDER_HINT == "openrouter" else "OPENAI_API_KEY"
-)
+_CREDENTIAL_HINT = f"{_PROVIDER_HINT.upper()}_API_KEY"
 os.environ.setdefault(_CREDENTIAL_HINT, "test-only")
 
 from aso_agents.llm_provider import selected_provider_name
 
 
 _TEST_CREDENTIAL_NAMES = {
+    "anthropic": "ANTHROPIC_API_KEY",
     "openai": "OPENAI_API_KEY",
     "openrouter": "OPENROUTER_API_KEY",
 }
 os.environ.setdefault(_TEST_CREDENTIAL_NAMES[selected_provider_name()], "test-only")
+
+
+@pytest.fixture(autouse=True)
+def _isolate_provider_transport(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Never send an SDK request from an ordinary test, even with keys in the shell."""
+    import httpx
+
+    smoke = request.node.get_closest_marker("provider_smoke")
+    if smoke and os.environ.get(smoke.args[0]) == "1":
+        return
+
+    def block(*args, **kwargs):
+        # pytest.fail also escapes SDK retries and broad application fallbacks.
+        # Omit credentials, URLs and payloads from the failure message.
+        pytest.fail("Unmocked HTTPX request in an offline test. Use httpx.MockTransport.", pytrace=False)
+
+    async def block_async(*args, **kwargs):
+        block()
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", block)
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", block_async)
 
 
 @pytest.fixture(autouse=True)

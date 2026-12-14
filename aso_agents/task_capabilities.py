@@ -2,6 +2,15 @@
 
 from .task_scope_review import TASK_SCOPE_CONTRACT
 
+EXPERIMENTAL_DATA_SCOPE = (
+    "A self-contained analysis of laboratory measurements or assay records is in scope "
+    "even when the user omits ASO terminology, a gene or a design objective. For calculations "
+    "over those data use sandbox_analysis. Ask for an unavailable required input without "
+    "asking the user to restate the scientific task. A replacement input augments the "
+    "original operation and deliverables and supersedes only the input the user replaced. "
+    "An attachment by itself does not make an unrelated task in scope.\n"
+)
+
 SUBMITTED_MOLECULE_INPUT_CONTRACT = (
     "Resolve supplied-file roles before choosing molecule inputs. "
     "provided_asos and provided_aso_files declare user-submitted candidate "
@@ -52,7 +61,7 @@ ANNOTATION_SCOPE_CONTRACT = (
     "coordinates or database-reported target predictions.\n"
 )
 
-ANALYSIS_TASK_CAPABILITIES = (TASK_SCOPE_CONTRACT + SUBMITTED_MOLECULE_INPUT_CONTRACT + ANNOTATION_SCOPE_CONTRACT +
+ANALYSIS_TASK_CAPABILITIES = (TASK_SCOPE_CONTRACT + SUBMITTED_MOLECULE_INPUT_CONTRACT + ANNOTATION_SCOPE_CONTRACT + EXPERIMENTAL_DATA_SCOPE +
     "Executor selection follows the canonical task_type. The native flag is derived "
     "metadata: false for sandbox_analysis and true for all other supported operations, "
     "including analyze_artifact and build_composite_report. Changing that flag does not "

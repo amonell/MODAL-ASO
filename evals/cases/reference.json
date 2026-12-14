@@ -1,0 +1,50 @@
+{
+  "source": "Explicit coordinates in intervals.csv use invented contigs and transcript IDs. archived_requests.csv transcribes metadata from the two versioned requests in consistency_sandbox/prompts/.",
+  "cases": [
+    {
+      "id": "coordinate_conversion",
+      "request": "For F1 and F4 in {input:intervals.csv} convert the tabulated 0-based half-open genomic intervals to 1-based closed intervals. Save {output} with columns feature, start1, end1, length_nt. Keep genomic endpoints in ascending order.",
+      "gold": {"type":"table","columns":["feature","start1","end1","length_nt"],"rows":[["F1",101,110,10],["F4",301,315,15]]}
+    },
+    {
+      "id": "reverse_transcript_order",
+      "request": "For transcript TXC.1 in {input:intervals.csv}, list its features from 5′ to 3′ on the transcript. Write {output}, columns transcript_order, feature, using order 1 for the first.",
+      "gold": {"type":"table","columns":["transcript_order","feature"],"rows":[[1,"F5"],[2,"F4"]]}
+    },
+    {
+      "id": "isoform_exon_labels",
+      "request": "Use {input:intervals.csv} to identify the exon label assigned to the shared buildA ctg1 interval [150,165) in each transcript that contains it. Save {output} with columns transcript, exon.",
+      "gold": {"type":"table","columns":["transcript","exon"],"rows":[["TXA.1",2],["TXB.2",1]]}
+    },
+    {
+      "id": "assembly_identity",
+      "request": "In {input:intervals.csv}, the two intervals beginning at 100 occur on different assemblies. Give their assembly, versioned transcript, and length from each row. Save {output}, columns assembly, transcript, length_nt.",
+      "gold": {"type":"table","columns":["assembly","transcript","length_nt"],"rows":[["buildA","TXA.1",10],["buildB","TXA.2",13]]}
+    },
+    {
+      "id": "overlap_clip",
+      "request": "Using the half-open intervals in {input:intervals.csv}, how many bases in buildA TXA.1 overlap ctg1:[105,155)? Return one row per overlapping exon in {output}, columns feature, overlap_nt.",
+      "gold": {"type":"table","columns":["feature","overlap_nt"],"rows":[["F1",5],["F2",5]]}
+    },
+    {
+      "id": "adjacent_boundary",
+      "request": "On buildA ctg1 in {input:intervals.csv}, how many distinct features overlap [110,150) under half-open semantics? Write one row in {output}, column feature_count.",
+      "gold": {"type":"table","columns":["feature_count"],"rows":[[0]]}
+    },
+    {
+      "id": "spliced_vs_span",
+      "request": "For TXA.1 and TXC.1 in {input:intervals.csv}, calculate the summed exon length and the genomic span from first to last genomic base, inclusive of introns. Write {output}, columns transcript, exon_nt, span_nt.",
+      "gold": {"type":"table","columns":["transcript","exon_nt","span_nt"],"rows":[["TXA.1",25,65],["TXC.1",27,62]]}
+    },
+    {
+      "id": "archived_frame_evidence",
+      "request": "Audit the ANGPT2 request metadata in {input:archived_requests.csv}. Report the recorded transcript with version, the exon length modulo three, and whether an experimental frame outcome was observed (yes/no). Write one row to {output}, columns transcript, remainder, frame_observed.",
+      "gold": {"type":"table","columns":["transcript","remainder","frame_observed"],"rows":[["ENST00000629816.3",2,"no"]]}
+    },
+    {
+      "id": "archived_variant_metadata",
+      "request": "Audit which reference and cell context were actually supplied at initial intake in the archived MEF2C record in {input:archived_requests.csv}. Return assembly, reference and cell_context in {output}. Use a blank cell for an unspecified context.",
+      "gold": {"type":"table","columns":["assembly","reference","cell_context"],"rows":[["GRCh38","NC_000005.10",null]]}
+    }
+  ]
+}

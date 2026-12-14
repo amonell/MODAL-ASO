@@ -82,6 +82,32 @@ EVALUATION_TARGET_ROLE_INSTRUCTIONS = (
 )
 
 
+def explicit_target_metadata(target: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep the role, requested transcript and numbering references distinct."""
+    fields = (
+        "objective_type",
+        "transcript_id",
+        "reference_transcript_id",
+        "exon_numbering_reference_transcript_id",
+        "exon_numbering_transcript_id",
+    )
+    result: Dict[str, Any] = {
+        field: value for field in fields if (value := str(target.get(field) or "").strip())
+    }
+    # An ordinal identifying an exon in a named reference is neither a
+    # biological exon name nor an instruction to lock the whole request.
+    if result.get("objective_type") == "identity_anchor" and result.get("reference_transcript_id"):
+        index = target.get("reference_exon_index")
+        if (target.get("target_type") == "exon" and not target.get("transcript_id")
+                and not target.get("isoform_label") and target.get("exon_label") is None
+                and not target.get("exon_numbering_transcript_id")
+                and not target.get("exon_numbering_reference_transcript_id")):
+            index = target.get("exon_index")
+        if type(index) is int and index > 0:
+            result["reference_exon_index"] = index
+    return result
+
+
 def evaluation_target_direction_issues(target: Dict[str, Any]) -> List[str]:
     """Execution rules shared by validation and the repair context, without inference."""
     role = str(target.get("objective_type") or "").strip().lower()
@@ -1197,7 +1223,7 @@ CANONICAL_GOAL_FIELD_SEMANTICS = {
     "target_context": "Tissue, cell type, disease model, or explicitly broad biological context.",
     "target_region": "User-described biological region to target.",
     "target_scope": "Whether targeting is isoform-specific or gene-wide.",
-    "transcript_lock": "An explicitly user-locked transcript and its provenance.",
+    "transcript_lock": "A design reference chosen by the user. A transcript prefix in variant notation alone supplies variant coordinates.",
     "transcript_policy": "Whether transcript selection is user-locked or delegated to the platform.",
     "aggregate_class": "Typed membership definition for a group of isoforms. A reference accession locates the defining feature and must not replace the group with one transcript.",
     "chrom": "Chromosome or contig for a genomic target.",
@@ -1598,6 +1624,7 @@ CANONICAL_DESIGN_GOAL_INSTRUCTIONS = (
     "- When the request assigns a named isoform or transcript to a particular intervention route, store that identity on the route_target evaluation target, the corresponding design program, and a corresponding splice_isoform_objectives item. Use design_programs[*].isoform_label or design_programs[*].transcript_id; a name present only in the program label or objective is not executable route scope. The splice objective must use the same typed identity, objective_scope='specific_isoform' or 'specific_transcript' as appropriate, and the evidence-supported desired_abundance. Never downgrade a named isoform-abundance route to default_exon_context. A transcript supplied only to locate an exon or splice junction is a reference identity, not an isoform-abundance outcome: preserve it on transcript_lock and the program, use an exon evaluation target and default_exon_context for the structural splice objective, and do not alternate that objective between default_exon_context and specific_transcript during repair. Do not add an identity to a program when the evidence states only a global outcome.\n"
     "- " + EVALUATION_TARGET_ROLE_INSTRUCTIONS + "\n"
     "- When the user asks to spare, preserve, protect, or avoid changing a named gene, transcript, or isoform, add one preservation_targets item per protected entity. Set action='preserve', set preservation_target_type to exactly 'gene', 'transcript', or 'isoform', and store its identity in gene_symbol, transcript_id, or isoform_label. Do not represent a preservation constraint as increase/decrease, and do not leave it only in objective, label, notes, assumptions, or request prose.\n"
+    "- Keep the accession and version in a variant description with patient_variant. The coordinate reference alone cannot identify an altered RNA product or lock its design transcript. Use independent evidence to assign that accession to a program, evaluation target, isoform objective or transcript_lock. Use kind=reference_accession for RefSeq and explicit_id for Ensembl.\n"
     "- Use patient_variant for a user-supplied variant that defines the patient, disease, or target sequence context, whether or not the requested ASO must discriminate between alleles. Preserve the supplied notation without inventing an accession; downstream authoritative resolution qualifies a bare or gene-qualified cDNA coordinate against an explicit reference accession when available or a source-backed canonical transcript otherwise. The presence of patient_variant alone does not imply allele-specific targeting. Add constraints.allele_specific only when request or clarification evidence explicitly requires selecting a target allele while avoiding a non-target allele; in that case, preserve target_allele, non_target_allele, and require_variant_overlap there.\n"
     "- Treat exon_label, exon_labels, and requested_exon_label as request-nomenclature fields. Preserve the exact biological label or ordered labels stated by the user; they are not storage for a resolver's structural transcript-exon index. Public annotation, declared artifacts, and resolved coordinates may map a requested label to a different internal exon index for execution, but they must not renumber the request-facing fields. Keep the requested label in the canonical goal and let explicit target coordinates or downstream resolution metadata carry the structural mapping. Change request nomenclature only when the user request or a later user clarification explicitly supplies the replacement label.\n"
     "- When the user clarifies a physical exon, preserve the original exon_label. Record an explicitly confirmed transcript-order number as exon_index in the relevant program, evaluation target, region constraint or aggregate_class, together with its reference transcript. A biological exon number alone never supplies exon_index. For a complete genomic exon interval, use explicit_splice_targets with exon_label, reference_transcript_id, chrom, start, end and genome_build. Binding windows remain region_constraints. If a requested feature remains unresolved after public lookup, ask the user to identify its physical exon before design or recommendation; never choose an annotation-order fallback.\n"
@@ -1619,6 +1646,7 @@ CANONICAL_DESIGN_GOAL_INSTRUCTIONS = (
     "- For supplied-ASO evaluation/comparison, represent an explicit exclusion of new genome-wide or transcriptome-wide off-target screening as context.off_target_screening='disabled'. An explicit request to perform that screening can use 'enabled'; omit when unspecified. Matching to the user's named or supplied reference transcripts remains independent and must still run. Do not turn a local-reference mismatch allowance into permission for an excluded wider search. Scope this setting to the applicable task, not unrelated design branches.\n"
     "- evaluation_targets contain target identity and coordinates only. A transcript-level primary outcome does not acquire a splice-site kind merely because the request also defines splice-site intervention routes; site_kind is present only when evidence explicitly scopes it to that target. Store genome_build, coordinate_convention, source_type, operator, and intervals_bed0_half_open on region_constraints items, not on evaluation_targets.\n"
     "- Store program target fields directly at design_programs[*].transcript_id, isoform_label, exon_label, exon_labels, site_kind, position, start, or end as applicable. Do not wrap them in a target or evaluation_target object. For an exon-level splice program that does not restrict targeting to one junction, use site_kind='both' to declare that the execution plan must consider both acceptor and donor sites.\n"
+    "- If the user leaves intervention site choice to you for an isoform or exon outcome, keep the exploration open at intake. Use site_kind='both' for an unrestricted exon inclusion or skipping strategy. Describe the outcome in program_id, label and objective. Leave a preference for a particular junction to the later comparison of evidence. Preserve any explicit site, binding window, exclusion or separate branch exactly.\n"
     "- For a splice_modulation program with splice_relative_window constraints, site_kind is the execution anchor, not a claim that the named feature is itself a splice junction. When all of that program's windows use one anchor_site, set site_kind to that exact acceptor or donor value; when its windows use both anchor types, set site_kind='both'. Do not remove the anchor merely because the window describes a regulatory feature.\n"
     "- Represent count-style splice-window language as inclusive relative offsets without changing its nucleotide count. For an acceptor whose offset 0 is the first exonic nucleotide, N nucleotides upstream through M nucleotides into the exon is relative_start_nt=-N and relative_end_nt=M-1. For a donor whose offset 0 is the last exonic nucleotide, N nucleotides upstream through M nucleotides downstream is relative_start_nt=-(N-1) and relative_end_nt=M. Preserve explicitly signed endpoint offsets verbatim instead of applying this count conversion.\n"
     "- When request evidence names a specific biological feature represented by a splice-relative window, store that exact name at region_constraints[*].splice_relative_window.feature_name. Do not leave the feature identity only in the constraint label, program label, objective, or notes.\n"

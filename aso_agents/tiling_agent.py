@@ -1,4 +1,5 @@
 from aso_agents.model_defaults import DEFAULT_SMALL_MODEL
+from aso_agents.tile_table import write_tile_table
 from agents import Agent, function_tool
 import os
 import json
@@ -1109,8 +1110,7 @@ def collect_results_json(
     bind_tiling_screen(payload, output_dir, normalize_species(species) if species else None)
     try:
         json_path = os.path.join(output_dir, "tiles.json")
-        with open(json_path, "w", encoding="utf-8") as f:
-            f.write(json.dumps(payload, ensure_ascii=False, indent=2))
+        write_tile_table(json_path, payload)
     except Exception as e:
         return {"error": f"Failed to write results JSON: {e}"}
 

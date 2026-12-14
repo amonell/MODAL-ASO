@@ -1,7 +1,7 @@
 """Resolve exon names from structured RefSeqGene/LRG records.
 
-The small reference index and individual XML records are retrieved on demand.
-Successful downloads are held in process memory; runs need no installed cache.
+The small reference index and individual XML records are retrieved on demand
+unless the user selects an explicit, checksum-verified source snapshot.
 Only the evidence summary is saved with a run, never genomic sequence.
 """
 from __future__ import annotations
@@ -17,7 +17,7 @@ import xml.etree.ElementTree as ET
 
 INDEX_URL = 'https://ftp.ncbi.nlm.nih.gov/refseq/H_sapiens/RefSeqGene/LRG_RefSeqGene'
 LRG_URL = 'https://ftp.ebi.ac.uk/pub/databases/lrgex/{}.xml'
-RESOLVER_VERSION = 1
+RESOLVER_VERSION = 2
 VERIFIED_NOMENCLATURE_STATUSES = frozenset({'verified_alternate_mapping', 'verified_curated_mapping'})
 
 
@@ -64,18 +64,42 @@ def reference_fingerprint(transcript_id, transcript_exons, context):
 @lru_cache(maxsize=64)
 def _download(url, timeout, hour):
     import requests
-    try:
-        response = requests.get(url, headers={'User-Agent': 'MODAL-ASO exon-nomenclature resolver'}, timeout=timeout)
-        response.raise_for_status()
-        body = response.text
-        return body, hashlib.sha256(body.encode()).hexdigest(), None
-    except requests.RequestException as exc:
-        # A source outage incurs one timeout per process window, across genes
-        # and transcript isoforms. The exception carries no record contents.
-        return None, None, type(exc).__name__
+    remaining = timeout
+    started = time.monotonic()
+    for attempt in range(2):
+        try:
+            response = requests.get(url, headers={'User-Agent': 'MODAL-ASO exon-nomenclature resolver'}, timeout=remaining)
+            response.raise_for_status()
+            body = response.text
+            return body, hashlib.sha256(body.encode()).hexdigest(), None
+        except requests.RequestException as exc:
+            # Cache a sustained outage across isoforms. Only a short, transient
+            # error merits a second GET with the remaining read allowance.
+            failure = (None, None, type(exc).__name__)
+            if attempt or isinstance(exc, (requests.Timeout, requests.exceptions.SSLError)):
+                return failure
+            delay = 0.5
+            if isinstance(exc, requests.HTTPError) and exc.response is not None:
+                if exc.response.status_code not in (408, 429, 500, 502, 503, 504):
+                    return failure
+                retry_after = exc.response.headers.get('Retry-After')
+                if retry_after is not None:
+                    if not retry_after.isascii() or not retry_after.isdigit():
+                        return failure
+                    delay = float(retry_after)
+            elif not isinstance(exc, requests.ConnectionError):
+                return failure
+            remaining = timeout - (time.monotonic() - started) - delay
+            if remaining <= 0:
+                return failure
+            time.sleep(delay)
 
 
 def _read(url, timeout):
+    from .exon_sources import pinned
+    local = pinned(url)
+    if local is not None:
+        return local
     body, sha, error = _download(url, timeout, int(time.time() // 300))
     if error:
         raise OSError(error)
@@ -220,10 +244,20 @@ def parse_lrg_nomenclature(xml_text, *, transcript_id, transcript_exons, context
                       if node.get('source') == 'RefSeq'}
         if transcript.get('accession', '').startswith(('NM_', 'NR_')):
             paired_ids.add(transcript.get('accession'))
-        refseq_ids = sorted({t.get('accession') for t in root.findall(
-            './updatable_annotation/annotation_set/features/gene/transcript')
-            if t.get('accession') in paired_ids and t.get('fixed_id') == fixed_id
-            and [_coordinates(e, lrg_id) for e in t.findall('exon')] == coordinates})
+        paired = [t for t in root.findall('./updatable_annotation/annotation_set/features/gene/transcript')
+                  if t.get('accession') in paired_ids
+                  and [_coordinates(e, lrg_id) for e in t.findall('exon')] == coordinates]
+        refseq_ids = sorted({t.get('accession') for t in paired if t.get('fixed_id') == fixed_id})
+        # A record may describe the same exon chain without asserting a fixed
+        # LRG transcript ID. A structural annotation alone cannot authorize a
+        # sequence substitution or change the naming cross-reference above.
+        names_by_chain = {(t.get('accession'), (t.findtext('long_name') or '').strip())
+                          for t in paired if t.get('source') == 'RefSeq'}
+        product = None
+        if len(names_by_chain) == 1 and all(t.get('fixed_id') in (None, fixed_id) for t in paired):
+            accession, long_name = next(iter(names_by_chain))
+            if long_name and accession and '.' in accession:
+                product = {'accession': accession, 'name': long_name}
         for labels, description, refs in naming:
             names = [labels.get(c) for c in coordinates]
             available = [name for name in names if name]
@@ -232,6 +266,7 @@ def parse_lrg_nomenclature(xml_text, *, transcript_id, transcript_exons, context
             resolutions.append({'lrg_id': lrg_id, 'fixed_transcript_id': lrg_id+fixed_id,
                 'source_transcript_id': transcript.get('accession') or transcript_id,
                 'refseq_accession': refseq_ids[0] if len(refseq_ids) == 1 else None,
+                'refseq_product_annotation': product,
                 'naming_system': description, 'naming_refs': refs, 'assembly_mapping': dict(mapping.attrib),
                 'ordered_biological_labels': names,
                 'named_exon_count': len(available), 'total_exon_count': len(names),
@@ -241,6 +276,8 @@ def parse_lrg_nomenclature(xml_text, *, transcript_id, transcript_exons, context
     signatures = {json.dumps(r['ordered_biological_labels']) for r in resolutions}
     if len(signatures) != 1:
         raise ValueError('Curated exon naming is unavailable or conflicts between source schemes.')
+    if len({json.dumps(r['refseq_product_annotation']) for r in resolutions}) != 1:
+        resolutions[0]['refseq_product_annotation'] = None
     return resolutions[0]
 
 
@@ -295,11 +332,22 @@ def fetch_curated_exon_nomenclature(*, transcript_id, transcript_exons, context,
             except (OSError, ValueError, ET.ParseError, TypeError, KeyError) as exc:
                 failures.append({'source_url': url, 'reason': str(exc) if isinstance(exc, ValueError) else type(exc).__name__})
         if found and len({json.dumps(r['ordered_biological_labels']) for r in found}) == 1:
+            if len({json.dumps(r.get('refseq_product_annotation')) for r in found}) != 1:
+                found[0]['refseq_product_annotation'] = None
             return found[0]
         return {**result, 'reason': 'Curated naming could not be verified for this reference.',
                 'evidence_refs': [INDEX_URL], 'xref_sha256': index_sha, 'source_failures': failures}
     except (OSError, ValueError, TypeError, KeyError) as exc:
         return {**result, 'reason': 'The curated naming source could not be read.', 'exception_type': type(exc).__name__}
+
+
+def source_unavailable(receipt):
+    """Distinguish an unreadable index or record from an annotation that lacks a name."""
+    return isinstance(receipt, dict) and (
+        receipt.get('exception_type') == 'OSError' or
+        any(isinstance(error, dict) and error.get('reason') == 'OSError'
+            for error in receipt.get('source_failures') or [])
+    )
 
 
 def ensure_entry_nomenclature(entry):
@@ -311,7 +359,10 @@ def ensure_entry_nomenclature(entry):
         entry['metadata'] = {}
     metadata = entry['metadata']
     saved = metadata.get('curated_exon_nomenclature') or {}
-    if saved.get('reference_fingerprint') != fingerprint or saved.get('resolver_version') != RESOLVER_VERSION:
+    # A serialized outage must not outlive the download cache. The shared
+    # reader still limits retries and keeps pinned runs strictly offline.
+    if (saved.get('reference_fingerprint') != fingerprint or saved.get('resolver_version') != RESOLVER_VERSION
+            or source_unavailable(saved)):
         saved = fetch_curated_exon_nomenclature(transcript_id=context['transcript_id'],
             transcript_exons=exons, context=context)
         metadata['curated_exon_nomenclature'] = saved

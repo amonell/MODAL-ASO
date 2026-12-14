@@ -1,4 +1,4 @@
-from aso_agents.model_defaults import DEFAULT_MODEL
+from aso_agents.model_defaults import DEFAULT_MODEL, RoleOutputLimit
 import os
 from typing import Optional, Dict
 from agents import Agent, ModelSettings
@@ -40,7 +40,7 @@ BINDING_CONSTRAINT_REPAIR_REASONING_EFFORT = (
     or "max"
 )
 BINDING_CONSTRAINT_REPAIR_MAX_OUTPUT_TOKENS = (
-    _env_optional_positive_int("ASO_BINDING_CONSTRAINT_REPAIR_MAX_OUTPUT_TOKENS") or 2000
+    _env_optional_positive_int("ASO_BINDING_CONSTRAINT_REPAIR_MAX_OUTPUT_TOKENS") or RoleOutputLimit(2000)
 )
 BINDING_CONSTRAINT_REPAIR_SETTINGS = ModelSettings(
     reasoning={"effort": BINDING_CONSTRAINT_REPAIR_REASONING_EFFORT},
@@ -53,7 +53,7 @@ BINDING_CONSTRAINT_REPAIR_SETTINGS = ModelSettings(
 # configuration, so this is part of the same model setting as the request.
 PHYSICAL_SITE_SCOPE_SETTINGS = ModelSettings(
     reasoning={"effort": GOAL_INTAKE_REASONING_EFFORT},
-    max_output_tokens=600,
+    max_output_tokens=RoleOutputLimit(600),
     extra_body={"text": {"format": {"type": "json_object"}}},
 )
 GOAL_SCHEMA_REPAIR_REASONING_EFFORT = (
@@ -216,16 +216,17 @@ goal_intake_agent = Agent(
         "- snapgene_path (optional): absolute or repo-relative file path when the user supplies a SnapGene (.dna/.gb/.gbk) file to align exons from.\n"
         "- design_programs: required for every executable ASO design request, including a single requested design set. Include one canonical item per requested steric/gapmer branch and follow the canonical program contract above. Use this instead of asking whether to split the run.\n"
         "  * For steric splice-modulation programs, you MUST distinguish separate requested sets structurally, not only in prose. Use site_kind ('acceptor'|'donor'|'both') and site_context ('site_window'|'upstream_intron'|'downstream_intron'|'exon_body') whenever the user differentiates regions like upstream intronic silencer vs 5' splice site vs exon body.\n"
-        "  * Downstream code will not infer donor/acceptor from free text like 5' or 3'; if the user distinguishes splice-side targeting, you MUST populate site_kind explicitly.\n"
+        "  * If the user specifies a splice side, always populate site_kind explicitly. For unrestricted exon skipping or inclusion, including a change to an isoform ratio, use site_kind='both' and describe the outcome in the label and objective. When the user delegates site choice, compare the available evidence before choosing one junction. Preserve separate branches and any binding or exclusion constraints.\n"
         "  * For steric binding-only programs that are not intended to modulate splicing, set intent='binding', set run_splice_eval=false, set run_splice_router=false, and set target_region and/or site_kind/site_context when the user specifies a concrete binding region.\n"
         "  * Program-level run_splice_eval/run_splice_router should describe that program even when the top-level anchor program differs.\n"
         "  * If the user assigns different chemistries to different requested sets, you MUST record chemistry on the specific design_program item instead of only at the top level.\n"
         "  * chemistry_policy separates permission to select an architecture from an explicit instruction to defer it. Use leave_unspecified only for explicit nonselection; keep the requested biological modality, sequence length and target intact. Ordinary missing chemistry permits defaults.\n"
         "  * For every steric or gapmer program, targeting_policy distinguishes physical binding location from biological outcome. A requested exon inclusion/skipping outcome or knockdown of an exon-defined isoform alone uses 'default_exploratory'; an explicitly required ASO binding region uses 'explicit_user_region'. focus_exons_only restricts which exon outcomes are planned, and does not justify full containment of ASOs in the exon. Keep distinct programs' binding requirements scoped to their own program.\n"
         "- transcript_policy and transcript_lock:\n"
+        "    * An accession used only in variant notation belongs with patient_variant. Keep the exact notation and version. A variant coordinate alone does not identify an altered RNA product or select a design transcript. Require separate evidence before applying that accession to a design program, splice objective or transcript lock.\n"
         "    * transcript_policy: 'user_locked' if and only if the USER explicitly names a specific transcript ID or a rule that uniquely determines it; else 'agent_choice'.\n"
         "    * transcript_lock: if user_locked, provide a normalized lock object with these keys:\n"
-        "        - kind: one of {'explicit_id','reference_accession','verbal_rule'}\n"
+        "        - kind: explicit_id for an Ensembl transcript, reference_accession for a RefSeq transcript, verbal_rule for a unique user rule.\n"
         "        - value: normalized ID or rule value (for Ensembl transcript IDs, STRIP any version suffix like '.5' to keep base 'ENST...')\n"
         "        - version?: integer version if present in user text (e.g., ENST00000.5 -> version=5)\n"
         "        - note: 1 short sentence explaining why this counts as a lock\n"

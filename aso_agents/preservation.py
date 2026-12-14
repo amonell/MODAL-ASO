@@ -3,6 +3,104 @@ from copy import deepcopy
 from .splice_safeguards import DEFAULT_GUARD_TOLERANCE
 
 
+def partition_primary_routes(entries, protected_sites, *, label_for, direction_for):
+    """Exclude direct suppression before review, without altering the full monitoring plan."""
+    available, excluded, seen = [], [], set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        label, direction = label_for(entry), direction_for(entry)
+        if not label or direction not in {'increase', 'decrease'} or (label, direction) in seen:
+            continue
+        seen.add((label, direction))
+        if direction == 'decrease' and label in protected_sites:
+            excluded.append({'label': label, 'direction': direction,
+                             'reason': 'Direct suppression of an annotated junction used by an explicitly preserved transcript.',
+                             'reference_evidence': protected_sites[label]})
+        else:
+            available.append(entry)
+    return available, excluded
+
+
+def preservation_conflict_message(count):
+    subject = 'The proposed site belongs' if count == 1 else f'All {count} proposed sites belong'
+    return (f'No site was selected for suppression. {subject} to transcripts you asked to preserve. '
+            'Check the transcript assignments and whether the measured '
+            'sites distinguish the requested RNA products.')
+
+
+_OLD_NO_PRIORITIES = (
+    'No proposed splice site had an eligible direction after review. '
+    'No site was ranked. Check the requested change and the transcript assignments.'
+)
+
+
+def _later_ranking(goal, final):
+    """An explicit final result supersedes a route carried forward from a previous plan."""
+    for source in (final, goal):
+        if not isinstance(source, dict):
+            continue
+        if source.get('strategy_routing_skipped'):
+            return ''
+        if 'strategy_routing' not in source:
+            continue
+        routing = source['strategy_routing']
+        goals = routing.get('goals') if isinstance(routing, dict) else None
+        if not isinstance(goals, list):
+            return ''
+        counts = [
+            row.get('measurement_count', row.get('observed_support'))
+            for row in goals
+            if isinstance(row, dict) and type(row.get('rank')) is int and row['rank'] > 0
+            and row.get('modality') in (None, '', 'steric')
+        ]
+        if not counts:
+            return ''
+        basis = ' by predicted splice response' if all(type(n) is int and n > 0 for n in counts) else ''
+        return f' The later ranking compares candidate sets{basis}. It does not resolve the initial site choice.'
+    return ''
+
+
+def planning_notices(goal, final):
+    """Map original planning alerts to report text, including alerts saved by earlier versions."""
+    from .splice_priority_scope import no_priorities
+    notices = {}
+    for source in (goal, final):
+        priority = source.get('splice_strategy_analysis_error') if isinstance(source, dict) else None
+        if not isinstance(priority, dict) or priority.get('status') not in {'no_eligible_sites', 'invalid_priorities'}:
+            continue
+        raw = priority.get('message')
+        if not isinstance(raw, str) or not raw.strip():
+            continue
+        text = raw.strip()
+        if priority.get('error') == 'no_eligible_splice_priorities' and text == _OLD_NO_PRIORITIES:
+            text = no_priorities([])['message']
+        elif priority.get('error') in ('indistinguishable_product_references', 'no_eligible_splice_priorities'):
+            text = text.replace('No site was ranked.', 'No site was ranked during planning.')
+        else:
+            notices[raw.strip()] = text
+            continue
+        notices[raw.strip()] = text + _later_ranking(goal, final)
+    return notices
+
+
+def routing_conflicts(goal, final, *, notices=None):
+    """Show the same job-specific notices for a skipped plan and a partly usable one."""
+    if notices is None:
+        notices = planning_notices(goal, final)
+    messages = list(dict.fromkeys(notices.values()))
+    for source in (goal, final):
+        if not isinstance(source, dict):
+            continue
+        routing = source.get('strategy_routing_skipped') or source.get('strategy_routing_plan')
+        notes = routing.get('preservation_conflicts') if isinstance(routing, dict) else None
+        if isinstance(notes, list):
+            for message in notes:
+                if isinstance(message, str) and message.strip() and message.strip() not in messages:
+                    messages.append(message.strip())
+    return messages
+
+
 def required_routing_safeguards(safeguards, protected_labels, *, default_tolerance=DEFAULT_GUARD_TOLERANCE):
     """Complete both directions of explicit preservation without shrinking caps."""
     result = deepcopy(safeguards)

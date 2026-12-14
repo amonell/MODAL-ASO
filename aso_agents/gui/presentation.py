@@ -15,7 +15,7 @@ def transport_error_message(detail):
     if not match:
         return None
     provider, error_type, status, hint = match.groups()
-    name = {"openrouter": "OpenRouter", "openai": "OpenAI"}.get(provider, "The model provider")
+    name = {"openrouter": "OpenRouter", "openai": "OpenAI", "anthropic": "Anthropic"}.get(provider, "The model provider")
     if status == "402" and provider == "openrouter" and hint:
         return hint
     if "Timeout" in error_type or status in {"408", "504"}:
@@ -86,7 +86,14 @@ def literal_block(value):
 
 def result_message(result, *, elapsed=None):
     status = str(result.get("status", "finished"))
+    if status == "interrupted":
+        detail = (result.get("interruption") or {}).get("message") or "The provider did not finish the request."
+        return ("Analysis paused. " + detail + "\n\nUse this saved state path under Run options to continue.\n\n"
+                + literal_block(str(result.get("state_path") or "")))
     if status in {"fatal", "failed", "error"}:
+        from aso_agents.recommendation_status import unfulfilled_panel_notice
+        if notice := unfulfilled_panel_notice(result):
+            return notice
         error = result.get("error") or result.get("last_error") or {}
         if not isinstance(error, dict):
             error = {}

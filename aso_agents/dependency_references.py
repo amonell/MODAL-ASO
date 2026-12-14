@@ -1,24 +1,8 @@
 """Resolve plural evaluation references from typed dependency identities."""
 from copy import deepcopy
-import csv
-import json
 
-
-def sequence_inventory_available(path):
-    """An available empty table differs from an absent or unreadable table."""
-    try:
-        if not path.is_file():
-            return False
-        if path.suffix.lower() == '.json':
-            payload = json.loads(path.read_text())
-            return isinstance(payload, dict) and isinstance(payload.get('rows'), list)
-        if path.suffix.lower() in ('.csv', '.tsv'):
-            with path.open(newline='') as handle:
-                reader = csv.DictReader(handle, delimiter='\t' if path.suffix.lower() == '.tsv' else ',')
-                return bool(set(reader.fieldnames or []) & {'sequence', 'Sequence', 'seq', 'ASO'})
-    except (OSError, UnicodeError, ValueError, csv.Error):
-        return False
-    return False
+# Preserve the original import for callers that check a single table.
+from .report_inventories import sequence_inventory_available as sequence_inventory_available
 
 
 def requested_dependency_contexts(candidate_dirs, envelope, context_reader, normalize_species):

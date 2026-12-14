@@ -13,6 +13,8 @@ import subprocess
 import sys
 from typing import Callable
 
+from aso_agents.delimited_tables import open_table
+
 
 def _inexact_decimal_boundary_lines(code: str) -> list[int]:
     """Find strict numeric gates built from binary floats and decimal literals.
@@ -186,7 +188,7 @@ def _validate_completed_evaluation_export_rows(payload: dict, required_outputs: 
         return
     exported_rows = []
     for path in tables:
-        with path.open(newline="", encoding="utf-8-sig") as handle:
+        with open_table(path) as handle:
             reader = csv.reader(handle, delimiter="\t" if path.suffix.lower() == ".tsv" else ",")
             next(reader, None)
             exported_rows.append(sum(1 for row in reader if any(value.strip() for value in row)))
@@ -286,6 +288,7 @@ def execute_analysis_program(
     if set(expected_outputs) & set(readonly_outputs):
         raise ValueError('Generated output paths must not replace read-only input files')
     errors, attempts = [], []
+    retried_pasted_input = False
     original_exports: dict[Path, Path | None] = {}
     last_program = None
     request = dict(payload)
@@ -310,6 +313,11 @@ def execute_analysis_program(
                          'after execution; do not import or implement a Markdown binder.',
         },
         'shared_analysis_helpers': shared_analysis_helpers()}
+    from .analysis_columns import literal_headers, validate_headers
+    declared_headers = literal_headers(str(payload.get("request_text") or ""), required_outputs)
+    if declared_headers:
+        execution_contract["requested_headers_in_order"] = {
+            str(path): list(names) for path, names in declared_headers.items()}
     request['execution_contract'] = execution_contract
     previous = [int(p.name) for p in (directory / "execution_attempts").glob("*") if p.is_dir() and p.name.isdigit()]
     offset = max(previous, default=0)
@@ -346,7 +354,10 @@ def execute_analysis_program(
                 **execution_contract['report_table_views'],
                 'computed_table_directory': str(computed_root),
                 'computed_table_policy': 'No tabular final output is assigned to this task. '
-                    'Write derived CSV/TSV/XLSX tables inside this fresh directory and declare '
+                    'A short answer needs no computed table. Report it in the summary and '
+                    'keep supporting values in the result JSON. When a table is needed for '
+                    'the requested report or a downstream task, write the derived CSV, TSV '
+                    'or XLSX inside this fresh directory and declare '
                     'their exact paths in report_tables. They support the analysis summary '
                     'and downstream handoff; they do not replace requested final deliverables. '
                     'The host preserves and clears this directory before each execution. '
@@ -360,6 +371,7 @@ def execute_analysis_program(
             shutil.copy2(path, backup)
             protected[path] = backup
         clarification = None
+        input_recheck = None
         plan = generate(request)
         code = str(plan.get('python_code') or '').strip()
         (local / 'plan.json').write_text(json.dumps(plan, indent=2))
@@ -403,9 +415,17 @@ def execute_analysis_program(
                 )
             from .analysis_input_paths import declared_input_path_errors
             manifest_path = directory / 'declared_inputs.json'
+            manifest = None
             if manifest_path.is_file():
-                preflight_errors.extend(declared_input_path_errors(
-                    code, directory, json.loads(manifest_path.read_text())))
+                manifest = json.loads(manifest_path.read_text())
+                preflight_errors.extend(declared_input_path_errors(code, directory, manifest))
+                # Avoid retaining a second copy of the full tables during execution.
+                manifest = ({
+                    'request_text': manifest.get('request_text'),
+                    'artifact_refs': bool(manifest.get('artifact_refs')),
+                    'provided_input_files': bool(manifest.get('provided_input_files')),
+                    'clarification_history': bool(manifest.get('clarification_history')),
+                } if allow_input_clarification and isinstance(manifest, dict) else None)
             if preflight_errors:
                 raise ValueError('Analysis preflight: ' + '; '.join(preflight_errors))
             diagnostic_path = local / "runtime_error.json"
@@ -447,6 +467,19 @@ def execute_analysis_program(
                     if not isinstance(outcome.get('question'), str) or not outcome['question'].strip():
                         raise ValueError('A request for additional input must include a specific question.')
                     _withhold_unfinished_exports(original_exports, local)
+                    from .inline_records import missing_marker_is_present
+                    if (not retried_pasted_input and attempt < regular_last_attempt
+                            and missing_marker_is_present(outcome, manifest, payload.get('request_text'))):
+                        # Use one remaining repair, keeping both the question and
+                        # normal review. A second question goes to the user.
+                        input_recheck = outcome
+                        retried_pasted_input = True
+                        raise ValueError(
+                            "The record prefix reported missing occurs in the original request. "
+                            "Read the top-level request_text string in declared_inputs.json. "
+                            "The file is the manifest itself. Check the record contents and "
+                            "ask for clarification if information is still missing."
+                        )
                     raise _AnalysisNeedsInput(outcome)
                 if isinstance(preview, dict):
                     from .design_workbooks import render_design_workbook_plans
@@ -466,6 +499,7 @@ def execute_analysis_program(
                 validate_result(result)
             if computed_root is not None:
                 computed_tables = _computed_report_tables(result, directory, computed_root, source_tables)
+            validate_headers(declared_headers)
             from .tabular_reports import render_report_tables
             render_report_tables(result, required_outputs, summary_path,
                                  required=bool(payload.get('require_tabular_report_views')),
@@ -566,6 +600,8 @@ def execute_analysis_program(
                    'plan_file_sha256': hashlib.sha256((local / 'plan.json').read_bytes()).hexdigest(),
                    'runtime_diagnostics': diagnostics,
                    'required_outputs':[str(p) for p in required_outputs]}
+        if input_recheck is not None:
+            receipt['input_recheck'] = input_recheck
         if clarification and error is None:
             receipt.update(status='needs_input', clarification=clarification)
         serialization_path = local / 'serialization.json'

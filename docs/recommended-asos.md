@@ -47,6 +47,21 @@ by the panel contract receive full review before publication. Material contrary
 evidence can reopen selection. Unproductive exploration expands into the existing
 full-library reviewer, with progress and saved receipts.
 
+If the model proposes no candidates, first check the review status. A
+`reference_conflict` means the RNA to reduce and one to preserve have the
+same transcript and exon boundaries in the supplied records. Every proposed
+change concerns a shared site. The software checks the current references,
+the requested programs and every eligible record before stopping automatic
+review for this reason. Inspect the assignments and the feature that separates
+the two products. Repeating the review with identical references cannot supply
+the missing distinction.
+
+In this case, the report gives the number compared and the number eligible.
+The full assessment remains available. No list is ranked and the requested
+minimum remains unmet. This outcome says nothing about whether an individual
+ASO would work. A request to review all eligible candidates still receives
+the full review.
+
 Query exploration applies above 128 eligible molecules or the normal comparison
 packet limit. Small libraries and all-eligible panel requests retain direct review.
 The full assessed library remains available throughout. Two fresh reviews can
@@ -68,8 +83,9 @@ Numerical ranking claims receive an additional arithmetic check. Repairs preserv
 the fields already approved by the reviewer and focus on the cited facts; subsequent
 audits retain the full evidence. Panel numbering, signed changes, change magnitudes
 and strand-aware binding positions have separate arithmetic checks. Visible internal
-site notation and contrastive boilerplate receive focused wording repairs. Invalid responses receive bounded
-repair attempts; repeatedly incomplete rankings are retried in smaller batches.
+site notation and unsupported claims receive focused corrections. The
+reviewer has a limited number of attempts to repair invalid responses. Repeatedly
+incomplete rankings can be retried in smaller batches.
 Provider outages keep their bounded retry limit. The saved scientific scores,
 sequences and chemistries remain unchanged.
 
@@ -78,6 +94,24 @@ saved analysis and keeps the complete library accessible. If the review finds no
 defensible recommendation, it explains the empty panel. Missing measurements stay
 visible in the supporting evidence.
 
+When the model drafted a list before its explanation failed review, the report
+states whether its first choice matched the provisional first choice and how
+the lists overlap. The draft remains unapproved. Only a completed review can
+supply a recommendation order or explanation. Reopening a report checks the
+saved selection against the current constraints. If those checks fail, the
+provisional order is independent of the rejected ranking.
+
+**When a ranking explanation runs long.** A summary can contain up to 900
+characters. Before shortening it, the program checks the original ranking or
+nomination, including the membership, counts and applicable selection criteria.
+If only the length is wrong, the next call receives the original summary and
+returns one replacement text field. It cannot change the selected IDs, their
+order or the panel size. A rejected rewrite uses another attempt within the same
+budget. The next call receives feedback about the problem, including the length
+of an overlong rewrite. The program checks the merged decision again. If a
+selection criterion fails, the reviewer must revisit the decision itself.
+The component receipt identifies each wording attempt with `revision: summary`.
+
 The run retains `recommendation_review.json`, component receipts, and the explained
 `recommended_shortlist.json`, `.csv` and `.md`. Accepted components can resume after
 an interruption. Changes to input evidence or the configured reviewer trigger a new
@@ -85,6 +119,13 @@ review. Reopening the HTML is offline and uses the saved recommendations.
 An explicit retry resumes the last audited draft with another bounded correction
 pass. Each resumed draft is checked against the complete evidence again. A repair
 must change the flagged text or its supporting citations before it can advance.
+
+For a failed component attempt, check `model_metadata` in its receipt under
+`recommendation_review/components/`. When a provider returned an ID, you can
+match it to the call trace even if the reply was unreadable or incomplete.
+The receipt keeps the error type and returned IDs without storing the rejected
+raw reply or provider error message. A missing ID leaves the charge unknown.
+An ID alone cannot establish that an answer passed review.
 
 Batch requests respect the provider's existing admission limits. With transport
 retries enabled, the default OpenRouter admission resource has one slot. Operators
@@ -138,6 +179,16 @@ original page still receives its assigned check. The independent reviewer can wi
 an unsupported filter and replace the comparison from valid queries. The reviewer can request additional evidence and reuses existing query results
 when correcting only membership. A replacement can use the combined capacity of
 the original comparison and its additional alternatives.
+
+When two queries overlap, the reviewer can specify a cumulative number of
+distinct entries with `fill_to_distinct`. For example, requesting totals of
+10 and then 15 asks the second query to contribute five new entries. The count
+includes any individual picks and fixed-size slices supplied first. Each query
+must reach its own total in the saved order. If it falls short, the program
+asks for a correction. It never picks substitutes from another query. The
+reviewer sees the exact list before approval. A replacement still requires
+independent sources and evidence for each individual pick.
+
 If an interrupted response uses the initial attempt, the first complete decision
 can still correct a validation error once using the evidence already available.
 When OpenRouter returns a temporary server error during exploration, the reviewer
@@ -150,3 +201,47 @@ packet. Mismatch arrays supply a separate
 arithmetic table for each bin, with missing values retained.
 Reopening the report stays
 offline. New installations generate their own index from their run's evidence.
+
+### How does wording affect the review?
+
+A connector can carry an important qualification. Rephrasing a sentence
+can change what the author meant even if the numbers stay the same.
+The evidence reviewer receives the exact wording of these sentences.
+After the full review passes, optional `style_notes` in the review receipt
+identify the affected fields. These notes never trigger a model call,
+change a rank or withhold a recommendation.
+
+An unsupported statement, missing citation, internal label, overclaim or
+overlong summary still needs a correction. The software limits each repair
+to the relevant fields and checks the revised draft against the evidence.
+If a provider interrupts the audit, the review stays pending and can resume
+from the saved draft.
+
+### Measure review time
+
+Each review invocation that starts work writes a timing receipt under
+`recommendation_review/timings/`. From a source checkout, summarize saved runs with
+`python scripts/summarize_shortlist_timings.py RUN_DIRECTORY [RUN_DIRECTORY ...]`.
+The summary gives completion counts, median end-to-end time for completed reviews,
+the slowest completed review and the number completed in under five minutes.
+
+Use `by_input_and_reviewer` to compare repeats of one library with the same
+model and settings. The input identifier includes the review implementation,
+goal and library. Changing any of these or a reviewer setting starts a new
+group. The top-level `groups` combines all supplied directories by attempt
+type. A combined median can hide a slower library.
+
+Check `completed` against `attempts` before quoting a median. For instance,
+if two of three reviews finished, the median describes those two reviews.
+The status counts and the individual receipts retain the third attempt.
+The five-minute count includes completed reviews taking less than 300 seconds.
+For each stage, `completed_using_stage` gives the number of completed reviews
+that contributed to its median. A stage that was never used has no median.
+
+Filtering, independent challenge, ranking, explanation and evidence audits each have
+a wall time when used. Overlapping components within a stage count once. Other wall
+time includes local preparation and selection outside the measured components.
+First attempts, subsequent attempts for the same input and reviewer, and runs with
+pre-existing receipts of unknown timing history have separate summaries.
+An unfinished receipt retains its starting status. Reading a cached panel creates
+no timing attempt.

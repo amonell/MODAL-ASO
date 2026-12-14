@@ -1,4 +1,4 @@
-from aso_agents.model_defaults import DEFAULT_MODEL
+from aso_agents.model_defaults import DEFAULT_MODEL, RoleOutputLimit
 import os
 from typing import Optional
 
@@ -38,20 +38,17 @@ REQUEST_WORKBENCH_MODEL = (
     ).strip()
     or DEFAULT_MODEL
 )
-REQUEST_WORKBENCH_REASONING_EFFORT = (
-    str(
-        os.environ.get("ASO_REQUEST_WORKBENCH_REASONING_EFFORT")
-        or os.environ.get("ASO_GOAL_INTAKE_REASONING_EFFORT")
-        or "max"
-    )
-    .strip()
-    .lower()
-    or "max"
-)
+_REQUEST_WORKBENCH_EFFORT_OVERRIDE = (
+    os.environ.get("ASO_REQUEST_WORKBENCH_REASONING_EFFORT")
+    or os.environ.get("ASO_GOAL_INTAKE_REASONING_EFFORT")
+    or ""
+).strip().lower()
+REQUEST_WORKBENCH_REASONING_EFFORT = _REQUEST_WORKBENCH_EFFORT_OVERRIDE or "max"
 REQUEST_WORKBENCH_MAX_OUTPUT_TOKENS = _env_optional_positive_int(
     "ASO_REQUEST_WORKBENCH_MAX_OUTPUT_TOKENS"
 )
 REQUEST_WORKBENCH_SETTINGS = ModelSettings(
+    provider_reasoning_efforts=None if _REQUEST_WORKBENCH_EFFORT_OVERRIDE else {"anthropic": "high"},
     reasoning={"effort": REQUEST_WORKBENCH_REASONING_EFFORT},
     max_output_tokens=REQUEST_WORKBENCH_MAX_OUTPUT_TOKENS,
     extra_body=strict_json_text_format(
@@ -74,7 +71,7 @@ GOAL_CONTRACT_AUDIT_MAX_OUTPUT_TOKENS = (
     _env_optional_positive_int("ASO_GOAL_CONTRACT_AUDIT_MAX_OUTPUT_TOKENS")
     or _env_optional_positive_int("ASO_REQUEST_WORKBENCH_MAX_OUTPUT_TOKENS")
     or _env_optional_positive_int("ASO_GOAL_INTAKE_MAX_OUTPUT_TOKENS")
-    or 500_000
+    or RoleOutputLimit(500_000)
 )
 GOAL_CONTRACT_AUDIT_SETTINGS = ModelSettings(
     reasoning={"effort": GOAL_CONTRACT_AUDIT_REASONING_EFFORT},
@@ -134,6 +131,14 @@ evaluation_execution_scope_agent = Agent(
 )
 
 
+_INLINE_QUESTION = (
+    "Use answer_question when the user asks for interpretation of records pasted into the "
+    "request and the answer needs only that text. Read the labeled records in place. "
+    "Their IDs and source labels are citations, never file paths in artifact_refs. "
+    "Preserve separately requested files, calculations, rankings and exports under their "
+    "ordinary task contracts.\n"
+)
+
 request_workbench_agent = Agent(
     name="ASO Request Task Graph Planner",
     instructions=(ANALYSIS_TASK_CAPABILITIES + EVALUATION_TARGET_CONTRACT +
@@ -173,6 +178,7 @@ request_workbench_agent = Agent(
         "analyze_artifact operation. Use analyze_artifact only when the user asks to inspect "
         "or interpret an existing artifact or an artifact produced by a genuine upstream "
         "operation. Never invent a future artifact path to justify a task or dependency.\n"
+        + _INLINE_QUESTION +
         "Public-fact lookup, reference resolution, and other research performed only to "
         "execute a downstream task belong inside that consuming task. Do not create a "
         "separate answer_question node for prerequisite research unless the user explicitly "
@@ -198,6 +204,10 @@ request_workbench_agent = Agent(
         "task field. The evidence auditor owns those exact fields.\n"
         "For other task types, preserve applicable artifact_refs, provided_asos, "
         "provided_aso_files, gene/transcript/species context, and task-local inputs. "
+        "If an input table is unavailable, ask once for the table or a readable path. "
+        "Name the requested input and describe this run's lack of access. Leave the cause open. "
+        "Do not also ask the user to transcribe its rows. Defer questions about fields "
+        "the file may supply until it can be inspected. Keep independent choices explicit. "
         "When a compare_aso_sets request explicitly specifies a pooled exon-bound "
         "sequence-metric ranking, put a typed comparison_contract in that task's "
         "context: transcript_id, exon_ordinal, binding_requirement='exact_antisense_in_exon', "
@@ -216,7 +226,9 @@ request_workbench_agent = Agent(
         "literal in the envelope with the original input. Never invent or alter an "
         "identifier, sequence, number, source, path, or task.\n"
         "For answer_question, set context.web_retrieval when correctness depends on "
-        "externally resolvable facts. It contains needed, required, reason, queries, "
+        "externally resolvable facts. Questions confined to interpreting MODAL-ASO "
+        "report fields use installed definitions, with no web lookup needed. "
+        "Respect explicit requests for external sources. The retrieval object contains needed, required, reason, queries, "
         "and source_policy. Prefer retrieval over asking the user for public facts; "
         "ask only for user-specific choices, missing local artifacts, or genuine "
         "ambiguity.\n"
@@ -232,7 +244,7 @@ request_workbench_agent = Agent(
         "exactly one genuinely blocking, non-defaultable, unanswered user-specific input; do "
         "not bundle a blocking input with optional choices or confirmation. Before returning "
         "need_clarification, remove every question answerable from the request or defaults.\n"
-        "If the input is unrelated to ASO design, evaluation, analysis, or an "
+        "If the input is unrelated to ASO design, evaluation, supported data analysis, or an "
         "ASO-related question, return need_clarification once for an ASO restatement. "
         "If clarification history shows the user declined ASO work, return "
         "out_of_scope. Return JSON only."
@@ -277,6 +289,7 @@ request_graph_review_agent = Agent(
         "the native task that consumes those literals. analyze_artifact is only for inspecting "
         "or interpreting an existing artifact, or an artifact produced by a genuine upstream "
         "operation. A declared future output is not an existing artifact reference.\n"
+        + _INLINE_QUESTION +
         "Public-fact lookup, reference resolution, and other research needed only to execute "
         "another task belong inside the consuming task. A separate answer_question node is "
         "supported only when the user explicitly requests that answer as an independent "
@@ -338,6 +351,11 @@ design_goal_synthesis_agent = Agent(
         "design task. Use the request and recorded clarification evidence as the only source "
         "of scientific facts. The supplied task scope selects which requested facts belong "
         "to this goal but is not independent evidence for a new fact.\n"
+        "If the user delegates a choice, keep that choice distinct from a user requirement. "
+        "Describe a proposed location using only identifiers supported by the available evidence. "
+        "Do not invent an alternate name for a record, copy an unverified alias into feature_name, "
+        "or treat a plan label as independent support. Keep every name, distinction and exclusion "
+        "the user supplied.\n"
         "The verified other_task_scopes identify operations and deliverables owned by "
         "other tasks, including evaluation of supplied molecules, comparison, analysis, "
         "and report assembly. Preserve that ownership: those operations do not become "
@@ -445,6 +463,13 @@ goal_contract_audit_agent = Agent(
         "Preserve the full task graph and all supported facts. Identify omissions and contradictions, and move executable facts into their single canonical JSON locations using patches.\n"
         "Use canonical_destination_catalog as the exact placement map for every patch path; a field may appear only under an object path that lists it.\n"
         "For every user-facing identifier, number, named biological entity, source, route, constraint, and requested output in the proposed envelope, verify that it is supported by the request text or clarification history. Correct unsupported scalar content when evidence supplies the replacement; remove it when it is optional and evidence supports its absence or contradiction; otherwise report it as unresolved. Do not substitute a similar-looking identifier or alter a supplied number. Internal task_id and program_id values are platform-generated structural identifiers: require them to be non-empty and unique in their scope, but do not demand request evidence for their spelling and never ask the user to provide them.\n"
+        "feature_name_mentions lists literal occurrences in the request and caller replies. "
+        "Examine each proposed name against the original evidence. A match can be an exclusion. "
+        "An empty list can reflect shorthand or a name supplied in a file. Verify the relationship "
+        "before accepting a second name for the same record. If the plan introduced an unsupported "
+        "alias, correct the proposal from the evidence without asking the user to justify that alias. "
+        "Preserve all requested identities and exclusions, including those confirmed in an answer. "
+        "Never drop a required name, assume equivalence, or approve an unverified mapping.\n"
         "Audit every task type, not only design tasks. For non-design tasks, verify "
         "task_type and every task-local fact against the evidence, including exact "
         "ASO values, artifact paths, gene and transcript identifiers, species, "
@@ -453,6 +478,7 @@ goal_contract_audit_agent = Agent(
         "only fields named by canonical_task_context_registry. If the planner "
         "changed or omitted an evidence-supported literal, replace or add its "
         "canonical field using the exact evidence value.\n"
+        + _INLINE_QUESTION +
         "For design tasks, audit executable facts only under context.structured_goal; "
         "do not patch task-level context fields. Task-context destinations are "
         "supplied only for non-design tasks.\n"

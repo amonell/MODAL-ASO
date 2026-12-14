@@ -1,0 +1,53 @@
+{
+  "case": "screen_scope",
+  "contract_sha256": "0a7c924a910dc99fefc29354d80f20c10b61ede701edc65b65659a86653990c9",
+  "output": {
+    "text": "A blank or null off-target count means the number is unknown. The check may have run and its result may be missing, or it may have failed or been skipped; use that check's status and reason to tell which, and leave the cause open if they are not recorded. A reported zero is a numeric result: a completed search found no matching off-target hits in the reported category under those settings. A zero in one field does not fill a different blank measurement.\n\nSearch settings define what that number means. The species/reference says where the search looked (for example, a genomic search misses spliced junctions; a transcript search covers its catalog). The mismatch budget is the maximum allowed; raising it keeps exact matches and can add near matches. In complete searches of the same reference with other settings fixed, the exact count stays the same. A one-mismatch column counts only matches with exactly one difference, while a total through one mismatch includes exact matches. Check search status, count status, capping, reference coverage and count unit (hits, loci or genes); a partial or capped search leaves the total unknown. Interpret the count as a search result under those settings, and use separate evidence for biological safety."
+  },
+  "output_sha256": "35a490acf3fad661bfacf26f1a88f5bb8b267a542c6921f133f4776635d3fb68",
+  "previous_sha256": "220204370661801a26080fdf9de4e4048e134d558237c6205fa700ea458e3231",
+  "promoted_at": "2026-12-13T23:21:58.045907+00:00",
+  "commit": "9304b12c0d50128b514cd99e41a25f52e6a3bfd4",
+  "suite_sha256": "19c77c9e513c6d7fb614f192ddd9c38ef0667530aef213c70982f4874b76eadb",
+  "provider": "openrouter",
+  "controller_model": "deepseek/deepseek-v4.1-flash-1017",
+  "repeat": 1,
+  "judgment": {
+    "pair_key": "ce1e946b32dc62b9d8ca81e1b2b50c8caeaae588ad49193c0a12b86587aa4721",
+    "case": "screen_scope",
+    "rubric_sha256": "78b2fee923552ccda9482576f30f0bbb88490274686a7308e00232ebdca49649",
+    "labels": [
+      "candidate",
+      "incumbent"
+    ],
+    "incumbent_sha256": "220204370661801a26080fdf9de4e4048e134d558237c6205fa700ea458e3231",
+    "candidate_sha256": "35a490acf3fad661bfacf26f1a88f5bb8b267a542c6921f133f4776635d3fb68",
+    "judge_model": "gpt-6.2-astra",
+    "verdict": {
+      "winner": "A",
+      "reason": "Both answers explain that a blank leaves the count unknown and a reported zero means the search found no qualifying hits in that category under its settings. A better resolves a practical ambiguity in reading a mismatch count: a hit with no differences counts toward a total *through* one mismatch, but falls outside a count of hits with *exactly* one difference. B leaves that distinction open and claims a source the packet does not verify.",
+      "evidence": [
+        {
+          "source": "A",
+          "detail": "“A one-mismatch column counts only matches with exactly one difference, while a total through one mismatch includes exact matches.” A also limits its statement about an unchanged exact count to complete searches of the same reference with other settings fixed."
+        },
+        {
+          "source": "B",
+          "detail": "“A zero for exact matches can coexist with near matches that were not counted” explains what an exact-match zero permits. It leaves unanswered whether a total through one mismatch includes exact hits. The methods note claims use of “installed MODAL-ASO field definitions,” but the packet supplies no definitions to verify that attribution."
+        },
+        {
+          "source": "request",
+          "detail": "The user asks “how the search settings affect the interpretation.” The distinction between an exact category and a cumulative total directly changes which hits a reader should expect in the count."
+        },
+        {
+          "source": "contract",
+          "detail": "Both answers satisfy the required distinction between an unknown blank and zero qualifying hits, discuss reference and mismatch settings, and avoid inferring biological safety from the count."
+        }
+      ]
+    }
+  },
+  "baseline_judgments": [],
+  "repeat_comparisons": [
+    "ce1e946b32dc62b9d8ca81e1b2b50c8caeaae588ad49193c0a12b86587aa4721"
+  ]
+}

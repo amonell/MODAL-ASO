@@ -11,6 +11,7 @@ import math
 import sys
 
 from .candidate_presentation import molecule_key
+from .shortlist_measurements import measurement_context
 
 
 def digest(value):
@@ -31,22 +32,79 @@ def clean(value):
     return value
 
 
+def review_digests(pool, **metadata):
+    """Hash both the review input and its cleaned pool in one pass.
+
+    Use the same canonical JSON as digest(), encoding one complete row at
+    a time. Only the pool's array bytes contribute to the second hash.
+    """
+    encode = json.JSONEncoder(sort_keys=True, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode
+    review, library = hashlib.sha256(b'{'), hashlib.sha256()
+
+    def both(block):
+        review.update(block)
+        library.update(block)
+
+    for i, name in enumerate(sorted([*metadata, 'pool'])):
+        if i:
+            review.update(b',')
+        review.update(encode(name).encode())
+        review.update(b':')
+        if name == 'pool':
+            both(b'[')
+            for index, row in enumerate(pool):
+                if index:
+                    both(b',')
+                both(encode(clean(row)).encode())
+            both(b']')
+        else:
+            review.update(encode(metadata[name]).encode())
+    review.update(b'}')
+    return review.hexdigest(), library.hexdigest()
+
+
+def catalog_digest(catalog):
+    """Hash the canonical map of string molecule IDs to their complete facts."""
+    encode = json.JSONEncoder(sort_keys=True, ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode
+    result = hashlib.sha256(b'{')
+    for i, key in enumerate(sorted(catalog)):
+        if i:
+            result.update(b',')
+        result.update(encode(key).encode())
+        result.update(b':')
+        result.update(encode(catalog[key]['facts']).encode())
+    result.update(b'}')
+    return result.hexdigest()
+
+
 def molecule_id(row):
     return 'aso_' + digest(molecule_key(row))[:16]
 
 
 def fact_id(pointer):
+    # JSON strings have no structural separators. Use the same encoding as
+    # digest() without a streaming encoder for each short path.
+    if isinstance(pointer, str):
+        return 'f_' + hashlib.sha256(json.encoder.encode_basestring(pointer).encode()).hexdigest()[:12]
     return 'f_' + digest(pointer)[:12]
 
 
-def _leaves(value, path=''):
+def _leaves(value, path='', *, source_facts=None):
+    # When expanding a bundle, stop at the original source keys. The catalog
+    # can store a digest, length and description together at a single pointer.
+    # Descending into that value invents three unresolvable citation paths.
+    if source_facts is not None and isinstance(value, (dict, list)) and path in source_facts:
+        original = source_facts[path]
+        if value is original or digest(value) == digest(original):
+            yield path, value
+            return
     if isinstance(value, dict) and value:
         for key, child in value.items():
             escaped = key.replace('~', '~0').replace('/', '~1')
-            yield from _leaves(child, path + '/' + escaped)
+            yield from _leaves(child, path + '/' + escaped, source_facts=source_facts)
     elif isinstance(value, list) and value and any(isinstance(v, dict) for v in value):
         for index, child in enumerate(value):
-            yield from _leaves(child, path + '/' + str(index))
+            yield from _leaves(child, path + '/' + str(index), source_facts=source_facts)
     else:
         yield path, value
 
@@ -102,6 +160,7 @@ def coordinate_observations(row, geometry):
 
 def panel_binding_geometry(catalog, selected_ids):
     """Measure genomic start and end distances along the transcribed strand."""
+    from .shortlist_facts import flat_binding_coordinates
     anchors, result = {}, {}
     for order, key in enumerate(selected_ids, 1):
         placements = set()
@@ -133,7 +192,47 @@ def panel_binding_geometry(catalog, selected_ids):
             'start_shift_genomic_bp': start_shift, 'end_shift_genomic_bp': end_shift,
             'start_direction_from_anchor': 'upstream' if start_shift < 0 else 'downstream' if start_shift > 0 else 'aligned',
             'end_direction_from_anchor': 'upstream' if end_shift < 0 else 'downstream' if end_shift > 0 else 'aligned'}
+        source = flat_binding_coordinates(catalog[key], chrom, strand, start, end)
+        if source:
+            result[key]['source_coordinates'] = source
     return result
+
+
+def _overview_fields(record, *names):
+    """Project a saved object without inventing nulls or empty lists for absent fields."""
+    if not isinstance(record, dict):
+        return None
+    return {name: record[name] for name in names if name in record}
+
+
+def _context_overview(row, geometry, context):
+    assessment = row.get('candidate_assessment') or {}
+    summary = {'context': context,
+               'binding_and_objective': {k: v for k, v in geometry.items() if v is not None},
+               **_overview_fields(row, 'length', 'gc_fraction'),
+               **_overview_fields(assessment, 'native_prediction', 'motifs', 'unavailable_evidence')}
+    for source, key, label in ((row, 'exon_identity_evidence', 'exon_identity'),
+                               (row, 'source_modality', 'modality'),
+                               (assessment, 'recommendation_status', 'evidence_status')):
+        if key in source:
+            summary[label] = source[key]
+    if 'off_target' in assessment:
+        summary['off_target'] = _overview_fields(assessment['off_target'], 'status', 'mismatch_budget',
+            'counts_by_mismatch', 'unit', 'expression_weighted_risk', 'expression_tissue',
+            'incomplete_reasons', 'species_statuses')
+    if 'splice_safeguards' in assessment:
+        summary['splice_safeguards'] = _overview_fields(assessment['splice_safeguards'], 'status', 'priority')
+    if 'oligoai_evaluation' in row:
+        activity = _overview_fields(row['oligoai_evaluation'], 'status', 'conditions',
+            'required_mature_transcripts', 'missing_mature_references', 'minimum_predicted_inhibition_percent',
+            'predicted_inhibition_percent_by_species', 'activity_rank', 'minimum_target_unpaired_probability',
+            'other_gene_counts_by_species', 'contexts')
+        if activity and isinstance(activity.get('contexts'), list):
+            activity['contexts'] = [_overview_fields(item, 'transcript_id', 'label', 'species', 'assembly',
+                'kind', 'status', 'context_basis', 'predicted_inhibition_percent', 'flank_padding_nt',
+                'masked_flank_nt', 'binding_interval_bed0_half_open') for item in activity['contexts']]
+        summary['activity'] = activity
+    return summary
 
 
 def evidence_catalog(pool):
@@ -151,38 +250,20 @@ def evidence_catalog(pool):
         entry['row_indices'].append(index)
         entry['eligible'] |= (row.get('candidate_assessment') or {}).get('selection_eligible') is True
         context = len(entry['row_indices']) - 1
-        from .candidate_export_evidence import export_context
-        assessment = row.get('candidate_assessment') or {}
-        activity = row.get('oligoai_evaluation') or {}
+        from .candidate_export_evidence import export_context, primary_effect_index
         geometry = export_context(row)
+        effect = primary_effect_index(row)
+        if effect is not None:
+            effects = row['selected_effect_evidence']
+            label = effects[effect].get('label')
+            if (all(isinstance(item, dict) for item in effects)
+                    and sum(item.get('label') == label for item in effects) == 1):
+                entry.setdefault('overview_effect_indices', {})[str(context)] = effect
         from .shortlist_facts import binding_sources
         entry.setdefault('binding_sources', []).append(binding_sources(row, geometry, context))
         entry['coordinate_observations'].extend({'context': context, **item}
             for item in coordinate_observations(row, geometry))
-        entry['overview'].append({'context': context,
-            'binding_and_objective': {k: v for k, v in geometry.items() if v is not None},
-            'exon_identity': row.get('exon_identity_evidence'),
-            'length': row.get('length'), 'modality': row.get('source_modality'),
-            'gc_fraction': row.get('gc_fraction'),
-            'evidence_status': assessment.get('recommendation_status'),
-            'native_prediction': assessment.get('native_prediction'),
-            'off_target': {k: v for k, v in (assessment.get('off_target') or {}).items() if k in {
-                'status', 'mismatch_budget', 'counts_by_mismatch', 'unit', 'expression_weighted_risk',
-                'expression_tissue', 'incomplete_reasons', 'species_statuses'}},
-            'motifs': assessment.get('motifs'),
-            'splice_safeguards': {k: v for k, v in (assessment.get('splice_safeguards') or {}).items()
-                                  if k in {'status', 'priority'}},
-            'unavailable_evidence': assessment.get('unavailable_evidence'),
-            'activity': {'status': activity.get('status'), 'conditions': activity.get('conditions'),
-                **{k: activity[k] for k in ('required_mature_transcripts', 'missing_mature_references',
-                    'minimum_predicted_inhibition_percent', 'predicted_inhibition_percent_by_species',
-                    'activity_rank', 'minimum_target_unpaired_probability', 'other_gene_counts_by_species')
-                   if k in activity},
-                'contexts': [{k: v for k, v in item.items() if k in {
-                    'transcript_id', 'label', 'species', 'assembly', 'kind', 'status',
-                    'context_basis', 'predicted_inhibition_percent', 'flank_padding_nt',
-                    'masked_flank_nt', 'binding_interval_bed0_half_open'}}
-                    for item in activity.get('contexts') or []]}})
+        entry['overview'].append(_context_overview(row, geometry, context))
         for path, value in _leaves(row):
             pointer = sys.intern(f'/contexts/{context}' + path)
             if isinstance(value, str) and (value.startswith('/') and len(value) > 100
@@ -226,32 +307,60 @@ def _paging_scope(entries, ids=None):
         'Omitted facts are not negative findings. Original values remain authoritative for citations.'} if records else {}
 
 
+def _fact_groups(entries):
+    """Group equal columns in first-occurrence order, retaining the first value."""
+    groups = {}
+    if len(entries) == 1:
+        # Checking whether an entry needs paging is a frequent single-row
+        # operation. Every column has the same ID, so only its value can
+        # differ. Canonical JSON distinguishes e.g. false, 0 and 0.0.
+        entry = entries[0]
+        encode = json.JSONEncoder(sort_keys=True, ensure_ascii=False,
+                                  separators=(',', ':'), allow_nan=False).encode
+        for pointer, value in entry['facts'].items():
+            key = hashlib.sha256(encode(value).encode()).digest()
+            if key not in groups:
+                groups[key] = {'paths': [], 'values': {entry['id']: value}}
+            groups[key]['paths'].append(pointer)
+        return groups.values()
+
+    columns = defaultdict(dict)
+    for entry in entries:
+        for pointer, value in entry['facts'].items():
+            columns[pointer][entry['id']] = value
+    for pointer, values in columns.items():
+        key = digest(values)
+        if key not in groups:
+            groups[key] = {'paths': [], 'values': values}
+        groups[key]['paths'].append(pointer)
+    return groups.values()
+
+
 def compact_packet(entries, *, citation_numbers=False, include_overviews=False):
     """Fact columns use common values and exact per-ASO exceptions.
 
     Paths with identical value vectors are aliases, so nested copies of the
     same measurement occupy one column. Citations use the original paths.
     """
-    entries = _comparison_entries(entries)
+    original_entries = list(entries)
+    entries = _comparison_entries(original_entries)
     ids = [entry['id'] for entry in entries]
-    columns = defaultdict(dict)
-    for entry in entries:
-        for pointer, value in entry['facts'].items():
-            columns[pointer][entry['id']] = value
-    groups = {}
-    for pointer, values in columns.items():
-        key = digest(values)
-        if key not in groups:
-            groups[key] = {'paths': [], 'values': values}
-        groups[key]['paths'].append(pointer)
+    positions = {key: index for index, key in enumerate(ids)}
     facts, reference_number = [], 0
-    for group in groups.values():
+    for group in _fact_groups(entries):
         values = group.pop('values')
         paths = {}
         for path in group['paths']:
             reference_number += 1
             paths['f_' + str(reference_number) if citation_numbers else fact_id(path)] = path
         group['paths'] = paths
+        # Keep the full vector aligned to ids. A null supplied by a source
+        # and a null filling an absent cell otherwise look identical.
+        if len(values) != len(ids):
+            group['available_for'] = [positions[key] for key in values]
+        if len(values) == 1:
+            facts.append({**group, 'values_in_id_order': [values.get(k) for k in ids]})
+            continue
         frequencies = defaultdict(list)
         for key, value in values.items():
             frequencies[json.dumps(value, sort_keys=True, ensure_ascii=False)].append(key)
@@ -259,20 +368,18 @@ def compact_packet(entries, *, citation_numbers=False, include_overviews=False):
         common_ids = frequencies[common]
         if len(common_ids) > 1:
             fact = {**group, 'shared': json.loads(common),
-                'overrides': {str(ids.index(k)): v for k, v in values.items() if k not in common_ids}}
-            if len(values) != len(ids):
-                fact['available_for'] = [ids.index(k) for k in values]
+                'overrides': {str(positions[k]): v for k, v in values.items() if k not in common_ids}}
         else:
             fact = {**group, 'values_in_id_order': [values.get(k) for k in ids]}
         facts.append(fact)
-    return {'ids': ids, **_paging_scope(entries), **({'candidate_overviews': [
+    return {'ids': ids, **_paging_scope(entries), **measurement_context(original_entries, entries, ids),
+            **({'candidate_overviews': [
                 {'id': entry['id'], 'antisense_5to3': entry['identity'][0], 'contexts': entry['overview']}
                 for entry in entries]} if include_overviews else {}), 'facts': facts,
             'reading_guide': 'paths maps short citation IDs to exact saved evidence paths. Cite the short IDs. '
-                'Shared values apply to all ASO IDs '
-                'unless available_for restricts them; overrides replace the shared value. '
-                'overrides and available_for use zero-based indices into ids. '
-                'values_in_id_order follows ids. Absent fields and null mean unavailable. '
+                'available_for lists zero-based positions in ids with a source field. If omitted, all have it. '
+                'values_in_id_order follows all ids. Each entry in overrides replaces shared at its zero-based position. '
+                'Null and absent values are unavailable. '
                 'contexts are separate saved binding/analysis records for the same physical molecule.'}
 
 
@@ -343,6 +450,10 @@ def _decision_facts(entry):
     return facts
 
 
+_ROW_GUIDE = ('Each row gives one candidate ID and its named values. fields maps those names '
+              'to equivalent exact source paths. ')
+
+
 def screening_packet(entries, *, include_provenance=False, local_ids=True):
     """Candidate rows for nomination, with shared constants and exact values.
 
@@ -351,16 +462,13 @@ def screening_packet(entries, *, include_provenance=False, local_ids=True):
     provenance. All measurements, conditions, constraints, chemistry, match
     identities, uncertainty and unrecognized future attributes remain available.
     """
-    entries = _comparison_entries(entries)
+    original_entries = list(entries)
+    entries = _comparison_entries(original_entries)
     projected = entries if include_provenance else [{**entry, 'facts': _decision_facts(entry)} for entry in entries]
     packet = compact_packet(projected)
     facts = [{'paths': list(fact['paths'].values()),
               **{key: value for key, value in fact.items() if key != 'paths'}}
              for fact in packet['facts']]
-    for fact in facts:
-        available = [i for i, entry in enumerate(projected) if fact['paths'][0] in entry['facts']]
-        if len(available) != len(entries):
-            fact['available_for'] = available
     frequencies, originals = defaultdict(int), {}
 
     def cells(fact):
@@ -419,14 +527,14 @@ def screening_packet(entries, *, include_provenance=False, local_ids=True):
         if label in labels:
             label = min(paths, key=len)
         labels.append(label)
-    return {'ids': ids, **_paging_scope(entries, ids), 'shared_facts': shared,
+    return {'ids': ids, **_paging_scope(entries, ids), **measurement_context(original_entries, projected, ids),
+        'shared_facts': shared,
         'fields': dict(zip(labels, columns)),
         'rows': [{'id': key, 'values': {labels[j]: column[i] for j, column in enumerate(values)
                   if str(j) not in availability or i in availability[str(j)]}}
                  for i, key in enumerate(ids)],
         'shared_values': {reference: originals[value] for value, reference in references.items()},
-        'reading_guide': 'Each row gives one candidate ID and its named values. fields maps those names '
-            'to equivalent exact source paths. Every candidate also has each shared_facts value '
+        'reading_guide': _ROW_GUIDE + 'Every candidate also has each shared_facts value '
             'at its listed paths. '
             'A value_ref cell uses the exact shared_values entry. Null and absent fields are missing evidence. '
             + ('Paged molecules carry source-backed nominated facts and explicit excerpts; consult source_page_reviews. '
@@ -439,16 +547,45 @@ def screening_packet(entries, *, include_provenance=False, local_ids=True):
             'the requested objective and reference, and does not establish an exon overlap or isoform selectivity.'}
 
 
+def _field_table(packet):
+    """Keep a field's values together with its actual source paths on wide tables."""
+    rows, fields = packet['rows'], packet['fields']
+    if (len(fields) <= len(rows) or 'field_table' in packet
+            or not packet['reading_guide'].startswith(_ROW_GUIDE)
+            or any(set(r) != {'id', 'values'} for r in rows)
+            or [r['id'] for r in rows] != packet.get('ids')):
+        return None
+    # Visit only cells present in the original. In particular, an explicit
+    # null has a position and value, while an absent key contributes neither.
+    columns = {name: ([], []) for name in fields}
+    for i, row in enumerate(rows):
+        for name, value in row['values'].items():
+            values, indices = columns[name]
+            values.append(value)
+            indices.append(i)
+    records = [[name, fields[name], values, None if len(indices) == len(rows) else indices]
+               for name, (values, indices) in columns.items()]
+    return {'field_table': {'columns': ['name', 'source_paths', 'values', 'id_indices'],
+                            'rows': records},
+            'reading_guide': ('Read each field_table row in columns order. The source_paths all describe '
+                'the same values. When id_indices is null, match values to ids in order. Otherwise match '
+                'each value to the corresponding zero-based position in ids. Unlisted positions have no '
+                'source field. ') + packet['reading_guide'].removeprefix(_ROW_GUIDE)}
+
+
 def compact_screening_rows(packet):
-    """Share column names across the transport table, preserving absent and null cells."""
+    """Share labels across candidates or put values beside their paths when shorter."""
     fields, rows = packet.get('fields'), packet.get('rows')
-    if not fields or not rows:
+    if (not fields or not rows or 'column_names' in packet
+            or not isinstance(packet.get('reading_guide'), str)):
         return packet
     columns = list(fields)
     indices = {name: position for position, name in enumerate(columns)}
     packed = []
     for row in rows:
         named = row['values']
+        if not isinstance(named, dict) or not named.keys() <= fields.keys():
+            return packet
         if len(named) == len(columns):
             packed.append({**row, 'values': [named[name] for name in columns]})
         else:
@@ -458,11 +595,15 @@ def compact_screening_rows(packet):
              'for its present values. Indices start at zero. A missing cell and a recorded null '
              'both indicate unavailable evidence. ')
     def size(value):
-        return len(json.dumps(value, separators=(',', ':'), ensure_ascii=False))
-    if size(packed) + size(columns) + len(guide) >= size(rows) * 0.8:
-        return packet
-    return {**packet, 'column_names': columns, 'rows': packed,
-            'reading_guide': guide + packet['reading_guide']}
+        return len(json.dumps(value, separators=(',', ':'), ensure_ascii=False).encode('utf-8'))
+    layout = {'fields': fields, 'rows': rows, 'reading_guide': packet['reading_guide']}
+    if size(packed) + size(columns) + len(guide) < size(rows) * 0.8:
+        layout.update(column_names=columns, rows=packed, reading_guide=guide + packet['reading_guide'])
+    alternate = _field_table(packet)
+    if alternate and size(alternate) < size(layout):
+        common = {k: v for k, v in packet.items() if k not in ('fields', 'rows', 'reading_guide')}
+        return {**common, **alternate}
+    return {**packet, **layout}
 
 
 def nested_packet(entries):
@@ -472,6 +613,18 @@ def nested_packet(entries):
     keeping them as keys permits sparse shared trees without inserting nulls.
     """
     entries = _comparison_entries(entries)
+    # A field can carry a recorded value as well as separate facts about
+    # its children. Writing both into one dictionary would overwrite one
+    # or mutate a recorded object. The indexed format can hold both.
+    for entry in entries:
+        facts = entry['facts']
+        for path in facts:
+            parent = path.rpartition('/')[0]
+            while parent:
+                if parent in facts:
+                    return indexed_packet(entries)
+                parent = parent.rpartition('/')[0]
+
     def tree(facts):
         result = {}
         for pointer, value in facts.items():
@@ -526,8 +679,9 @@ def indexed_packet(entries, *, packet=None):
             'fact_values. A node [value_key, child_fields] preserves both a scalar field and its children '
             'when their source types differ across ASOs. Resolve every path separately. '
             'Numeric child keys are array indices. A fact shared value applies to all IDs unless '
-            'available_for restricts it; overrides replace shared values. overrides and available_for '
-            'use zero-based indices into ids. values_in_id_order follows ids. Null is unavailable. '
+            'available_for restricts it. overrides and available_for use zero-based indices into ids. '
+            'Only listed positions have a source field when available_for is present. '
+            'values_in_id_order follows all ids. Null and absent values are unavailable. '
             'All original scientific values and source paths are retained.'}
 
 
@@ -568,6 +722,15 @@ def review_context(goal):
             if k in {'versioned_id', 'species', 'assembly_name', 'is_canonical', 'is_mane_select',
                      'curated_exon_nomenclature', 'exon_nomenclature_resolutions'}}
     result['selected_references'] = references
+    from .preservation import routing_conflicts
+    conflicts = routing_conflicts(goal, {})
+    from .splice_priority_scope import product_reference_limit
+    if limit := product_reference_limit(goal):
+        result['product_reference_limit'] = limit
+        if limit['message'] not in conflicts:
+            conflicts.append(limit['message'])
+    if conflicts:
+        result['unresolved_site_selection'] = conflicts
     from .exon_nomenclature_context import exon_review_context
     result['exon_identity'] = exon_review_context(goal)
     return result

@@ -86,6 +86,149 @@ def test_native_completed_component_is_reused_without_recalling_model(monkeypatc
     assert len(count) == 4
 
 
+@pytest.mark.parametrize('in_turn', [False, True])
+@pytest.mark.parametrize('reason', ['server_error', 'incomplete_response', 'spending_limit'])
+def test_interrupted_first_review_reuses_only_the_draft_and_completes_a_new_audit(
+        monkeypatch, tmp_path, in_turn, reason):
+    from contextlib import nullcontext
+    from aso_agents.provider_recovery import ProviderInterruption, interrupt, interruptible_turn
+    from test_evaluation_response_audit import decode
+    source, response = source_and_response()
+    calls = []
+    audits = []
+
+    async def run(agent, **kwargs):
+        calls.append(agent.name)
+        if agent.name == workbench_response_agent.name:
+            return SimpleNamespace(final_output=json.dumps(response))
+        assert agent.name == evaluation_evidence_audit_agent.name
+        audits.append(decode(kwargs['input'])['draft_response'])
+        if len(audits) <= 2:
+            interrupt(reason, "Provider stopped")
+        return SimpleNamespace(final_output=json.dumps({'findings': []}))
+
+    monkeypatch.setattr(p.Runner, 'run', run)
+    for _ in range(2):
+        with pytest.raises(ProviderInterruption) as caught, (interruptible_turn() if in_turn else nullcontext()):
+            asyncio.run(p._run_workbench_response_batch_once(source, artifact_dir=tmp_path))
+        assert caught.value.reason == reason
+        assert not list(tmp_path.rglob('accepted.json'))
+        assert not list(tmp_path.rglob('failure.json'))
+    result = asyncio.run(p._run_workbench_response_batch_once(source, artifact_dir=tmp_path))
+    assert calls == [workbench_response_agent.name] + [evaluation_evidence_audit_agent.name] * 3
+    assert len(audits) == 3 and audits[0] == audits[1] == audits[2]
+    assert result['native_consistency_review']['status'] == 'no_factual_contradiction_flagged'
+    assert len(list(tmp_path.rglob('accepted.json'))) == 1
+    assert len(list(tmp_path.rglob('retained-initial-draft.json'))) == 2
+    assert len(list(tmp_path.rglob('resumed-review.json'))) == 2
+
+
+@pytest.mark.parametrize('record', ['source', 'configuration', 'round-1-audited-draft', 'pending-review',
+                                    'round-1-audit', 'round-1-validation', 'accepted-response', 'failure'])
+def test_resume_refuses_changed_inputs_and_conflicting_record_types(tmp_path, record):
+    source, draft = source_and_response()
+    settings = {'model': 'neutral', 'implementation': 'v1'}
+    previous = ResponseArtifacts(tmp_path, source, settings)
+    previous.record('round-1-audited-draft', draft)
+    previous.pause_first_review(draft)
+    previous.record(record, {'changed': True})
+    following = ResponseArtifacts(tmp_path, source, settings)
+    with pytest.raises(ValueError, match='invalid provenance'):
+        following.interrupted_draft()
+    assert not list(tmp_path.rglob('resumed-review.json'))
+
+
+def test_resume_never_skips_a_newer_attempt_or_crosses_sources_or_configuration(tmp_path):
+    source, draft = source_and_response()
+    settings = {'model': 'neutral', 'implementation': 'v1'}
+    previous = ResponseArtifacts(tmp_path, source, settings)
+    previous.record('round-1-audited-draft', draft)
+    previous.pause_first_review(draft)
+    assert ResponseArtifacts(tmp_path, {**source, 'request_text': 'changed'}, settings).interrupted_draft() is None
+    for change in [{'implementation': 'v2'}, {'model': 'different'}]:
+        assert ResponseArtifacts(tmp_path, source, {**settings, **change}).interrupted_draft() is None
+    newer = ResponseArtifacts(tmp_path, source, settings)
+    newer.record('failure', {'status': 'invalid'})
+    assert ResponseArtifacts(tmp_path, source, settings).interrupted_draft() is None
+
+
+def test_interruption_during_repair_cannot_create_a_fresh_unchecked_draft(tmp_path, monkeypatch):
+    from aso_agents.provider_recovery import ProviderInterruption, interrupt
+    from aso_agents.workbench_response_agent import evaluation_evidence_repair_agent
+    source, original = source_and_response()
+    calls = []
+
+    async def run(agent, **kwargs):
+        calls.append(agent.name)
+        if agent.name == evaluation_evidence_repair_agent.name:
+            correction = {finding()['response_path']: 'A result was recorded. Activity remains unmeasured.'}
+            return SimpleNamespace(final_output=json.dumps({'corrections': correction}))
+        interrupt('server_error', 'Provider stopped')
+
+    monkeypatch.setattr(p.Runner, 'run', run)
+    with pytest.raises(ProviderInterruption):
+        asyncio.run(p._run_workbench_response_batch_once(
+            source, artifact_dir=tmp_path, initial_response=original, initial_findings=[finding()]))
+    assert calls == [evaluation_evidence_repair_agent.name, evaluation_evidence_audit_agent.name]
+    assert not list(tmp_path.rglob('pending-review.json'))
+    assert not list(tmp_path.rglob('accepted.json'))
+
+
+@pytest.mark.parametrize('in_turn', [False, True])
+def test_unwritable_checkpoint_cannot_mask_provider_pause(tmp_path, monkeypatch, in_turn):
+    from contextlib import nullcontext
+    from aso_agents.provider_recovery import ProviderInterruption, interrupt, interruptible_turn
+    source, draft = source_and_response()
+
+    async def run(agent, **kwargs):
+        interrupt('spending_limit', 'Provider stopped')
+
+    def unwritable(self, response):
+        raise OSError('Storage unavailable')
+
+    monkeypatch.setattr(p.Runner, 'run', run)
+    monkeypatch.setattr(ResponseArtifacts, 'pause_first_review', unwritable)
+    with pytest.raises(ProviderInterruption) as caught, (interruptible_turn() if in_turn else nullcontext()):
+        asyncio.run(p._run_workbench_response_batch_once(source, artifact_dir=tmp_path, initial_response=draft))
+    assert caught.value.pause_batch
+    assert any('Storage unavailable' in note for note in caught.value.__notes__)
+    assert not list(tmp_path.rglob('accepted.json'))
+    assert not list(tmp_path.rglob('failure.json'))
+
+
+@pytest.mark.parametrize('action', ['evaluate', 'compare'])
+@pytest.mark.parametrize('in_turn', [False, True])
+def test_supplied_report_propagates_provider_pause_before_fallback(monkeypatch, tmp_path, action, in_turn):
+    from contextlib import nullcontext
+    from aso_agents.provider_recovery import ProviderInterruption, interrupt, interruptible_turn
+    state = {'request': 'Summarize results.', 'current_task_id': 't1',
+             'task_statuses': {'t1': {'status': 'in_progress'}}}
+    prepared = {'status': 'ok', 'state': state, 'run_dir': str(tmp_path),
+                'task_id': 't1', 'task_request_envelope': {}, 'task_context': {}}
+    monkeypatch.setattr(p, '_prepare_v2_task_execution', lambda **kwargs: prepared)
+    monkeypatch.setattr(p, '_save_state', lambda *args, **kwargs: None)
+    monkeypatch.setattr(p, '_task_scoped_response_metadata', lambda **kwargs: {'request_envelope': {}})
+    monkeypatch.setattr(p, '_evaluate_existing_asos_payload', lambda **kwargs: {'provided_asos': []})
+    monkeypatch.setattr(p, '_should_finalize_current_task', lambda *args: True)
+    monkeypatch.setattr(p, '_normalize_provided_asos', lambda _: [])
+
+    def pause(*args, **kwargs):
+        interrupt('spending_limit', 'Provider stopped.')
+
+    monkeypatch.setattr(p, '_run_workbench_response_sync', pause)
+    with pytest.raises(ProviderInterruption) as caught, (interruptible_turn() if in_turn else nullcontext()):
+        if action == 'evaluate':
+            p.tool_evaluate_existing_aso_set(str(tmp_path / 'state.json'))
+        else:
+            p._build_compare_aso_sets_response(state=state, request_envelope={},
+                comparison_payload={}, evaluated_payload={}, generated_rows=[])
+    assert caught.value.pause_batch
+    assert state['task_statuses']['t1']['status'] == 'in_progress'
+    assert not list(tmp_path.rglob('terminal_failure.json'))
+    if action == 'evaluate':
+        assert len(list(tmp_path.rglob('computed_evaluation.json'))) == 1
+
+
 def test_failed_report_records_terminal_state_and_cannot_reenter_analysis(monkeypatch, tmp_path):
     state = {'status': 'request_parsed_ready', 'phase': 'request_parsed_ready',
              'request': 'Evaluate the supplied observation.', 'workflow_name': 'evaluate_existing_aso_set',
@@ -159,7 +302,9 @@ def test_resolved_membership_geometry_remains_available_without_site_register():
     assert feature['identity_resolution']['biological_label_verified'] is False
 
 
-def test_one_failed_component_does_not_discard_accepted_neighbors(monkeypatch, tmp_path):
+@pytest.mark.parametrize("pause", [False, True])
+def test_one_failed_component_does_not_discard_accepted_neighbors(monkeypatch, tmp_path, pause):
+    from aso_agents.provider_recovery import interrupt, interruptible_turn, ProviderInterruption
     from aso_agents import response_artifacts, response_context
     from aso_agents.response_assembly import assembly_audit_agent
     from test_evaluation_response_batches import panel, answer
@@ -177,17 +322,21 @@ def test_one_failed_component_does_not_discard_accepted_neighbors(monkeypatch, t
             source = decoded.get('source', decoded)
             row = source['evaluation_summary']['provided_asos'][0]
             counts[row['input_row_id']] += 1
+            if pause and failing[0] and row['input_row_id'] == 'row_1':
+                interrupt("server_error", "Provider unavailable")
             value = {'error': 'simulated_component_failure'} if failing[0] and row['input_row_id'] == 'row_1' else answer(row)
         return SimpleNamespace(final_output=json.dumps(value))
     monkeypatch.setattr(p.Runner, 'run', run)
-    with pytest.raises(RuntimeError, match='component_failed'):
+    expected = (pytest.raises(ProviderInterruption, match="Provider unavailable") if pause
+                else pytest.raises(RuntimeError, match='component_failed'))
+    with expected, interruptible_turn():
         asyncio.run(p._run_workbench_response_agent_once(payload, artifact_dir=tmp_path))
-    assert counts == {'row_0': 1, 'row_1': 3}
+    assert counts == {'row_0': 1, 'row_1': 1 if pause else 3}
     assert len(list(tmp_path.rglob('accepted.json'))) == 1
-    assert len(list(tmp_path.rglob('failure.json'))) == 1
+    assert len(list(tmp_path.rglob('failure.json'))) == (0 if pause else 1)
     failing[0] = False
     result = asyncio.run(p._run_workbench_response_agent_once(payload, artifact_dir=tmp_path))
-    assert counts == {'row_0': 1, 'row_1': 4}
+    assert counts == {'row_0': 1, 'row_1': 2 if pause else 4}
     assert [row['input_row_id'] for row in result['evaluation_assessments']] == ['row_0', 'row_1']
 
 

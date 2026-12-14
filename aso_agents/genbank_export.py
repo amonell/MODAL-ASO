@@ -6,11 +6,11 @@ Export selected ASO features and transcript exons into a GenBank file for SnapGe
 import argparse
 import csv
 import json
-import os
 import sys
 from collections import defaultdict
 from pathlib import Path
 from aso_agents.reporting_contracts import sequence_notes
+from aso_agents.delimited_tables import open_table
 
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -194,9 +194,8 @@ def color_for_strategy(prefix: str) -> str:
 
 
 def read_route_csv(csv_path: Path) -> List[Dict[str, str]]:
-    with csv_path.open("r", encoding="utf-8") as handle:
-        reader = csv.DictReader(handle)
-        return list(reader)
+    with open_table(csv_path) as handle:
+        return list(csv.DictReader(handle))
 
 
 def build_aso_features(

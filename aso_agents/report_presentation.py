@@ -266,10 +266,36 @@ def artifact_href(path, root):
     return quote(Path(os.path.relpath(path, root)).as_posix(), safe="/.")
 
 
-def read_markdown_fragment(source, report_dir):
-    """Rebase a saved fragment's local links when embedding it in a report."""
+PROVISIONAL_NOTICE = "**The listed candidates are provisional because recommendation review is incomplete.**"
+EXPLORATORY_NOTICE = ("**The two RNA products share a reference transcript. "
+                      "The site scores cannot establish selective reduction.**")
+PANEL_NOTICES = {"Provisional panel": PROVISIONAL_NOTICE, "Exploratory panel": EXPLORATORY_NOTICE,
+                 "Check the transcript assignments": "**Check the transcript assignments before ranking. "
+                 "The current references cannot distinguish the requested products.**"}
+
+
+def append_shortlist_section(markdown, source, report_dir):
+    """Introduce provisional status before discussing predictions or displaying candidates."""
+    section = read_markdown_fragment(source, report_dir, as_section=True)
+    title = section.partition("\n")[0].strip()
+    notice = PANEL_NOTICES.get(title[3:]) if title.startswith("## ") else None
+    if notice:
+        lines = markdown.splitlines(keepends=True)
+        at = int(bool(lines and lines[0].startswith("# ")))
+        if at < len(lines) and lines[at].startswith("Output folder:"):
+            at += 1
+        front = "".join(lines[:at]).rstrip("\r\n")
+        markdown = ((front + "\n\n" if front else "") + notice
+                    + "\n\n" + "".join(lines[at:]).lstrip("\r\n"))
+    return markdown + "\n\n" + section
+
+
+def read_markdown_fragment(source, report_dir, *, as_section=False):
+    """Rebase local links and optionally nest the fragment's title under the report title."""
     source, root = Path(source).resolve(), Path(report_dir).resolve()
     text = source.read_text(encoding="utf-8")
+    if as_section and text.startswith("# "):
+        text = "#" + text
     # Match the same code and link tokens supported by inline_markdown. Code
     # literals, external links and in-document anchors retain their bytes.
     pattern = r"(`+)([^`]*?)\1|\[([^\]]+)\]\((<[^>]+>|[^)]+)\)"

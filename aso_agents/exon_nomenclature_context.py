@@ -7,7 +7,7 @@ from copy import deepcopy
 
 from .curated_exon_nomenclature import (
     annotate_goal_exon_nomenclature, reference_context, reference_fingerprint, resolve_curated_label,
-    verified_mapping_for_entry,
+    source_unavailable, verified_mapping_for_entry,
 )
 from .evaluation_feature_identity import transcript_matches
 from .report_exon_names import project_exon_names
@@ -46,6 +46,8 @@ def exon_requests(goal):
     """Read typed feature declarations; request prose never supplies coordinates."""
     children = ('design_programs', 'evaluation_targets', 'region_constraints',
                 'splice_isoform_objectives', 'explicit_splice_targets', 'site_direction_hints')
+    rule = goal.get('transcript_rule_resolution') or {}
+    numbering = rule.get('numbering_instruction') or {}
     def walk(node, path='', reference=None, program_id=None):
         if not isinstance(node, dict):
             return
@@ -74,6 +76,19 @@ def exon_requests(goal):
                 request = {'request_path': path or '/', 'requested_exon_label': label,
                        'explicit_exon_index': ordinal, 'requested_reference': numbering_reference,
                        'program_id': program_id}
+                if (rule.get('status') == 'resolved' and numbering.get('quote')
+                        and str(label).isascii() and str(label).isdigit()
+                        and int(label) in numbering.get('exons', [])
+                        and numbering_reference in {rule.get('selected_transcript_id'), numbering.get('transcript')}
+                        and numbering_reference):
+                    confirmation = numbering.get('ordinal_confirmation') or {}
+                    if type(confirmation.get('ordinal')) is int and confirmation.get('quote'):
+                        request['explicit_exon_index'] = confirmation['ordinal']
+                        request['ordinal_confirmation_quote'] = confirmation['quote']
+                    else:
+                        request['explicit_exon_index'] = int(label)
+                        request['numbering_evidence_quote'] = numbering['quote']
+                    request['requested_reference'] = numbering['transcript']
                 # Only complete, explicitly declared exon spans establish identity.
                 # A binding window or one splice-site coordinate cannot do so.
                 if '/explicit_splice_targets/' in path:
@@ -114,7 +129,8 @@ def prepare_goal_exon_nomenclature(goal):
     for request in exon_requests(goal):
         _, entry = selected_reference(catalog, request.get('physical_reference') or request['requested_reference'])
         label = request['requested_exon_label']
-        if entry is None or label is None or request['explicit_exon_index'] is not None:
+        if (entry is None or label is None or
+                (request['explicit_exon_index'] is not None and not request.get('numbering_evidence_quote'))):
             continue
         metadata = entry.setdefault('metadata', {})
         mappings = metadata.get('exon_nomenclature_resolutions')
@@ -124,6 +140,28 @@ def prepare_goal_exon_nomenclature(goal):
         if verified_mapping_for_entry(prior, entry):
             continue
         mappings[str(label)] = resolve_curated_label(metadata.get('curated_exon_nomenclature') or {}, label)
+
+
+def _numbering_uncertainty(request, entry, context, resolution):
+    if not request.get('numbering_evidence_quote') or context['modified']:
+        return None
+    ordinal = request['explicit_exon_index']
+    curated = resolution.get('resolved_transcript_ordinal')
+    choices = [('transcript_order', ordinal)]
+    if verified_mapping_for_entry(resolution, entry) and type(curated) is int and curated != ordinal:
+        choices.append(('curated_name', curated))
+        reason = 'The transcript-order exon and the curated biological exon have different locations.'
+    elif source_unavailable(resolution):
+        reason = 'The public exon-naming source was unavailable for this reference.'
+    else:
+        return None
+    by_index = {exon['index']: exon for exon in entry.get('exons_tx') or []}
+    return {'identity_conflict': True, 'assembly': context['assembly'], 'reason': reason,
+            'numbering_source_unavailable': len(choices) == 1,
+            'evidence_refs': resolution.get('evidence_refs') or [],
+            'numbering_alternatives': [
+                {'meaning': meaning, 'ordinal': index, 'start': by_index[index]['start'], 'end': by_index[index]['end']}
+                for meaning, index in choices if index in by_index]}
 
 
 def resolved_exon_requests(goal):
@@ -156,6 +194,10 @@ def resolved_exon_requests(goal):
                 item['status'] = 'explicit_feature_coordinates'
             else:
                 item['reason'] = 'The supplied exon span does not match this reference and assembly.'
+        elif uncertainty := _numbering_uncertainty(request, entry, context, resolution):
+            item.update(uncertainty)
+            result.append(item)
+            continue
         elif ordinal is not None:
             item['status'] = 'explicit_transcript_ordinal'
         elif not context['modified'] and verified_mapping_for_entry(resolution, entry):
@@ -165,6 +207,8 @@ def resolved_exon_requests(goal):
         else:
             item['reason'] = ((resolution or metadata.get('curated_exon_nomenclature') or {}).get('reason')
                               or 'A public-source mapping for this exon name is unavailable.')
+            if source_unavailable(resolution):
+                item['numbering_source_unavailable'] = True
             # An explicit conversion between two resolved RNAs can identify a
             # single cassette even when its historical name has no public map.
             from .design_event_consistency import structural_exon_resolution
@@ -197,6 +241,31 @@ def resolved_exon_requests(goal):
     return result
 
 
+def confirmed_exon_assignments(goal):
+    """Return each confirmed physical location once, keeping the original label."""
+    instruction = (goal.get('transcript_rule_resolution') or {}).get('numbering_instruction') or {}
+    confirmation = instruction.get('ordinal_confirmation') or {}
+    if not confirmation.get('quote'):
+        return []
+    assignments = []
+    for feature in resolved_exon_requests(goal):
+        if (feature.get('status') != 'explicit_transcript_ordinal'
+                or feature.get('ordinal_confirmation_quote') != confirmation['quote']
+                or feature.get('reference_transcript_id') != instruction.get('transcript')
+                or feature.get('resolved_transcript_ordinal') != confirmation.get('ordinal')
+                or not all(feature.get(k) for k in ('chrom', 'start', 'end'))):
+            continue
+        assignment = {'label': str(feature['requested_exon_label']),
+                      'transcript': feature['reference_transcript_id'],
+                      'ordinal': feature['resolved_transcript_ordinal'],
+                      'chrom': feature['chrom'], 'start': feature['start'], 'end': feature['end'],
+                      'coordinate_system': feature['coordinate_system'],
+                      'user_confirmation': confirmation['quote']}
+        if assignment not in assignments:
+            assignments.append(assignment)
+    return assignments
+
+
 def exon_review_context(goal):
     """Supply the same names and coordinate evidence used by the HTML plot."""
     references = {}
@@ -208,7 +277,10 @@ def exon_review_context(goal):
         references[label] = {**context, 'exons': projection['exons'],
                              'naming_verified': projection['exon_naming']['verified']}
     return {'references': references, 'requested_features': resolved_exon_requests(goal),
+            'confirmed_exons': confirmed_exon_assignments(goal),
             'interpretation': 'Use verified biological labels for named-exon claims. '
+                'For confirmed_exons the label records the original words. Use the confirmed ordinal, '
+                'transcript and coordinates for the physical target in every conclusion. '
                 'Explicit user definitions and verified structural events establish the requested physical feature; '
                 'describe these using their coordinates and annotation-order names. '
                 'Unresolved labels retain the user request; their feature coordinates are unknown. '

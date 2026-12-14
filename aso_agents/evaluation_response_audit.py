@@ -8,6 +8,8 @@ import hashlib
 import json
 import re
 
+from .splice_prediction_records import METHOD_FIELDS
+
 
 _NARRATIVE_FIELDS = {
     "answer_summary", "markdown", "assumptions", "limitations",
@@ -92,8 +94,8 @@ def splice_metric_index(source):
         'selected_delta_deletion', 'selected_delta_replacement',
         'label', 'canonical_label', 'site_kind', 'isoform_label',
         'reference_transcript_id', 'reference_binding_status', 'exon_index',
-        'window_bp', 'evaluation_status', 'splice_eval_status',
-        'splice_eval_skip_reason',
+        'window_bp', 'evaluation_status', 'splice_eval_status', *METHOD_FIELDS,
+        'splice_eval_skip_reason', 'parameter_filter_status',
     }
     index = []
 

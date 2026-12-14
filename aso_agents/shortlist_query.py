@@ -4,11 +4,15 @@ from copy import deepcopy
 from functools import lru_cache
 import json
 import math
+import re
 
 from .shortlist_evidence import digest, fact_value
 from .report_attributes import _scalar as scalar_value
 
-VERSION = 'shortlist-query/1'
+VERSION = 'shortlist-query/2'
+EXISTENCE = ('For operator exists, set value to true or false. Use aggregation any for at least one '
+             'observation or all for every observation. Zero is a recorded value. '
+             'To find an absent value use exists=false with missing=exclude.')
 MAX_RESULT_CHARACTERS = 60000
 CONTEXT_KEYS = frozenset({'transcript_id', 'reference_accession', 'species', 'assembly',
     'assembly_name', 'unit', 'units', 'count_unit', 'mismatch_budget', 'mismatch_policy',
@@ -36,10 +40,19 @@ def attribute_id(path):
     return 'a_' + digest(path)[:16]
 
 
+@lru_cache(maxsize=32768)
+def _source_parts(pointer):
+    """Remember only path structure. Eligibility and values belong to each row."""
+    parts = tuple(pointer.split('/'))
+    eligibility = '/'.join(parts[:3]) + '/candidate_assessment/selection_eligible'
+    return parts, parts[-1].isdecimal(), eligibility
+
+
 def atoms(facts):
     for pointer, value in facts.items():
         if isinstance(value, (list, tuple)):
-            converted = [scalar_value(item, tuple(pointer.split('/'))) for item in value]
+            parts = _source_parts(pointer)[0]
+            converted = [scalar_value(item, parts) for item in value]
             numeric_array = all(item is None or number(item) for item in converted)
             for index, item in enumerate(converted):
                 if item is None or isinstance(item, (str, bool)) or number(item):
@@ -47,7 +60,8 @@ def atoms(facts):
         elif value is None or isinstance(value, (str, bool)) or number(value):
             # A terminal numeric key in flattened object facts is a named bin.
             # Scalar arrays are handled above with their known container type.
-            yield pointer, scalar_value(value, tuple(pointer.split('/'))), pointer.rsplit('/', 1)[-1].isdecimal()
+            parts, literal, _ = _source_parts(pointer)
+            yield pointer, scalar_value(value, parts), literal
 
 
 def kind(value):
@@ -110,13 +124,14 @@ class CandidateIndex:
         for key, entry in self.catalog.items():
             seen = set()
             for pointer, value, literal in atoms(entry['facts']):
-                root = '/'.join(pointer.split('/')[:3])
-                if entry['facts'].get(root + '/candidate_assessment/selection_eligible') is not True:
+                if entry['facts'].get(_source_parts(pointer)[2]) is not True:
                     continue
                 path = normalized_path(pointer, literal)
                 field_id = attribute_id(path)
-                field = self.fields.setdefault(field_id, {'id': field_id, 'path': path,
-                    'sources': set(), 'kinds': set(), 'available_molecule_count': 0})
+                field = self.fields.get(field_id)
+                if field is None:
+                    field = self.fields[field_id] = {'id': field_id, 'path': path,
+                        'sources': set(), 'kinds': set(), 'available_molecule_count': 0}
                 field['sources'].add(pointer)
                 if value is not None:
                     field['kinds'].add(kind(value))
@@ -133,7 +148,8 @@ class CandidateIndex:
 
     def field(self, field_id):
         if field_id not in self.fields:
-            raise ValueError('Unknown attribute ID; discover IDs with survey.')
+            token = f' {field_id}' if re.fullmatch('a_[0-9a-f]{16}', str(field_id)) else ''
+            raise ValueError(f'Unknown attribute ID{token}. Copy the full ID from survey_candidates.')
         return self.fields[field_id]
 
     def _meta(self, key):
@@ -253,7 +269,7 @@ class CandidateIndex:
         chosen = predicate['scope_ids']
         if not chosen:
             if len(column['scopes']) > 1:
-                raise ValueError('This attribute has multiple conditions; choose explicit scope_ids from survey.')
+                raise ValueError(f"{predicate['field_id']} has multiple conditions. Choose scope_ids from survey_candidates.")
             chosen = list(column['scopes'])
         if any(key not in column['scopes'] for key in chosen):
             field = predicate['field_id']
@@ -272,7 +288,8 @@ class CandidateIndex:
                     'assembly', 'assembly_name', 'expression_tissue', 'Off_target_expression_tissue',
                     'perturbation', 'perturbation_type', 'target_role', 'site_kind', 'junction_kind'}})
         if len({digest(value) for value in comparability}) > 1:
-            raise ValueError('Compare different units, doses, delivery methods or search scopes in separate queries.')
+            raise ValueError(f"{predicate['field_id']} combines different units, doses, delivery methods or search scopes. "
+                             'Compare them in separate queries.')
         return set(chosen)
 
     def _predicate(self, key, context, predicate, scopes):
@@ -289,7 +306,8 @@ class CandidateIndex:
             if not values or any(value is None for value in values):
                 status = None
             elif not all(number(value) for value in values):
-                raise ValueError('Minimum/maximum require numeric observations.')
+                raise ValueError(f"Minimum/maximum require numeric observations for {predicate['field_id']}. "
+                                 'Check its types in survey_candidates. Use any or all for categories.')
             else:
                 status = _condition((min if aggregation == 'min' else max)(values), operator, expected)
             matches = [{}] if status is True else []
@@ -340,6 +358,10 @@ class CandidateIndex:
             raise ValueError('Use at most four explicit sorting criteria.')
         scopes, errors = [], []
         for criterion in [*predicates, *order_by]:
+            if (criterion.get('operator') == 'exists' and (
+                    criterion.get('aggregation') not in ('any', 'all')
+                    or criterion.get('missing') == 'only' or type(criterion.get('value')) is not bool)):
+                errors.append(EXISTENCE)
             try:
                 scopes.append(self._scopes(criterion))
             except ValueError as exc:
@@ -347,17 +369,30 @@ class CandidateIndex:
         if errors:
             raise ValueError(' '.join(dict.fromkeys(errors)))
         matched, unknown = [], []
+        # Give an empty result enough context to distinguish a missing
+        # measurement from conditions that never hold together. Count
+        # original inputs once, independent of pagination and set order.
+        counts = [{'predicate_index': i, 'field_id': item['field_id'], 'matched_alone': 0, 'unknown_count': 0}
+                  for i, item in enumerate(predicates)]
+        all_separately = 0
         for key in self.ids:
             if key not in starting:
                 continue
             contexts = [str(item['context']) for item in self.catalog[key]['overview']
                 if self.catalog[key]['facts'].get('/contexts/'+str(item['context'])+'/candidate_assessment/selection_eligible') is True]
             results, unresolved = [], False
+            if not matched:
+                hits = [0] * len(predicates)
+                missing_indices = set()
             for context in contexts:
                 candidates = [{}]
                 any_match = False
-                for predicate, scope_ids in zip(predicates, scopes):
+                for i, (predicate, scope_ids) in enumerate(zip(predicates, scopes)):
                     matches, missing = self._predicate(key, context, predicate, scope_ids)
+                    if not matched:
+                        hits[i] += bool(matches)
+                        if missing:
+                            missing_indices.add(i)
                     unresolved |= missing
                     any_match |= bool(matches)
                     if join == 'all':
@@ -375,6 +410,12 @@ class CandidateIndex:
             accepted = (all(results) if context_policy == 'all' else any(results)) if predicates else True
             if accepted:
                 matched.append(key)
+            elif not matched and predicates:
+                minimum = len(contexts) if context_policy == 'all' else 1
+                for i, count in enumerate(counts):
+                    count['matched_alone'] += hits[i] >= minimum
+                    count['unknown_count'] += i in missing_indices
+                all_separately += all(n >= minimum for n in hits)
             if unresolved:
                 unknown.append(key)
         for criterion, chosen in zip(reversed(order_by), reversed(scopes[len(predicates):])):
@@ -398,6 +439,15 @@ class CandidateIndex:
             'coverage_after': self.coverage(matched)}
         result = bounded({**operation, 'candidate_ids': matched[offset:offset+limit],
             'next_offset': offset+limit if offset+limit < len(matched) else None})
+        if not matched:
+            detail = {'input_empty': not starting}
+            if starting and predicates:
+                detail.update(predicate_counts=counts, matched_every_predicate_separately=all_separately)
+            # An explanation should never turn a previously valid page into a
+            # size error or change the set used by later membership checks.
+            candidate = {**result, 'empty_result': detail}
+            if len(json.dumps(candidate, ensure_ascii=False, separators=(',', ':'))) <= MAX_RESULT_CHARACTERS:
+                result = candidate
         self.sets[set_id] = frozenset(matched)
         self.ordered_sets[set_id] = tuple(matched)
         if not any(item['set_id'] == set_id for item in self.operations):

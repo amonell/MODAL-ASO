@@ -1,4 +1,5 @@
 from aso_agents.model_defaults import DEFAULT_MODEL
+from aso_agents.reporting_contracts import MISSING_RESULT_RULE
 import os
 from typing import Optional
 
@@ -37,8 +38,15 @@ SANDBOX_ANALYSIS_SETTINGS = ModelSettings(
 
 ANALYSIS_REQUEST_SCOPE_RULES = (
     "\nRequest authority and task scope: request_text preserves the original user request. "
-    "task_request_text and the scoped request_envelope identify the delegated task; "
-    "a planner's abbreviated label does not replace or relax the original requirements. "
+    "Read pasted records directly from the top-level request_text string in declared_inputs.json. "
+    "For a supplied record ID, check that text before asking for an attachment. "
+    "For a short answer without a requested export, put the answer in sandbox_summary.md and its "
+    "supporting data in sandbox_result.json. These internal records do not require a spreadsheet. "
+    "Table validation applies to actual tables. It does not require creating one for a prose answer. "
+    "Honor requests to disclose absent evidence by stating what is missing and which conclusions "
+    "it prevents. A parsing error alone cannot establish absence. "
+    "The task_request_text and scoped request_envelope identify the delegated task. "
+    "A planner's abbreviated label does not replace or relax the original requirements. "
     "Apply every original calculation, identity, selection and delivery requirement that "
     "belongs to this task and its assigned output paths. Preserve requested output "
     "structure and details even when the label omits them. Other delegated tasks remain "
@@ -58,9 +66,15 @@ ANALYSIS_RESULT_DELIVERY_RULES = (
     "For a delivery check, cite that exported location and its scope; computation code alone "
     "establishes only computation. Preserve a known zero as a numeric zero when the user "
     "requests a count. Keep unavailable totals unknown and any observed lower bounds "
-    "separately labeled; blank detail fields do not establish zero. Do not add unrequested "
-    "analyses or require a particular column name when equivalent labeled output satisfies "
-    "the user's requested structure.\n"
+    "separately labeled; blank detail fields do not establish zero. When the user names "
+    "the full set of output fields, use exactly those headers in the requested order. "
+    "Keep helper columns, row indices and unrequested totals out of that table. Check "
+    "the exported header against the original request and any requested_headers_in_order "
+    "in the execution contract. Preserve source labels in their requested fields. Put "
+    "supporting identifiers in the summary if the table has no field for them. "
+    "An explicitly open-ended list "
+    "of examples or minimum fields allows additional relevant columns. When names are "
+    "unspecified, accept equivalent clear labels. Do not add unrequested analyses.\n"
 )
 
 
@@ -133,6 +147,7 @@ sandbox_analysis_agent = Agent(
         "- expected_outputs: list of files the code will write\n"
         "\n"
         "Code requirements:\n"
+        f"- {MISSING_RESULT_RULE} Preserve the differences in exported values and in any interpretation.\n"
         "- execution_contract.shared_analysis_helpers lists importable native APIs and their actual return contracts. Import these APIs rather than defining local functions under their names. A local lookalike does not inherit the native validation.\n"
         "- Read only from files listed in declared_inputs.json in the current working directory.\n"
         "- reference_resources lists configured local reference files and available indexes. "
@@ -190,6 +205,7 @@ analysis_contract_review_agent = Agent(
     name="ASO Analysis Contract Review",
     instructions=(
         "Review an executed analysis for concrete violations of the supplied user request. "
+        f"{MISSING_RESULT_RULE} "
         "Compare the actual program and output previews with the requested calculations, "
         "row coverage, units, filtering rules, missing-data semantics, tie rules and deliverables. "
         "An exit-zero program or a method stated in prose does not establish that the "

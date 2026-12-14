@@ -1,0 +1,3 @@
+# Fixture digests describe the original bytes, including their line endings.
+* -text whitespace=cr-at-eol
+*.xlsx binary

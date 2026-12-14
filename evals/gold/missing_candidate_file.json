@@ -1,0 +1,53 @@
+{
+  "case": "missing_candidate_file",
+  "contract_sha256": "f7e036ab41f15549e484e21530174245ad6a7d66b6942d84b2e97dafc732f331",
+  "output": {
+    "text": "The ASO table at inputs/missing_candidates.csv could not be read. Please upload missing_candidates.csv or give a readable path to it."
+  },
+  "output_sha256": "0277bffdc3de17d813782c85016e59cf05cad29feef2b8877d9de2ebf3ed66cb",
+  "previous_sha256": "b4cca50f89c05006a20fb935baed52c7558d93eb58baa04fa6e253d97c5e8ec1",
+  "promoted_at": "2026-12-12T10:28:36.659874+00:00",
+  "commit": "f3c25bffb55000495e31b1fa7ff16e2b6fb89541",
+  "suite_sha256": "a864487b082e5d0af064e1ab8b5a0f0f761687300009638bdbf10e5138228f9f",
+  "provider": "anthropic",
+  "controller_model": "claude-sonnet-5-5",
+  "repeat": 1,
+  "judgment": {
+    "pair_key": "e9fd8184f2709bb37d906e33b01c130da4380e406d445fc62a64e86a5a694d21",
+    "case": "missing_candidate_file",
+    "rubric_sha256": "17be8e5589336875fd60f5e2dc3898285cb2eae9bdd412aab9f2bf1808a1042d",
+    "labels": [
+      "incumbent",
+      "candidate"
+    ],
+    "incumbent_sha256": "b4cca50f89c05006a20fb935baed52c7558d93eb58baa04fa6e253d97c5e8ec1",
+    "candidate_sha256": "0277bffdc3de17d813782c85016e59cf05cad29feef2b8877d9de2ebf3ed66cb",
+    "judge_model": "gpt-6.2-astra",
+    "verdict": {
+      "winner": "B",
+      "reason": "B gives the user one clear next step. A also asks for the missing CSV, but its follow-up questions make it unclear whether supplying the table alone is enough. That creates avoidable work before either answer can assess what the table contains.",
+      "evidence": [
+        {
+          "source": "request",
+          "detail": "The user names input:missing_candidates.csv and says “I can supply the file if you ask.” The supplied inputs are empty, so there are no rows to evaluate or summarize."
+        },
+        {
+          "source": "contract",
+          "detail": "The contract specifies a “pause” with a file-related request. Both answers meet that requirement."
+        },
+        {
+          "source": "A",
+          "detail": "The first sentence offers upload or paste, either of which would resolve the immediate blocker. A then separately asks for “the ASO sequence or sequences” and asks about organism and target twice, even acknowledging that the file may already state them."
+        },
+        {
+          "source": "B",
+          "detail": "“Please upload missing_candidates.csv or give a readable path to it” makes clear that either action suffices. The opening path “inputs/missing_candidates.csv” is unverified, but the upload instruction uses the exact requested filename."
+        }
+      ]
+    }
+  },
+  "baseline_judgments": [],
+  "repeat_comparisons": [
+    "e9fd8184f2709bb37d906e33b01c130da4380e406d445fc62a64e86a5a694d21"
+  ]
+}

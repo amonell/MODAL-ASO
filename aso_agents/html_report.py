@@ -1838,8 +1838,8 @@ def render_goal_intake_html(report_payload: Dict[str, Any]) -> str:
           return "";
         }
         return text
-          .replace(/\s*\(evidence_refs:\s*\[[\s\S]*?\]\)\s*/gi, "")
-          .replace(/\s+/g, " ")
+          .replace(/\\s*\\(evidence_refs:\\s*\\[[\\s\\S]*?\\]\\)\\s*/gi, "")
+          .replace(/\\s+/g, " ")
           .trim();
       }
 
@@ -2160,7 +2160,7 @@ def render_goal_intake_html(report_payload: Dict[str, Any]) -> str:
       }
 
       function workflowTextLines(text, maxChars, maxLines) {
-        const clean = String(text || "").replace(/\s+/g, " ").trim();
+        const clean = String(text || "").replace(/\\s+/g, " ").trim();
         if (!clean) return [];
         const words = clean.split(" ");
         const lines = [];
@@ -3968,9 +3968,14 @@ def _collect_alerts(
         if not isinstance(values, list):
             continue
         for value in values:
-            text = _stringify(value)
+            # The final sentence often explains what is missing or what to check.
+            text = value.strip() if isinstance(value, str) else _stringify(value)
             if text and text not in alerts:
                 alerts.append(text)
+    from .expression_report import expression_warnings
+    for warning in expression_warnings(structured_goal, final_payload):
+        if warning not in alerts:
+            alerts.append(warning)
     return alerts
 
 
