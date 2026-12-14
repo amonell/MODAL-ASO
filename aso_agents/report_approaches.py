@@ -3,6 +3,7 @@ from collections import defaultdict
 import html
 
 from .route_attribution import decision_label
+from .route_measurements import measurement_summary
 
 
 def project_approaches(goal, contexts, routing=None):
@@ -96,6 +97,7 @@ def project_approaches(goal, contexts, routing=None):
         group['approaches'].append({
             'rank': int(rank) if rank is not None and rank > 0 and rank.is_integer() else None,
             'label': label, 'rationale': item.get('rationale') or '',
+            'measurements': measurement_summary(item),
             'decision': decision_label(item), 'ranking_source': item.get('ranking_source'),
             'model_exclusion_reason': item.get('model_exclusion_reason'),
             'confidence': item.get('ranking_confidence') or '',
@@ -153,6 +155,8 @@ def approach_html(data):
                          '<h3>' + esc(heading) + (' <span class="report-confidence">' + esc(str(confidence).capitalize())
                          + ' confidence</span>' if confidence else '') + '</h3><p>'
                          + esc(choice['rationale'] or 'The reason for this position is unavailable in the saved results.') + '</p>')
+            if choice.get('measurements'):
+                parts.append('<p class="report-sub">' + esc(choice['measurements']) + '</p>')
         elif choices:
             parts.append('<p>This target appears in several approaches. Their reasons are listed below.</p>')
         else:
@@ -192,6 +196,8 @@ def approach_html(data):
                              + '</strong>' + ('<span class="report-confidence">' + esc(str(confidence).capitalize())
                              + ' confidence</span>' if confidence else '') + '</div><p>'
                              + esc(choice['rationale'] or 'The ranking reason is unavailable in the saved results.') + '</p>')
+                if choice.get('measurements'):
+                    parts.append('<p class="report-sub">' + esc(choice['measurements']) + '</p>')
                 if choice.get('model_exclusion_reason'):
                     parts.append('<p class="report-sub">Reason the model gave for exclusion · '
                                  + esc(str(choice['model_exclusion_reason'])) + '</p>')

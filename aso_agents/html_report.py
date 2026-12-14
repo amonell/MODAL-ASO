@@ -2503,7 +2503,13 @@ def render_goal_intake_html(report_payload: Dict[str, Any]) -> str:
             { label: "Threshold", value: goal.threshold_used },
             { label: "Met threshold", value: goal.threshold_pass_count !== goal.count ? goal.threshold_pass_count : null },
             { label: "Primary targets", value: Array.isArray(goal.primary_targets) ? goal.primary_targets.join(", ") : goal.primary_targets },
-            { label: "Support", value: goal.observed_support },
+            { label: "Recorded predictions", value: goal.measurement_count ?? goal.observed_support },
+            { label: "Input rows", value: goal.candidate_count_assessed },
+            { label: "Prediction status", value: goal.measurement_notice },
+            { label: "In the planned direction", value: goal.observed_directional_support },
+            { label: "In the opposite direction", value: goal.observed_opposite_support },
+            { label: "Largest change in the planned direction", value: goal.observed_directional_max_delta },
+            { label: "Largest change in the opposite direction", value: goal.observed_opposite_max_delta },
           ].filter((item) => item.value !== null && item.value !== undefined && item.value !== "");
           const warningPanel = warningText
             ? `<div class="panel" style="padding:14px;margin-top:12px;border-color:rgba(245, 158, 11, 0.35);background:rgba(245, 158, 11, 0.08)"><div class="section-kicker">Warning</div>${renderBullets([warningText])}</div>`

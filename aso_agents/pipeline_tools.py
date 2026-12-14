@@ -8,6 +8,7 @@ from aso_agents.model_defaults import DEFAULT_MODEL, RoleOutputLimit
 from aso_agents.provider_recovery import ProviderInterruption, interrupt, interruptible_turn
 from aso_agents.route_outcomes import primary_viability
 from aso_agents.route_request import ranker_context, response_evidence, response_summary, saved_request
+from aso_agents.route_measurements import directional_evidence, measured_fields, review_note
 from aso_agents.paths import runs_root as managed_runs_root
 import csv
 import asyncio
@@ -6573,9 +6574,6 @@ def _compact_route_goal_for_report(goal: Any) -> Optional[Dict[str, Any]]:
         "ranking_model",
         *DECISION_FIELDS,
         "routing_selection_source",
-        "observed_max_abs_delta",
-        "observed_mean_effect",
-        "observed_support",
         "count",
         "threshold_used",
         "output_path",
@@ -6597,6 +6595,7 @@ def _compact_route_goal_for_report(goal: Any) -> Optional[Dict[str, Any]]:
         value = goal.get(key)
         if value not in (None, "", [], {}):
             compact[key] = value
+    compact.update(measured_fields(goal))
     primary_targets = goal.get("primary_targets")
     if isinstance(primary_targets, list) and primary_targets:
         compact["primary_targets"] = [
@@ -9287,15 +9286,7 @@ def _serialize_routing_candidate_for_llm(
         "chrom": str(entry.get("chrom") or "").strip() or None,
         "position": _routing_entry_position(entry),
         "routing_selection_source": str(entry.get("routing_selection_source") or "").strip() or None,
-        "observed_max_abs_delta": entry.get("observed_max_abs_delta"),
-        "observed_directional_max_delta": entry.get("observed_directional_max_delta"),
-        "observed_opposite_max_delta": entry.get("observed_opposite_max_delta"),
-        "observed_mean_effect": entry.get("observed_mean_effect"),
-        "observed_support": entry.get("observed_support"),
-        "measurement_count": entry.get("measurement_count"),
-        "candidate_count_assessed": entry.get("candidate_count_assessed"),
-        "observed_directional_support": entry.get("observed_directional_support"),
-        "observed_opposite_support": entry.get("observed_opposite_support"),
+        **measured_fields(entry),
         "source_delta_direction": str(entry.get("source_delta_direction") or "").strip().lower() or None,
         "net_effect_hint": str(entry.get("net_effect_hint") or "").strip().lower() or None,
         "rationale_hint": str(entry.get("rationale") or "").strip() or None,
@@ -9438,22 +9429,23 @@ def _aligned_contextual_rescue_ranked_routes(
         direction = _routing_candidate_direction(entry)
         if not label or direction not in {"increase", "decrease"}:
             continue
-        if float(entry.get("observed_directional_max_delta") or entry.get("observed_max_abs_delta") or 0.0) <= 0:
+        evidence = directional_evidence(entry)
+        if not evidence:
             continue
+        peak, support = evidence
         matched = ", ".join(str(item) for item in alignment.get("matched_isoforms") or [] if str(item).strip())
-        rationale = (
-            f"Contextual site aligns with requested isoform shifts ({matched}) and has strong observed leverage."
-            if matched
-            else "Contextual site aligns with requested isoform shifts and has strong observed leverage."
-        )
+        count = "One prediction supports" if support == 1 else f"{support:,} predictions support"
+        rationale = f"{count} the planned change (maximum {peak:.4g})."
+        if matched:
+            rationale += f" Consistent with the plan for {matched}."
         rescued.append(
             {
                 "label": label,
                 "direction": direction,
                 "rationale": rationale[:180],
                 "confidence": "medium" if bool(entry.get("covers_all_isoforms")) else "high",
-                "_sort_max_delta": float(entry.get("observed_directional_max_delta") or entry.get("observed_max_abs_delta") or 0.0),
-                "_sort_support": int(entry.get("observed_directional_support") or entry.get("observed_support") or 0),
+                "_sort_max_delta": peak,
+                "_sort_support": support,
             }
         )
     rescued.sort(key=lambda item: (-float(item.get("_sort_max_delta") or 0.0), -int(item.get("_sort_support") or 0), str(item.get("label") or "")))
@@ -9521,17 +9513,8 @@ def _explicit_user_requested_rescue_ranked_routes(
         entry_site_kind = str(entry.get("site") or entry.get("site_kind") or "").strip().lower()
         if requested_site_kind in {"acceptor", "donor"} and entry_site_kind and entry_site_kind != requested_site_kind:
             continue
-        directional = float(entry.get("observed_directional_max_delta") or 0.0)
-        opposite = float(entry.get("observed_opposite_max_delta") or 0.0)
-        support = int(entry.get("observed_directional_support") or 0)
-        total = int(entry.get("observed_support") or 0)
-        reason = excluded_reason_by_key.get((label, direction))
-        if not reason:
-            reason = (
-                f"Observed requested-direction support is weak "
-                f"(max delta {directional:.4g}; {support}/{total} candidates), "
-                f"with opposite-direction max delta {opposite:.4g}."
-            )
+        metrics = measured_fields(entry)
+        reason = metrics.get("measurement_notice") or excluded_reason_by_key.get((label, direction)) or review_note(entry)
         rescued.append(
             {
                 "rank": len(rescued) + 1,
@@ -9542,9 +9525,9 @@ def _explicit_user_requested_rescue_ranked_routes(
                     + reason
                 )[:260],
                 "confidence": "low",
-                "_sort_directional": directional,
-                "_sort_support": support,
-                "_sort_total": total,
+                "_sort_directional": metrics.get("observed_directional_max_delta"),
+                "_sort_support": metrics.get("observed_directional_support"),
+                "_sort_total": metrics.get("measurement_count"),
             }
         )
     rescued.sort(
@@ -9579,12 +9562,9 @@ def _explicit_objective_fallback_rescue_ranked_routes(
         if not label or direction not in {"increase", "decrease"}:
             continue
         strategy_label = str(entry.get("target_strategy_label") or "").strip()
-        rationale = str(entry.get("ranking_rationale") or "").strip()
+        rationale = measured_fields(entry).get("measurement_notice") or str(entry.get("ranking_rationale") or "").strip()
         if not rationale:
-            rationale = (
-                f"Retained explicit {strategy_label or 'splice'} objective as a low-confidence route "
-                "because evaluated splice deltas were flat."
-            )
+            rationale = f"Retained the {strategy_label or 'splice'} objective for review. {review_note(entry)}"
         rescued.append(
             {
                 "rank": len(rescued) + 1,
@@ -9668,10 +9648,10 @@ def _omitted_objective_route_entries(
         if has_mixed_isoform_objectives and not objective_aligned and not explicit_user_scope:
             continue
 
-        directional = float(entry.get("observed_directional_max_delta") or entry.get("observed_max_abs_delta") or 0.0)
-        support = int(entry.get("observed_directional_support") or entry.get("observed_support") or 0)
-        if directional <= 0.0 or support <= 0:
+        evidence = directional_evidence(entry)
+        if not evidence:
             continue
+        directional, support = evidence
 
         annotated = dict(entry)
         matched = ", ".join(str(item) for item in alignment.get("matched_isoforms") or [] if str(item).strip())

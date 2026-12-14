@@ -6795,6 +6795,7 @@ def _route_goal_primary_labels(goal: Dict[str, Any]) -> List[str]:
 
 def _compact_route_goal_for_html(goal: Any) -> Optional[Dict[str, Any]]:
     from aso_agents.route_attribution import DECISION_FIELDS, decision_label
+    from aso_agents.route_measurements import measured_fields
     if not isinstance(goal, dict):
         return None
     compact: Dict[str, Any] = {}
@@ -6807,9 +6808,6 @@ def _compact_route_goal_for_html(goal: Any) -> Optional[Dict[str, Any]]:
         "ranking_model",
         *DECISION_FIELDS,
         "routing_selection_source",
-        "observed_max_abs_delta",
-        "observed_mean_effect",
-        "observed_support",
         "count",
         "threshold_used",
         "output_path",
@@ -6827,6 +6825,7 @@ def _compact_route_goal_for_html(goal: Any) -> Optional[Dict[str, Any]]:
         value = goal.get(key)
         if value not in (None, "", [], {}):
             compact[key] = value
+    compact.update(measured_fields(goal))
     if decision_label(goal):
         compact["decision_label"] = decision_label(goal)
     primary_labels = _route_goal_primary_labels(goal)

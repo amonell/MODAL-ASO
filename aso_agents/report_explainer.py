@@ -2544,20 +2544,21 @@ def _render_splice_effect_table(rows: Sequence[Dict[str, Any]]) -> List[str]:
 
 def _route_goal_rows(strategy_router: Dict[str, Any], run_root: Optional[Path], limit: int = 8) -> List[Dict[str, Any]]:
     from .route_attribution import decision_label
+    from .route_measurements import measurements
     rows: List[Dict[str, Any]] = []
     goals = strategy_router.get("goals") if isinstance(strategy_router.get("goals"), list) else []
     for goal in sorted([goal for goal in goals if isinstance(goal, dict)], key=lambda item: int(item.get("rank") or 10**9))[:limit]:
+        metrics = measurements(goal)
         rows.append(
             {
                 "rank": goal.get("rank"),
                 "goal_label": goal.get("goal_label"),
                 "count": goal.get("count"),
-                "measurement_count": goal.get("measurement_count", goal.get("observed_support")),
-                "candidate_count_assessed": goal.get("candidate_count_assessed"),
-                "directional_delta": (None if goal.get("observed_support") == 0
-                                      else goal.get("observed_directional_max_delta")),
-                "opposite_delta": (None if goal.get("observed_support") == 0
-                                   else goal.get("observed_opposite_max_delta")),
+                "measurement_count": metrics["measurement_count"],
+                "candidate_count_assessed": metrics["candidate_count_assessed"],
+                "directional_delta": metrics.get("observed_directional_max_delta"),
+                "opposite_delta": metrics.get("observed_opposite_max_delta"),
+                "measurement_notice": metrics.get("measurement_notice"),
                 "confidence": goal.get("ranking_confidence"),
                 "ranking_option_count": goal.get("ranking_option_count"),
                 "decision": decision_label(goal),
@@ -2574,6 +2575,13 @@ def _route_goal_rows(strategy_router: Dict[str, Any], run_root: Optional[Path], 
 def _render_route_goal_table(rows: Sequence[Dict[str, Any]]) -> List[str]:
     if not rows:
         return []
+
+    def change(value):
+        # A small nonzero prediction must not round to the display for a true zero.
+        if isinstance(value, (float, int)) and 0 < abs(value) < 0.0001:
+            return f"{value:.4g}"
+        return _fmt_report_float(value) or "NA"
+
     attributed = any(row.get("decision") for row in rows)
     lines = [
         ("| order | decision |" if attributed else "| rank |")
@@ -2585,11 +2593,17 @@ def _render_route_goal_table(rows: Sequence[Dict[str, Any]]) -> List[str]:
         lines.append(
             f"| {_fmt_report_int(row.get('rank'))} |{decision} {_stringify(row.get('goal_label')) or 'route'} | "
             f"{_fmt_report_int(row.get('count'))} | {_fmt_report_int(row.get('measurement_count')) or 'NA'}/"
-            f"{_fmt_report_int(row.get('candidate_count_assessed')) or 'NA'} | {_fmt_report_float(row.get('directional_delta')) or 'NA'} | "
-            f"{_fmt_report_float(row.get('opposite_delta')) or 'NA'} | {_stringify(row.get('confidence')) or 'NA'} | "
+            f"{_fmt_report_int(row.get('candidate_count_assessed')) or 'NA'} | {change(row.get('directional_delta'))} | "
+            f"{change(row.get('opposite_delta'))} | {_stringify(row.get('confidence')) or 'NA'} | "
             f"`{_stringify(row.get('csv_path')) or 'see artifacts/design/strategy_routes/'}` |"
         )
-    return lines
+    notes = {}
+    for row in rows:
+        if row.get("measurement_notice"):
+            notes.setdefault(row["measurement_notice"], []).append(str(row.get("rank") or "unknown"))
+    messages = [f"{'Route' if len(ranks) == 1 else 'Routes'} {', '.join(ranks)} — {note}"
+                for note, ranks in notes.items()]
+    return [*messages, "", *lines] if messages else lines
 
 
 def _count_gene_wide_rows(rows: Sequence[Dict[str, Any]]) -> int:
@@ -3057,7 +3071,7 @@ def _build_design_output_summary_markdown(
         if has_requested_bindings:
             lines.append(f"- Start with `{_relative_report_path(binding_sets.get('artifact_path'), run_root)}` and the candidate panel. Apply the stated containment/overlap rule for each requested physical region.")
         lines.append(f"- Review predicted splice responses in `{router_rel}` and the rank-ordered response CSV/XLSX files under `{routes_rel}/`.")
-        lines.append("- The response-site coordinate identifies the splice site whose model score changed. Each ASO also has its own binding interval.")
+        lines.append("- The response-site coordinate identifies where the analysis looked for a change. Each ASO also has its own binding interval.")
         lines.append("- Compare the predicted changes in both directions, the available candidates and the reason for including each option.")
     else:
         lines.append("- Use the delivered candidate CSV/JSON/XLSX tables and target-site annotations. No ranked splice-route output was produced.")
@@ -3069,8 +3083,10 @@ def _build_design_output_summary_markdown(
             lines.append(f"The table shows the first {len(route_rows)} of {len(saved_goals)} recorded options.")
             lines.append("")
         lines.extend(_render_route_goal_table(route_rows))
-        lines.append("Coverage counts candidates with a recorded readout at the route site. "
-                     "NA means no measured effect is available. A measured zero is shown numerically. "
+        lines.append("")
+        lines.append("Coverage counts input rows with a recorded prediction at this site. "
+                     "The two deltas show the largest predicted changes in the planned and opposite directions. "
+                     "NA means the value is unavailable. A zero means no change was predicted in that direction. "
                      "The scored table records the model, perturbation and reference for each new prediction.")
         lines.append("")
         if len(strategy_router.get("goals") or []) > 1:
