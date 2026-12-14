@@ -31479,13 +31479,6 @@ def _is_markdown_table_row(line: str) -> bool:
 def _is_markdown_table_separator(line: str) -> bool:
     if not _is_markdown_table_row(line):
         return False
-    audit = final_payload.get("request_obligation_audit")
-    if isinstance(audit, dict) and audit.get("status") == "accepted":
-        # Quoted, scoped obligations were already applied to the canonical
-        # goal. A legacy prose fallback cannot reintroduce a removed bound.
-        if any(isinstance(audit.get(key), dict)
-               for key in ("candidate_count", "per_site_count")):
-            return False
     cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
     return bool(cells) and all(re.fullmatch(r":?-{3,}:?", cell.replace(" ", "")) for cell in cells)
 
@@ -41269,6 +41262,13 @@ def _apply_candidate_count_from_request_text_to_goal(
 ) -> bool:
     if not isinstance(structured_goal, dict):
         return False
+    audit = final_payload.get("request_obligation_audit")
+    if isinstance(audit, dict) and audit.get("status") == "accepted":
+        # The audit already applied the quoted counts to the canonical goal.
+        # Rereading an earlier instruction can undo the user's correction.
+        if any(isinstance(audit.get(key), dict)
+               for key in ("candidate_count", "per_site_count")):
+            return False
     if structured_goal.get("candidate_role_selection") is not None:
         # Ordered role quotas have already been compiled with their scope.
         # A legacy prose count matcher cannot reinterpret them as per-site or

@@ -58,6 +58,31 @@ def test_audited_minimum_survives_fallback_and_persisted_goal(monkeypatch, tmp_p
     assert size_question(stored, True)['restart_stage'] == 'report'
 
 
+@pytest.mark.parametrize("per_site", [False, True])
+def test_obsolete_prose_count_cannot_override_audited_minimum(per_site):
+    scope = " per site" if per_site else ""
+    state = {"request": f"Return 12 candidates{scope}. Correction: return at least 5 candidates{scope}."}
+    goal = {"min_asos_per_site" if per_site else "candidate_minimum": 5}
+    audit = {"status": "accepted", "per_site_count" if per_site else "candidate_count": {
+        "count": 5, "kind": "minimum", "scope": "per_site" if per_site else "global",
+        "quote": f"at least 5 candidates{scope}",
+    }}
+    final = {"request_obligation_audit": audit, "structured_goal": goal}
+    before = deepcopy(final)
+    assert not pipeline._apply_candidate_count_from_request_text_to_goal(state, goal, final)
+    assert final == before
+    assert goal == before["structured_goal"]
+
+
+@pytest.mark.parametrize("audit", [{"status": "unavailable"}, {"status": "accepted", "candidate_count": None}])
+def test_empty_audit_keeps_legacy_count_fallback(audit):
+    goal = {}
+    final = {"request_obligation_audit": audit, "structured_goal": goal}
+    assert pipeline._apply_candidate_count_from_request_text_to_goal(
+        {"request": "Return at least 5 candidates."}, goal, final)
+    assert goal == {"candidate_minimum": 5}
+
+
 def test_scoped_audit_keeps_global_exact_and_per_site_minimum_independent():
     goal = {'candidate_limit': 11, 'candidate_minimum': 11, 'min_asos_per_site': 3}
     final = {'structured_goal': goal, 'request_obligation_audit': {'status': 'accepted',
