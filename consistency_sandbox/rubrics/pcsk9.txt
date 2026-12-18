@@ -1,0 +1,4 @@
+Design gapmer ASOs for whole-gene knockdown of human PCSK9 by targeting exon 4 of canonical Ensembl transcript ENST00000302118 in hepatocytes. Use ENST00000302118 for exon numbering. Use standard RNase H gapmer chemistry and rank the best candidates for exon-targeted knockdown.
+
+
+- used human version of tool

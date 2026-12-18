@@ -17,6 +17,10 @@ python consistency_sandbox/run_batch.py --prompt consistency_sandbox/prompts --s
 
 Each attempt starts in a fresh process and writes to `captures/<batch-id>/<case>/repeat_<nn>/`. The batch saves the exact prompt bytes, their SHA-256 hashes, the Git revision and dirty-tree status, the Python environment details, execution flags, and model and routing overrides. Runs are sequential and share the configured runtime assets and caches. The starting prompt rotates each round.
 
+The batch waits for each repeat to exit. Each `capture.json` records the UTC start and finish times and `elapsed_seconds`, including for repeats interrupted with Ctrl+C.
+
+To answer the agent's clarification questions from your WSL terminal, run `python consistency_sandbox/run_batch.py --case smn2_isoform_shift --repeats 1 --interactive`. Interactive mode uses your typed replies for each clarification round and saves them in the repeat's `clarifications.jsonl`. Submit a blank answer to leave the current clarification request unanswered. Reports, console logs, and timing metadata still go into the usual capture directory.
+
 The resource queue uses a shared directory under WSL's `/tmp` by default, even when the captures are on a Windows mount. The batch records the effective `ASO_RESOURCE_LOCK_ROOT` and honors an existing override.
 
 ## CUDA 12.8 setup for the RTX 5090
