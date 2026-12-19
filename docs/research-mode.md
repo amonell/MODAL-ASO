@@ -9,6 +9,18 @@ independent reviews. Choose it when those checks are required.
 
 ## Prepare the inputs
 
+Use a checkout that includes the research command. For a fresh installation
+from the development branch, use the [setup instructions](../README.md#quick-start)
+with the following clone command in place of the tagged release.
+
+```bash
+git clone --branch main https://github.com/amonell/MODAL-ASO.git
+```
+
+Run `modal-aso research --help` to check that the command is installed.
+This command is optional. Existing `modal-aso run` requests still use the
+full pipeline.
+
 If you already installed human or mouse references with `modal-aso setup`,
 use the local gene symbol. No JSON file is needed. The first lookup reads
 the local annotation and can take a few seconds. Each run saves the exact
@@ -169,12 +181,35 @@ the report. The CLI readers alone do not run a predictor. Calculations
 in separate processes or custom scripts require separate evidence.
 
 Match the rank in the report to the table. The report lists all recorded
-evaluations for the exact chromosome, interval and strand. A split site
+evaluations for the exact chromosome, interval and strand used by the
+predictor. Use the target RNA strand for the input row. SpliceTransformer
+computes changes on the transcript strand. Its raw output row also retains
+the submitted strand, which can differ if the input describes the oligo.
+OpenSpliceAI uses the submitted row strand to orient the input. The evidence
+file retains both fields. When the prediction is on the opposite strand, it
+cannot support that ranked interval. Inconsistent site coordinates are
+flagged and excluded from the displayed scores. A split site
 cannot match a single genomic interval. Each call identifies its predictor,
 transcript, reference scope and two simulations in order. A different
 genome path is labeled unverified. A matching span alone cannot establish
 that the prediction used the requested allele. Check the underlying input
 files for variant-dependent claims.
+
+The span column shows the genomic region evaluated for that row. It comes
+from the stored bounds for both simulations. It stays blank when the
+bounds are missing or inconsistent. Asking the same predictor to report an
+extra site can change this region, even if the original site window is
+unchanged. Check the full span as well as the predictor, transcript,
+allele, strand, site windows and reference before comparing values.
+
+The boundary table is independent of the predictions. It compares the
+submitted binding blocks with internal exon edges in the binding transcript
+and each transcript in the annotation comparison. Each intron contributes
+one donor and one acceptor. A genomic distance of 0 bp means the ASO covers
+the exonic base at that edge. The table includes all ties. For a split
+site the intervening genomic region is excluded from the binding blocks.
+These distances do not measure changes in splicing, the extent of a protein
+binding site or the effects of an intervention on other RNA products.
 
 Positions are the actual centers of prediction windows. The report compares
 them with annotated boundaries in the prediction transcript, which may differ

@@ -5,7 +5,7 @@ import json
 import pytest
 
 from aso_agents.research_context import binding_context, product_context, product_report, requested_transcripts
-from aso_agents.research_context import boundary_context, intron_location
+from aso_agents.research_context import boundary_context, intron_location, junction_report
 from aso_agents.research_evidence import capture_predictions, observe_predictions, prediction_report, trace_intervals
 from aso_agents.research_evidence import coverage_report
 from aso_agents.research_reference import ResearchReference
@@ -60,6 +60,45 @@ def test_shared_blocks_require_exact_exonic_continuity(strand):
     assert names((13, 20)) == names((15, 18)) == []
 
 
+@pytest.mark.parametrize("strand,near,far", [("+", "donor", "acceptor"), ("-", "acceptor", "donor")])
+def test_distances_exclude_ends_and_use_each_transcript(strand, near, far):
+    ref = catalog(strand)
+    context = product_context("A.1 and B.5", ref)
+    info = binding_context(intervals((15, 17)), ref, context)
+    edges = info["junction_edges"]
+    assert list(edges) == ["A.1", "B.5"]
+    assert edges["A.1"][near] == {"edges_checked": 3, "distance_bp": 1,
+                                    "nearest": [{"exon": 2 if strand == "+" else 3, "base1": 14}]}
+    assert edges["B.5"][near]["edges_checked"] == 2
+    assert edges["A.1"][far]["distance_bp"] == 2
+    assert edges["B.5"][far]["distance_bp"] == 7
+    end = binding_context(intervals((1, 1)), ref)["junction_edges"]["A.1"]
+    assert end[near]["distance_bp"] == 2 and end[far]["distance_bp"] == 7
+    report = junction_report([info])
+    assert "1 bp" in report and "A.1" in report and "B.5" in report and "C.4" not in report
+
+
+def test_all_tied_edges_kept_and_gap_is_not_a_block():
+    row = intervals((13, 14), (30, 32))
+    row["transcript_id"] = "B.5"
+    # Compare with A.1 as well. Only edges 14 and 30 are covered,
+    # even though there are additional edges between these blocks.
+    ref = catalog()
+    info = binding_context(row, ref, product_context("B and A", ref))
+    edges = info["junction_edges"]["A.1"]
+    assert edges["donor"]["nearest"] == [{"exon": 2, "base1": 14}]
+    assert edges["acceptor"]["nearest"] == [{"exon": 4, "base1": 30}]
+    assert junction_report([info]).count("Overlap") == 4
+    tied = binding_context(intervals((13, 14), (19, 22), (30, 31)), ref)
+    assert tied["junction_edges"]["A.1"]["donor"]["nearest"] == [
+        {"exon": 2, "base1": 14}, {"exon": 3, "base1": 22}]
+    ref = ResearchReference({"A.1": {"chrom": "chrZ", "gene": "TEST", "strand": "+",
+                                      "exons": [[1, 40]]}}, None, assembly="build", annotation="v1")
+    single = binding_context(intervals((1, 40)), ref)
+    assert single["junction_edges"]["A.1"]["donor"]["distance_bp"] is None
+    assert junction_report([single]).count("No annotated junction") == 2
+
+
 def score():
     tile = dict(chrom="chrZ", start=7, end=11, strand="+", antisense="AAAA")
     first = {"label": "example", "acceptor": {"position": 8, "window_bp": 1},
@@ -72,6 +111,23 @@ def score():
                         ref_fasta="genome.fa", perturbation_model={"first": "length_preserving_N_mask",
                             "second": "same_length_repeat_replacement", "flanking_size_bp": 81},
                         results=[result])
+
+
+@pytest.mark.parametrize("change", [{}, {"end_1based": 98}, {"strand": "-"}, {"chrom": "other"},
+                                     {"start_1based": True}, {"start_1based": 12}, {"start_1based": None}])
+def test_report_only_pairs_consistent_evaluation_spans(change):
+    inputs, result = score()
+    scope = {"chrom": "chrZ", "strand": "+", "start_1based": 1, "end_1based": 99}
+    result["results"][0]["cryptic_splice_evidence"] = {
+        "deletion": {"scope": scope}, "replacement": {"scope": {**scope, **change}}}
+    with capture_predictions("genome.fa") as observations:
+        observe_predictions(inputs, result)
+    evidence = trace_intervals([intervals((8, 11))], observations)
+    observation, = evidence["ranked"][0]["observations"]
+    assert observation["evaluation_span"] == (None if change else [1, 99])
+    assert ("1–99" in prediction_report(evidence)) == (not change)
+    assert "1–98" not in prediction_report(evidence)
+    assert "1 of 1" in coverage_report(evidence)
 
 
 def test_only_original_predictions_are_used_and_no_rerun():
@@ -177,3 +233,36 @@ def test_report_displays_annotated_windows_and_never_copies_a_primary_score():
     assert "-0.936" not in report
     assert "1 of 2 ranked intervals" in coverage_report(evidence)
     assert not any("annotation" in site for site in result["results"][0]["splice_site_deltas"])
+
+
+@pytest.mark.parametrize("strand,other", [("+", "-"), ("-", "+")])
+def test_prediction_uses_recorded_model_orientation_not_the_oligo_field(strand, other):
+    inputs, result = score()
+    inputs[0]["strand"] = other
+    result["results"][0]["strand"] = other
+    result["splice_eval_backend"] = "splicetransformer"
+    entry = dict(intervals((8, 11)), target_strand=strand)
+    with capture_predictions("genome.fa") as observations:
+        observe_predictions(inputs, result, prediction_strand=strand)
+    good = trace_intervals([entry], observations)
+    match, = good["ranked"][0]["observations"]
+    assert match["input_strand"] == other and match["prediction_strand"] == strand
+    assert "submitted strand differs" in prediction_report(good)
+    assert "1 of 1" in coverage_report(good)
+    wrong = trace_intervals([dict(entry, target_strand=other)], observations)
+    assert "opposite strand" in prediction_report(wrong)
+    assert "0 of 1" in coverage_report(wrong)
+    with capture_predictions("genome.fa") as unknown:
+        observe_predictions(inputs, result)
+    assert "0 of 1" in coverage_report(trace_intervals([entry], unknown))
+
+
+@pytest.mark.parametrize("field,value", [("strand", "-"), ("chrom", "chrY")])
+def test_inconsistent_site_record_never_creates_a_score(field, value):
+    inputs, result = score()
+    result["results"][0]["splice_site_deltas"][0]["acceptor"][field] = value
+    with capture_predictions("genome.fa") as observations:
+        observe_predictions(inputs, result, prediction_strand="+")
+    check = trace_intervals([intervals((8, 11))], observations)
+    assert "site coordinates disagree" in prediction_report(check)
+    assert "0 of 1" in coverage_report(check)

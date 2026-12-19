@@ -276,6 +276,26 @@ def test_research_captures_raw_backend_without_changing_it(tmp_path, monkeypatch
     assert evidence["ranked"][0]["observations"][0]["row"] == 1
 
 
+@pytest.mark.parametrize("backend", ["splicetransformer", "openspliceai"])
+def test_reporting_distinguishes_bed_from_computed_strand(tmp_path, monkeypatch, backend):
+    from aso_agents.research_evidence import capture_predictions, trace_intervals
+    fake_models(tmp_path, monkeypatch, lambda _: {
+        "results": [{"id": "tile_1", "metrics": {"deletion": {"pair": 0.0}}}]})
+    data = [dict(row(seq="AAAA"), strand="-")]
+    with capture_predictions(tmp_path / "tiles.json") as calls:
+        result = evaluate(tmp_path, monkeypatch, backend, data, allow_fixture=True)
+    entry = {"rank": 1, "chrom": "chr8", "target_strand": "+", "allele": "reference",
+             "blocks": [{"start1": 2001, "end1": 2004}]}
+    assert result["results"][0]["strand"] == "-"
+    trace, = trace_intervals([entry], calls)["ranked"]
+    if backend == "splicetransformer":
+        match, = trace["observations"]
+        assert match["prediction_strand"] == "+" and match["input_strand"] == "-"
+    else:
+        assert trace["opposite_strand_calls"] == [1]
+        assert trace["observations"] == []
+
+
 @pytest.mark.parametrize("ids", [["tile_1", "tile_1"], ["tile_3"], [None]])
 def test_duplicate_unknown_or_absent_response_ids_are_not_matched_by_position(
     tmp_path, monkeypatch, ids

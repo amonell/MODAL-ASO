@@ -63,17 +63,66 @@ def product_report(context):
     return "\n".join(lines) + "\n\n"
 
 
-def binding_context(row, reference):
+def _junction_edges(tx, blocks):
+    """Compare the actual blocks with internal exon edges, in transcript order."""
+    result = {}
+    for kind in ("donor", "acceptor"):
+        positions = []
+        for i, (start, end) in enumerate(tx.exons, 1):
+            if i == (1 if kind == "acceptor" else len(tx.exons)):
+                continue  # transcript ends
+            edge = start if (kind == "acceptor") == (tx.strand == "+") else end
+            offset = min(max(left - edge, edge - right, 0) for left, right in blocks)
+            positions.append((offset, i, edge))
+        distance = min((p[0] for p in positions), default=None)
+        result[kind] = {"edges_checked": len(positions), "distance_bp": distance,
+                        "nearest": [{"exon": i, "base1": edge}
+                                    for d, i, edge in positions if d == distance]}
+    return result
+
+
+def binding_context(row, reference, context=None):
     """Compare declared blocks only, without scanning for other occurrences."""
     blocks = [(b["start1"], b["end1"]) for b in row["blocks"]]
     names = []
     for name, tx in reference.catalog.items():
         if contiguous_on_transcript(tx, blocks):
             names.append(name)
+    products = dict.fromkeys([row["transcript_id"], *(context or {}).get("products", {})])
     return {"rank": row["rank"], "transcript_id": row["transcript_id"],
+            "junction_edges": {name: _junction_edges(reference.catalog[name], blocks) for name in products},
             "intron": intron_location(row, reference),
             "mature_transcripts_with_exact_blocks": names,
             "catalog_size": len(reference.catalog)}
+
+
+def junction_report(coverage):
+    """Report direct overlap as a geometric observation, with no assumed safety margin."""
+    lines = [
+        "## Do the binding blocks cover an annotated splice boundary?",
+        "",
+        "For each transcript, distances run from the nearest bound genomic base to the exonic "
+        "base at a donor or acceptor. Zero means direct overlap. A distance of one means the "
+        "bases are adjacent. A positive distance cannot establish that the junction still works. "
+        "The calculation excludes transcript ends and gaps between binding blocks.",
+        "",
+        "| Rank | Transcript | Junctions checked | Nearest donor | Nearest acceptor |",
+        "|---:|---|---:|---|---|",
+    ]
+
+    def describe(side):
+        if not side["nearest"]:
+            return "No annotated junction"
+        value = side["distance_bp"]
+        label = f"{value} bp" if value else "Overlap"
+        bases = ", ".join(f"exon {p['exon']} at {p['base1']}" for p in side["nearest"])
+        return f"{label} ({bases})"
+
+    for rank in coverage:
+        for name, sides in rank["junction_edges"].items():
+            lines.append(f"| {rank['rank']} | {name} | {sides['donor']['edges_checked']} "
+                         f"| {describe(sides['donor'])} | {describe(sides['acceptor'])} |")
+    return "\n".join(lines) + "\n\n"
 
 
 def intron_location(row, reference):

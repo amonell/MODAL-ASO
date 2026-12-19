@@ -7,7 +7,7 @@ from pathlib import Path
 from jsonschema import Draft7Validator
 
 from .artifact_io import atomic_text, file_sha256, write_json
-from .research_context import binding_context, intron_location, product_report
+from .research_context import binding_context, intron_location, junction_report, product_report
 from .research_evidence import coverage_report, prediction_report, trace_intervals
 
 
@@ -187,7 +187,7 @@ def publish(directory, draft, reference, proofs, *, context=None, observations=(
     table.parent.mkdir()
     report = root / "report.md"
     evidence = root / "evidence.json"
-    coverage = [binding_context(entry, reference) for entry in draft["entries"]]
+    coverage = [binding_context(entry, reference, context) for entry in draft["entries"]]
     predictions = trace_intervals(draft["entries"], observations, reference=reference)
     write_json(evidence, {"reference": reference.context(), "transcript_comparison": context or {},
                           "binding_blocks": coverage, "splice_predictions": predictions})
@@ -219,6 +219,7 @@ def publish(directory, draft, reference, proofs, *, context=None, observations=(
             names = item["mature_transcripts_with_exact_blocks"]
             handle.write(f"* Rank {item['rank']} · {len(names)} of {item['catalog_size']} transcripts\n")
         handle.write("\n" + prediction_report(predictions))
+        handle.write(junction_report(coverage))
         handle.write("## Checks performed\n\n"
                      f"Each sequence matches the stated strand and binding blocks in {reference.assembly} "
                      f"using the supplied {reference.annotation} catalog and the indicated sequence allele. "

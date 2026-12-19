@@ -1694,6 +1694,8 @@ def evaluate_splice_shifts_on_tiles(
         primary_acceptor = fixed_acc
         primary_donor = fixed_don
 
+    # SpliceTransformer uses strand_char_tx for both simulations, even when
+    # the caller's BED strand describes the oligo. Keep the raw row intact.
     return observe_predictions(rows, {
         "transcript_id": transcript_id,
         "exon_index": exon_index,
@@ -1710,7 +1712,7 @@ def evaluate_splice_shifts_on_tiles(
         "splice_eval_backend": backend_info.get("backend"),
         "splice_eval_species": species_key,
         "splice_eval_model": backend_info.get("model"),
-    })
+    }, prediction_strand=strand_char_tx)
 
 
 @function_tool

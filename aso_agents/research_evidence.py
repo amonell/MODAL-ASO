@@ -31,8 +31,12 @@ def capture_predictions(fasta):
         _current.reset(token)
 
 
-def observe_predictions(tiles, result):
-    """Attach an in-memory receipt and return the original object unchanged."""
+def observe_predictions(tiles, result, *, prediction_strand=None):
+    """Record the model's actual orientation and preserve the original object.
+
+    SpliceTransformer computes on the transcript strand passed here by the
+    predictor. OpenSpliceAI orients each input using the individual BED row.
+    """
     sink = _current.get()
     if sink is None:
         return result
@@ -58,17 +62,24 @@ def observe_predictions(tiles, result):
     for index, (tile, row) in enumerate(zip(tiles, results, strict=True), 1):
         if not isinstance(tile, dict):
             continue
-        key = _interval(tile)
-        if key is None:
+        submitted = _interval(tile)
+        if submitted is None:
             continue
+        strand = submitted[-1] if prediction_strand is None else prediction_strand
+        if strand not in ("+", "-"):
+            continue
+        key = (*submitted[:3], strand)
+        receipt = {"row": index, "input_strand": submitted[-1], "prediction_strand": strand}
         missing = explicitly_unscored(row.get("splice_eval_status"))
-        if not missing and _interval(row) != key:
-            run["rows"].setdefault(key, []).append({"row": index, "reason": "interval mismatch", "sites": []})
+        if not missing and _interval(row) != submitted:
+            run["rows"].setdefault(key, []).append({**receipt, "reason": "interval mismatch", "sites": []})
             continue
-        sites = [_site(site, missing) for site in row.get("splice_site_deltas") or []
+        if not missing:
+            receipt["evaluation_span"] = _evaluation_span(row, key)
+        sites = [_site(site, missing, key) for site in row.get("splice_site_deltas") or []
                  if isinstance(site, dict)]
         reason = row.get("splice_eval_skip_reason") or (None if sites else "no site results")
-        run["rows"].setdefault(key, []).append({"row": index, "reason": reason, "sites": sites})
+        run["rows"].setdefault(key, []).append({**receipt, "reason": reason, "sites": sites})
     return result
 
 
@@ -80,12 +91,35 @@ def _interval(row):
     return chrom, start + 1, end, strand
 
 
-def _site(site, missing):
+def _evaluation_span(row, key):
+    """Read the actual output bounds for both perturbations, never an inferred flank."""
+    evidence = row.get("cryptic_splice_evidence")
+    if not isinstance(evidence, dict):
+        return None
+    spans = []
+    for name in ("deletion", "replacement"):
+        data = evidence.get(name)
+        scope = data.get("scope") if isinstance(data, dict) else None
+        if not isinstance(scope, dict):
+            return None
+        left, right = scope.get("start_1based"), scope.get("end_1based")
+        if (type(left) is not int or type(right) is not int or not 1 <= left <= key[1] <= key[2] <= right
+                or scope.get("chrom") != key[0] or scope.get("strand") != key[-1]):
+            return None
+        spans.append([left, right])
+    return spans[0] if spans[0] == spans[1] else None
+
+
+def _site(site, missing, key):
     scores = {}
-    if not missing and measured_site(site):
-        scores = {key: site[key] for key in SITE_METRICS if numeric_prediction(site.get(key))}
     points = {k: deepcopy(site.get(k)) for k in ("acceptor", "donor")}
-    return {**points, "status": "row skipped" if missing else site.get("evaluation_status"),
+    conflict = any(isinstance(point, dict) and (
+        point.get("strand", key[-1]) != key[-1] or point.get("chrom", key[0]) != key[0])
+        for point in points.values())
+    if not missing and not conflict and measured_site(site):
+        scores = {key: site[key] for key in SITE_METRICS if numeric_prediction(site.get(key))}
+    status = "row skipped" if missing else "site coordinates disagree" if conflict else site.get("evaluation_status")
+    return {**points, "status": status,
             "label": site.get("label"), "scores": scores}
 
 
@@ -101,7 +135,10 @@ def trace_intervals(entries, observations, *, reference=None):
             trace["reason"] = "a split binding site has no single genomic footprint"
             continue
         key = entry["chrom"], blocks[0]["start1"], blocks[0]["end1"], entry["target_strand"]
+        other = (*key[:3], "+" if key[-1] == "-" else "-")
         for run in observations:
+            if run["rows"].get(other):
+                trace.setdefault("opposite_strand_calls", []).append(run["call"])
             for item in run["rows"].get(key, []):
                 match = {"call": run["call"], **deepcopy(item)}
                 if reference is not None:
@@ -111,7 +148,9 @@ def trace_intervals(entries, observations, *, reference=None):
                             for kind in ("acceptor", "donor")}
                 trace["observations"].append(match)
         if not trace["observations"]:
-            trace["reason"] = "no matching prediction record for this interval and strand"
+            trace["reason"] = ("only the opposite strand was submitted for prediction"
+                               if trace.get("opposite_strand_calls") else
+                               "no matching prediction record for this interval and strand")
     return {"runs": runs, "ranked": traces}
 
 
@@ -150,7 +189,7 @@ def prediction_report(evidence):
         return "\n".join([*lines, "No in-process splice predictions were recorded. Any calculations "
                           "performed separately need their own source files.", "", ""])
     lines.extend([
-        "The table matches each ranked interval and strand to the original predictions. "
+        "The table matches each ranked interval to the strand used for prediction. "
         "A match cannot establish the allele used, the amount of an RNA product or preservation "
         "of other junctions. Each pair of changes follows the simulation order for that call. "
         "A dash means no recorded value. Zero is a numerical result.",
@@ -160,32 +199,44 @@ def prediction_report(evidence):
         "splice junction. An adjacent intronic base is one base outside the annotated exon. "
         "A center without an exon number has no verified boundary match.",
         "",
+        "Span gives the first and last genomic positions of the evaluated region. "
+        "Requesting additional sites can change that region and the predictions at a shared site. "
+        "Compare scores only after checking the transcript, reference, span and site windows.",
+        "",
     ])
     used = {item["call"] for row in evidence["ranked"] for item in row["observations"]}
+    different = {item["call"] for row in evidence["ranked"] for item in row["observations"]
+                 if item.get("prediction_strand") != item.get("input_strand")}
     for run in evidence["runs"]:
         if run["call"] not in used:
             continue
         method = run["method"]
         a, b = method["labels"]
         settings = method["settings"]
+        note = (" The submitted strand differs from the strand used for prediction. "
+                "See both in the evidence file." if run["call"] in different else "")
         lines.append(f"* Call {run['call']} · {method['predictor'] or 'Unknown predictor'} · "
                      f"{run['transcript'] or 'unspecified transcript'} · {run['reference']}. "
-                     f"{a} / {b}." + (f" {settings}." if settings else ""))
-    lines.extend(["", "| Rank | Call | Acceptor | Donor | Δ acceptor | Δ donor | Δ pair | Status |",
-                  "|---:|---:|---:|---:|---|---|---|---|"])
+                     f"{a} / {b}." + (f" {settings}." if settings else "") + note)
+    lines.extend(["", "| Rank | Call | Span | Acceptor | Donor | Δ acceptor | Δ donor | Δ pair | Status |",
+                  "|---:|---:|---|---|---|---|---|---|---|"])
     for row in evidence["ranked"]:
         rank = row["rank"]
         if not row["observations"]:
-            lines.append(f"| {rank} | — | — | — | — | — | — | {row['reason']} |")
+            lines.append(f"| {rank} | — | — | — | — | — | — | — | {row['reason']} |")
         for item in row["observations"]:
             call = item["call"]
+            span = item.get("evaluation_span")
+            bounds = f"{span[0]}–{span[1]}" if span else "—"
             if not item["sites"]:
                 reason = item["reason"] if item["reason"] in {"interval mismatch", "no site results"} else "no site scores"
-                lines.append(f"| {rank} | {call} | — | — | — | — | — | {reason} |")
+                lines.append(f"| {rank} | {call} | {bounds} | — | — | — | — | — | {reason} |")
             for site in item["sites"]:
-                reason = "scored" if site["scores"] else (
-                    "outside window" if site["status"] == "outside_evaluated_window" else "unscored")
-                lines.append(f"| {rank} | {call} | {_position(site, 'acceptor')} | {_position(site, 'donor')} "
+                reason = "scored" if site["scores"] else {
+                    "outside_evaluated_window": "outside window",
+                    "site coordinates disagree": "site coordinates disagree",
+                }.get(site["status"], "unscored")
+                lines.append(f"| {rank} | {call} | {bounds} | {_position(site, 'acceptor')} | {_position(site, 'donor')} "
                              f"| {_change(site, 'acceptor')} | {_change(site, 'donor')} "
                              f"| {_change(site, 'inclusion')} | {reason} |")
     return "\n".join([*lines, "", "Positions are one-based. The [evidence file](evidence.json) "
