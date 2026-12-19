@@ -132,6 +132,8 @@ For two passes the command compares the normalized outputs used for review. Diff
 
 ## Technical interruptions
 
+The batch records the pipeline and review settings, including `ASO_RUN_MAX_AUTO_TILES`. A local pause for review stays pending and carries its own reason. Check the saved plan before retrying. A resume requires the original settings, including whether each override was set. If the problem requires a different search size or time allowance, preserve the original batch and test the new configuration separately.
+
 DeepSeek uses the [provider recovery policy](../docs/llm-providers.md#deepseek-capacity-and-interrupted-runs) before a trial can pause. The parent process binds exit code 75 to the exact provider interruption receipt. An explicit trial timeout is recorded separately. A model's prose about token limits, a valid refusal, an invalid response format and an arbitrary process failure cannot substitute for that evidence.
 
 The deterministic report keeps every planned slot. Only assessable outputs enter the pass and fail counts. A batch pending only technical interruptions returns exit code 75. The gate stays closed until every planned slot has a verified result. A case awaiting a response never goes to Codex for comparison or gold promotion. Pairwise comparisons also require an eligible baseline. Do not infer a win or a loss from a missing response.

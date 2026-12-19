@@ -64,6 +64,32 @@ def resume(batch):
     return run.main(["run", "--out", str(batch), "--resume"])
 
 
+def test_resume_requires_same_automatic_search_threshold(monkeypatch, tmp_path):
+    from aso_agents import review_limits, runtime_binaries
+
+    monkeypatch.setattr(runtime_binaries, "ensure_run_runtime", lambda **kw: {"status": "ok"})
+    monkeypatch.setattr(run, "checkout", lambda: REV)
+    monkeypatch.setattr(run, "git", lambda *args: "ab")
+    monkeypatch.setenv("ASO_LLM_PROVIDER", "openrouter")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "offline-only")
+    monkeypatch.setenv("MODAL_ASO_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv(review_limits.TILING_ROWS, "15000")
+    monkeypatch.setattr(run, "run_process", lambda cmd, directory, timeout: paused(directory))
+    directory = tmp_path / "batch"
+    assert start(directory) == 75
+    config = run.read_object(directory / "batch.json")["config"]
+    assert config["environment"][review_limits.TILING_ROWS] == "15000"
+    assert "OPENROUTER_API_KEY" not in config["environment"]
+
+    monkeypatch.delenv(review_limits.TILING_ROWS)
+    monkeypatch.setattr(run, "run_process", lambda *args: pytest.fail("changed limits cannot start work"))
+    with pytest.raises(SystemExit) as fail:
+        resume(directory)
+    assert fail.value.code == 2
+    assert result(directory)["interrupted_attempts"] == 1
+    assert result(directory)["trials"][0]["attempt_number"] == 1
+
+
 @pytest.mark.parametrize("reason", ["max_output_tokens", "provider_rejection", "server_error"])
 def test_interruptions_hold_gate_and_only_pending_slots_can_resume(monkeypatch, batch, reason):
     attempts = []

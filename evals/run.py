@@ -42,6 +42,7 @@ def now():
 
 
 def configuration(data_dir):
+    from aso_agents import review_limits
     from aso_agents.llm_provider import get_provider_config
     from aso_agents.model_defaults import DEFAULT_MODEL
     from aso_agents.paths import data_root
@@ -61,8 +62,9 @@ def configuration(data_dir):
         "OPENROUTER_MAX_OUTPUT_TOKENS", "OPENROUTER_TIMEOUT_SECONDS", "OPENROUTER_MAX_RETRIES",
         "ASO_LLM_RETRY_BASE_SECONDS", "ASO_LLM_RETRY_MAX_SECONDS", "ASO_LLM_RETRY_BUDGET_SECONDS",
         "OPENROUTER_STRUCTURED_OUTPUT_MODE",
-        "ASO_REVIEW_MAX_CALLS", "ASO_REVIEW_MAX_SECONDS", "ASO_REVIEW_IDLE_SECONDS",
-        "ASO_RUN_MAX_CALLS", "ASO_RUN_MAX_SECONDS", "ASO_RUN_IDLE_SECONDS",
+        review_limits.TURNS, review_limits.SECONDS, review_limits.IDLE,
+        review_limits.RUN_TURNS, review_limits.RUN_SECONDS, review_limits.RUN_IDLE,
+        review_limits.TILING_ROWS,
     }
     settings.update(k for k in os.environ if k.startswith("ASO_") and
                     k.endswith(("_MAX_OUTPUT_TOKENS", "_REASONING_EFFORT")))
