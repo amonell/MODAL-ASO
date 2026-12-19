@@ -94,6 +94,10 @@ def test_correct_after_check_preserves_failed_draft_and_uses_registered_tools(
     assert json.loads((dest / "proposal-001.json").read_text())["proposal"] == wrong
     second = json.loads((dest / "proposal-002.json").read_text())
     assert second["sha256"] == result["proposal_sha256"]
+    copied = json.loads((dest / "delivery/delivery.json").read_text())
+    for field in ("table", "report"):
+        assert not Path(copied[field]).is_absolute()
+        assert file_sha256(dest / "delivery" / copied[field]) == result[field + "_sha256"]
     assert second["checks"][1]["coordinate_basis"] == "annotated_junction"
     assert file_sha256(result["report"]) == result["report_sha256"]
     assert file_sha256(result["table"]) == result["table_sha256"]
@@ -221,6 +225,8 @@ def test_cli_local_tools_and_no_success_from_free_text(tmp_path, monkeypatch, in
     seen = script(monkeypatch, [call("inspect_transcripts", {"transcript_ids": "TEST.2"}, 1)],
                   [call("inspect_reference", {"start1": 1, "end1": 10}, 2)], submit(proposal(), 3))
     assert cli.main(["research", *args, "--output-dir", str(tmp_path / "local"), REQUEST]) == 0
+    parameters = next(t["parameters"] for t in seen[0]["tools"] if t["name"] == "inspect_reference")
+    assert {p["type"] for p in parameters["properties"].values()} == {"integer"}
     assert SEQUENCE[:10] in seen[2]["input"][-1]["output"]
     assert json.loads(capsys.readouterr().out)["status"] == "completed"
     script(monkeypatch, [{"type": "message", "content": [{"type": "output_text", "text": "Done"}]}])
@@ -234,5 +240,46 @@ def test_never_publish_from_parallel_batch_or_without_inspection(inputs, monkeyp
                   [{"type": "message", "content": [{"type": "output_text", "text": "Saved."}]}])
     result = run_research_panel(REQUEST, **inputs, output_dir=tmp_path / "report")
     assert "inspect" in seen[1]["input"][-1]["output"]
+    assert "requires_single_call" in seen[2]["input"][-1]["output"]
+    assert result["submissions"] == 1
     assert result["status"] == "unresolved"
     assert not (tmp_path / "report/delivery").exists()
+
+
+def test_single_resubmission_after_parallel_call_is_delivered(inputs, monkeypatch, tmp_path):
+    seen = script(monkeypatch, [*submit(proposal(), 1), call("inspect_transcripts", {}, 2)],
+                  submit(proposal(), 3))
+    result = run_research_panel(REQUEST, **inputs, output_dir=tmp_path / "report")
+    assert "requires_single_call" in seen[1]["input"][-2]["output"]
+    assert result["status"] == "completed" and result["submissions"] == 1
+
+
+def test_unrecognized_transcript_is_not_an_inspection(inputs, monkeypatch, tmp_path):
+    seen = script(monkeypatch, [call("inspect_transcripts", {"transcript_ids": "missing"}, 1)],
+                  submit(proposal(), 2),
+                  [{"type": "message", "content": [{"type": "output_text", "text": "Blocked."}]}])
+    result = run_research_panel(REQUEST, **inputs, output_dir=tmp_path / "report")
+    assert "Unknown transcript" in seen[1]["input"][-1]["output"]
+    assert "inspect" in seen[2]["input"][-1]["output"]
+    assert result["status"] == "unresolved"
+
+
+@pytest.mark.parametrize("parallel", [True, False])
+@pytest.mark.parametrize("stable", [True, False])
+def test_repeat_pause_requires_unchanged_arguments_and_results(inputs, monkeypatch, tmp_path, stable, parallel):
+    calls = []
+
+    @function_tool
+    def inspect_progress():
+        calls.append(1)
+        return {"step": 1 if stable else len(calls)}
+
+    requests = [call("inspect_progress", {}, i) for i in range(4)]
+    script(monkeypatch, *([requests] if parallel else [[r] for r in requests]), submit(proposal(), 5))
+    result = run_research_panel(REQUEST, **inputs, tools=[inspect_progress], output_dir=tmp_path / "report")
+    assert len(result["tool_calls"]) == len(calls) == (3 if stable else 4)
+    if not stable:
+        assert result["status"] == "completed"
+    else:
+        assert result["status"] == "interrupted" and result["reason"] == "repeated_analysis"
+        assert not (tmp_path / "report/delivery").exists()

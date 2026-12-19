@@ -96,7 +96,7 @@ def test_interruptions_hold_gate_and_only_pending_slots_can_resume(monkeypatch, 
     assert resume(batch) == 0 and len(attempts) == 3
 
 
-@pytest.mark.parametrize("reason", ["review_call_limit", "review_time_limit"])
+@pytest.mark.parametrize("reason", ["review_call_limit", "review_time_limit", "run_call_limit", "run_time_limit"])
 def test_local_review_pause_stays_pending_and_is_distinct_from_provider(monkeypatch, batch, reason):
     def process(cmd, directory, timeout):
         write_json(directory / "result.json", {"status": "interrupted", "interruption": {

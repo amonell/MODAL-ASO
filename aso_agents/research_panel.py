@@ -173,5 +173,6 @@ def publish(directory, draft, reference, proofs):
                      "This research mode does not run the full pipeline's independent review.\n")
     receipt = {"table": str(table), "report": str(report),
                "table_sha256": file_sha256(table), "report_sha256": file_sha256(report)}
-    write_json(root / "delivery.json", receipt)
+    write_json(root / "delivery.json", {**receipt, "table": table.relative_to(root).as_posix(),
+                                        "report": report.name})
     return receipt

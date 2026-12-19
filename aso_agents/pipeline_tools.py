@@ -16592,6 +16592,8 @@ def _run_answer_web_search_once(
             "max_output_tokens": RoleOutputLimit(tokens),
         }
         try:
+            from .review_limits import before_model_request
+            before_model_request()
             data = create_response(payload, provider_config)
         except Exception as exc:
             return {"query": query, "error": f"answer_web_search_failed: {exc}"}

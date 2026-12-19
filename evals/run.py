@@ -62,6 +62,7 @@ def configuration(data_dir):
         "ASO_LLM_RETRY_BASE_SECONDS", "ASO_LLM_RETRY_MAX_SECONDS", "ASO_LLM_RETRY_BUDGET_SECONDS",
         "OPENROUTER_STRUCTURED_OUTPUT_MODE",
         "ASO_REVIEW_MAX_CALLS", "ASO_REVIEW_MAX_SECONDS", "ASO_REVIEW_IDLE_SECONDS",
+        "ASO_RUN_MAX_CALLS", "ASO_RUN_MAX_SECONDS", "ASO_RUN_IDLE_SECONDS",
     }
     settings.update(k for k in os.environ if k.startswith("ASO_") and
                     k.endswith(("_MAX_OUTPUT_TOKENS", "_REASONING_EFFORT")))

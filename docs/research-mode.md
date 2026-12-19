@@ -64,7 +64,8 @@ directory. The original request and saved proposals may contain sensitive data.
   the model's reasoning and limitations. The table lists each interval,
   transcript, strand and sequence allele. A split site has separate blocks
   and no single start and end. Blocks are in ascending genomic order on both
-  strands. `delivery/delivery.json` contains file hashes.
+  strands. `delivery/delivery.json` contains file hashes and paths
+  relative to the delivery folder so the two files can move together.
 
 The checks cover rank order, distinct sequences, length, a literal chemistry
 quote and exact complementarity to the declared binding blocks. Split sites
@@ -74,6 +75,15 @@ It does not establish that an unannotated RNA product exists. A match on the
 alternate allele requires the submitted interval to contain the substitution.
 The model must correct a discrepancy or leave the panel unresolved. Repeating
 the same invalid draft or exhausting four submissions stops the review.
+The submission must be a separate call after the model has inspected
+the results. A submission sent alongside other tool calls is rejected
+without writing a draft. The other tools can still return results.
+
+If the same tool returns the same result three times in succession for
+identical arguments, the controller pauses before the fourth identical call.
+The result records `repeated_analysis` and the CLI exits with code 75.
+Review the three calls and the inputs before starting another investigation.
+The controller does not replace the result or retry the run automatically.
 
 Check the extracted count, length and chemistry against the original request.
 The quotes alone cannot establish that every requirement was interpreted

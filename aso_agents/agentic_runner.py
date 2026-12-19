@@ -14,6 +14,7 @@ from agents import Runner
 from .artifact_io import controller_json
 from .chemistry_contracts import UnsupportedChemistryError
 from .provider_recovery import ProviderInterruption, interruptible_turn
+from .review_limits import pipeline_window
 
 from .pipeline_controller_agent import pipeline_controller_agent
 from .pipeline_tools import (
@@ -721,6 +722,7 @@ def _write_decision_log(
     return str(decision_log_path)
 
 
+@pipeline_window()
 def run_agentic_pipeline(
     *,
     user_request: str,

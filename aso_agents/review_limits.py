@@ -1,5 +1,5 @@
 """Stop unplanned model work without turning a partial review into a verdict."""
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from math import isfinite
 import os
@@ -12,13 +12,17 @@ from .provider_recovery import interrupt
 TURNS = "ASO_REVIEW_MAX_CALLS"
 SECONDS = "ASO_REVIEW_MAX_SECONDS"
 IDLE = "ASO_REVIEW_IDLE_SECONDS"
-REASONS = frozenset({"review_call_limit", "review_time_limit"})
+RUN_TURNS = "ASO_RUN_MAX_CALLS"
+RUN_SECONDS = "ASO_RUN_MAX_SECONDS"
+RUN_IDLE = "ASO_RUN_IDLE_SECONDS"
+REASONS = frozenset({"review_call_limit", "review_time_limit", "run_call_limit", "run_time_limit"})
 _active = ContextVar("active_model_review", default=None)
+_run = ContextVar("active_model_run", default=None)
 
 
-def _positive(name, default, parse):
+def _positive(name, default, parse, env):
     try:
-        value = parse(os.environ.get(name, default))
+        value = parse(env.get(name, default))
         if value > 0 and isfinite(value):
             return value
     except (ValueError, OverflowError):
@@ -29,39 +33,58 @@ def _positive(name, default, parse):
 class ReviewWindow:
     """A shared allowance for one invocation, including concurrent workers."""
 
-    def __init__(self, stage, *, calls=64, seconds=1200):
+    def __init__(self, stage, *, calls=64, seconds=1200, pipeline=False, env=None):
         self.stage = stage
-        self.max_calls = _positive(TURNS, calls, int)
-        self.max_seconds = _positive(SECONDS, seconds, float)
-        self.idle_seconds = min(self.max_seconds, _positive(IDLE, 300, float))
+        self.prefix = "run" if pipeline else "review"
+        self.turns_key, self.time_key, idle = (
+            (RUN_TURNS, RUN_SECONDS, RUN_IDLE) if pipeline else (TURNS, SECONDS, IDLE))
+        env = os.environ if env is None else env
+        self.max_calls = _positive(self.turns_key, calls, int, env)
+        self.max_seconds = _positive(self.time_key, seconds, float, env)
+        self.idle_seconds = min(self.max_seconds, _positive(idle, 300, float, env))
         self.lock = Lock()
         self.started = None
+        self.suspended = None
         self.calls = 0
         self.stop = None
 
-    def check(self, count, *, dispatch=False):
-        # Check cache misses before a wave starts, then reserve each model
-        # request separately. A planning check must never consume a turn.
-        with self.lock:
-            now = monotonic()
-            if self.stop is None:
-                if self.started is not None and now - self.started >= self.max_seconds:
-                    self.stop = ("review_time_limit",
-                                 f"{self.stage} paused after {now - self.started:.0f} seconds "
-                                 f"and {self.calls} model requests. Check progress before resuming. "
-                                 f"{SECONDS} controls when new requests stop.")
-                elif self.calls + count > self.max_calls:
-                    self.stop = ("review_call_limit",
-                                 f"{self.stage} paused after {self.calls} model requests. "
-                                 f"The next step needs at least {count} more and the limit is "
-                                 f"{self.max_calls}. Check the review scope before resuming. "
-                                 f"{TURNS} controls the request limit.")
-                elif dispatch:
-                    if self.started is None:
-                        self.started = now
-                    self.calls += 1
-            if self.stop is not None:
-                interrupt(*self.stop)
+    def check_locked(self, count, now):
+        if self.stop is None:
+            if self.started is not None and now - self.started >= self.max_seconds:
+                self.stop = (self.prefix + "_time_limit",
+                             f"{self.stage} paused after {now - self.started:.0f} seconds "
+                             f"and {self.calls} model requests. Check progress before resuming. "
+                             f"{self.time_key} controls when new requests stop.")
+            elif self.calls + count > self.max_calls:
+                self.stop = (self.prefix + "_call_limit",
+                             f"{self.stage} paused after {self.calls} model requests. "
+                             f"The next step needs at least {count} more and the limit is "
+                             f"{self.max_calls}. Check progress before resuming. "
+                             f"{self.turns_key} controls the request limit.")
+        if self.stop is not None:
+            interrupt(*self.stop)
+
+
+def run_allowance(env=None):
+    return ReviewWindow("Pipeline", calls=160, seconds=2700, pipeline=True, env=env)
+
+
+@contextmanager
+def pipeline_window(allowance=None):
+    """One CLI invocation spans many controller passes and any child runs."""
+    if _run.get() is not None:
+        yield
+        return
+    window = allowance or run_allowance()
+    # Outside a controller pass the CLI may be waiting for the user's answer.
+    if window.suspended is not None and window.started is not None:
+        window.started += monotonic() - window.suspended
+    token = _run.set(window)
+    try:
+        yield
+    finally:
+        _run.reset(token)
+        window.suspended = monotonic()
 
 
 @contextmanager
@@ -77,22 +100,40 @@ def review_window(stage, *, enabled=True, calls=64, seconds=1200):
         _active.reset(token)
 
 
+def _windows():
+    return tuple(w for w in (_run.get(), _active.get()) if w is not None)
+
+
+def _admit(count, *, dispatch=False):
+    # Lock parent before stage. If either refuses, neither spends a request.
+    windows = _windows()
+    if not windows:
+        return
+    with ExitStack() as stack:
+        for window in windows:
+            stack.enter_context(window.lock)
+        now = monotonic()
+        for window in windows:
+            window.check_locked(count, now)
+        if dispatch:
+            for window in windows:
+                if window.started is None:
+                    window.started = now
+                window.calls += 1
+
+
 def check_wave(count, *, cached=0):
-    window = _active.get()
-    if window is not None and count > cached:
-        window.check(count - cached)
+    if count > cached:
+        _admit(count - cached)
 
 
 def before_model_request():
-    window = _active.get()
-    if window is not None:
-        window.check(1, dispatch=True)
+    _admit(1, dispatch=True)
 
 
 def idle_timeout():
     """Bound stalled reads separately from the budget for starting new calls."""
-    window = _active.get()
-    return window.idle_seconds if window is not None else None
+    return min((w.idle_seconds for w in _windows()), default=None)
 
 
 def review_usage():

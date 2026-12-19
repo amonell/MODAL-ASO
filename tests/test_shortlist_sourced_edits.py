@@ -10,6 +10,43 @@ from aso_agents.shortlist_facts import (apply_mismatch_findings, audit_reference
 from test_shortlist_review import model, pool, run
 
 
+@pytest.mark.parametrize("impact,expected", [
+    ("text_only", False), ("uncertain", True), ("reconsider", True), (None, True)])
+def test_page_corrections_reopen_selection_only_when_membership_is_in_question(impact, expected):
+    finding = {"candidate_id": "a", "field": "tradeoff", "selection_impact": impact,
+               "problem": "Clarify scope.", "sources": []}
+    checks = [{"biological_interpretation_supported": True, "tradeoffs_relevant_to_goal": True}]
+    audit = {"checks": checks, "issues": [finding]}
+    assert review._needs_selection_review(audit, [finding]) is expected
+    assert review._needs_selection_review(audit, [{"selection_impact": "reconsider"}])
+    for key in checks[0]:
+        assert review._needs_selection_review({**audit, "checks": [{**checks[0], key: False}]}, [finding])
+
+
+def test_text_correction_still_needs_repair_and_full_independent_audit(tmp_path, monkeypatch):
+    calls = []
+
+    def edit(kind, payload, schema):
+        outcome, metadata = model(kind, payload, schema)
+        calls.append(kind)
+        if kind == "repair":
+            outcome["recommendations"][0]["tradeoff"] = "RNA accessibility has not been assessed for this ASO."
+        if kind == "audit" and calls.count(kind) == 1:
+            member = payload["draft"]["recommendations"][0]["candidate_id"]
+            rejected = next(row for row in outcome["field_reviews"]
+                            if row["candidate_id"] == member and row["field"] == "tradeoff")
+            rejected.update(supported=False, evidence_statement="State the scope of this comparison.")
+            outcome["issues"] = [{"candidate_id": member, "field": "tradeoff",
+                                  "problem": "Clarify scope.", "selection_impact": "text_only"}]
+        return outcome, metadata
+
+    monkeypatch.setattr(review, "_model_call", edit)
+    _, _, result = run(pool(2), tmp_path, {"candidate_limit": 1}, review_strategy="auto")
+    assert calls.count("audit") == 2 and calls.count("repair") == 1
+    assert "selection_reconsideration" not in calls
+    assert result["status"] == "completed"
+
+
 @pytest.mark.parametrize('fields', [{}, {'/contexts/0/score': None}])
 def test_sparse_comparisons_name_the_missing_cell_and_keep_measured_zero(fields):
     path = '/contexts/0/score'

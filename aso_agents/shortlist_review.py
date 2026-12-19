@@ -1668,6 +1668,27 @@ def _selection_review_input(payload, response, issues, source_findings):
             'draft': response, 'findings': issues, 'source_findings': source_findings}
 
 
+def _needs_selection_review(audit, source_findings):
+    """Separate a rejected sentence from a disputed choice of molecule.
+
+    A page reviewer may identify a wording error without providing enough
+    information for a mechanical edit. The writer must still repair the
+    affected fields and every revised draft must pass the complete audit.
+    """
+    checks = audit['checks']
+    if any(check.get('biological_interpretation_supported') is False
+           or check.get('tradeoffs_relevant_to_goal') is False for check in checks):
+        return True
+    issues = audit['issues']
+    if not source_findings and not any(issue.get('selection_impact') for issue in issues):
+        # Older field-only corrections have no selection classification.
+        return False
+    if not checks or any(check.get('biological_interpretation_supported') is not True
+                         or check.get('tradeoffs_relevant_to_goal') is not True for check in checks):
+        return True
+    return any(issue.get('selection_impact') != 'text_only' for issue in (*issues, *source_findings))
+
+
 def _reconsider_selection(payload, directory, configuration):
     # This reason stays in the review record. Asking again for a shorter
     # reason could replace a valid decision with a different one.
@@ -2230,10 +2251,7 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
                     edited = None
             if edited is not None and explain_check(edited, check_prose=False):
                 edited = None
-            classified_finding = any(issue.get('selection_impact') for issue in audit['issues'])
-            if reconsider and edited is None and (source_findings or classified_finding or any(
-                    check.get('biological_interpretation_supported') is False
-                    or check.get('tradeoffs_relevant_to_goal') is False for check in audit['checks'])):
+            if reconsider and edited is None and _needs_selection_review(audit, source_findings):
                 decision = _reconsider_selection(
                     _selection_review_input(payload, response, audit['issues'], source_findings),
                     directory, configuration)
@@ -2268,7 +2286,6 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
             if (remaining_rounds == 0 and not used_panel_citation_repair and edited is None
                     and all(issue.get('candidate_id') == 'panel' and issue.get('selection_impact') == 'text_only'
                             for issue in audit['issues'])):
-                # Selection reconsideration has already seen these findings.
                 # Permit one new set of original member citations and re-audit
                 # the entire corrected draft, including every candidate and source.
                 panel_edit = sourced_audit_edit(response, audit, allowed, expand_reference, attach_panel_sources=True)

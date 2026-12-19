@@ -2888,6 +2888,8 @@ def web_search(query: str) -> Dict:
             "parallel_tool_calls": False,
         }
         try:
+            from .review_limits import before_model_request
+            before_model_request()
             data = create_response(payload, provider_config)
         except Exception as exc:
             return {"error": f"web_search failed: {exc}"}

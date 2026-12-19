@@ -161,3 +161,99 @@ def test_preflight_count_and_actual_request_are_independent(monkeypatch):
             limits.before_model_request()
     with limits.review_window("Explicit", enabled=False):
         limits.check_wave(100)
+
+
+def test_parent_and_stage_check_before_spending_either_allowance(monkeypatch):
+    monkeypatch.setenv(limits.RUN_TURNS, "2")
+    monkeypatch.setenv(limits.TURNS, "1")
+    allowance = limits.run_allowance()
+    with limits.pipeline_window(allowance):
+        with limits.review_window("First stage"):
+            limits.before_model_request()
+            with pytest.raises(ProviderInterruption) as pause:
+                limits.before_model_request()
+            assert pause.value.reason == "review_call_limit"
+            assert allowance.calls == limits.review_usage()["model_requests"] == 1
+        with limits.pipeline_window(), limits.review_window("Next stage"):
+            limits.before_model_request()
+            assert allowance.calls == 2
+        with limits.review_window("Third stage"):
+            with pytest.raises(ProviderInterruption) as pause:
+                limits.check_wave(4, cached=3)
+            assert pause.value.reason == "run_call_limit"
+            assert limits.review_usage()["model_requests"] == 0
+    assert limits.idle_timeout() is None
+
+
+@pytest.mark.parametrize("key", [limits.RUN_TURNS, limits.RUN_SECONDS, limits.RUN_IDLE])
+def test_invalid_pipeline_limits_rejected(key):
+    with pytest.raises(ValueError, match=key):
+        limits.run_allowance({key: "0"})
+
+
+def test_pipeline_threads_use_stricter_nested_deadline_and_global_count(monkeypatch):
+    monkeypatch.setenv(limits.RUN_TURNS, "5")
+    monkeypatch.setenv(limits.RUN_IDLE, "25")
+    monkeypatch.setenv(limits.IDLE, "30")
+    allowance = limits.run_allowance()
+
+    def call():
+        assert limits.idle_timeout() == 25
+        try:
+            limits.before_model_request()
+        except ProviderInterruption as exc:
+            return exc.reason
+
+    with limits.pipeline_window(allowance), limits.review_window("Child"):
+        with ThreadPoolExecutor(max_workers=5) as workers:
+            replies = [workers.submit(copy_context().run, call) for _ in range(40)]
+        assert [r.result() for r in replies].count("run_call_limit") == 35
+        assert limits.review_usage()["model_requests"] == allowance.calls == 5
+
+
+def test_cli_counts_active_time_across_passes_and_excludes_user_delay(tmp_path, monkeypatch):
+    import run_goal_intake as runtime
+    clock = [0]
+    monkeypatch.setattr(limits, "monotonic", lambda: clock[0])
+    monkeypatch.setenv(limits.RUN_SECONDS, "10")
+    path = tmp_path / "run_state.json"
+    path.write_text(json.dumps({"request": "test", "status": "initialized", "phase": "initialized"}))
+    calls, receipts = [], []
+
+    def controller(**kwargs):
+        try:
+            with limits.pipeline_window(), interruptible_turn():
+                limits.before_model_request()
+        except ProviderInterruption as exc:
+            return agentic_runner._provider_pause(path, exc)
+        calls.append(clock[0])
+        clock[0] += 5
+        if len(calls) == 1:
+            return {"status": "needs_user_input", "state_path": str(path), "pending_questions": ["Continue?"]}
+        return {"status": "in_progress", "state_path": str(path)}
+
+    def answer(questions, context):
+        assert limits.idle_timeout() is None
+        clock[0] += 900
+        return [{"question": questions[0], "answer": "Yes"}]
+
+    monkeypatch.setattr(agentic_runner, "run_agentic_pipeline", controller)
+    with pytest.raises(SystemExit) as end:
+        runtime.main(argv=["--raw-cli", "Explain a saved result"], clarification_resolver=answer,
+                     result_callback=receipts.append)
+    assert end.value.code == 75
+    assert calls == [0, 905]
+    assert receipts[0]["state_path"] == str(path)
+    detail = receipts[0]["interruption"]
+    assert detail["kind"] == "review_pause" and detail["reason"] == "run_time_limit"
+    assert "10 seconds" in detail["message"]
+    assert limits.idle_timeout() is None
+
+
+@pytest.mark.parametrize("provider", ["openrouter", "anthropic"])
+def test_gui_shows_effective_pipeline_and_automatic_review_timeouts(provider):
+    from aso_agents.gui.config import Settings, configuration_preview
+    settings = Settings(provider, "unused", timeout_seconds=80)
+    view = configuration_preview(settings, {limits.RUN_IDLE: "47", limits.IDLE: "33"})
+    assert view["Network timeout (seconds)"] == 47
+    assert "33 seconds of network inactivity" in view["Automatic review limits"]

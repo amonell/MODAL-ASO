@@ -28735,8 +28735,10 @@ def main(*, argv=None, clarification_resolver=None, result_callback=None, event_
                 raise SystemExit("Existing agentic state is missing request text.")
 
         from aso_agents.agentic_runner import run_agentic_pipeline
+        from aso_agents.review_limits import pipeline_window, run_allowance
         from aso_agents.runtime_warnings import warning_handler
 
+        allowance = run_allowance()
         current_state_path = existing_state_path_resolved
         pending_answers = clarification_answers
         pending_summary = agentic_answer_summary
@@ -28783,6 +28785,7 @@ def main(*, argv=None, clarification_resolver=None, result_callback=None, event_
                 with (
                     contextlib.redirect_stdout(stdout_buffer),
                     contextlib.redirect_stderr(stderr_buffer),
+                    pipeline_window(allowance),
                     warning_handler(on_event),
                     narrator._progress.running("Preparing the next step"),
                 ):
@@ -28806,6 +28809,7 @@ def main(*, argv=None, clarification_resolver=None, result_callback=None, event_
                     captured_cli_logs.append(captured_text)
             else:
                 with (
+                    pipeline_window(allowance),
                     warning_handler(on_event),
                     narrator._progress.running("Preparing the next step"),
                 ):

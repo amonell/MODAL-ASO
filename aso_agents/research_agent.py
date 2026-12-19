@@ -1,6 +1,4 @@
 """Delegated, single-locus research with caller-selected scientific tools."""
-from __future__ import annotations
-
 import argparse
 from collections import Counter
 import json
@@ -12,7 +10,7 @@ from agents import Agent, Runner, function_tool
 
 from .artifact_io import json_sha256, write_json
 from .model_defaults import DEFAULT_MODEL
-from .provider_recovery import ProviderInterruption, interruptible_turn
+from .provider_recovery import ProviderInterruption, interrupt, interruptible_turn
 from .research_panel import PANEL_SCHEMA, check_panel, publish
 from .research_reference import open_reference
 from .review_limits import review_usage, review_window
@@ -58,7 +56,10 @@ def _local_tools(reference):
         """List annotated accessions with exon counts. Give comma-separated exact IDs for exon coordinates."""
         if not transcript_ids.strip():
             return {k: len(tx.exons) for k, tx in reference.catalog.items()}
-        return {key.strip(): catalog.get(key.strip()) for key in transcript_ids.split(",")}
+        selected = [key.strip() for key in transcript_ids.split(",")]
+        if any(key not in catalog for key in selected):
+            raise ValueError("Unknown transcript. List the annotations and supply an exact accession.")
+        return {key: catalog[key] for key in selected}
 
     @function_tool
     def inspect_reference(start1: int, end1: int) -> dict:
@@ -130,6 +131,7 @@ def _investigate(request, reference, sources, tools, directory, guide, model, ca
         return {"status": "checked", "sha256": digest}
 
     submit_research_panel._tool_parameters_schema = PANEL_SCHEMA
+    submit_research_panel._requires_single_call = True
 
     def finished(name, result):
         nonlocal approved
@@ -143,9 +145,20 @@ def _investigate(request, reference, sources, tools, directory, guide, model, ca
         return None
 
     def record(event):
+        if event["type"] == "tool_call" and len(calls) >= 3:
+            name = event["tool"]
+            previous = calls[-3:]
+            if name in scientific_names and all(
+                    c["tool"] == name and c["arguments_sha256"] == json_sha256(event["arguments"])
+                    and c["result_sha256"] == previous[0]["result_sha256"] for c in previous):
+                # This callback runs inside interruptible_turn. Stop before a
+                # fourth identical execution, even within a single tool batch.
+                interrupt("repeated_analysis", f"Research paused. {name} returned the same result three "
+                          "times for identical arguments. Inspect the saved calls before trying again.")
         if event["type"] == "tool_result" and event["tool"] != submit_research_panel.__name__:
             value = event.get("result")
-            returned = bool(value) and not (isinstance(value, dict) and value.get("error"))
+            returned = bool(value) and not (isinstance(value, dict) and (
+                value.get("error") or value.get("status") in ("error", "failed")))
             calls.append({"tool": event["tool"], "arguments_sha256": json_sha256(event["arguments"]),
                           "result_sha256": json_sha256(str(value)), "returned": returned})
         if callback:

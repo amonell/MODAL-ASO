@@ -49,6 +49,12 @@ software checks for a reference conflict before expanding to full-library
 review. It does this even after the initial screen found promising entries.
 The receipt separates the number compared from the number examined in detail.
 
+If reviewers agree that a problem is limited to wording or citations and
+the checks support the biological interpretation and tradeoffs, the writer
+can repair the explanation directly. A finding that disputes the choice
+or leaves it uncertain still goes back for selection review. The revised
+explanation must pass the full audit, including the original source pages.
+
 ## When automatic review pauses
 
 By default each automatic shortlist review can start up to 64 model requests
@@ -60,10 +66,13 @@ pause before resuming. A resume starts a new allowance and reuses matching
 saved replies. To skip the remaining review and retain a provisional panel,
 use `--skip-shortlist` when resuming before report generation.
 
-The [review settings](llm-providers.md#common-settings) control these limits.
+The [review and pipeline settings](llm-providers.md#common-settings) control these limits.
+The CLI and GUI also stop starting model requests after 160 calls or 45
+active minutes across the full pipeline, including automatic reviews.
 An explicit request for all eligible entries or a call to
 `recommend_panel(..., review_strategy="exhaustive")` opts out of this automatic
-shortlist guard. Such reviews can be expensive.
+shortlist guard. The pipeline limits still apply inside a pipeline run.
+Such reviews can be expensive.
 
 If the model proposes no candidates, first check the review status. A
 `reference_conflict` means the RNA to reduce and one to preserve have the

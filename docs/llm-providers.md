@@ -99,13 +99,27 @@ A [paused hosted tool turn](https://platform.claude.com/docs/en/build-with-claud
 | `ASO_LLM_TRANSPORT_RETRIES` | Extra attempts for transient transport issues. DeepSeek and direct Claude normally retry up to three times, with one conditional recovery attempt described below. Other models default to zero at this layer. Setting an explicit count disables the conditional attempt. Use `0` to disable retries. |
 | `ASO_EVAL_BUDGET_FILE` | Optional absolute path to a private [evaluation spending plan](#evaluation-spending-plan). |
 | `OPENROUTER_MAX_OUTPUT_TOKENS` | Optional maximum for one reply including reasoning. For DeepSeek only explicit operator limits apply. |
-| `OPENROUTER_TIMEOUT_SECONDS` | Optional SDK timeout in seconds. Outside guarded reviews DeepSeek has no default read deadline. |
+| `OPENROUTER_TIMEOUT_SECONDS` | Optional SDK timeout in seconds. Standalone DeepSeek calls outside the pipeline and guarded reviews have no default read deadline. |
+| `ASO_RUN_MAX_CALLS` | Positive integer. A pipeline invocation can start 160 model requests by default, including retries and parallel workers. |
+| `ASO_RUN_MAX_SECONDS` | Positive seconds. By default the pipeline stops starting requests after 2,700 active seconds from the first model request. Time between controller passes, including time spent answering the CLI's questions, is excluded. |
+| `ASO_RUN_IDLE_SECONDS` | Positive seconds of network inactivity allowed during a pipeline request. Defaults to 300. |
 | `ASO_REVIEW_MAX_CALLS` | Positive integer. Each automatic shortlist and safeguard review can start 64 model requests by default. Research mode allows 128. |
 | `ASO_REVIEW_MAX_SECONDS` | Positive seconds from the first model request. New calls stop after 1,200 seconds by default, or 2,700 in research mode. |
 | `ASO_REVIEW_IDLE_SECONDS` | Positive SDK inactivity timeout within a guarded review, 300 seconds by default. The shorter of this setting, the stage time allowance and any configured provider timeout applies. A stalled read leaves the turn pending without an automatic retry. |
 | `OPENROUTER_MAX_RETRIES` | SDK retries for other models. DeepSeek handles retries in the application and uses this value when the transport retry count is unset, up to 20. |
 
-These review settings apply to both OpenRouter and direct Claude. They govern
+The CLI and GUI share these controls on OpenRouter and direct Claude.
+The whole pipeline and each automatic review have separate allowances. A
+request must fit both. The shortest applicable network timeout wins.
+The standalone `research` command uses the review settings only.
+
+When a limit is reached, the pipeline prints the reason and saved state path
+and exits with code 75. Check the last completed step before resuming with
+`--agentic-state-path`. An explicit resume starts a fresh allowance. Each
+call to the Python function `run_agentic_pipeline` starts a new allowance
+unless the caller wraps multiple passes in `aso_agents.review_limits.pipeline_window()`.
+
+The settings govern
 new requests and stalled reads. Work already running can finish. Calls that
 return valid cached review records do not consume a new request. The limits
 do not change the output token allowance, cap the cost of a single reply or
@@ -126,7 +140,7 @@ The software releases the waiting request's slot, respects the remaining retry w
 
 ## DeepSeek capacity and interrupted runs
 
-For a model resolved to `deepseek/…`, leave the output and timeout variables unset for the full available allowance. The client reads the selected gateway's [endpoint catalog](https://openrouter.ai/docs/api/api-reference/endpoints/list-all-endpoints-for-a-model), respects the provider allowlist and uses the largest compatible published completion limit. If a retry excludes a failed endpoint, the client checks the remaining endpoints’ limits again. If the catalog is unavailable the gateway chooses the default. A built-in role suggestion such as 8,192 tokens no longer clips these replies. An explicit operator limit still applies. Very long generations and retries can cost more.
+For a model resolved to `deepseek/…`, leave the output limit unset for the full available token allowance. The pipeline's inactivity timeout still applies. The client reads the selected gateway's [endpoint catalog](https://openrouter.ai/docs/api/api-reference/endpoints/list-all-endpoints-for-a-model), respects the provider allowlist and uses the largest compatible published completion limit. If a retry excludes a failed endpoint, the client checks the remaining endpoints’ limits again. If the catalog is unavailable the gateway chooses the default. A built-in role suggestion such as 8,192 tokens no longer clips these replies. An explicit operator limit still applies. Very long generations and retries can cost more.
 
 Input, reasoning and the visible answer share a finite [context window](https://openrouter.ai/docs/api_reference/parameters). When the gateway confirms a context rejection and supplies an exact input count, the client can reduce the allowance to the remaining space. It retains the complete input. A generic HTTP 400 has no automatic context adjustment. If the model runs out of output space, the client requests a compact regeneration of that turn at most once. It retains the original instructions, model, reasoning setting and previous tool results. It never executes a partial tool batch. A response that violates a validated schema follows the normal validation process.
 
