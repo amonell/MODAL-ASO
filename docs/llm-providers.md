@@ -99,8 +99,17 @@ A [paused hosted tool turn](https://platform.claude.com/docs/en/build-with-claud
 | `ASO_LLM_TRANSPORT_RETRIES` | Extra attempts for transient transport issues. DeepSeek and direct Claude normally retry up to three times, with one conditional recovery attempt described below. Other models default to zero at this layer. Setting an explicit count disables the conditional attempt. Use `0` to disable retries. |
 | `ASO_EVAL_BUDGET_FILE` | Optional absolute path to a private [evaluation spending plan](#evaluation-spending-plan). |
 | `OPENROUTER_MAX_OUTPUT_TOKENS` | Optional maximum for one reply including reasoning. For DeepSeek only explicit operator limits apply. |
-| `OPENROUTER_TIMEOUT_SECONDS` | Optional SDK timeout in seconds. DeepSeek has no default read deadline. |
+| `OPENROUTER_TIMEOUT_SECONDS` | Optional SDK timeout in seconds. Outside guarded reviews DeepSeek has no default read deadline. |
+| `ASO_REVIEW_MAX_CALLS` | Positive integer. Each automatic shortlist and safeguard review can start 64 model requests by default. Research mode allows 128. |
+| `ASO_REVIEW_MAX_SECONDS` | Positive seconds from the first model request. New calls stop after 1,200 seconds by default, or 2,700 in research mode. |
+| `ASO_REVIEW_IDLE_SECONDS` | Positive SDK inactivity timeout within a guarded review, 300 seconds by default. The shorter of this setting, the stage time allowance and any configured provider timeout applies. A stalled read leaves the turn pending without an automatic retry. |
 | `OPENROUTER_MAX_RETRIES` | SDK retries for other models. DeepSeek handles retries in the application and uses this value when the transport retry count is unset, up to 20. |
+
+These review settings apply to both OpenRouter and direct Claude. They govern
+new requests and stalled reads. Work already running can finish. Calls that
+return valid cached review records do not consume a new request. The limits
+do not change the output token allowance, cap the cost of a single reply or
+replace an evaluation spending plan.
 
 `OPENROUTER_BASE_URL` overrides the API endpoint. Credentials are read from the environment.
 

@@ -3,6 +3,8 @@ from pathlib import Path
 from types import SimpleNamespace
 import json
 
+import pytest
+
 from agents import function_tool
 from aso_agents import agentic_runner as runtime, pipeline_tools
 
@@ -108,3 +110,31 @@ def test_relocated_state_is_refreshed_before_getting_the_plan(tmp_path):
     result = controller._bind(tool_move)()
     assert controller.path == target
     assert result["planning"] == pipeline_tools.read_run_state(str(target))["planning"]
+
+
+@pytest.mark.parametrize("name,field", [
+    ("tool_build_routing_plan", "planner_plan"),
+    ("tool_execute_route_goal", "goal_result"),
+])
+def test_routing_evidence_stays_in_state_and_direct_results(tmp_path, name, field):
+    path = make_state(tmp_path)
+    controller = runtime._RunController(str(path))
+    bulky = {"evidence": ["detail" * 2000] * 300}
+    reply = {"status": "ok", "state_path": str(path), "total_steps": 3, field: bulky}
+
+    def route(state_path: str):
+        assert Path(state_path) == path
+        return reply
+
+    route.__name__ = name
+    tool = function_tool(route)
+    view = controller._bind(tool)()
+    assert field not in view and view["total_steps"] == 3
+    assert view["planning"] == pipeline_tools.read_run_state(str(path))["planning"]
+    assert len(json.dumps(view)) < 16000
+    assert tool(state_path=str(path))[field] is bulky
+    for status in ("fatal_error", "retryable_error", "needs_user_input"):
+        reply["status"] = status
+        assert controller._bind(tool)() == reply
+    assert runtime._controller_receipt(name, {"status": "ok", field: bulky})[field] is bulky
+    assert runtime._controller_receipt("other", reply) is reply

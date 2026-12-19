@@ -255,7 +255,9 @@ class Runner:
         config: Optional[ProviderConfig] = None,
     ) -> Dict[str, Any]:
         from aso_agents.llm_provider import create_response
+        from aso_agents.review_limits import before_model_request
 
+        before_model_request()
         return create_response(payload, config)
 
     @staticmethod

@@ -44,8 +44,26 @@ including criterion leaders, threshold neighbors, distinct groups and candidates
 with missing measurements. Detailed review then reads complete evidence for the
 leading candidates and native constraint reserves. Additional candidates required
 by the panel contract receive full review before publication. Material contrary
-evidence can reopen selection. Unproductive exploration expands into the existing
-full-library reviewer, with progress and saved receipts.
+evidence can reopen selection. If the model cannot settle on a list, the
+software checks for a reference conflict before expanding to full-library
+review. It does this even after the initial screen found promising entries.
+The receipt separates the number compared from the number examined in detail.
+
+## When automatic review pauses
+
+By default each automatic shortlist review can start up to 64 model requests
+in 20 minutes, measured from the first request. A batch that cannot fit pauses
+before it starts. Calls already in progress may finish and save their work.
+The pause leaves the review pending. It never turns the draft into a recommendation.
+Inspect the size of the search, the latest saved step and the reason for the
+pause before resuming. A resume starts a new allowance and reuses matching
+saved replies. To skip the remaining review and retain a provisional panel,
+use `--skip-shortlist` when resuming before report generation.
+
+The [review settings](llm-providers.md#common-settings) control these limits.
+An explicit request for all eligible entries or a call to
+`recommend_panel(..., review_strategy="exhaustive")` opts out of this automatic
+shortlist guard. Such reviews can be expensive.
 
 If the model proposes no candidates, first check the review status. A
 `reference_conflict` means the RNA to reduce and one to preserve have the

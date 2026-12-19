@@ -18,6 +18,7 @@ import time
 
 from .artifact_io import write_json
 from .provider_recovery import ProviderInterruption, guard_provider_workers
+from .review_limits import check_wave, review_window
 from .shortlist_workers import REVIEW_WORKERS as MAX_WORKERS, review_entries
 from .shortlist_paging import MAX_PACKET_CHARACTERS
 from .shortlist_timing import ReviewTiming, timed_component
@@ -65,6 +66,7 @@ paths for citations. These storage references are local to the input.
 '''
 _IMPLEMENTATION_FINGERPRINT = {name: digest((Path(__file__).parent / name).read_text()) for name in (
     'response_context.py', 'response_records.py', 'shortlist_workers.py', 'shortlist_measurements.py',
+    'review_limits.py',
     'shortlist_comparison_context.py',
     'shortlist_review.py', 'shortlist_evidence.py', 'shortlist_paging.py', 'shortlist_query.py',
     'shortlist_exploration.py', 'shortlist_facts.py', 'report_attributes.py', 'candidate_presentation.py',
@@ -616,6 +618,13 @@ same-gene coverage to requested coverage or preservation. A transcript used
 for numbering supplies no such preference. For each tradeoff, identify a
 measurement tied to the requested outcome or a specific unresolved question.
 Leave unrelated counts in the supporting evidence.
+Keep the main limitation beside the claim it qualifies. A completed search can
+have a truncated position preview or an unavailable repeat assessment. Distinguish
+the search counts, the displayed positions and the repeat inventory. Report
+relevant uncertainties together. When relevant, distinguish a local splice-site
+score from exon inclusion. Keep possible gains at unannotated sites in scope
+as computational flags, with each perturbation identified. Use the same terms
+as the source for counts of eligible molecules, binding records and windows.
 candidate_overviews summarizes the data using shorter labels. Take citations
 from the evidence table for the relevant member and context. Never construct a
 path from the overview labels. When overview_sources is present, use its cite
@@ -1273,6 +1282,13 @@ def _batches(entries, *, include_overviews=False, packet_builder=None, max_molec
     return batches
 
 
+def _check_wave(directory, count):
+    # Stored components are an upper bound on possible reuse. Count them
+    # generously here, then charge only actual requests after validation.
+    folder = Path(directory) / 'recommendation_review' / 'components'
+    check_wave(count, cached=sum(1 for _ in folder.glob('*.json')))
+
+
 def _page_large_evidence(catalog, context, directory, configuration, *, minimum_size=None):
     """Keep ordinary reviews unchanged; page large records before comparison."""
     from .shortlist_paging import EvidencePagingError, needs_paging, entry_review_rounds
@@ -1281,6 +1297,7 @@ def _page_large_evidence(catalog, context, directory, configuration, *, minimum_
     if not entries:
         return catalog
     total = len(entries)
+    _check_wave(directory, total)
     noun = 'ASO' if total == 1 else 'ASOs'
     _progress(directory, f'Reviewing detailed evidence for {total:,} {noun}.',
               phase='evidence_review', total=total, reviewed=0)
@@ -1387,8 +1404,11 @@ def _nominate(entries, context, directory, configuration, *, include_provenance=
         # Nomination sends a shared-column or field table when that is shorter.
         # Size the same layout here. Keep the original, named fields in _call's
         # receipt so a retry or split can rebuild each batch independently.
+        minimum_batches = (len(entries) + SCREEN_BATCH_MOLECULES - 1) // SCREEN_BATCH_MOLECULES
+        _check_wave(directory, minimum_batches)
         batches = _batches(entries, packet_builder=lambda batch: compact_screening_rows(packet_for(batch)),
             max_molecules=SCREEN_BATCH_MOLECULES, max_characters=SCREEN_PACKET_CHARACTERS)
+        _check_wave(directory, len(batches))
         level = len(levels)
         reviewed = 0
         _progress(directory, f'Reviewing {len(entries):,} ASOs for the shortlist in {len(batches)} batches.',
@@ -2389,6 +2409,12 @@ def _query_rank(catalog, context, goal, eligible, reserve, select_panel, directo
         if set(detailed_order) != set(subset) or len(detailed_order) != len(subset):
             raise ExplorationExhausted('The detailed comparison omitted or duplicated a molecule.')
         if not size:
+            if reconsideration is None:
+                # A finalist can fail a more detailed check after passing the
+                # excerpt comparison. Verify the conflict on every eligible
+                # record before we infer anything beyond this subset.
+                check_empty_comparison(goal, context, eligible, subset, current_levels,
+                                       earlier_ids=projection)
             raise ExplorationExhausted('The detailed subset requires comparison with the remaining library.')
         full_order = list(dict.fromkeys(detailed_order+order+exploration['indexed_ids']))
         positions = {key: index for index, key in enumerate(full_order)}
@@ -2446,6 +2472,17 @@ def recommend_panel(pool, goal, directory, *, select_panel, allow_model_calls=Fa
     Rendering never starts a model. The report execution stage explicitly enables
     review; subsequent exports consume a matching accepted run-local result.
     """
+    automatic = (allow_model_calls and not skip_shortlist and review_strategy == 'auto'
+                 and goal.get('shortlist_size_preference') != 'all_eligible')
+    with review_window('Shortlist review', enabled=automatic):
+        return _recommend_panel(pool, goal, directory, select_panel=select_panel,
+                                allow_model_calls=allow_model_calls, retry_failed=retry_failed,
+                                skip_shortlist=skip_shortlist, review_strategy=review_strategy,
+                                request_text=request_text)
+
+
+def _recommend_panel(pool, goal, directory, *, select_panel, allow_model_calls, retry_failed,
+                     skip_shortlist, review_strategy, request_text):
     started = time.monotonic()
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
@@ -2657,7 +2694,7 @@ def recommend_panel(pool, goal, directory, *, select_panel, allow_model_calls=Fa
                                    configuration, pool_sha256, requested_minimum=goal.get('candidate_minimum'))
         write_json(path, {'status': status, 'input_sha256': identity, 'result': result,
                           'result_sha256': digest(result)})
-        _progress(directory, result['summary'], phase=status, reviewed=0,
+        _progress(directory, result['summary'], phase=status, reviewed=result['reviewed_molecule_count'],
                   compared=result['compared_molecule_count'], total=result['eligible_molecule_count'])
         return [], result['selection_constraints'], {**result, 'status': status, 'receipt_path': str(path)}
     except ProviderInterruption:

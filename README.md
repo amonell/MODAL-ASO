@@ -63,6 +63,8 @@ Open `report.html` at the path printed when the run finishes. The run folder als
 
 To see why a row meets or misses a stated cutoff, try the [offline walkthrough](docs/reviewing-splice-decisions.md). It includes a four-row example, an editable plan and a decision for every row. After installation it needs no API key or reference download.
 
+If you have an annotated locus and want the model to investigate a site directly, try [research mode](docs/research-mode.md). It checks the ranked sequences against the supplied reference and saves the evidence for each correction. The full pipeline remains the default for screening and independent review.
+
 ## More
 
 [Provider settings](docs/llm-providers.md) · [Reference setup](docs/references.md) · [Optional models](docs/installation.md#models) · [Troubleshooting](docs/installation.md#troubleshooting) · [Contributing](CONTRIBUTING.md)

@@ -10,6 +10,7 @@ from zipfile import BadZipFile
 
 from aso_agents.artifact_io import file_sha256, json_sha256
 from aso_agents.provider_recovery import BATCH_SPENDING_STOPS
+from aso_agents.review_limits import REASONS as REVIEW_PAUSE_REASONS
 from aso_agents.run_layout import resolve_run_file
 from consistency_sandbox.compare_runs import local_output, read_object
 from .suite import delivery, input_names, render
@@ -321,8 +322,11 @@ def grade_attempt(case, directory, hashes):
         if inputs_verified and capture.get("exit_code") == 75 and capture.get("interruption_sha256"):
             result = read_object(source(directory / "result.json"))
             detail = result.get("interruption")
+            review_pause = (isinstance(detail, dict) and detail.get("kind") == "review_pause"
+                            and isinstance(detail.get("reason"), str)
+                            and detail["reason"] in REVIEW_PAUSE_REASONS)
             if (result.get("status") != "interrupted" or not isinstance(detail, dict)
-                    or detail.get("kind") != "provider_interruption"
+                    or (not review_pause and detail.get("kind") != "provider_interruption")
                     or not isinstance(detail.get("reason"), str)
                     or not re.fullmatch(r"[a-z_]{1,64}", detail["reason"])
                     or json_sha256(result) != capture["interruption_sha256"]):
@@ -330,7 +334,7 @@ def grade_attempt(case, directory, hashes):
             return {
                 "status": "interrupted", "reason": detail["reason"],
                 "pause_batch": detail.get("pause_batch") is True or detail["reason"] in BATCH_SPENDING_STOPS,
-                "issues": ["Provider interruption (" + detail["reason"] + ")"],
+                "issues": [("Review paused (" if review_pause else "Provider interruption (") + detail["reason"] + ")"],
                 "evidence": evidence, "inputs_verified": True,
             }
         if capture.get("timed_out") or type(capture.get("exit_code")) is not int or capture["exit_code"] != 0:

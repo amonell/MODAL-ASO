@@ -33,11 +33,24 @@ a canonical splice junction does not establish increased exon inclusion; see
 The packaged tiler's direct scoring script also locates the enclosing application
 correctly when importing the shared oligonucleotide chemistry encoder.
 
-The configured model reviews every proposed automatic splice safeguard for the
-current design job. It classifies increases and decreases at each site as intended,
+The software first determines which primary sites will proceed to analysis.
+It applies the existing eligibility, preservation, ordering and step rules.
+The model then reviews the safeguards for those sites. A site excluded as a
+primary option can still require protection. The safeguard review covers those
+checks too. It classifies increases and decreases at each site as intended,
 acceptable, unwanted or uncertain, gives a reason, and chooses a two-sided check,
 a directional check, or observation without a ranking penalty. Explicit user
 bounds and required preservation checks are included as locked policies.
+
+Automatic safeguard review uses the same [review settings](llm-providers.md#common-settings)
+as shortlist review, with a separate allowance. A pause retains the finished
+batches and leaves the remaining decisions open.
+
+For a single automatic splice search with an independently resolved variant,
+the plan records how many windows cover the supplied position. If none do,
+the console and report give the distance to the nearest search window.
+The warning concerns physical coverage. A variant supplied as background
+does not by itself require direct binding or change the prediction reference.
 
 For a large job, the same proposed rule can recur across many site pairs.
 The model can confirm one rule for a list of at least four pairs only when

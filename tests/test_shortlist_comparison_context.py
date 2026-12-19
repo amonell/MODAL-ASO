@@ -144,6 +144,41 @@ def test_comparison_does_not_relabel_a_value_of_another_type_as_a_saved_boolean(
     assert current["comparison_context"]["site_checks"] == "see_source_pages"
 
 
+def test_search_limits_and_perturbations_stay_with_their_original_context():
+    item = paged()
+    root = "/contexts/0/"
+    scan = root + "source_annotations/cryptic_splice_evidence/"
+    inventory = root + "source_annotations/repeat_inventory_evidence/"
+    added = {
+        root + "off_target_position_preview_limit": 100,
+        root + "off_target_positions_truncated": True,
+        root + "repeat_risk_class": "not_evaluated",
+        root + "repeat_risk_reason": "Incomplete inventory",
+        inventory + "complete": False,
+        inventory + "basis": "missing",
+        scan + "model": "example",
+        scan + "deletion/scope/start_1based": 35,
+        scan + "deletion/sites/donor/largest_gain/delta": 0.01,
+        scan + "replacement/sites/donor/largest_gain": None,
+        "/contexts/1/off_target_positions_truncated": False,
+        "/contexts/1/candidate_assessment/cryptic_splice_evidence/status": "not_evaluated",
+    }
+    item["facts"].update(added)
+    item["facts"][root + "other/repeat_risk_reason"] = "not the source"
+    before = deepcopy(item)
+    view, = ev._comparison_entries([item])
+    assert view["comparison_context"]["search_limits"] == "included"
+    assert view["comparison_context"]["splice_scans"] == "included"
+    assert {path: view["facts"][path] for path in added} == added
+    assert root + "other/repeat_risk_reason" not in view["facts"]
+    assert item == before
+    item["facts"][scan + "deletion/scope/other"] = "x" * COMPARISON_CHARACTERS
+    view, = ev._comparison_entries([item])
+    assert view["comparison_context"]["search_limits"] == "included"
+    assert view["comparison_context"]["splice_scans"] == "see_source_pages"
+    assert not any("cryptic_splice_evidence/" in key for key in view["facts"])
+
+
 def test_comparison_context_is_part_of_the_review_receipt():
     from pathlib import Path
     from aso_agents import shortlist_review

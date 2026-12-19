@@ -47237,6 +47237,13 @@ def tool_derive_exploratory_steric_regions(
         }
         if isoform_conversion_policy.get("enabled"):
             structured_goal["steric_exploration_plan"]["isoform_conversion_policy"] = deepcopy(isoform_conversion_policy)
+        from .exploratory_variant import variant_window_check, variant_window_note
+        variant_coverage = variant_window_check(structured_goal)
+        if variant_coverage:
+            from .runtime_warnings import emit_warning
+            structured_goal["steric_exploration_plan"]["variant_coverage"] = variant_coverage
+            for message in variant_window_note(structured_goal):
+                emit_warning(message, category="Variant coverage")
         final_payload["steric_exploration_plan"] = deepcopy(structured_goal["steric_exploration_plan"])
         if any(item.get("anchor_review") for item in derivations):
             from .exploratory_protection import coverage_note
@@ -51348,16 +51355,9 @@ def _build_atomic_routing_plan(
         label_for=lambda entry: _routing_candidate_label(entry, runtime),
         direction_for=_routing_candidate_direction,
     )
-    safeguard_candidates = structured_goal.get("safeguard_candidates")
-    safeguard_candidates_by_target = runtime._build_safeguard_candidates_by_target(
-        splice_plan,
-        safeguard_candidates if isinstance(safeguard_candidates, list) else [],
-        structured_goal=structured_goal,
-        measured_site_labels=coverage.labels or runtime._measured_safeguard_site_labels(scored_path),
-        measurement_coverage=coverage,
-        review_checkpoint_directory=str(_write_run_path(run_dir, 'strategy_router_debug', 'safeguard_review')),
-        review_primary_labels={_routing_candidate_label(entry, runtime) for entry in eligible_entries},
-    )
+    # Ranking reads the measured entries and objectives, never the review of
+    # a previous plan. Do not leave a stale review attached if ranking fails.
+    structured_goal.pop("safeguard_selection_audit", None)
     requested_binding_limit = runtime._extract_requested_binding_limit(structured_goal)
     requested_gc_min, requested_gc_max = runtime._extract_requested_gc_bounds(structured_goal)
     min_count = max(
@@ -51392,8 +51392,11 @@ def _build_atomic_routing_plan(
     if eligible_entries and not ranked_entries:
         return {"error": "router_llm_ranking_empty", "output_dir": output_dir, "scored_tiles_path": scored_path}
 
-    steps: List[Dict[str, Any]] = []
-    rank = 1
+    # Only executed primary routes consume per-route checks. Keep every
+    # candidate site available as a safeguard, including excluded primaries.
+    # Use a single ordered list for both review and execution so filtering,
+    # duplicate directions and the step limit cannot diverge between them.
+    planned_targets = []
     seen_targets: Set[Tuple[str, str]] = set()
     for target in ranked_entries:
         if not isinstance(target, dict):
@@ -51408,6 +51411,22 @@ def _build_atomic_routing_plan(
         seen_targets.add(target_key)
         if primary_direction == "decrease" and primary_label in protected_sites:
             continue
+        planned_targets.append((target, primary_label, primary_direction))
+        if len(planned_targets) == max_steps:
+            break
+
+    safeguard_candidates = structured_goal.get("safeguard_candidates")
+    safeguard_candidates_by_target = runtime._build_safeguard_candidates_by_target(
+        splice_plan,
+        safeguard_candidates if isinstance(safeguard_candidates, list) else [],
+        structured_goal=structured_goal,
+        measured_site_labels=coverage.labels or runtime._measured_safeguard_site_labels(scored_path),
+        measurement_coverage=coverage,
+        review_checkpoint_directory=str(_write_run_path(run_dir, 'strategy_router_debug', 'safeguard_review')),
+        review_primary_labels={label for _, label, _ in planned_targets},
+    )
+    steps: List[Dict[str, Any]] = []
+    for rank, (target, primary_label, primary_direction) in enumerate(planned_targets, 1):
         safeguards = runtime._default_safeguards_from_candidates(
             safeguard_candidates_by_target.get(primary_label, []),
             default_max_abs_delta=DEFAULT_GUARD_TOLERANCE,
@@ -51504,10 +51523,6 @@ def _build_atomic_routing_plan(
                 "goal": goal_meta,
             }
         )
-        rank += 1
-        if len(steps) >= max_steps:
-            break
-
     # A considered route can be scientifically informative without belonging
     # in the recommended design panel. Keep its signed measurements and exact
     # exclusion reason available instead of silently losing secondary routes.

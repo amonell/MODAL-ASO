@@ -7,6 +7,10 @@ _SITE = re.compile(_CONTEXT + r"(?:/(?:safeguard_report|candidate_assessment/spl
                    r"|source_annotations/primary_targets)/(?:0|[1-9][0-9]*))?")
 _ROW = re.compile(_CONTEXT + r"(?:/source_annotations)?")
 _SEARCH = re.compile(_CONTEXT + r"/candidate_assessment/off_target")
+_INVENTORY = re.compile(_CONTEXT + r"/(?:source_annotations/)?repeat_inventory_evidence")
+_SCAN = re.compile(_CONTEXT + r"/(?:candidate_assessment/|source_annotations/)?cryptic_splice_evidence(?:/.*)?")
+_COVERAGE = {"repeat_risk_class", "repeat_risk_reason", "repeat_inventory_status",
+             "off_target_positions_truncated", "off_target_position_preview_limit"}
 _SITE_FLAGS = {"conflict_between_objectives", "shared_with_beneficial", "unbounded_directions"}
 _IDENTIFIERS = {"site_label", "route_label", "label", "site_kind", "position", "selected_site_kind",
                 "selected_site_position", "selected_site_chrom", "selected_site_strand"}
@@ -23,6 +27,9 @@ GUIDE = (
     "Off_target_weighted_risk_score weights sequence matches. Only a separate expression field reports "
     "expression weighting. Exact gene labels and counts of matching locations can differ. Resolve "
     "disagreements using the original records. Leave conflicting values unresolved. "
+    "search_limits separates repeat assessment and the displayed positions from search counts. "
+    "splice_scans gives the recorded scope and results for each perturbation. A predicted gain "
+    "in a scan is a flag for review. It cannot establish use of a new junction. "
     "see_source_pages means the complete group could not be repeated here. Use any displayed excerpt "
     "only within its stated scope. An absent field gives no result."
 )
@@ -38,9 +45,14 @@ def comparison_context(facts, selected):
     from .shortlist_paging import COMPARISON_CHARACTERS
 
     sites, matches, screens = set(), {}, set()
+    limits, scans = {}, {}
     for path, value in facts.items():
         record, _, field = path.rpartition("/")
-        if field in _SITE_FLAGS and _SITE.fullmatch(record):
+        if (field in _COVERAGE and _ROW.fullmatch(record)) or _INVENTORY.fullmatch(record):
+            limits[path] = value
+        elif _SCAN.fullmatch(record):
+            scans[path] = value
+        elif field in _SITE_FLAGS and _SITE.fullmatch(record):
             sites.add(record)
         elif field.lower() in _SCORES and _ROW.fullmatch(record):
             matches[path] = value
@@ -49,7 +61,7 @@ def comparison_context(facts, selected):
                 matches[path] = value
         elif field in _COUNTS and _SEARCH.fullmatch(record):
             screens.add(record)
-    if not sites and not matches and not screens:
+    if not sites and not matches and not screens and not limits and not scans:
         return selected, {}
 
     def group(roots, fields):
@@ -58,7 +70,8 @@ def comparison_context(facts, selected):
 
     matches.update(group(screens, _COUNTS))
     result, coverage = dict(selected), {}
-    for name, fields in (("site_checks", group(sites, _CHECK)), ("match_checks", matches)):
+    for name, fields in (("site_checks", group(sites, _CHECK)), ("match_checks", matches),
+                         ("search_limits", limits), ("splice_scans", scans)):
         if not fields:
             continue
         # Never replace a nominated slice with a full value or vice versa.

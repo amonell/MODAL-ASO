@@ -211,6 +211,12 @@ def _restore_reply(path):
 
 def review_plan(goal, cases, *, traces=None, checkpoint_directory=None, measurement_coverage=None):
     """Cover all cases in bounded batches, repair once, and disclose fallback."""
+    from .review_limits import review_window
+    with review_window("Safeguard review", enabled=bool(cases)):
+        return _review_plan(goal, cases, traces, checkpoint_directory, measurement_coverage)
+
+
+def _review_plan(goal, cases, traces, checkpoint_directory, measurement_coverage):
     from .llm_provider import get_provider_config
     from .safeguard_coverage import grouped_proposals, expand_confirmation
     try:
@@ -326,6 +332,14 @@ def _review_batches(cases, context, reviewer, provider, traces, checkpoint_direc
             current.append(case)
     if current:
         batches.append(current)
+    from .review_limits import check_wave
+    cached = 0
+    if checkpoint_directory is not None and provider is not None:
+        for batch in batches:
+            path = _review_checkpoint(checkpoint_directory, reviewer, provider,
+                                      {'context': context, 'cases': batch})
+            cached += int(path.is_file())
+    check_wave(len(batches), cached=cached)
     # No batch depends on another. Each can still need a correction to its own
     # reply. Keep both attempts and their traces together, even on interruption.
     notes = [[] if traces is not None else None for _ in batches]

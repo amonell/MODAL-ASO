@@ -284,6 +284,24 @@ def _execute_tool(tool, name, arguments):
         )
 
 
+def _controller_receipt(tool_name: str, result: Any) -> Any:
+    """Leave persisted routing evidence out of the controller's chat history.
+
+    The runner only dispatches the next allowed action. The tool's full return
+    value remains available to direct callers, and the host reads the plan and
+    per-goal results from the run state. Preserve errors and user questions.
+    """
+    if not isinstance(result, dict) or result.get("status") != "ok":
+        return result
+    persisted_field = {
+        "tool_build_routing_plan": "planner_plan",
+        "tool_execute_route_goal": "goal_result",
+    }.get(tool_name)
+    if not persisted_field or persisted_field not in result or not result.get("state_path"):
+        return result
+    return {key: value for key, value in result.items() if key != persisted_field}
+
+
 class _RunController:
     """Bind every model-dispatched tool and its trace to this invocation's state."""
 
@@ -374,7 +392,7 @@ class _RunController:
                     and "planning" not in result and "controller_state" not in result
                     and tool.__name__ not in {"read_run_state", "finalize_run_state"}):
                 result = {**result, **self.planning_context()}
-            return result
+            return _controller_receipt(tool.__name__, result)
 
         invoke.__signature__ = signature.replace(parameters=[
             param for name, param in signature.parameters.items() if name not in bound
@@ -535,7 +553,9 @@ def _provider_pause(state_path: Path, exc: ProviderInterruption, tool: str = "")
     if tool:
         _mark_deterministic_tool_finished(live_path, tool, "interrupted")
     result = _infer_status_from_state(live_path)
-    interruption = {"kind": "provider_interruption", "reason": exc.reason, "message": str(exc)}
+    from .review_limits import REASONS
+    kind = "review_pause" if exc.reason in REASONS else "provider_interruption"
+    interruption = {"kind": kind, "reason": exc.reason, "message": str(exc)}
     if exc.pause_batch:
         interruption["pause_batch"] = True
     if tool:
@@ -627,7 +647,7 @@ def _run_planned_next_action_once(
     finally:
         Runner._emit_event(event_callback, {
             "type": "tool_result", "agent": "deterministic_planned_action",
-            "tool": tool_name, "arguments": arguments, "result": tool_result,
+            "tool": tool_name, "arguments": arguments, "result": _controller_receipt(tool_name, tool_result),
         })
     if not isinstance(tool_result, dict):
         tool_result = {"status": "unknown", "raw_result": tool_result}

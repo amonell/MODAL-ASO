@@ -28989,7 +28989,9 @@ def main(*, argv=None, clarification_resolver=None, result_callback=None, event_
             elif final_status == "out_of_scope":
                 narrator.show_out_of_scope(agentic_result)
             elif final_status == "interrupted":
-                print("Model request interrupted. " + agentic_result["interruption"]["message"])
+                detail = agentic_result["interruption"]
+                prefix = "" if detail.get("kind") == "review_pause" else "Model request interrupted. "
+                print(prefix + detail["message"])
                 print("Resume with --agentic-state-path " + json.dumps(agentic_result["state_path"]))
             elif final_status in {"fatal", "failed", "error"}:
                 narrator.show_failure(agentic_result, captured_text=final_captured_text)
