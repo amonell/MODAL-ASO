@@ -131,6 +131,22 @@ def before_model_request():
     _admit(1, dispatch=True)
 
 
+def check_wait():
+    """Keep the original deadline while waiting for a slot or a cooldown."""
+    _admit(0)
+
+
+def remaining_wait(seconds):
+    """Limit a provider's own retry wait to the active time left."""
+    for window in _windows():
+        with window.lock:
+            if window.stop is not None:
+                return 0
+            if window.started is not None:
+                seconds = min(seconds, window.max_seconds - (monotonic() - window.started))
+    return max(0, seconds)
+
+
 def idle_timeout():
     """Bound stalled reads separately from the budget for starting new calls."""
     return min((w.idle_seconds for w in _windows()), default=None)

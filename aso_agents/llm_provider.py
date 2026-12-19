@@ -21,7 +21,7 @@ from openai import OpenAI, Timeout
 
 from aso_agents.evaluation_cost import generation_budget
 from aso_agents.provider_progress import capacity_rejection, concurrent_turn
-from aso_agents.review_limits import before_model_request, idle_timeout
+from aso_agents.review_limits import before_model_request, check_wait, check_wave, idle_timeout, remaining_wait
 from aso_agents.model_defaults import (
     DEFAULT_ANTHROPIC_MODEL, DEFAULT_MODEL, DEFAULT_SMALL_MODEL, DEFAULT_OPENROUTER_MODEL, DEFAULT_PROVIDER,
     RoleOutputLimit, provider_retry_count, uses_deepseek,
@@ -757,6 +757,10 @@ def _dispatch_prepared_response(payload, resolved_config, prepared, attribution,
     rate_rejections = capacity_rejections = 0
     # Only the conditional recovery below may reach the last iteration.
     for attempt in range(ordinary_retries + 1 + int(peers is not None)):
+        # The runner counts the initial request. Check retries before joining
+        # a queue and again when admitted, as another worker may use the last slot.
+        if attempt:
+            check_wave(1)
         # A route may have narrowed after a provider fault. Use cached endpoint
         # metadata for the remaining routes and retain any stricter user cap.
         context = set_output_allowance(client, prepared) if deepseek else None
@@ -764,17 +768,20 @@ def _dispatch_prepared_response(payload, resolved_config, prepared, attribution,
         waiting = reservation_resource and (
             retrying_reservation or resource_cooldown_seconds(reservation_resource) > 0
         )
-        reservation = acquire_resource(reservation_resource) if waiting else nullcontext()
+        options = {"check_wait": check_wait} if idle is not None else {}
+        reservation = acquire_resource(reservation_resource, **options) if waiting else nullcontext()
         admit_route = (
             resource_name and (not waiting or resource_name != reservation_resource)
             and (not retry_only or retry_started is not None or resource_cooldown_seconds(resource_name) > 0)
         )
-        admission = acquire_resource(resource_name) if admit_route else nullcontext()
+        admission = acquire_resource(resource_name, **options) if admit_route else nullcontext()
         with ExitStack() as permits:
             permits.enter_context(reservation)
             permits.enter_context(admission)
             if attempt:
                 before_model_request()
+            else:
+                check_wait()
             hold = permits.enter_context(generation_budget(resolved_config.name, attribution["resolved_model"]))
             pending_call = begin_llm_call(attribution)
             call_prepared = copy.deepcopy(prepared)
@@ -861,7 +868,7 @@ def _dispatch_prepared_response(payload, resolved_config, prepared, attribution,
                     # The cooldown is already published. Free every admission
                     # slot while waiting. An unknown bill stays reserved.
                     permits.close()
-                    mode = peers.recovery(delay, retry_policy.budget_seconds - retry_wait,
+                    mode = peers.recovery(delay, remaining_wait(retry_policy.budget_seconds - retry_wait),
                                           capacity_only=capacity_rejections == rate_rejections)
                     if mode:
                         details["recovery"] = mode

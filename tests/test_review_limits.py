@@ -89,6 +89,50 @@ def test_one_stalled_read_stops_without_retries(monkeypatch, provider, operator,
     assert seen[0].request_timeout_seconds == seconds and seen[0].max_retries == 0
 
 
+def test_waiting_past_a_deadline_releases_ticket_without_spending_a_retry(monkeypatch, tmp_path):
+    from aso_agents import resource_limits as resources
+    clock = [0]
+    monkeypatch.setattr(limits, "monotonic", lambda: clock[0])
+    monkeypatch.setenv("ASO_RESOURCE_LOCK_ROOT", str(tmp_path))
+    monkeypatch.setenv(limits.SECONDS, "3")
+    monkeypatch.setattr(resources, "resource_cooldown_seconds", lambda key: 10)
+    monkeypatch.setattr(resources.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    assert limits.remaining_wait(99) == 99
+    with limits.pipeline_window(), limits.review_window("Checking"):
+        limits.before_model_request()
+        assert limits.remaining_wait(99) == 3
+        with pytest.raises(ProviderInterruption) as paused:
+            with resources.acquire_resource("test", check_wait=limits.check_wait):
+                pytest.fail("Resource should stay unavailable")
+        assert paused.value.reason == "review_time_limit"
+        assert limits.review_usage()["model_requests"] == 1
+        assert limits.remaining_wait(99) == 0 and clock[0] == 3
+        assert not list((tmp_path / "test.waiters").iterdir())
+
+
+def test_request_expires_while_waiting_for_admission(monkeypatch):
+    from contextlib import contextmanager
+    from test_deepseek_recovery import FakeClient, PAYLOAD
+    clock = [0]
+    monkeypatch.setattr(limits, "monotonic", lambda: clock[0])
+    monkeypatch.setenv(limits.SECONDS, "2")
+    client = FakeClient()
+    monkeypatch.setattr(llm_provider, "_get_client", lambda cfg: client)
+    monkeypatch.setattr(llm_provider, "resource_cooldown_seconds", lambda key: 10)
+
+    @contextmanager
+    def stalled(resource, *, check_wait):
+        check_wait()
+        clock[0] += 3
+        yield
+
+    monkeypatch.setattr(llm_provider, "acquire_resource", stalled)
+    config = llm_provider.get_provider_config({"ASO_LLM_PROVIDER": "openrouter", "OPENROUTER_API_KEY": "test"})
+    with limits.review_window("Review"), pytest.raises(ProviderInterruption, match="after 3 seconds"):
+        Runner._responses(PAYLOAD, config)
+    assert not client.posts
+
+
 def test_transport_retries_spend_review_allowance(monkeypatch):
     from test_deepseek_recovery import FakeClient, PAYLOAD, http_error
     monkeypatch.setenv(limits.TURNS, "1")

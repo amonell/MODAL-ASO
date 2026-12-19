@@ -119,8 +119,9 @@ and exits with code 75. Check the last completed step before resuming with
 call to the Python function `run_agentic_pipeline` starts a new allowance
 unless the caller wraps multiple passes in `aso_agents.review_limits.pipeline_window()`.
 
-The settings govern
-new requests and stalled reads. Work already running can finish. Calls that
+The elapsed time includes waits for provider capacity and retry delays. The
+controller checks the deadline while waiting for a slot and again before
+dispatch. A request already sent can finish within its network timeout. Calls that
 return valid cached review records do not consume a new request. The limits
 do not change the output token allowance, cap the cost of a single reply or
 replace an evaluation spending plan.

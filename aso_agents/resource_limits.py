@@ -189,6 +189,7 @@ def acquire_resource(
     resource: str,
     *,
     poll_seconds: float = 0.1,
+    check_wait: Callable[[], None] | None = None,
 ) -> Iterator[dict[str, Any]]:
     """Acquire one slot for a named host resource using advisory file locks."""
 
@@ -201,6 +202,8 @@ def acquire_resource(
     ticket_path, ticket_handle = _create_waiter(root, normalized)
     try:
         while handle is None:
+            if check_wait is not None:
+                check_wait()
             cooldown = resource_cooldown_seconds(normalized)
             if cooldown > 0:
                 time.sleep(min(1.0, cooldown))
