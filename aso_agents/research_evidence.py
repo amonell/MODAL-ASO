@@ -183,9 +183,8 @@ def coverage_report(evidence):
             "The tables below show which sites were evaluated.")
 
 
-def _edge_calls(items, transcript, kind, edge):
-    """Find actual site-specific values for this edge and transcript only."""
-    recorded = {}
+def _edge_values(items, transcript, kind, edge):
+    """Yield actual site-specific values for this edge and transcript only."""
     for item in items:
         for site in item["sites"]:
             annotation = (site.get("annotation") or {}).get(kind) or {}
@@ -196,7 +195,13 @@ def _edge_calls(items, transcript, kind, edge):
             # A numeric value on the other edge or on the pair is insufficient.
             if not any(f"delta_{kind}_{method}" in site["scores"] for method in ("deletion", "replacement")):
                 continue
-            recorded.setdefault(item["call"], set()).add(annotation["match"])
+            yield item, site, annotation["match"]
+
+
+def _edge_calls(items, transcript, kind, edge):
+    recorded = {}
+    for item, _, match in _edge_values(items, transcript, kind, edge):
+        recorded.setdefault(item["call"], set()).add(match)
     direct = [str(k) for k, v in recorded.items() if "exon edge" in v]
     adjacent = [str(k) for k, v in recorded.items() if "adjacent intronic base" in v]
     observations = []
@@ -208,6 +213,39 @@ def _edge_calls(items, transcript, kind, edge):
     return " and ".join(observations) or "no site-specific value recorded"
 
 
+def _lead_edges(lead):
+    for transcript, sides in lead["junction_edges"].items():
+        flanks = lead["flanking_edges"].get(transcript)
+        for kind, side in sides.items():
+            for edge in [flanks[kind]] if flanks else side["nearest"]:
+                yield transcript, kind, {**edge, "distance_bp": edge.get("distance_bp", side["distance_bp"])}
+
+
+def lead_review(lead, evidence):
+    """Return a bounded pre-submission audit, without additional evaluations."""
+    entry = evidence["ranked"][0]
+    items = entry["observations"]
+    runs = {r["call"]: r for r in evidence["runs"]}
+    edges = []
+    for transcript, kind, edge in _lead_edges(lead):
+        samples = []
+        recorded = 0
+        for item, site, match in _edge_values(items, transcript, kind, edge):
+            recorded += 1
+            if len(samples) >= 2:
+                continue
+            run = runs[item["call"]]
+            samples.append({"call": item["call"], "center": match, "window": site[kind].get("window_bp"),
+                            "reference": run["reference"], "span": item.get("evaluation_span"),
+                            "simulations": run["method"]["labels"], "changes": _change(site, kind)})
+        edges.append({"transcript": transcript, "boundary": kind, **edge,
+                      "recorded": recorded, "examples": samples})
+    return {"boundaries": edges[:16], "additional_boundaries": max(0, len(edges) - 16),
+            "calls_with_site_values": sorted({item["call"] for item in items
+                                             if any(site["scores"] for site in item["sites"])})[:16],
+            "unmatched": entry.get("reason")}
+
+
 def lead_junction_report(coverage, evidence):
     """Separate potential direct overlap from the coverage of a prediction."""
     lead = next((x for x in coverage if x["rank"] == 1), None)
@@ -215,17 +253,15 @@ def lead_junction_report(coverage, evidence):
         return ""
     items = next((x["observations"] for x in evidence["ranked"] if x["rank"] == 1), [])
     lines = ["## What did we check for the first choice?", ""]
-    for transcript, sides in lead["junction_edges"].items():
-        details = []
-        flanks = lead["flanking_edges"].get(transcript)
-        for kind, side in sides.items():
-            for edge in [flanks[kind]] if flanks else side["nearest"]:
-                distance = edge.get("distance_bp", side["distance_bp"])
-                where = "covers" if not distance else f"is {distance:,} bp from"
-                text = f"The binding site {where} the exon {edge['exon']} {kind}"
-                if evidence["runs"]:
-                    text += f" ({_edge_calls(items, transcript, kind, edge)})"
-                details.append(text + ".")
+    by_transcript = {name: [] for name in lead["junction_edges"]}
+    for transcript, kind, edge in _lead_edges(lead):
+        distance = edge["distance_bp"]
+        where = "covers" if not distance else f"is {distance:,} bp from"
+        text = f"The binding site {where} the exon {edge['exon']} {kind}"
+        if evidence["runs"]:
+            text += f" ({_edge_calls(items, transcript, kind, edge)})"
+        by_transcript[transcript].append(text + ".")
+    for transcript, details in by_transcript.items():
         lines.append(f"* {transcript}. " + (" ".join(details) or "This transcript has no annotated splice junctions."))
     lines.append("")
     if evidence["runs"]:

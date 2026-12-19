@@ -11,10 +11,11 @@ from agents import Agent, Runner, function_tool
 from .artifact_io import file_sha256, json_sha256, write_json
 from .model_defaults import DEFAULT_MODEL
 from .provider_recovery import ProviderInterruption, interrupt, interruptible_turn
-from .research_context import product_context
-from .research_evidence import capture_predictions
+from .research_context import binding_context, product_context
+from .research_evidence import capture_predictions, lead_review, trace_intervals
 from .research_panel import PANEL_SCHEMA, check_panel, publish
 from .research_reference import installed_locus, open_reference
+from .research_tools import scoped_analysis
 from .review_limits import review_usage, review_window
 
 
@@ -40,7 +41,9 @@ window. A row summary can describe a different site. A missing site score
 leaves that site unresolved. Distinguish a window centered outside an exon
 from the exon edge itself. Avoid restating numeric coordinates and offsets.
 
-Group related calculations into a few reproducible tool calls. Print only the evidence
+Locate resources using the supplied guide, registered tools and environment.
+Never search the entire filesystem. Group related calculations into a few
+reproducible tool calls. Print only the evidence
 you need. Reuse evidence instead of repeating a search. Check the lead's mechanism
 and preservation claim separately. If the evidence is limited, say exactly what
 the data support and what remains unknown. No unsupported activity claims,
@@ -53,6 +56,8 @@ and writes the files for you. Do not write a second table or report. Use the tab
 fields for the rationale for each rank. Aim for 100 words on the decision and
 100 on limitations. Give the most important evidence first. The host prints
 the submitted coordinates and any captured site scores in separate tables.
+If you ran a splice predictor, expect one check of your first choice before
+publication. Check each claim against the recorded observations and submit again.
 If a check fails, correct only supported errors
 using the evidence. Do not relax the request. Never substitute an unrelated site
 just to pass a check. Plain text alone cannot deliver a verified panel.
@@ -99,7 +104,7 @@ def run_research_panel(request, *, transcripts, fasta, assembly, annotation, out
         raise ValueError("Provide a nonempty request.")
     with open_reference(transcripts=transcripts, fasta=fasta, assembly=assembly,
                         annotation=annotation, vcf=vcf) as (reference, sources):
-        available = _local_tools(reference) if tools is None else list(tools)
+        available = _local_tools(reference) if tools is None else [scoped_analysis(t) for t in tools]
         if not available:
             raise ValueError("Register scientific tools or use the local reference readers.")
         directory = Path(output_dir)
@@ -130,12 +135,14 @@ def _investigate(request, reference, sources, tools, directory, guide, model, ca
     calls = []
     approved = None
     candidate = None
+    reviewed = False
 
     @function_tool
     def submit_research_panel(count_quote, length_quote, chemistry, entries, decision, limitations):
-        """Submit a proposed ranked table and interpretation together. Call alone. A successful submission
-        saves both files. Return a reason for any unresolved conflict instead of repeating an invalid proposal."""
-        nonlocal candidate
+        """Submit a proposed ranked table and interpretation together. Call alone. If the first check
+        requests an evidence review, inspect it and resubmit. A successful submission saves both files.
+        Explain any unresolved conflict instead of repeating an invalid proposal."""
+        nonlocal candidate, reviewed
         candidate = None
         proposal = dict(count_quote=count_quote, length_quote=length_quote, chemistry=chemistry,
                         entries=entries, decision=decision, limitations=limitations)
@@ -147,9 +154,24 @@ def _investigate(request, reference, sources, tools, directory, guide, model, ca
         proposal_id = len(proposals) + 1
         proposals.append(digest)
         record = {"proposal": proposal, "sha256": digest, "errors": errors, "checks": checks}
+        # Review once, leaving at least one submission for the final decision.
+        # An honest negative or incomplete analysis can be delivered unchanged.
+        if observations and not errors and not reviewed and proposal_id < 4:
+            lead = entries[0]
+            evidence = trace_intervals([lead], observations, reference=reference)
+            record["lead_review"] = lead_review(binding_context(lead, reference, context), evidence)
+            reviewed = True
         write_json(directory / f"proposal-{proposal_id:03d}.json", record)
         if errors:
             return {"status": "needs_revision", "issues": errors[:12], "error_count": len(errors)}
+        if "lead_review" in record:
+            return {"status": "check_evidence", "lead_review": record["lead_review"],
+                    "details": "The physical checks passed. Review the first choice before final submission. "
+                               "Distances show overlap at zero. A count of zero means no recorded boundary "
+                               "change value, not a measured zero. Check requested effects and preservation "
+                               "separately. Distinguish structural evidence, simulated changes and untested "
+                               "outcomes. Inspect the full source if results differ or are missing. Only run "
+                               "additional focused checks if needed. Submit again, unchanged if justified."}
         candidate = record
         return {"status": "checked", "sha256": digest}
 

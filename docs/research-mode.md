@@ -172,6 +172,20 @@ the original analysis files. A tool returning text does not prove its
 calculations were correct. Both the CLI and the library use the same
 [review limits](llm-providers.md#common-settings).
 
+Research mode checks the `code` argument of registered Python tools for
+literal recursive searches from the filesystem root. A rejected search
+returns a request to use a narrower path. This catches common expensive
+mistakes. Continue to isolate tools and enforce a time limit in the host.
+
+When an in-process splice prediction was attempted, the first valid
+proposal receives one check of the evidence for its top entry, provided
+another submission remains. The model sees which nearby boundaries have
+recorded changes, the distance to each boundary, and up to two examples per
+boundary for up to 16 boundaries. It can inspect the complete output,
+perform a focused check or submit the same answer again. The check never
+changes a rank or assigns a value to an unmeasured site. The proposal
+file records the check. The final report retains all matching site data.
+
 ## Check a splice prediction
 
 When a registered tool calls `evaluate_splice_shifts_on_tiles` in the same

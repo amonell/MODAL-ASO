@@ -7,7 +7,7 @@ import pytest
 from aso_agents.research_context import binding_context, product_context, product_report, requested_transcripts
 from aso_agents.research_context import boundary_context, intron_location, junction_report
 from aso_agents.research_evidence import capture_predictions, observe_predictions, prediction_report, trace_intervals
-from aso_agents.research_evidence import coverage_report, lead_junction_report
+from aso_agents.research_evidence import coverage_report, lead_junction_report, lead_review
 from aso_agents.research_reference import ResearchReference
 
 
@@ -212,6 +212,16 @@ def test_lead_boundary_summary_is_transcript_rank_and_metric_specific():
     assert "covers the exon 2 acceptor (at the edge in calls 1, 4)" in report
     assert report.split("* B.5.")[1].count("no site-specific value recorded") == 2
     assert "call 2" not in report and "call 3" not in report
+    review = lead_review(coverage[0], evidence)
+    assert review["calls_with_site_values"] == [1, 2, 4]
+    notes = {(x["transcript"], x["boundary"]): x for x in review["boundaries"]}
+    assert notes["B.5", "acceptor"]["recorded"] == notes["B.5", "donor"]["recorded"] == 0
+    donor = notes["A.1", "donor"]
+    assert donor["distance_bp"] == 3 and donor["recorded"] == 2
+    assert [x["call"] for x in donor["examples"]] == [1, 4]
+    assert donor["examples"][1]["center"] == "adjacent intronic base"
+    assert donor["examples"][0]["changes"] == "— / -0.004"
+    assert notes["A.1", "acceptor"]["examples"][0]["changes"] == "0 / —"
     evidence["ranked"][0]["rank"] = 2
     assert lead_junction_report(coverage, evidence).count("no site-specific value recorded") == 4
     assert lead_junction_report([], evidence) == ""

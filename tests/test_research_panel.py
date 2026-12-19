@@ -70,6 +70,51 @@ def submit(draft, number):
 
 
 @pytest.mark.parametrize("provider", ["openrouter", "anthropic"])
+def test_root_search_does_not_count_as_a_successful_inspection(provider, monkeypatch, inputs, tmp_path):
+    monkeypatch.setenv("ASO_LLM_PROVIDER", provider)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fake")
+    invoked = []
+
+    @function_tool
+    def calculate(code):
+        invoked.append(code)
+        return "OK"
+
+    bad = "import glob\nglob.glob('/**/data', recursive=True)"
+    seen = script(monkeypatch, [call("calculate", {"code": bad}, 1)], submit(proposal(), 2),
+                  [call("calculate", {"code": "1+1"}, 3)], submit(proposal(), 4))
+    result = run_research_panel(REQUEST, tools=[calculate], output_dir=tmp_path / "audit", **inputs)
+    assert result["status"] == "completed" and invoked == ["1+1"]
+    assert "unbounded_directory_search" in seen[1]["input"][-1]["output"]
+    assert "inspect" in seen[2]["input"][-1]["output"]
+    assert [c["returned"] for c in result["tool_calls"]] == [False, True]
+
+
+@pytest.mark.parametrize("edits", [False, True])
+def test_advisory_check_allows_unchanged_answers_and_records_missing_evidence(edits, monkeypatch, inputs, tmp_path):
+    from aso_agents.research_evidence import observe_predictions
+
+    @function_tool
+    def analyze():
+        observe_predictions([], {"error": "No values returned."})
+        return {"metadata": "Read the synthetic reference."}
+
+    revised = proposal()
+    if edits:
+        revised["limitations"] = "Several sites unmeasured."
+    seen = script(monkeypatch, [call("analyze", {}, 1)], submit(proposal(), 2), submit(revised, 3))
+    dest = tmp_path / "check"
+    result = run_research_panel(REQUEST, tools=[analyze], output_dir=dest, **inputs)
+    assert result["status"] == "completed" and result["submissions"] == 2
+    note = json.loads((dest / "proposal-001.json").read_text())["lead_review"]
+    assert note["calls_with_site_values"] == []
+    assert all(v["recorded"] == 0 for v in note["boundaries"])
+    assert "check_evidence" in seen[2]["input"][-1]["output"]
+    assert json.loads((dest / "proposal-002.json").read_text())["proposal"] == revised
+    assert revised["limitations"] in Path(result["report"]).read_text()
+
+
+@pytest.mark.parametrize("provider", ["openrouter", "anthropic"])
 def test_correct_after_check_preserves_failed_draft_and_uses_registered_tools(
         inputs, monkeypatch, tmp_path, provider):
     monkeypatch.setenv("ASO_LLM_PROVIDER", provider)
