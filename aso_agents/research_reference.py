@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import hashlib
+import json
 from pathlib import Path
 
 from Bio.Seq import reverse_complement
@@ -18,6 +19,46 @@ from .mapping_evidence import compare_antisense_target
 from .spliced_coordinates import SplicedSequenceCoordinates
 from .structured_model_output import load_model_json
 from .supplied_snv import _records
+
+
+def installed_locus(gene, species):
+    """Read one unambiguous local annotation, with no remote fallback."""
+    from .species_config import get_species_config
+    from .transcript_chooser_agent import local_reference_gene_transcripts
+    if species not in ("human", "mouse") or not isinstance(gene, str) or not gene.strip():
+        raise ValueError("Specify a local gene symbol and its species.")
+    cfg = get_species_config(species)
+    records = local_reference_gene_transcripts(species, gene_symbol=gene.strip())
+    if not records:
+        raise ValueError(f"No unique local annotation for {gene} in {species}. "
+                         "Check the installed references or provide a transcript catalog.")
+    catalog = {}
+    for tx in records:
+        name, symbol = tx.get("versioned_id"), tx.get("gene_symbol")
+        strand, chrom = tx.get("strand"), tx.get("seq_region_name")
+        exons = tx.get("Exon") or []
+        if (not isinstance(name, str) or not name.rpartition(".")[2].isdigit() or "." not in name
+                or name in catalog or not symbol or symbol.casefold() != gene.strip().casefold()
+                or type(strand) is not int or strand not in (-1, 1)
+                or tx.get("assembly_name") != cfg.ensembl_assembly
+                or tx.get("reference_source") != "local_gtf" or not chrom or not exons
+                or any(e.get("seq_region_name") != chrom for e in exons)):
+            raise ValueError("Incomplete or conflicting local transcript annotation. "
+                             "Inspect the installed gene records before continuing.")
+        catalog[name] = {"gene": symbol, "chrom": chrom, "strand": "+" if strand == 1 else "-",
+                         "exons": sorted([[e["start"], e["end"]] for e in exons], reverse=strand == -1)}
+    return catalog, cfg.genome_fasta, cfg.ensembl_assembly, cfg.gtf_path.name
+
+
+def contiguous_on_transcript(tx, blocks):
+    """Do these exact genomic blocks form one annotated mature segment?"""
+    try:
+        limits = sorted([tx.to_mature(blocks[0][0]), tx.to_mature(blocks[-1][1])])
+        projected = sorted((r["genomic_start1"], r["genomic_end1"])
+                           for r in tx.project_interval(*limits))
+    except ValueError:
+        return False
+    return projected == blocks
 
 
 class ResearchReference:
@@ -88,16 +129,9 @@ class ResearchReference:
         outer = min(a for a, _ in tx.exons), max(b for _, b in tx.exons)
         if blocks[0][0] < outer[0] or blocks[-1][1] > outer[1]:
             raise ValueError("Binding interval lies outside the named transcript.")
-        if len(blocks) > 1:
-            try:
-                limits = sorted([tx.to_mature(blocks[0][0]), tx.to_mature(blocks[-1][1])])
-                projected = sorted((r["genomic_start1"], r["genomic_end1"])
-                                   for r in tx.project_interval(*limits))
-            except ValueError:
-                projected = []
-            if projected != blocks:
-                raise ValueError("The split interval is not a contiguous segment of the named "
-                                 "annotated transcript. Keep unannotated hypotheses separate.")
+        if len(blocks) > 1 and not contiguous_on_transcript(tx, blocks):
+            raise ValueError("The split interval is not a contiguous segment of the named "
+                             "annotated transcript. Keep unannotated hypotheses separate.")
         # Read only these bases. A variant can be tested only if supplied by
         # the operator, independently checked and covered by the interval.
         alternate = row["allele"] == "supplied_alternate"
@@ -148,7 +182,8 @@ def _variant(path, assembly):
 @contextmanager
 def open_reference(*, transcripts, fasta, assembly, annotation, vcf=None):
     """Only trusted callers can choose the files. The model cannot supply paths."""
-    raw = Path(transcripts).read_bytes()
+    raw = ((json.dumps(transcripts, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+           if isinstance(transcripts, dict) else Path(transcripts).read_bytes())
     catalog = load_model_json(raw.decode("utf-8"))
     variant, variant_digest = _variant(vcf, assembly) if vcf else (None, None)
     index = Path(str(fasta) + ".fai")

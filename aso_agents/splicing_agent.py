@@ -16,6 +16,7 @@ from pyfaidx import Fasta  # type: ignore
 from .species_config import get_species_config, normalize_species, try_normalize_species
 from .cryptic_splice_evidence import annotation_sites, paired_evidence
 from .splice_inputs import account_rows, prepare_rows, skipped
+from .research_evidence import observe_predictions
 from .splice_measurement_windows import delta_metrics, separate_measurement_windows
 from .splice_prediction_records import numeric_prediction
 
@@ -1278,7 +1279,7 @@ def evaluate_splice_shifts_on_tiles(
             openspliceai_result["splice_eval_backend"] = backend_info.get("backend")
             openspliceai_result["splice_eval_species"] = species_key
             openspliceai_result["splice_eval_model"] = backend_info.get("model")
-        return openspliceai_result
+        return observe_predictions(rows, openspliceai_result)
 
     if backend_info.get("backend") != "splicetransformer":
         return {
@@ -1289,9 +1290,10 @@ def evaluate_splice_shifts_on_tiles(
 
     valid, results = prepare_rows(rows)
     if not valid:
-        return {"transcript_id": transcript_id, "splice_eval_backend": backend_info.get("backend"),
+        return observe_predictions(rows, {"transcript_id": transcript_id,
+                "splice_eval_backend": backend_info.get("backend"),
                 "splice_eval_species": species_key, "splice_eval_model": backend_info.get("model"),
-                **account_rows(rows, results)}
+                **account_rows(rows, results)})
     total_rows = len(valid)
     _log_progress(f"SpliceTransformer: evaluating {total_rows} ASOs...")
 
@@ -1692,7 +1694,7 @@ def evaluate_splice_shifts_on_tiles(
         primary_acceptor = fixed_acc
         primary_donor = fixed_don
 
-    return {
+    return observe_predictions(rows, {
         "transcript_id": transcript_id,
         "exon_index": exon_index,
         "acceptor_junction": primary_acceptor,
@@ -1708,7 +1710,7 @@ def evaluate_splice_shifts_on_tiles(
         "splice_eval_backend": backend_info.get("backend"),
         "splice_eval_species": species_key,
         "splice_eval_model": backend_info.get("model"),
-    }
+    })
 
 
 @function_tool

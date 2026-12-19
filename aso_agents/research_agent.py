@@ -8,11 +8,13 @@ import sys
 
 from agents import Agent, Runner, function_tool
 
-from .artifact_io import json_sha256, write_json
+from .artifact_io import file_sha256, json_sha256, write_json
 from .model_defaults import DEFAULT_MODEL
 from .provider_recovery import ProviderInterruption, interrupt, interruptible_turn
+from .research_context import product_context
+from .research_evidence import capture_predictions
 from .research_panel import PANEL_SCHEMA, check_panel, publish
-from .research_reference import open_reference
+from .research_reference import installed_locus, open_reference
 from .review_limits import review_usage, review_window
 
 
@@ -28,6 +30,15 @@ the strongest alternative and the risk to every product the user wants preserved
 Keep user restrictions fixed. Do not assume a variant calls for a whole-gene scan.
 Do not assume that lying near a feature predicts an effect. Separate the reference
 allele from a supplied alternate, and annotated from hypothetical junctions.
+Check exact exon boundaries in every named product before claiming any two
+transcripts differ only at one feature. A transcript end need not be a splice
+junction. A site score cannot establish preservation of an entire RNA product.
+For each preservation claim, identify which relevant features were inspected,
+the reference and comparison used, and any missing or conflicting observations.
+When discussing a prediction, use the specific site record and its actual
+window. A row summary can describe a different site. A missing site score
+leaves that site unresolved. Distinguish a window centered outside an exon
+from the exon edge itself. Avoid restating numeric coordinates and offsets.
 
 Group related calculations into a few reproducible tool calls. Print only the evidence
 you need. Reuse evidence instead of repeating a search. Check the lead's mechanism
@@ -39,8 +50,10 @@ a requested count. State why the request is blocked if no defensible panel exist
 When ready, call submit_research_panel ALONE. This is how you deliver the report
 and table. The host records the proposal, checks the submitted physical coordinates,
 and writes the files for you. Do not write a second table or report. Use the table
-fields for the rationale for each rank. Keep the decision and limitations concise
-and intelligible to a researcher. If a check fails, correct only supported errors
+fields for the rationale for each rank. Aim for 100 words on the decision and
+100 on limitations. Give the most important evidence first. The host prints
+the submitted coordinates and any captured site scores in separate tables.
+If a check fails, correct only supported errors
 using the evidence. Do not relax the request. Never substitute an unrelated site
 just to pass a check. Plain text alone cannot deliver a verified panel.
 """
@@ -91,12 +104,22 @@ def run_research_panel(request, *, transcripts, fasta, assembly, annotation, out
             raise ValueError("Register scientific tools or use the local reference readers.")
         directory = Path(output_dir)
         directory.mkdir(mode=0o700, parents=True, exist_ok=False)
-        return _investigate(request, reference, sources, available, directory,
-                            tool_guide, model, event_callback, clarification_tool)
+        if isinstance(transcripts, dict):
+            path = directory / "transcripts.json"
+            write_json(path, transcripts)
+            if file_sha256(path) != sources["catalog_sha256"]:
+                raise ValueError("Transcript catalog changed before the run started.")
+        with capture_predictions(fasta) as observations:
+            return _investigate(request, reference, sources, available, directory,
+                                tool_guide, model, event_callback, clarification_tool, observations)
 
 
-def _investigate(request, reference, sources, tools, directory, guide, model, callback, clarification_tool):
+def _investigate(request, reference, sources, tools, directory, guide, model, callback,
+                 clarification_tool, observations):
     scope = reference.context()
+    context = product_context(request, reference)
+    if context:
+        scope["requested_transcript_comparison"] = context
     scientific_names = {getattr(t, "_tool_name", None) for t in tools}
     if clarification_tool is not None:
         tools = [*tools, clarification_tool]
@@ -180,7 +203,8 @@ def _investigate(request, reference, sources, tools, directory, guide, model, ca
             if approved is not None and run.final_output == approved["sha256"]:
                 outcome = {"status": "completed", "checks": "physical_reference_only",
                            "proposal_sha256": approved["sha256"],
-                           **publish(directory / "delivery", approved["proposal"], reference, approved["checks"])}
+                           **publish(directory / "delivery", approved["proposal"], reference, approved["checks"],
+                                     context=context, observations=observations)}
             else:
                 outcome = {"status": "unresolved", "response": run.final_output}
         outcome.update(review_usage(), submissions=len(proposals), tool_calls=calls)
@@ -192,14 +216,25 @@ def cli(argv):
     parser = argparse.ArgumentParser(prog="modal-aso research",
                                      description="Explore one locus with read-only local references. "
                                      "Checks physical coordinates, not biological activity.")
-    for flag in ("transcripts", "fasta", "output-dir"):
-        parser.add_argument("--" + flag, type=Path, required=True)
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--transcripts", type=Path, help="Local transcript catalog in JSON format.")
+    group.add_argument("--gene", help="Gene symbol in the installed local annotation.")
+    parser.add_argument("--species", choices=["human", "mouse"], help="Required with --gene.")
+    parser.add_argument("--fasta", type=Path)
+    parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--vcf", type=Path, help="Optional single substitution with an assembly header.")
-    parser.add_argument("--assembly", required=True)
-    parser.add_argument("--annotation", required=True)
+    parser.add_argument("--assembly")
+    parser.add_argument("--annotation")
     parser.add_argument("--provider", choices=["openrouter", "anthropic", "openai"])
     parser.add_argument("request")
     args = vars(parser.parse_args(argv))
+    gene, species = args.pop("gene"), args.pop("species")
+    fields = ("fasta", "assembly", "annotation")
+    if gene is not None:
+        if not species or any(args[k] is not None for k in fields):
+            parser.error("--gene needs --species and uses the installed FASTA, assembly and annotation.")
+    elif species or not all(args[k] for k in fields):
+        parser.error("--transcripts needs --fasta, --assembly and --annotation. Omit --species.")
     provider = args.pop("provider")
     if provider:
         os.environ["ASO_LLM_PROVIDER"] = provider
@@ -208,6 +243,9 @@ def cli(argv):
         if entry["type"] == "tool_call":
             print("Checking", entry["tool"], file=sys.stderr, flush=True)
 
+    if gene is not None:
+        print("Reading installed annotations", file=sys.stderr, flush=True)
+        args["transcripts"], args["fasta"], args["assembly"], args["annotation"] = installed_locus(gene, species)
     result = run_research_panel(**args, event_callback=progress)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return {"completed": 0, "interrupted": 75}.get(result["status"], 1)

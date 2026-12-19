@@ -9,6 +9,24 @@ independent reviews. Choose it when those checks are required.
 
 ## Prepare the inputs
 
+If you already installed human or mouse references with `modal-aso setup`,
+use the local gene symbol. No JSON file is needed. The first lookup reads
+the local annotation and can take a few seconds. Each run saves the exact
+transcript catalog as `transcripts.json` in the new run directory.
+
+```bash
+modal-aso research --gene "$GENE_SYMBOL" --species human \
+  --output-dir /path/to/new-run "$REQUEST"
+```
+
+The lookup requires one unambiguous local gene record and versioned
+transcripts. It never substitutes a different release from a remote service.
+The request must still state the intended change, constraints, number of
+entries, length and chemistry. Use the optional `--vcf` argument for a
+supplied substitution.
+
+### Supply your own references
+
 Use a local, indexed genomic FASTA and a JSON object keyed by transcript
 accession. Each transcript record must include `gene`, `chrom`, `strand` and
 `exons`. The following example uses an artificial chromosome.
@@ -64,11 +82,28 @@ directory. The original request and saved proposals may contain sensitive data.
   the model's reasoning and limitations. The table lists each interval,
   transcript, strand and sequence allele. A split site has separate blocks
   and no single start and end. Blocks are in ascending genomic order on both
-  strands. `delivery/delivery.json` contains file hashes and paths
-  relative to the delivery folder so the two files can move together.
+  strands. If the whole site lies inside one intron, the controller also
+  records the preceding exon and first and last intron positions. Count
+  from 1 immediately after the last exonic base in transcript order. On
+  the minus strand, that count increases as genomic coordinates decrease.
+  `delivery/delivery.json` contains file hashes and paths
+  relative to the delivery folder so the files can move together.
+* `delivery/evidence.json` records the catalog comparison, the accessions
+  containing each exact set of binding blocks as a continuous segment of
+  mature RNA, and any predictions captured in the current process. Zero
+  mature matches can be expected for an intronic site. These counts do not
+  describe precursor RNA exposure, expression or other binding locations.
+
+When the request names two to eight transcripts in the catalog, the
+controller compares exon boundaries in RNA order. The comparison includes
+terminal exons. An unversioned accession must match just one version in the
+catalog. The compact comparison is omitted if any product has more than
+24 differing intervals. The model can still inspect the supplied annotation.
 
 The checks cover rank order, distinct sequences, length, a literal chemistry
-quote and exact complementarity to the declared binding blocks. Split sites
+quote and exact complementarity to the declared binding blocks. For a
+multi-part chemistry, keep the whole specification together, for example
+as a single clause after `chemistry:`. Split sites
 must be contiguous on the named spliced transcript. For a continuous site,
 the check uses genomic sequence within the transcript span and allows introns.
 It does not establish that an unannotated RNA product exists. A match on the
@@ -124,3 +159,36 @@ and digests of the arguments and results. The host is responsible for keeping
 the original analysis files. A tool returning text does not prove its
 calculations were correct. Both the CLI and the library use the same
 [review limits](llm-providers.md#common-settings).
+
+## Check a splice prediction
+
+When a registered tool calls `evaluate_splice_shifts_on_tiles` in the same
+process and context, research mode records the returned site data before
+the tool abbreviates its response. It never runs another prediction for
+the report. The CLI readers alone do not run a predictor. Calculations
+in separate processes or custom scripts require separate evidence.
+
+Match the rank in the report to the table. The report lists all recorded
+evaluations for the exact chromosome, interval and strand. A split site
+cannot match a single genomic interval. Each call identifies its predictor,
+transcript, reference scope and two simulations in order. A different
+genome path is labeled unverified. A matching span alone cannot establish
+that the prediction used the requested allele. Check the underlying input
+files for variant-dependent claims.
+
+Positions are the actual centers of prediction windows. The report compares
+them with annotated boundaries in the prediction transcript, which may differ
+from the binding transcript. It identifies transcript ends, exact exon edges
+and adjacent intronic bases. The controller never shifts a window or assigns
+the overall score for a candidate to a different site. Missing site scores
+remain blank in the evidence and appear as dashes in the report.
+
+The paired change is the change in the geometric mean of the two boundary
+scores. It is a model prediction. Each reported value is displayed with up
+to four significant digits. A dash denotes missing evidence. A numerical
+zero is shown only when recorded as zero. The site coordinates, window
+radii, original field names, full numerical precision and any reason for
+skipping the row are in `evidence.json`. The run and row numbers refer to
+observed calls and the original one-based input order. The file includes
+SHA-256 digests of the input row list and returned JSON object. Compare
+them with `aso_agents.artifact_io.json_sha256` on the parsed values.

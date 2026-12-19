@@ -154,20 +154,26 @@ def skipped(index, name, reason, status="skipped_invalid_input"):
     }
 
 
+def tile_coordinates(row):
+    """Normalize a tool input or output to chromosome, BED endpoints and strand."""
+    if not isinstance(row, dict):
+        raise ValueError("Each row must be a JSON object.")
+    chrom = _field(row, ("chrom", "chromosome", "seq_region_name"), _text)
+    start = int(_field(row, ("start", "chromstart"), _coordinate))
+    end = int(_field(row, ("end", "chromend"), _coordinate))
+    strand = _field(row, ("strand",), _strand)
+    if end <= start:
+        raise ValueError("End must be greater than start.")
+    return chrom, start, end, strand
+
+
 def prepare_rows(rows):
     """Split before model loading. Indices always refer to the original input."""
     valid, rejected = [], []
     for index, row in enumerate(rows, 1):
         name = _name(row)
         try:
-            if not isinstance(row, dict):
-                raise ValueError("Each row must be a JSON object.")
-            chrom = _field(row, ("chrom", "chromosome", "seq_region_name"), _text)
-            start = int(_field(row, ("start", "chromstart"), _coordinate))
-            end = int(_field(row, ("end", "chromend"), _coordinate))
-            strand = _field(row, ("strand",), _strand)
-            if end <= start:
-                raise ValueError("End must be greater than start.")
+            chrom, start, end, strand = tile_coordinates(row)
             length = _sequence_length(row, end - start)
             valid.append(Tile(index, name, chrom, start, end, strand, length))
         except ValueError as exc:

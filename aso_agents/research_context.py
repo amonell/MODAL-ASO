@@ -1,0 +1,127 @@
+"""Describe the exact annotation used for a product or binding interval."""
+from collections import defaultdict
+import re
+
+from .research_reference import contiguous_on_transcript
+
+
+def requested_transcripts(request, reference):
+    """Resolve only verbatim accessions or unique, unversioned stems in the catalog."""
+    by_name = defaultdict(set)
+    for name in reference.catalog:
+        by_name[name].add(name)
+        by_name[re.sub(r"\.\d+$", "", name)].add(name)
+    result = []
+    for match in re.finditer(r"[\w-]+(?:\.\d+)?", request):
+        names = by_name.get(match.group(), set())
+        if len(names) == 1:
+            name, = names
+            if name not in result:
+                result.append(name)
+    return result
+
+
+def product_context(request, reference):
+    """Compact exact exon differences, with orientation and terminal positions.
+
+    The model still chooses the comparison and evaluates the evidence. A
+    different exon boundary does not by itself establish a different function.
+    """
+    names = requested_transcripts(request, reference)
+    if not 2 <= len(names) <= 8:
+        return {}
+    products = {name: reference.catalog[name].exons for name in names}
+    shared = set.intersection(*(set(exons) for exons in products.values()))
+    differences = {}
+    for name, exons in products.items():
+        other = [[i, left, right] for i, (left, right) in enumerate(exons, 1)
+                 if (left, right) not in shared]
+        if len(other) > 24:
+            return {}  # Do not silently truncate a comparison.
+        differences[name] = {"exon_count": len(exons), "other_exons": other}
+    return {"shared_exact_exons": len(shared),
+            "other_exons_format": ["ordinal_in_RNA_order", "start1", "end1"],
+            "products": differences}
+
+
+def product_report(context):
+    if not context:
+        return ""
+    lines = [
+        "## Transcripts named in the request",
+        "",
+        f"The supplied annotations share {context['shared_exact_exons']} exact exon intervals. "
+        "These are all the remaining intervals, including differences at transcript ends. "
+        "Exon numbers follow RNA order. Genomic endpoints are one-based and inclusive.",
+        "",
+        "| Transcript | Exons | Intervals that differ (exon number and genomic span) |",
+        "|---|---:|---|",
+    ]
+    for name, product in context["products"].items():
+        spans = ", ".join(f"{n} ({a}–{b})" for n, a, b in product["other_exons"])
+        lines.append(f"| {name} | {product['exon_count']} | {spans or 'None'} |")
+    return "\n".join(lines) + "\n\n"
+
+
+def binding_context(row, reference):
+    """Compare declared blocks only, without scanning for other occurrences."""
+    blocks = [(b["start1"], b["end1"]) for b in row["blocks"]]
+    names = []
+    for name, tx in reference.catalog.items():
+        if contiguous_on_transcript(tx, blocks):
+            names.append(name)
+    return {"rank": row["rank"], "transcript_id": row["transcript_id"],
+            "intron": intron_location(row, reference),
+            "mature_transcripts_with_exact_blocks": names,
+            "catalog_size": len(reference.catalog)}
+
+
+def intron_location(row, reference):
+    """Number bases from 1 within an annotated intron, in transcript order."""
+    if len(row["blocks"]) != 1:
+        return None
+    block, = row["blocks"]
+    left, right = block["start1"], block["end1"]
+    exons = reference.catalog[row["transcript_id"]].exons
+    for number, (previous, following) in enumerate(zip(exons, exons[1:]), 1):
+        if reference.strand == "+" and previous[1] < left <= right < following[0]:
+            anchor = previous[1]
+            first, last = left - anchor, right - anchor
+        elif reference.strand == "-" and following[1] < left <= right < previous[0]:
+            anchor = previous[0]
+            first, last = anchor - right, anchor - left
+        else:
+            continue
+        return {"after_exon": number, "last_exonic_base1": anchor, "first1": first, "last1": last}
+    return None
+
+
+def boundary_context(reference, name, point, kind):
+    """Compare a recorded window center with a known transcript. Never move the center."""
+    if (not isinstance(point, dict) or type(point.get("position")) is not int
+            or point.get("strand", reference.strand) != reference.strand
+            or point.get("chrom", reference.chrom) != reference.chrom
+            or not isinstance(name, str)):
+        return None
+    if name not in reference.catalog:
+        candidates = [k for k in reference.catalog if re.sub(r"\.\d+$", "", k) == name]
+        if len(candidates) != 1:
+            return None
+        name, = candidates
+    exons = reference.catalog[name].exons
+    # An acceptor precedes an exon in RNA order. A donor follows it.
+    acceptor = kind == "acceptor"
+    toward_left = acceptor == (reference.strand == "+")
+    offset = -1 if toward_left else 1
+    for i, exon in enumerate(exons, 1):
+        edge = exon[0 if toward_left else 1]
+        terminal = i == (1 if acceptor else len(exons))
+        distance = (point["position"] - edge) * offset
+        if distance == 0:
+            match = "transcript end" if terminal else "exon edge"
+        elif distance == 1 and not terminal:
+            match = "adjacent intronic base"
+        else:
+            continue
+        return {"transcript_id": name, "exon": i, "base1": edge, "match": match}
+    return {"transcript_id": name, "match": "other"}

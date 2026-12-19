@@ -95,7 +95,7 @@ def test_correct_after_check_preserves_failed_draft_and_uses_registered_tools(
     second = json.loads((dest / "proposal-002.json").read_text())
     assert second["sha256"] == result["proposal_sha256"]
     copied = json.loads((dest / "delivery/delivery.json").read_text())
-    for field in ("table", "report"):
+    for field in ("table", "report", "evidence"):
         assert not Path(copied[field]).is_absolute()
         assert file_sha256(dest / "delivery" / copied[field]) == result[field + "_sha256"]
     assert second["checks"][1]["coordinate_basis"] == "annotated_junction"
@@ -161,6 +161,33 @@ def test_literal_but_unrelated_numbers_are_rejected(inputs):
         assert "panel size" in str(check_panel(request, reference, draft)[0])
         draft["length_quote"] = "7"
         assert "unit" in str(check_panel(request, reference, draft)[0])
+
+
+@pytest.mark.parametrize("clause", ["ASOs (X, Y)", "oligonucleotides (X, Y)", "chemistry: X, Y"])
+def test_complete_chemistry_in_explicit_clause(inputs, clause):
+    request = f"Select two 4-base entries for the test. Use {clause}."
+    with open_reference(**inputs) as (reference, _):
+        for incomplete in ["X", "Y", "the", "ASOs", "4", "est"]:
+            errors, _ = check_panel(request, reference, dict(proposal(), chemistry=incomplete))
+            assert "chemistry" in str(errors)
+        assert not check_panel(request, reference, dict(proposal(), chemistry="X, Y"))[0]
+
+
+def test_intron_offsets_come_from_catalog(inputs, tmp_path, monkeypatch):
+    draft = proposal()
+    draft["entries"][0] = entry(1, "TACA", [(5, 8)])
+    wrong = deepcopy(draft)
+    wrong["entries"][0]["site"] = "Intron 1, 0–4 nt after the exon"
+    script(monkeypatch, [call("inspect_transcripts", {}, 1)], submit(wrong, 2), submit(draft, 3))
+    dest = tmp_path / "intronic"
+    result = run_research_panel(REQUEST, output_dir=dest, **inputs)
+    assert result["status"] == "completed"
+    assert "without a base range" in (dest / "proposal-001.json").read_text()
+    assert "Bases 1–4 of the intron after exon 1" in Path(result["report"]).read_text()
+    a, b = list(csv.DictReader(Path(result["table"]).open()))
+    assert a["last_exonic_base_1based"] == a["intron_last_1based"] == "4"
+    assert a["intron_first_1based"] == "1"
+    assert not b["intron_first_1based"]
 
 
 def test_clarification_alone_cannot_substitute_for_tool_use(monkeypatch, inputs, tmp_path):
@@ -232,6 +259,65 @@ def test_cli_local_tools_and_no_success_from_free_text(tmp_path, monkeypatch, in
     script(monkeypatch, [{"type": "message", "content": [{"type": "output_text", "text": "Done"}]}])
     assert cli.main(["research", *args, "--output-dir", str(tmp_path / "free"), REQUEST]) == 1
     assert json.loads(capsys.readouterr().out)["status"] == "unresolved"
+
+
+@pytest.fixture
+def installed(tmp_path, inputs, monkeypatch):
+    from types import SimpleNamespace
+    import importlib
+    from aso_agents import species_config
+    transcript_chooser_agent = importlib.import_module("aso_agents.transcript_chooser_agent")
+    path = tmp_path / "synthetic.gtf"
+    attrs = 'gene_id "GENE.1"; gene_name "TEST";'
+    tx = attrs + ' transcript_id "TEST.2";'
+    path.write_text(
+        f'chrZ\texample\tgene\t1\t12\t.\t+\t.\t{attrs}\n'
+        f'chrZ\texample\ttranscript\t1\t12\t.\t+\t.\t{tx}\n'
+        f'chrZ\texample\texon\t1\t4\t.\t+\t.\t{tx}\n'
+        f'chrZ\texample\texon\t9\t12\t.\t+\t.\t{tx}\n')
+    cfg = SimpleNamespace(gtf_path=path, ensembl_species="example", ensembl_assembly="TestBuild",
+                          ucsc_build="test", genome_fasta=inputs["fasta"])
+    for module in (species_config, transcript_chooser_agent):
+        monkeypatch.setattr(module, "get_species_config", lambda _: cfg)
+    return path
+
+
+def test_cli_reads_and_preserves_exact_installed_annotation(tmp_path, installed, monkeypatch, capsys):
+    dest = tmp_path / "record"
+    script(monkeypatch, [call("inspect_transcripts", {}, 1)], submit(proposal(), 2))
+    assert cli.main(["research", "--gene", "test", "--species", "human", "--output-dir", str(dest), REQUEST]) == 0
+    catalog = dest / "transcripts.json"
+    assert json.loads(catalog.read_text()) == CATALOG
+    request = json.loads((dest / "request.json").read_text())
+    assert request["sources"]["catalog_sha256"] == file_sha256(catalog)
+    result = json.loads(capsys.readouterr().out)
+    info = dest / "delivery" / result["evidence"]
+    assert file_sha256(info) == result["evidence_sha256"]
+    saved = json.loads(info.read_text())
+    assert saved["reference"]["annotation"] == installed.name
+    assert saved["binding_blocks"][1]["mature_transcripts_with_exact_blocks"] == ["TEST.2"]
+    assert saved["splice_predictions"]["runs"] == []
+
+
+@pytest.mark.parametrize("problem", ["unknown", "unversioned", "ambiguous"])
+def test_incomplete_installed_reference_is_checked_before_provider(tmp_path, installed, monkeypatch, problem):
+    if problem == "ambiguous":
+        installed.write_text(installed.read_text() + installed.read_text().replace("GENE.1", "OTHER.1"))
+    if problem == "unversioned":
+        installed.write_text(installed.read_text().replace("TEST.2", "TEST"))
+    seen = script(monkeypatch)
+    dest = tmp_path / "missing"
+    assert cli.main(["research", "--gene", "UNKNOWN" if problem == "unknown" else "TEST", "--species", "mouse",
+                     "--output-dir", str(dest), REQUEST]) == 1
+    assert not seen and not dest.exists()
+
+
+@pytest.mark.parametrize("source", [["--gene", "Test"], ["--gene", "Test", "--species", "human", "--fasta", "x"],
+                                    ["--transcripts", "x"], ["--transcripts", "x", "--gene", "Test"]])
+def test_incompatible_reference_arguments_stop_locally(tmp_path, source):
+    with pytest.raises(SystemExit) as err:
+        cli.main(["research", *source, "--output-dir", str(tmp_path / "unused"), REQUEST])
+    assert err.value.code == 2
 
 
 def test_never_publish_from_parallel_batch_or_without_inspection(inputs, monkeypatch, tmp_path):

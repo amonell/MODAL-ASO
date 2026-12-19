@@ -257,6 +257,25 @@ def test_mixed_inputs_flow_through_both_backends_without_rank_shifts(tmp_path, m
     assert result["results"][3]["splice_eval_status"] == "skipped_reference_unavailable"
 
 
+@pytest.mark.parametrize("backend", ["splicetransformer", "openspliceai"])
+def test_research_captures_raw_backend_without_changing_it(tmp_path, monkeypatch, backend):
+    from aso_agents.research_evidence import capture_predictions, trace_intervals
+    from aso_agents.artifact_io import json_sha256
+    fake_models(tmp_path, monkeypatch, lambda _: {
+        "results": [{"id": "tile_1", "metrics": {"deletion": {"pair": 0.0}}}]})
+    data = [row(seq="AAAA")]
+    with capture_predictions(tmp_path / "tiles.json") as calls:
+        result = evaluate(tmp_path, monkeypatch, backend, data, allow_fixture=True)
+    entry = {"rank": 1, "chrom": "chr8", "target_strand": "+", "allele": "reference",
+             "blocks": [{"start1": 2001, "end1": 2004}]}
+    evidence = trace_intervals([entry], calls)
+    run, = evidence["runs"]
+    assert run["result_digest"] == json_sha256(result)
+    assert run["tiles_digest"] == json_sha256(data)
+    assert run["method"]["predictor"].lower().startswith(backend)
+    assert evidence["ranked"][0]["observations"][0]["row"] == 1
+
+
 @pytest.mark.parametrize("ids", [["tile_1", "tile_1"], ["tile_3"], [None]])
 def test_duplicate_unknown_or_absent_response_ids_are_not_matched_by_position(
     tmp_path, monkeypatch, ids

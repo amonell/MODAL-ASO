@@ -3,10 +3,13 @@ from copy import deepcopy
 from math import isfinite
 
 
-METRICS = (
+SITE_METRICS = (
     'delta_acceptor_deletion', 'delta_acceptor_replacement',
     'delta_donor_deletion', 'delta_donor_replacement',
     'delta_inclusion_deletion', 'delta_inclusion_replacement',
+)
+METRICS = (
+    *SITE_METRICS,
     'delta_deletion', 'delta_replacement',
     'primary_delta_deletion', 'primary_delta_replacement',
     'selected_delta_deletion', 'selected_delta_replacement',
