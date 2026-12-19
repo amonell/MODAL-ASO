@@ -1,4 +1,4 @@
-"""Stop unplanned model work without turning a partial review into a verdict."""
+"""Bound model and local work without turning a partial review into a verdict."""
 from contextlib import ExitStack, contextmanager
 from contextvars import ContextVar
 from math import isfinite
@@ -15,8 +15,9 @@ IDLE = "ASO_REVIEW_IDLE_SECONDS"
 RUN_TURNS = "ASO_RUN_MAX_CALLS"
 RUN_SECONDS = "ASO_RUN_MAX_SECONDS"
 RUN_IDLE = "ASO_RUN_IDLE_SECONDS"
+TILING_ROWS = "ASO_RUN_MAX_AUTO_TILES"
 REASONS = frozenset({"review_call_limit", "review_time_limit", "run_call_limit", "run_time_limit",
-                     "repeated_controller_action"})
+                     "repeated_controller_action", "automatic_tiling_size"})
 _active = ContextVar("active_model_review", default=None)
 _run = ContextVar("active_model_run", default=None)
 
@@ -43,6 +44,7 @@ class ReviewWindow:
         self.max_calls = _positive(self.turns_key, calls, int, env)
         self.max_seconds = _positive(self.time_key, seconds, float, env)
         self.idle_seconds = min(self.max_seconds, _positive(idle, 300, float, env))
+        self.max_auto_tiles = _positive(TILING_ROWS, 10_000, int, env) if pipeline else None
         self.lock = Lock()
         self.started = None
         self.suspended = None
@@ -135,6 +137,30 @@ def before_model_request():
 def check_wait():
     """Keep the original deadline while waiting for a slot or a cooldown."""
     _admit(0)
+
+
+def local_seconds():
+    """Share the active deadline with long-running tools, including on resume.
+
+    A resumed run can begin with local work before the first model request.
+    Standalone scientific functions outside a run or review keep their own
+    policy. Checking time never spends a model request.
+    """
+    remaining = None
+    for window in _windows():
+        with window.lock:
+            now = monotonic()
+            if window.started is None:
+                window.started = now
+            window.check_locked(0, now)
+            left = window.max_seconds - (now - window.started)
+            remaining = left if remaining is None else min(remaining, left)
+    return remaining
+
+
+def automatic_tile_limit():
+    window = _run.get()
+    return window.max_auto_tiles if window is not None else None
 
 
 def remaining_wait(seconds):

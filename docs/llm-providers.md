@@ -101,7 +101,8 @@ A [paused hosted tool turn](https://platform.claude.com/docs/en/build-with-claud
 | `OPENROUTER_MAX_OUTPUT_TOKENS` | Optional maximum for one reply including reasoning. For DeepSeek only explicit operator limits apply. |
 | `OPENROUTER_TIMEOUT_SECONDS` | Optional SDK timeout in seconds. Standalone DeepSeek calls outside the pipeline and guarded reviews have no default read deadline. |
 | `ASO_RUN_MAX_CALLS` | Positive integer. A pipeline invocation can start 160 model requests by default, including retries and parallel workers. |
-| `ASO_RUN_MAX_SECONDS` | Positive seconds. By default the pipeline stops starting requests after 2,700 active seconds from the first model request. Time between controller passes, including time spent answering the CLI's questions, is excluded. |
+| `ASO_RUN_MAX_SECONDS` | Positive seconds. The pipeline starts its clock at the first model request, steric tiling step or splice calculation. It stops starting requests after 2,700 active seconds by default. Time between controller passes, including time spent answering the CLI's questions, is excluded. |
+| `ASO_RUN_MAX_AUTO_TILES` | Positive integer. Pause for review before a steric search that includes automatically derived regions exceeds 10,000 possible starts by default. |
 | `ASO_RUN_IDLE_SECONDS` | Positive seconds of network inactivity allowed during a pipeline request. Defaults to 300. |
 | `ASO_REVIEW_MAX_CALLS` | Positive integer. Each automatic shortlist and safeguard review can start 64 model requests by default. Research mode allows 128. |
 | `ASO_REVIEW_MAX_SECONDS` | Positive seconds from the first model request. New calls stop after 1,200 seconds by default, or 2,700 in research mode. |
@@ -112,6 +113,30 @@ The CLI and GUI share these controls on OpenRouter and direct Claude.
 The whole pipeline and each automatic review have separate allowances. A
 request must fit both. The shortest applicable network timeout wins.
 The standalone `research` command uses the review settings only.
+
+### Long local calculations
+
+Before starting any steric tiling groups, the controller checks the BED
+files it will actually use. It counts the possible starting positions for
+each interval and chemistry, before filtering. Overlapping regions may
+reduce the number of distinct entries. If the plan includes automatically
+selected regions and exceeds the review threshold, the controller pauses
+with `automatic_tiling_size`. It leaves every interval and group intact.
+This size check does not apply to a wholly user-specified set of intervals.
+
+Review the BED files under `artifacts/design/tiling/*.runtime/inputs/`.
+To change the scope, start a request that specifies the intended intervals.
+To keep the whole plan, set `ASO_RUN_MAX_AUTO_TILES` to the displayed count
+or higher and resume the saved run. Choose the active time allowance
+separately. A pause before the search produces no predictions.
+
+The same clock also covers local work when resuming without a new model
+request. The controller checks time while waiting for the splice GPU,
+between prediction rows and while reading tiling results. External steric
+tiling and splice helper processes stop when the remaining time expires.
+An in-process calculation can finish its current row before pausing. A
+partial table cannot satisfy a completed search. Restarting a paused
+local stage may repeat work since its last checkpoint.
 
 Within a controller pass, three identical calls to a state-bound tool
 that return the same value without any change to the saved state trigger

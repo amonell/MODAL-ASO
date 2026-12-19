@@ -83,6 +83,7 @@ def configuration_preview(settings, base=None):
             "Reasoning effort": config.reasoning_effort_override or "Existing per-agent CLI reasoning settings",
             "Network timeout (seconds)": timeout,
             "Pipeline limits": f"{allowance.max_calls} requests, {allowance.max_seconds:g} active seconds",
+            "Automatic search size": f"{allowance.max_auto_tiles:,} possible steric tiles before review",
             "Automatic review limits": (f"{stage.max_calls} requests per review, {stage.max_seconds:g} seconds, "
                                         f"{min(stage.idle_seconds, timeout):g} seconds of network inactivity"),
             "SDK retries": 0,

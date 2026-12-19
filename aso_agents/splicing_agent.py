@@ -6,7 +6,7 @@ from .gpu_resources import splice_resource_limited
 from .transcript_chooser_agent import get_transcript_structure
 import os
 import re
-import subprocess
+from .local_work import local_seconds, run_local
 import shutil
 import sys
 import tempfile
@@ -300,7 +300,7 @@ def _call_openspliceai(payload: Dict[str, Any]) -> Dict[str, Any]:
         if OPENSPLICEAI_CONDA_ENV:
             helper_env = os.environ.copy()
             helper_env.pop("PYTHONPATH", None)
-        proc = subprocess.run(cmd, capture_output=True, text=True, env=helper_env)
+        proc = run_local(cmd, env=helper_env)
         if proc.returncode != 0:
             stderr = proc.stderr.strip()
             stdout = proc.stdout.strip()
@@ -381,6 +381,7 @@ def _evaluate_with_openspliceai(
     contexts: List[Dict[str, Any]] = []
 
     for tile in valid:
+        local_seconds()
         idx, chrom, start0, end_bp = tile.index, tile.chrom, tile.start, tile.end
         length = tile.length
         offset = start0 + 1
@@ -1388,6 +1389,7 @@ def evaluate_splice_shifts_on_tiles(
     # exons_genomic order and intervals
     ex_g: List[Dict[str, int]] = tx.get("exons_genomic") or []
     for n, tile in enumerate(_tqdm(valid, desc="SpliceTransformer: evaluating ASOs", unit="ASO"), start=1):
+        local_seconds()
         if n == 1 or n % 10 == 0 or n == total_rows:
             _log_progress(f"SpliceTransformer progress: {n}/{total_rows} ASOs", stdout=False)
         idx, chrom, start0, end_bp = tile.index, tile.chrom, tile.start, tile.end
@@ -1677,6 +1679,7 @@ def evaluate_splice_shifts_on_tiles(
 
         results.append(result_entry)
 
+    local_seconds()
     _log_progress("SpliceTransformer evaluation complete.")
 
     primary_acceptor = None

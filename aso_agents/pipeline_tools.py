@@ -48941,7 +48941,9 @@ def tool_run_steric_tiling(
             details={"run_dir": run_dir},
         )
 
+    from .local_work import check_automatic_tiling, local_seconds, run_local
     from .preservation_window import plan_conflicts, record_warnings
+    local_seconds()
     window_conflicts = plan_conflicts(
         structured_goal, _steric_jobs_requiring_splice_router(final_payload, structured_goal),
         scope_job=_goal_for_routing_job, effective_plan=_effective_routing_splice_site_plan,
@@ -48984,6 +48986,7 @@ def tool_run_steric_tiling(
     final_payload["tiling_config"] = emitted.get("summary") if isinstance(emitted.get("summary"), dict) else {}
     structured_goal["tiling_config"] = deepcopy(final_payload.get("tiling_config") or {})
 
+    check_automatic_tiling(structured_goal, tiling_group_configs)
     target_gene_symbol = str(structured_goal.get("gene_symbol") or "").strip() or None
     species_hint = str(structured_goal.get("species") or "").strip() or None
     group_results: List[Dict[str, Any]] = []
@@ -48991,6 +48994,7 @@ def tool_run_steric_tiling(
     group_log_paths: List[str] = []
 
     for group_entry in tiling_group_configs:
+        local_seconds()
         tiling_config = group_entry.get("config") if isinstance(group_entry.get("config"), dict) else {}
         group_id = str(group_entry.get("group_id") or f"chemistry_{len(group_results) + 1}").strip()
         refresh_runtime_path()
@@ -49027,15 +49031,7 @@ def tool_run_steric_tiling(
         started = time.time()
         subprocess_env = os.environ.copy()
         subprocess_env["PATH"] = refresh_runtime_path() or subprocess_env.get("PATH") or ""
-        proc = subprocess.run(
-            snakemake_cmd,
-            shell=True,
-            cwd=str(_repo_root()),
-            capture_output=True,
-            text=True,
-            check=False,
-            env=subprocess_env,
-        )
+        proc = run_local(snakemake_cmd, shell=True, cwd=str(_repo_root()), env=subprocess_env)
         elapsed = round(time.time() - started, 3)
         result = {
             "returncode": proc.returncode,
@@ -50862,6 +50858,8 @@ def tool_run_splice_eval(
     steric_jobs = _get_design_jobs(final_payload, "steric")
     eligible_jobs = _steric_jobs_requiring_splice_eval(final_payload, structured_goal)
     if eligible_jobs:
+        from .review_limits import local_seconds
+        local_seconds()
         _clear_steric_uniqueness_outputs(
             run_dir=run_dir,
             structured_goal=structured_goal,
