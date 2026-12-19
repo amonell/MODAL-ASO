@@ -285,9 +285,11 @@ def _comparison_entries(entries):
         selected = view.pop('review_facts')
         if entry.get('evidence_review'):
             from .shortlist_comparison_context import comparison_context
-            selected, coverage = comparison_context(entry['facts'], selected)
+            selected, coverage, changes = comparison_context(entry['facts'], selected)
             if coverage:
                 view['comparison_context'] = coverage
+            if changes:
+                view['site_changes'] = changes
         view['facts'] = selected
         # The normalized overview can itself repeat thousands of contexts.
         # Their original scientific facts were included in the source pages.
@@ -300,6 +302,7 @@ def _comparison_entries(entries):
 def _paging_scope(entries, ids=None):
     records = [{'candidate_id': ids[index] if ids is not None else entry['id'],
         **({'comparison_context': entry['comparison_context']} if entry.get('comparison_context') else {}),
+        **({'site_changes': entry['site_changes']} if entry.get('site_changes') else {}),
         **{key: entry['evidence_review'][key] for key in (
         'method', 'source_sha256', 'source_fact_count', 'source_fragment_count',
         'source_pages_reviewed', 'selected_fragment_count')}}

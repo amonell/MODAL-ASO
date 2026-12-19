@@ -199,14 +199,19 @@ def test_selected_site_and_monitored_site_retain_both_signs_and_scopes_after_pag
     before = deepcopy(item)
     view, = ev._comparison_entries([item])
     assert view["comparison_context"]["site_changes"] == "included"
-    assert {p: view["facts"][p] for p in measured} == measured
-    assert root + "other/delta_deletion" not in view["facts"]
-    assert view["facts"][monitored + "label"] == "acceptor@54"
-    assert "opposing signs" in ev.compact_packet([item])["source_page_interpretation"]
+    assert {p: view["site_changes"][p] for p in measured} == measured
+    assert root + "other/delta_deletion" not in view["site_changes"]
+    assert view["site_changes"][monitored + "label"] == "acceptor@54"
+    packet = ev.compact_packet([item])
+    assert "opposing signs" in packet["source_page_interpretation"]
+    assert packet["source_page_reviews"][0]["site_changes"] == view["site_changes"]
+    assert chosen + "prediction/values" not in view["facts"]
+    assert monitored + "delta_deletion" not in view["facts"]
     assert item == before
     item["facts"][chosen + "prediction/values"] = [0] * COMPARISON_CHARACTERS
     view, = ev._comparison_entries([item])
     assert view["comparison_context"]["site_changes"] == "see_source_pages"
+    assert "site_changes" not in view
     assert monitored + "delta_deletion" not in view["facts"]
     assert chosen + "prediction/values" not in view["facts"]
     assert view["facts"][monitored + "status"] == "pass"

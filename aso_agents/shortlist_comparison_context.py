@@ -29,7 +29,8 @@ GUIDE = (
     "comparison_context records which checks accompanied the page nominations at their original paths. "
     "Keep each selected site and each monitored site separate. A shared site can pass the configured "
     "bounds. A pass says nothing about unbounded directions or preservation of a whole transcript. "
-    "site_changes keeps the signed observations and limits beside their labels. The selected site's "
+    "site_changes lists original paths, signed observations and limits by candidate in source_page_reviews. "
+    "Use the original source paths for these facts. The selected site's "
     "two prediction values refer to deletion and replacement in order. A donor or acceptor score "
     "does not measure exon inclusion. Report opposing signs and keep missing scores unmeasured. "
     "Off_target_weighted_risk_score weights sequence matches. Only a separate expression field reports "
@@ -75,7 +76,7 @@ def comparison_context(facts, selected):
         elif field in _COUNTS and _SEARCH.fullmatch(record):
             screens.add(record)
     if not any((sites, matches, screens, limits, scans, effects, measured)):
-        return selected, {}
+        return selected, {}, {}
 
     def group(roots, fields):
         return {key: facts[key] for root in sorted(roots) for name in sorted(fields)
@@ -97,6 +98,10 @@ def comparison_context(facts, selected):
             coverage[name] = "see_source_pages"
             continue
         coverage[name] = "included"
+        if name == "site_changes":
+            # Keep the display separate. A new column would reassign the
+            # writer's citation IDs and change which cells are available.
+            continue
         for key, value in fields.items():
             result.setdefault(key, value)
-    return result, coverage
+    return result, coverage, changes if coverage.get("site_changes") == "included" else {}
