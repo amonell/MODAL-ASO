@@ -272,7 +272,7 @@ def _genomic_counts(entry, screen, prefix):
         quantities[1:], ('one mismatch', 'two mismatches', 'three mismatches')))
     series = bins[0] if len(bins) == 1 else ', '.join(bins[:-1]) + ' and ' + bins[-1]
     phrase = (f'excluding the intended site, Bowtie found {series} '
-              f'(both strands of {assembly}, no gaps or exon junctions)')
+              f'(ungapped search of both strands of {assembly}, exon junctions were not searched)')
     return phrase, [prefix+f'counts_by_mismatch/{i}' for i in range(budget+1)] + list(required)
 
 

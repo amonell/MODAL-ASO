@@ -1308,7 +1308,16 @@ def _page_large_evidence(catalog, context, directory, configuration, *, minimum_
     result = dict(catalog)
 
     def start(entry):
-        return entry_review_rounds(entry, context, directory, configuration, _call)
+        rounds = entry_review_rounds(entry, context, directory, configuration, _call)
+        replies = None
+        while True:
+            try:
+                jobs = rounds.send(replies)
+            except StopIteration as finished:
+                return finished.value
+            if len(jobs) > 1:
+                _check_wave(directory, len(jobs))
+            replies = yield jobs
 
     def completed(entry):
         nonlocal reviewed, last_update, updated_at
@@ -1766,6 +1775,10 @@ def _audit_draft(audit_parts, audit_part, entries, context, draft, directory, co
     from itertools import zip_longest
     from .shortlist_paging import audit_source_page, source_audit_requests
 
+    # Every selected source page needs an independent check of this draft.
+    # Include the minimum number of field reviews before opening new requests.
+    _check_wave(directory, len(audit_parts) + sum(
+        entry['evidence_review']['source_pages_reviewed'] for entry in entries))
     if not entries and len(audit_parts) == 1:
         return [audit_part(0, audit_parts[0])], []
 

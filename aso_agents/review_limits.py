@@ -15,7 +15,8 @@ IDLE = "ASO_REVIEW_IDLE_SECONDS"
 RUN_TURNS = "ASO_RUN_MAX_CALLS"
 RUN_SECONDS = "ASO_RUN_MAX_SECONDS"
 RUN_IDLE = "ASO_RUN_IDLE_SECONDS"
-REASONS = frozenset({"review_call_limit", "review_time_limit", "run_call_limit", "run_time_limit"})
+REASONS = frozenset({"review_call_limit", "review_time_limit", "run_call_limit", "run_time_limit",
+                     "repeated_controller_action"})
 _active = ContextVar("active_model_review", default=None)
 _run = ContextVar("active_model_run", default=None)
 

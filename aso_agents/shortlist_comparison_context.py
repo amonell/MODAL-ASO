@@ -5,6 +5,11 @@ import re
 _CONTEXT = r"/contexts/(?:0|[1-9][0-9]*)"
 _SITE = re.compile(_CONTEXT + r"(?:/(?:safeguard_report|candidate_assessment/splice_safeguards/reports"
                    r"|source_annotations/primary_targets)/(?:0|[1-9][0-9]*))?")
+_EFFECT = re.compile(_CONTEXT + r"/selected_effect_evidence/(?:0|[1-9][0-9]*)")
+_EFFECT_FIELDS = {"label", "prediction/direction", "prediction/values", "prediction/state",
+                  "prediction/expected_count", "prediction/observed_count"}
+_MEASURES = {"values", "delta_deletion", "delta_replacement", "max_abs_delta", "max_increase",
+             "max_decrease", "direction", "passes_threshold"}
 _ROW = re.compile(_CONTEXT + r"(?:/source_annotations)?")
 _SEARCH = re.compile(_CONTEXT + r"/candidate_assessment/off_target")
 _INVENTORY = re.compile(_CONTEXT + r"/(?:source_annotations/)?repeat_inventory_evidence")
@@ -24,6 +29,9 @@ GUIDE = (
     "comparison_context records which checks accompanied the page nominations at their original paths. "
     "Keep each selected site and each monitored site separate. A shared site can pass the configured "
     "bounds. A pass says nothing about unbounded directions or preservation of a whole transcript. "
+    "site_changes keeps the signed observations and limits beside their labels. The selected site's "
+    "two prediction values refer to deletion and replacement in order. A donor or acceptor score "
+    "does not measure exon inclusion. Report opposing signs and keep missing scores unmeasured. "
     "Off_target_weighted_risk_score weights sequence matches. Only a separate expression field reports "
     "expression weighting. Exact gene labels and counts of matching locations can differ. Resolve "
     "disagreements using the original records. Leave conflicting values unresolved. "
@@ -45,9 +53,14 @@ def comparison_context(facts, selected):
     from .shortlist_paging import COMPARISON_CHARACTERS
 
     sites, matches, screens = set(), {}, set()
+    effects, measured = set(), set()
     limits, scans = {}, {}
     for path, value in facts.items():
         record, _, field = path.rpartition("/")
+        if field == "label" and _EFFECT.fullmatch(record):
+            effects.add(record)
+        elif field in _MEASURES and _SITE.fullmatch(record) and not _ROW.fullmatch(record):
+            measured.add(record)
         if (field in _COVERAGE and _ROW.fullmatch(record)) or _INVENTORY.fullmatch(record):
             limits[path] = value
         elif _SCAN.fullmatch(record):
@@ -61,7 +74,7 @@ def comparison_context(facts, selected):
                 matches[path] = value
         elif field in _COUNTS and _SEARCH.fullmatch(record):
             screens.add(record)
-    if not sites and not matches and not screens and not limits and not scans:
+    if not any((sites, matches, screens, limits, scans, effects, measured)):
         return selected, {}
 
     def group(roots, fields):
@@ -69,9 +82,11 @@ def comparison_context(facts, selected):
                 if (key := root + "/" + name) in facts}
 
     matches.update(group(screens, _COUNTS))
+    changes = group(effects, _EFFECT_FIELDS)
+    changes.update(group(measured, _MEASURES | {"label", "site_label", "measurement_count", "status"}))
     result, coverage = dict(selected), {}
     for name, fields in (("site_checks", group(sites, _CHECK)), ("match_checks", matches),
-                         ("search_limits", limits), ("splice_scans", scans)):
+                         ("search_limits", limits), ("splice_scans", scans), ("site_changes", changes)):
         if not fields:
             continue
         # Never replace a nominated slice with a full value or vice versa.

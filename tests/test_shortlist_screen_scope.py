@@ -37,7 +37,8 @@ def test_complete_genomic_count_phrase_binds_every_bin_and_the_search_scope():
     assert resolve_citations(item, catalog, str, {}) == []
     assert item['tradeoff'] == (
         'Excluding the intended site, Bowtie found 0 loci with an exact match, 1 with one mismatch '
-        'and 12 with two mismatches (both strands of build17, no gaps or exon junctions).')
+        'and 12 with two mismatches (ungapped search of both strands of build17, '
+        'exon junctions were not searched).')
     sources = {p: fact_value(catalog[owner], p) for p in item['evidence_paths']}
     prefix = '/contexts/0/candidate_assessment/off_target/'
     counts = [prefix+f'counts_by_mismatch/{i}' for i in range(3)]
@@ -61,6 +62,7 @@ def test_recorded_limit_decides_which_mismatch_classes_can_be_named(limit):
     catalog = evidence_catalog([row])
     phrase, = verified_phrases(catalog, list(catalog), {}).values()
     assert '1 locus with an exact match' in phrase['text']
+    assert 'exon junctions were not searched' in phrase['text']
     for i, text in enumerate(('one mismatch', 'two mismatches', 'three mismatches'), 1):
         assert (text in phrase['text']) == (i <= limit)
     assert len(phrase['text']) < 240

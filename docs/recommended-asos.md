@@ -58,8 +58,11 @@ explanation must pass the full audit, including the original source pages.
 ## When automatic review pauses
 
 By default each automatic shortlist review can start up to 64 model requests
-in 20 minutes, measured from the first request. A batch that cannot fit pauses
-before it starts. Calls already in progress may finish and save their work.
+in 20 minutes, measured from the first request. Before a batch or source
+audit, the controller checks the minimum number of calls, allowing for
+possible reuse of saved replies. It pauses if even that estimate cannot
+fit. Each request is checked again after validating the saved replies.
+Calls already in progress may finish and save their work.
 The pause leaves the review pending. It never turns the draft into a recommendation.
 Inspect the size of the search, the latest saved step and the reason for the
 pause before resuming. A resume starts a new allowance and reuses matching
@@ -174,7 +177,13 @@ generation cap. Resuming a saved, exhausted small batch uses the next allowance.
 Individual molecule records that exceed the comparison capacity are reviewed in
 bounded source pages. Query-driven review loads these pages for finalists and
 constraint reserves; smaller records reach detailed comparison with all their
-original facts. The paging format preserves exact values, source paths,
+original facts. The comparison includes the recorded changes and limits
+for selected and monitored sites when the full group fits. This keeps the
+direction of each prediction visible even when a check passed. When the
+group is too large, the receipt points to the source pages. A passing
+check alone cannot show that a transcript was preserved.
+
+The paging format preserves exact values, source paths,
 array order and missing values; partial strings and arrays carry explicit ranges.
 Related small facts share their source prefixes. The reviewer selects source
 records for comparison without generating replacement measurements or prose

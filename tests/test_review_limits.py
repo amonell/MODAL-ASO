@@ -207,6 +207,27 @@ def test_preflight_count_and_actual_request_are_independent(monkeypatch):
         limits.check_wave(100)
 
 
+def test_single_entry_with_too_many_pages_pauses_before_first_request(monkeypatch, tmp_path):
+    from test_shortlist_page_workers import entry
+    monkeypatch.setattr("aso_agents.shortlist_paging.needs_paging", lambda *a: True)
+    monkeypatch.setattr(shortlist_review, "_call", lambda *a: pytest.fail("unexpected charge"))
+    monkeypatch.setenv(limits.TURNS, "1")
+    with limits.review_window("Source review"):
+        with pytest.raises(ProviderInterruption, match="at least"):
+            shortlist_review._page_large_evidence({"A": entry("A", 235_000)}, {}, tmp_path, {})
+        assert limits.review_usage()["model_requests"] == 0
+
+
+def test_count_all_audit_pages_before_reviewing_fields(monkeypatch, tmp_path):
+    monkeypatch.setenv(limits.TURNS, "5")
+    entries = [{"evidence_review": {"source_pages_reviewed": n}} for n in (2, 3)]
+    with limits.review_window("Source audit"):
+        with pytest.raises(ProviderInterruption, match="at least 6"):
+            shortlist_review._audit_draft(["field"], lambda *_: pytest.fail("unexpected charge"),
+                                           entries, {}, {}, tmp_path, {})
+        assert limits.review_usage()["model_requests"] == 0
+
+
 def test_parent_and_stage_check_before_spending_either_allowance(monkeypatch):
     monkeypatch.setenv(limits.RUN_TURNS, "2")
     monkeypatch.setenv(limits.TURNS, "1")

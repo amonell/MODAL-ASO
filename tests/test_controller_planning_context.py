@@ -64,6 +64,60 @@ def test_snapshot_comes_from_the_bound_state_after_tool_completion(tmp_path):
     assert not (tmp_path / "wrong.json").exists()
 
 
+def test_same_controller_call_without_progress_pauses_before_fourth_execution(tmp_path):
+    path = make_state(tmp_path)
+    calls = []
+
+    @function_tool
+    def inspect_step(state_path: str, name: str):
+        calls.append(name)
+        return {"status": "ok", "planning": {"allowed_next_tools": []}}
+
+    controller = runtime._RunController(str(path))
+    bound = controller._bind(inspect_step)
+    with pytest.raises(runtime.ProviderInterruption, match="fourth time") as exc:
+        with runtime.interruptible_turn():
+            for _ in range(4):
+                bound(name="same")
+    assert calls == ["same"] * 3
+    assert exc.value.reason == "repeated_controller_action"
+    assert runtime._provider_pause(path, exc.value)["interruption"]["kind"] == "review_pause"
+    # An explicit resume starts a new controller pass.
+    runtime._RunController(str(path))._bind(inspect_step)(name="same")
+    assert len(calls) == 4
+
+
+@pytest.mark.parametrize("change", ["reply", "state", "argument", "other tool", "external tool"])
+def test_controller_continues_when_step_changes(tmp_path, change):
+    path = make_state(tmp_path)
+    calls = []
+    controller = runtime._RunController(str(path))
+
+    @function_tool
+    def inspect_step(state_path: str, name: str):
+        calls.append(name)
+        if change == "state":
+            Path(state_path).write_text(json.dumps({"current_step": len(calls)}))
+        return {"status": "ok", "planning": {}, "n": len(calls) if change == "reply" else 0}
+
+    @function_tool
+    def other(state_path: str):
+        return {"status": "ok", "planning": {}}
+
+    @function_tool
+    def external():
+        return {"changed": True}
+
+    bound = controller._bind(inspect_step)
+    for i in range(6):
+        if i == 3 and change == "other tool":
+            controller._bind(other)()
+        if i == 3 and change == "external tool":
+            controller._bind(external)()
+        bound(name=str(i) if change == "argument" else "same")
+    assert len(calls) == 6
+
+
 def test_existing_plans_reads_finalization_and_errors_are_not_decorated(tmp_path, monkeypatch):
     path = make_state(tmp_path)
     controller = runtime._RunController(str(path))

@@ -113,6 +113,12 @@ The whole pipeline and each automatic review have separate allowances. A
 request must fit both. The shortest applicable network timeout wins.
 The standalone `research` command uses the review settings only.
 
+Within a controller pass, three identical calls to a state-bound tool
+that return the same value without any change to the saved state trigger
+a pause before the fourth identical call. A different request, result or
+state update resets this count. Check for a missing input or inconsistent
+instructions before resuming.
+
 When a limit is reached, the pipeline prints the reason and saved state path
 and exits with code 75. Check the last completed step before resuming with
 `--agentic-state-path`. An explicit resume starts a fresh allowance. Each

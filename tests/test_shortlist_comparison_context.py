@@ -179,6 +179,39 @@ def test_search_limits_and_perturbations_stay_with_their_original_context():
     assert not any("cryptic_splice_evidence/" in key for key in view["facts"])
 
 
+def test_selected_site_and_monitored_site_retain_both_signs_and_scopes_after_paging():
+    item = paged()
+    root = "/contexts/0/"
+    chosen, monitored = root + "selected_effect_evidence/0/", root + "safeguard_report/0/"
+    measured = {
+        chosen + "label": "donor@25",
+        chosen + "prediction/values": [0.0, None],
+        chosen + "prediction/state": "partial",
+        monitored + "delta_deletion": -0.013,
+        monitored + "delta_replacement": 0.01,
+        monitored + "max_decrease": None,
+        monitored + "max_increase": 0.02,
+        "/contexts/1/source_annotations/primary_targets/1/label": "donor@26",
+        "/contexts/1/source_annotations/primary_targets/1/delta_replacement": 0.04,
+    }
+    item["facts"].update(measured)
+    item["facts"][root + "other/delta_deletion"] = 0.30
+    before = deepcopy(item)
+    view, = ev._comparison_entries([item])
+    assert view["comparison_context"]["site_changes"] == "included"
+    assert {p: view["facts"][p] for p in measured} == measured
+    assert root + "other/delta_deletion" not in view["facts"]
+    assert view["facts"][monitored + "label"] == "acceptor@54"
+    assert "opposing signs" in ev.compact_packet([item])["source_page_interpretation"]
+    assert item == before
+    item["facts"][chosen + "prediction/values"] = [0] * COMPARISON_CHARACTERS
+    view, = ev._comparison_entries([item])
+    assert view["comparison_context"]["site_changes"] == "see_source_pages"
+    assert monitored + "delta_deletion" not in view["facts"]
+    assert chosen + "prediction/values" not in view["facts"]
+    assert view["facts"][monitored + "status"] == "pass"
+
+
 def test_comparison_context_is_part_of_the_review_receipt():
     from pathlib import Path
     from aso_agents import shortlist_review
