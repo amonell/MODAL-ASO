@@ -7,7 +7,7 @@ import pytest
 from aso_agents.research_context import binding_context, product_context, product_report, requested_transcripts
 from aso_agents.research_context import boundary_context, intron_location, junction_report
 from aso_agents.research_evidence import capture_predictions, observe_predictions, prediction_report, trace_intervals
-from aso_agents.research_evidence import coverage_report
+from aso_agents.research_evidence import coverage_report, lead_junction_report
 from aso_agents.research_reference import ResearchReference
 
 
@@ -187,6 +187,53 @@ def test_no_projection_of_summary_numbers_or_mismatched_evidence(problem):
 
 def test_report_without_a_predictor_says_so():
     assert "No in-process splice predictions" in prediction_report(trace_intervals([], []))
+
+
+def test_lead_boundary_summary_is_transcript_rank_and_metric_specific():
+    ref = catalog()
+    row = intervals((8, 11))
+    inputs, result = score()
+    coverage = [binding_context(row, ref, product_context("A.1 and B.5", ref))]
+    with capture_predictions("genome.fa") as observed:
+        observe_predictions(inputs, result)
+        # The second call evaluated only a pair, not the individual junctions.
+        other = deepcopy(result)
+        site = other["results"][0]["splice_site_deltas"][0]
+        site.update(delta_donor_replacement=None, delta_acceptor_deletion=None, delta_inclusion_deletion=0.03)
+        observe_predictions(inputs, other)
+        # An unscored record carries old numeric fields that must never be reused.
+        site.update(evaluation_status="outside_evaluated_window", delta_donor_replacement=0.2)
+        observe_predictions(inputs, other)
+        result["results"][0]["splice_site_deltas"][0]["donor"]["position"] = 15
+        observe_predictions(inputs, result)
+    evidence = trace_intervals([row], observed, reference=ref)
+    report = lead_junction_report(coverage, evidence)
+    assert "is 3 bp from the exon 2 donor (at the edge in call 1 and one base into the intron in call 4)" in report
+    assert "covers the exon 2 acceptor (at the edge in calls 1, 4)" in report
+    assert report.split("* B.5.")[1].count("no site-specific value recorded") == 2
+    assert "call 2" not in report and "call 3" not in report
+    evidence["ranked"][0]["rank"] = 2
+    assert lead_junction_report(coverage, evidence).count("no site-specific value recorded") == 4
+    assert lead_junction_report([], evidence) == ""
+    simple = lead_junction_report(coverage, trace_intervals([row], []))
+    assert "Call numbers" not in simple and "3 bp" in simple
+
+
+@pytest.mark.parametrize("strand", ["+", "-"])
+def test_intronic_summary_checks_both_ends_even_when_nearest_edges_are_in_one_exon(strand):
+    ref = catalog(strand)
+    entry = intervals((15, 16))
+    context = binding_context(entry, ref, product_context("A.1 and B.5", ref))
+    summary = lead_junction_report([context], trace_intervals([entry], []))
+    side = "acceptor" if strand == "+" else "donor"
+    nearest = context["junction_edges"]["B.5"][side]
+    assert nearest["nearest"][0]["base1"] == 8
+    assert context["flanking_edges"]["B.5"][side] == {
+        "base1": 30, "exon": 3 if strand == "+" else 1, "distance_bp": 14}
+    assert "14 bp from" in summary.split("* B.5.")[1]
+    assert "3 bp from" in summary.split("* A.1.")[1].split("* B.5.")[0]
+    for row in [intervals((13, 17)), intervals((13, 14), (19, 20)), intervals((8, 14))]:
+        assert binding_context(row, ref)["flanking_edges"] == {}
 
 
 @pytest.mark.parametrize("strand,exon,edge,first,last", [("+", 1, 3, 1, 3), ("-", 3, 8, 2, 4)])

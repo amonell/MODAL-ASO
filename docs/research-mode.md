@@ -211,6 +211,22 @@ site the intervening genomic region is excluded from the binding blocks.
 These distances do not measure changes in splicing, the extent of a protein
 binding site or the effects of an intervention on other RNA products.
 
+For rank one, the report checks both ends of the intron if the entire site
+falls in one intron. These can differ from the nearest edges in the table.
+For other sites it uses the nearest internal donor and acceptor. It lists
+which calls returned an individual change at each boundary on that
+exact transcript. It distinguishes
+windows centered on the exon edge from windows centered on the adjacent
+intronic base. A combined score for a pair, a score for another transcript,
+or a score for the opposite boundary cannot supply a missing value.
+
+When calling `evaluate_splice_shifts_on_tiles`, each item in an explicit
+`splice_sites_json` list must specify both an acceptor and a donor, each
+with a positive one-based position. An empty list or a malformed item
+returns an error before inference. The caller can correct the input.
+Omitting the argument permits the default exon selection. A row-level
+summary from that fallback cannot establish which named sites were scored.
+
 Positions are the actual centers of prediction windows. The report compares
 them with annotated boundaries in the prediction transcript, which may differ
 from the binding transcript. It identifies transcript ends, exact exon edges

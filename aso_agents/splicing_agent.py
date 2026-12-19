@@ -15,7 +15,7 @@ from Bio.Seq import Seq
 from pyfaidx import Fasta  # type: ignore
 from .species_config import get_species_config, normalize_species, try_normalize_species
 from .cryptic_splice_evidence import annotation_sites, paired_evidence
-from .splice_inputs import account_rows, prepare_rows, skipped
+from .splice_inputs import account_rows, explicit_sites, prepare_rows, skipped
 from .research_evidence import observe_predictions
 from .splice_measurement_windows import delta_metrics, separate_measurement_windows
 from .splice_prediction_records import numeric_prediction
@@ -879,9 +879,10 @@ def evaluate_splice_shifts_on_tiles(
       - pad: default window radius (bp) when splice_sites_json is absent (default 50)
       - motif: replacement motif used for equal-length substitution (default 'AAA')
       - splice_sites_json: JSON payload describing splice acceptor/donor sites to score. Accepts either
-        a list of site dicts or an object with a "sites" list. Each site should include "acceptor"
+        a nonempty list of site dicts or an object with a "sites" list. Each site must include "acceptor"
         and "donor" objects with genomic coordinates (position/start/end) and may optionally specify
-        per-site window via "window_bp".
+        per-site window via "window_bp". Omit the argument to use the default exon selection.
+        A malformed explicit list returns an error without evaluating any rows.
       - site_window_bp: override default window radius (bp) when per-site window metadata is missing
 
     Output JSON:
@@ -1045,23 +1046,14 @@ def evaluate_splice_shifts_on_tiles(
 
     default_site_window = max(0, int(site_window_bp if site_window_bp is not None else pad or 50))
 
-    parsed_sites: List[Dict[str, Any]] = []
-    if splice_sites_json:
+    parsed_sites = []
+    if splice_sites_json is not None:
         try:
-            sites_payload = json.loads(splice_sites_json)
-        except Exception as e:
-            return {"error": f"splice_sites_json is not valid JSON: {e}"}
-
-        def _as_site_list(payload: Any) -> List[Dict[str, Any]]:
-            if isinstance(payload, list):
-                return [p for p in payload if isinstance(p, dict)]
-            if isinstance(payload, dict):
-                if isinstance(payload.get("sites"), list):
-                    return [p for p in payload["sites"] if isinstance(p, dict)]
-                return [payload]
-            return []
-
-        parsed_sites = _as_site_list(sites_payload)
+            parsed_sites = explicit_sites(json.loads(splice_sites_json))
+        except (TypeError, json.JSONDecodeError) as exc:
+            return {"error": f"splice_sites_json is not valid JSON: {exc}"}
+        except ValueError as exc:
+            return {"error": str(exc)}
 
     tx_chrom = tx.get("seq_region_name")
     strand_char_tx = '+' if strand_val == 1 else '-'
@@ -1083,36 +1075,8 @@ def evaluate_splice_shifts_on_tiles(
                 return str(val)
         return None
 
-    def _extract_position(info: Dict[str, Any]) -> Optional[int]:
-        if not isinstance(info, dict):
-            return None
-        for key in ("position", "pos", "coordinate", "bp"):
-            if key in info:
-                c = _safe_int(info.get(key))
-                if c is not None:
-                    return c
-        start_v = _safe_int(info.get("start"))
-        end_v = _safe_int(info.get("end"))
-        if start_v is not None and end_v is not None:
-            return int(round((start_v + end_v) / 2))
-        if start_v is not None:
-            return start_v
-        if end_v is not None:
-            return end_v
-        return None
-
     normalized_sites: List[Dict[str, Any]] = []
-    for idx_site, site in enumerate(parsed_sites, start=1):
-        if not isinstance(site, dict):
-            continue
-        acceptor_raw = site.get("acceptor") or site.get("acceptor_site")
-        donor_raw = site.get("donor") or site.get("donor_site")
-        if not (isinstance(acceptor_raw, dict) and isinstance(donor_raw, dict)):
-            continue
-        acc_pos = _extract_position(acceptor_raw)
-        don_pos = _extract_position(donor_raw)
-        if acc_pos is None or don_pos is None:
-            continue
+    for idx_site, (site, acceptor_raw, donor_raw, acc_pos, don_pos) in enumerate(parsed_sites, start=1):
         win_acc = _extract_window(acceptor_raw)
         win_don = _extract_window(donor_raw)
         combined_window = max(

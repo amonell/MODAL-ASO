@@ -91,6 +91,8 @@ def binding_context(row, reference, context=None):
     products = dict.fromkeys([row["transcript_id"], *(context or {}).get("products", {})])
     return {"rank": row["rank"], "transcript_id": row["transcript_id"],
             "junction_edges": {name: _junction_edges(reference.catalog[name], blocks) for name in products},
+            "flanking_edges": {name: edges for name in products
+                               if (edges := intron_edges(reference.catalog[name], blocks))},
             "intron": intron_location(row, reference),
             "mature_transcripts_with_exact_blocks": names,
             "catalog_size": len(reference.catalog)}
@@ -125,24 +127,34 @@ def junction_report(coverage):
     return "\n".join(lines) + "\n\n"
 
 
-def intron_location(row, reference):
-    """Number bases from 1 within an annotated intron, in transcript order."""
-    if len(row["blocks"]) != 1:
+def intron_edges(tx, blocks):
+    """The two edges of the same intron need not be the two nearest edges."""
+    if len(blocks) != 1:
         return None
-    block, = row["blocks"]
-    left, right = block["start1"], block["end1"]
-    exons = reference.catalog[row["transcript_id"]].exons
+    (left, right), = blocks
+    exons = tx.exons
     for number, (previous, following) in enumerate(zip(exons, exons[1:]), 1):
-        if reference.strand == "+" and previous[1] < left <= right < following[0]:
-            anchor = previous[1]
-            first, last = left - anchor, right - anchor
-        elif reference.strand == "-" and following[1] < left <= right < previous[0]:
-            anchor = previous[0]
-            first, last = anchor - right, anchor - left
+        if tx.strand == "+" and previous[1] < left <= right < following[0]:
+            donor, acceptor = previous[1], following[0]
+        elif tx.strand == "-" and following[1] < left <= right < previous[0]:
+            donor, acceptor = previous[0], following[1]
         else:
             continue
-        return {"after_exon": number, "last_exonic_base1": anchor, "first1": first, "last1": last}
+        return {"donor": {"exon": number, "base1": donor, "distance_bp": min(abs(x - donor) for x in (left, right))},
+                "acceptor": {"exon": number + 1, "base1": acceptor,
+                             "distance_bp": min(abs(x - acceptor) for x in (left, right))}}
     return None
+
+
+def intron_location(row, reference):
+    """Number bases from 1 within an annotated intron, in transcript order."""
+    blocks = [(b["start1"], b["end1"]) for b in row["blocks"]]
+    edges = intron_edges(reference.catalog[row["transcript_id"]], blocks)
+    if not edges:
+        return None
+    donor = edges["donor"]
+    return {"after_exon": donor["exon"], "last_exonic_base1": donor["base1"],
+            "first1": donor["distance_bp"], "last1": donor["distance_bp"] + blocks[0][1] - blocks[0][0]}
 
 
 def boundary_context(reference, name, point, kind):

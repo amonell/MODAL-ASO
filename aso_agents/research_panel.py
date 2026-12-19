@@ -8,7 +8,7 @@ from jsonschema import Draft7Validator
 
 from .artifact_io import atomic_text, file_sha256, write_json
 from .research_context import binding_context, intron_location, junction_report, product_report
-from .research_evidence import coverage_report, prediction_report, trace_intervals
+from .research_evidence import coverage_report, lead_junction_report, prediction_report, trace_intervals
 
 
 def _object(**fields):
@@ -219,6 +219,7 @@ def publish(directory, draft, reference, proofs, *, context=None, observations=(
             names = item["mature_transcripts_with_exact_blocks"]
             handle.write(f"* Rank {item['rank']} · {len(names)} of {item['catalog_size']} transcripts\n")
         handle.write("\n" + prediction_report(predictions))
+        handle.write(lead_junction_report(coverage, predictions))
         handle.write(junction_report(coverage))
         handle.write("## Checks performed\n\n"
                      f"Each sequence matches the stated strand and binding blocks in {reference.assembly} "
