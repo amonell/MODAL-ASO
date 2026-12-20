@@ -43,8 +43,10 @@ from the exon edge itself. Avoid restating numeric coordinates and offsets.
 
 Locate resources using the supplied guide, registered tools and environment.
 Never search the entire filesystem. Group related calculations into a few
-reproducible tool calls. Print only the evidence
-you need. Reuse evidence instead of repeating a search. Check the lead's mechanism
+reproducible tool calls. Batch inputs to programs that load a large index.
+Retain input identifiers and verify that every expected result was returned.
+Treat a timeout or interrupted calculation as missing evidence. Print only
+the evidence you need. Reuse results. Check the lead's mechanism
 and preservation claim separately. If the evidence is limited, say exactly what
 the data support and what remains unknown. No unsupported activity claims,
 model scores, citations or clinical recommendations. Never invent a result to fill
@@ -54,8 +56,11 @@ When ready, call submit_research_panel ALONE. This is how you deliver the report
 and table. The host records the proposal, checks the submitted physical coordinates,
 and writes the files for you. Do not write a second table or report. Use the table
 fields for the rationale for each rank. Aim for 100 words on the decision and
-100 on limitations. Give the most important evidence first. The host prints
-the submitted coordinates and any captured site scores in separate tables.
+100 on limitations. Give the most important evidence first. State what you
+checked for each requested outcome, including what must stay unchanged.
+Use a concrete observation for each conclusion. If a comparison is missing,
+name it and limit the claim. The host also prints the submitted coordinates
+and any captured site scores.
 If you ran a splice predictor, expect one check of your first choice before
 publication. Check each claim against the recorded observations and submit again.
 If a check fails, correct only supported errors
@@ -206,6 +211,13 @@ def _investigate(request, reference, sources, tools, directory, guide, model, ca
                 value.get("error") or value.get("status") in ("error", "failed")))
             calls.append({"tool": event["tool"], "arguments_sha256": json_sha256(event["arguments"]),
                           "result_sha256": json_sha256(str(value)), "returned": returned})
+            if isinstance(value, dict) and value.get("error") in (
+                    "analysis_timeout", "previous_timeout", "repeated_process_launch", "unbounded_directory_search"):
+                calls[-1]["reason"] = value["error"]
+                if value["error"] == "analysis_timeout" and any(
+                        item.get("reason") == "analysis_timeout" for item in calls[:-1]):
+                    interrupt("analysis_timeout", "Two calculations timed out. Inspect the saved calls "
+                              "before resuming. Partial results are not evidence.")
         if callback:
             callback(event)
 

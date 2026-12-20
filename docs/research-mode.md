@@ -177,6 +177,25 @@ literal recursive searches from the filesystem root. A rejected search
 returns a request to use a narrower path. This catches common expensive
 mistakes. Continue to isolate tools and enforce a time limit in the host.
 
+Starting a program that loads an index for every input can take much
+longer than submitting the inputs together. Research mode looks for
+common subprocess calls inside loops. It warns before the first attempt
+when it recognizes an indexed command or a literal loop of at least 32
+items. The check does not execute or rewrite the code. Small explicit
+loops of up to four items pass. If separate invocations are necessary,
+the tool can accept the same bounded calculation on a second submission.
+
+For a tool with a `code` argument, the host can report a local calculation
+timeout with `{"error": "analysis_timeout"}`, a matching interruption, or
+`subprocess.TimeoutExpired`. The host must terminate its child processes
+and isolate incomplete files. The controller records the timeout, discards
+the partial reply and refuses to send that exact code to that tool again.
+The model can reduce the work or report the missing result. A second
+calculation timeout across tools pauses the run with reason
+`analysis_timeout`. Check `tool_calls` in `result.json` for each failed
+attempt. The run and provider limits still apply throughout recovery.
+An interrupted model call never counts as a local calculation timeout.
+
 When an in-process splice prediction was attempted, the first valid
 proposal receives one check of the evidence for its top entry, provided
 another submission remains. The model sees which nearby boundaries have

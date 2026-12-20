@@ -1,12 +1,17 @@
 """Cheap checks for avoidable stalls in registered analysis tools.
 
-This is a performance guard for obvious literal directory traversals. The
-host still owns the sandbox, process deadlines and resource limits.
+The host still owns the sandbox, process deadlines and resource limits.
 """
 import ast
 from functools import wraps
+from hashlib import sha256
 import inspect
 import posixpath
+import subprocess
+from threading import Lock
+
+from .provider_recovery import ProviderInterruption, interruptible_turn, propagate_worker_interruptions
+from .review_limits import local_seconds
 
 
 def _literal(node):
@@ -77,22 +82,150 @@ def root_traversal(code):
     return False
 
 
+def _loop_size(expr):
+    if isinstance(expr, (ast.List, ast.Tuple, ast.Set)):
+        if not any(isinstance(x, ast.Starred) for x in expr.elts):
+            return len(expr.elts)
+    if isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name) and expr.func.id == "range":
+        if 1 <= len(expr.args) <= 3 and all(isinstance(a, ast.Constant) and type(a.value) is int for a in expr.args):
+            try:
+                return len(range(*(a.value for a in expr.args)))
+            except (ValueError, OverflowError):
+                pass
+    return None
+
+
+def _indexed_command(call, assignments):
+    """Recognize an index argument or a program that typically loads a large index."""
+    def resolve(expr):
+        return assignments.get(expr.id, expr) if isinstance(expr, ast.Name) else expr
+
+    command = resolve(_arg(call, "args"))
+    if isinstance(command, (ast.List, ast.Tuple)) and command.elts:
+        program = _literal(resolve(command.elts[0]))
+        flags = [_literal(x) for x in command.elts[1:]]
+    else:
+        if isinstance(command, ast.JoinedStr):
+            command = command.values[0] if command.values else None
+        words = _literal(command).split()
+        if not words:
+            return False
+        program, *flags = words
+    return (posixpath.basename(program) in {"bowtie", "bowtie2", "bwa", "minimap2", "blastn"}
+            or any(flag.partition("=")[0] in {"-x", "--index", "-db", "--db", "--database"} for flag in flags))
+
+
+def repeated_launch(code):
+    """Find common subprocess calls inside data loops, including simple wrappers.
+
+    This is an advisory check, not a complexity estimate. Never execute submitted
+    code or assume a nonliteral loop bound. Small explicit batches are allowed.
+    """
+    if not isinstance(code, str) or "subprocess" not in code or "for" not in code:
+        return False
+    try:
+        tree = ast.parse(code)
+    except (RecursionError, SyntaxError, ValueError):
+        return False
+    modules, commands = set(), set()
+    launchers = {"run", "Popen", "call", "check_call", "check_output"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules.update(a.asname or a.name for a in node.names if a.name == "subprocess")
+        if isinstance(node, ast.ImportFrom) and node.module == "subprocess" and not node.level:
+            commands.update(a.asname or a.name for a in node.names if a.name in launchers)
+
+    def launches(call):
+        fn = call.func
+        if isinstance(fn, ast.Name):
+            return fn.id in commands
+        return (isinstance(fn, ast.Attribute) and fn.attr in launchers
+                and isinstance(fn.value, ast.Name) and fn.value.id in modules)
+
+    assignments = {target.id: n.value for n in tree.body if isinstance(n, ast.Assign)
+                   for target in n.targets if isinstance(target, ast.Name)}
+    # A one-level helper may contain the process call while its caller loops.
+    helpers = {n.name: [c for c in ast.walk(n) if isinstance(c, ast.Call) and launches(c)]
+               for n in tree.body if isinstance(n, ast.FunctionDef)}
+    for loop in ast.walk(tree):
+        if isinstance(loop, (ast.For, ast.AsyncFor)):
+            sizes = [_loop_size(loop.iter)]
+            body = ast.Module(body=loop.body, type_ignores=[])
+        elif isinstance(loop, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            sizes = [_loop_size(g.iter) for g in loop.generators]
+            body = loop.value if isinstance(loop, ast.DictComp) else loop.elt
+        else:
+            continue
+        if all(n is not None and n <= 4 for n in sizes):
+            continue
+        many = any(n is not None and n >= 32 for n in sizes)
+        for call in ast.walk(body):
+            if not isinstance(call, ast.Call):
+                continue
+            processes = [call] if launches(call) else helpers.get(getattr(call.func, "id", None), [])
+            if not processes or not (many or any(_indexed_command(c, assignments) for c in processes)):
+                continue
+            args = [*call.args, *(k.value for k in call.keywords if k.arg in ("args", "input"))]
+            if any(isinstance(x, ast.Name) for expr in args for x in ast.walk(expr)):
+                return True
+    return False
+
+
 def scoped_analysis(tool):
-    """Keep the original tool schema and decline only literal full-tree walks."""
+    """Preserve the tool schema. Give a costly loop one chance to be batched."""
     if not callable(tool) or not getattr(tool, "_is_tool", False):
         return tool
     signature = inspect.signature(tool)
     if "code" not in signature.parameters:
         return tool
+    warned = set()
+    timed_out = set()
+    lock = Lock()
 
     @wraps(tool)
     def run(*args, **kwargs):
         call = signature.bind_partial(*args, **kwargs)
-        if root_traversal(call.arguments.get("code")):
+        code = call.arguments.get("code")
+        digest = sha256(code.encode("utf-8", errors="surrogatepass")).digest() if isinstance(code, str) else None
+        with lock:
+            if digest is not None and digest in timed_out:
+                return {"error": "previous_timeout",
+                        "details": "This calculation timed out earlier and did not run again. "
+                                   "Reduce the work or report the missing result."}
+        if root_traversal(code):
             return {"error": "unbounded_directory_search",
                     "details": "This calculation did not run. Use the tool guide, installed paths "
                                "or environment variables to locate the resource. Search only the "
                                "relevant subdirectory. Avoid recursive searches from /."}
-        return tool(*args, **kwargs)
+        if repeated_launch(code):
+            with lock:
+                if digest not in warned:
+                    warned.add(digest)
+                    return {"error": "repeated_process_launch",
+                            "details": "This calculation did not run. It appears to start an external program "
+                                       "inside a loop. Repeated startup can exceed the time limit. Where possible, "
+                                       "batch the inputs into one call and retain a result for each input. "
+                                       "If separate calls are necessary and bounded, resubmit the same code once."}
+        local_seconds()
+        try:
+            with interruptible_turn():
+                value = tool(*args, **kwargs)
+        except ProviderInterruption as exc:
+            if exc.reason != "analysis_timeout" or exc.pause_batch:
+                propagate_worker_interruptions([exc])
+        except subprocess.TimeoutExpired:
+            pass  # Neither partial stdout nor the command belongs in a reply.
+        else:
+            if not isinstance(value, dict) or value.get("error") != "analysis_timeout":
+                local_seconds()
+                return value
+        local_seconds()
+        with lock:
+            if digest is not None:
+                timed_out.add(digest)
+        return {"error": "analysis_timeout",
+                "details": "The calculation timed out. Discard partial results. Do not repeat the same code. "
+                           "Reduce the work, batch repeated calls, or report the missing evidence. "
+                           "A second timeout will pause this run."}
 
     return run

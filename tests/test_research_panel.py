@@ -3,6 +3,7 @@ import csv
 from copy import deepcopy
 import json
 from pathlib import Path
+import subprocess
 
 from pyfaidx import Fasta
 import pytest
@@ -67,6 +68,75 @@ def script(monkeypatch, *messages):
 
 def submit(draft, number):
     return [call("submit_research_panel", draft, number)]
+
+
+@pytest.mark.parametrize("provider", ["openrouter", "anthropic"])
+@pytest.mark.parametrize("signal", ["host", "process", "result"])
+def test_timed_out_calculation_yields_no_evidence_and_cannot_be_repeated(
+        provider, signal, monkeypatch, inputs, tmp_path):
+    monkeypatch.setenv("ASO_LLM_PROVIDER", provider)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fake")
+    invoked = []
+
+    @function_tool
+    def calculate(code):
+        invoked.append(code)
+        if code == "short":
+            return "ok"
+        if signal == "host":
+            interrupt("analysis_timeout", "private text")
+        if signal == "process":
+            raise subprocess.TimeoutExpired("private text", 10, output=b"partial")
+        return {"error": "analysis_timeout", "details": "private text"}
+
+    seen = script(monkeypatch, [call("calculate", {"code": "slow"}, 1)],
+                  [call("calculate", {"code": "slow"}, 2)], submit(proposal(), 3),
+                  [call("calculate", {"code": "short"}, 4)], submit(proposal(), 5))
+    result = run_research_panel(REQUEST, tools=[calculate], output_dir=tmp_path / "audit", **inputs)
+    assert result["status"] == "completed" and invoked == ["slow", "short"]
+    assert "private text" not in json.dumps(seen)
+    assert "analysis_timeout" in seen[1]["input"][-1]["output"]
+    assert "not run" in seen[2]["input"][-1]["output"]
+    assert "inspect" in seen[3]["input"][-1]["output"]
+    assert [c["returned"] for c in result["tool_calls"]] == [False, False, True]
+    assert [c.get("reason") for c in result["tool_calls"]] == [
+        "analysis_timeout", "previous_timeout", None]
+    assert json.loads((tmp_path / "audit/result.json").read_text()) == result
+
+
+def test_second_timeout_across_tools_stops_even_inside_one_batch(monkeypatch, inputs, tmp_path):
+    invoked = []
+
+    @function_tool
+    def one(code):
+        invoked.append(code)
+        interrupt("analysis_timeout", "first")
+
+    @function_tool
+    def two(code):
+        invoked.append(code)
+        raise subprocess.TimeoutExpired("second", 5)
+
+    seen = script(monkeypatch, [call("one", {"code": "A"}, 1), call("two", {"code": "B"}, 2),
+                                call("one", {"code": "C"}, 3)])
+    result = run_research_panel(REQUEST, tools=[one, two], output_dir=tmp_path / "audit", **inputs)
+    assert result["status"] == "interrupted" and result["reason"] == "analysis_timeout"
+    assert invoked == ["A", "B"] and len(seen) == 1
+    assert [r["reason"] for r in result["tool_calls"]] == ["analysis_timeout"] * 2
+    assert not (tmp_path / "audit/delivery").exists()
+
+
+@pytest.mark.parametrize("reason,batch", [("transport", False), ("run_time_limit", False),
+                                           ("analysis_timeout", True)])
+def test_other_stops_are_immediate_in_a_calculation(reason, batch, monkeypatch, inputs, tmp_path):
+    @function_tool
+    def calculate(code):
+        interrupt(reason, "Paused", pause_batch=batch)
+
+    seen = script(monkeypatch, [call("calculate", {"code": "A"}, 1)])
+    result = run_research_panel(REQUEST, tools=[calculate], output_dir=tmp_path / "audit", **inputs)
+    assert result["status"] == "interrupted" and result["reason"] == reason and len(seen) == 1
+    assert not result["tool_calls"]
 
 
 @pytest.mark.parametrize("provider", ["openrouter", "anthropic"])
