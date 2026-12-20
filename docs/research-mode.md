@@ -200,8 +200,10 @@ predictor. Use the target RNA strand for the input row. SpliceTransformer
 computes changes on the transcript strand. Its raw output row also retains
 the submitted strand, which can differ if the input describes the oligo.
 OpenSpliceAI uses the submitted row strand to orient the input. The evidence
-file retains both fields. When the prediction is on the opposite strand, it
-cannot support that ranked interval. Inconsistent site coordinates are
+file retains both fields. The report gives the input row number within each
+call. If the row and predictor use different strands, the report names both
+and states which one matched the ranked target RNA. It excludes predictions
+made on the strand opposite the ranked target RNA. Inconsistent site coordinates are
 flagged and excluded from the displayed scores. A split site
 cannot match a single genomic interval. Each call identifies its predictor,
 transcript, reference scope and two simulations in order. A different
@@ -233,6 +235,14 @@ exact transcript. It distinguishes
 windows centered on the exon edge from windows centered on the adjacent
 intronic base. A combined score for a pair, a score for another transcript,
 or a score for the opposite boundary cannot supply a missing value.
+
+For the first choice, the text also shows the site change for each recorded
+window at a boundary, in the simulation order printed above the table. The
+call and row numbers point to the exact span and method. A dash marks a
+missing value. If a boundary has more than four observations, the text gives
+the count and directs you to the complete table. No value is selected as
+representative. The report cannot establish preservation of a whole RNA
+product from evidence about individual boundaries.
 
 When calling `evaluate_splice_shifts_on_tiles`, each item in an explicit
 `splice_sites_json` list must specify both an acceptor and a donor, each

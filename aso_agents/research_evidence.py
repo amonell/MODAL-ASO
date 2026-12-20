@@ -159,13 +159,20 @@ def _change(site, kind):
     return " / ".join("—" if v is None else f"{v:+.4g}" if v else "0" for v in values)
 
 
-def _position(site, kind):
+def _window(site, kind):
     point = site[kind]
     if not isinstance(point, dict) or type(point.get("position")) is not int:
         return "—"
     name = str(point["position"])
     if type(point.get("window_bp")) is int:
         name += f" ±{point['window_bp']}"
+    return name
+
+
+def _position(site, kind):
+    name = _window(site, kind)
+    if name == "—":
+        return name
     check = site.get("annotation", {}).get(kind)
     if check and check.get("exon"):
         name += f" (exon {check['exon']}, {check['match']})"
@@ -198,9 +205,9 @@ def _edge_values(items, transcript, kind, edge):
             yield item, site, annotation["match"]
 
 
-def _edge_calls(items, transcript, kind, edge):
+def _edge_calls(records):
     recorded = {}
-    for item, _, match in _edge_values(items, transcript, kind, edge):
+    for item, _, match in records:
         recorded.setdefault(item["call"], set()).add(match)
     direct = [str(k) for k, v in recorded.items() if "exon edge" in v]
     adjacent = [str(k) for k, v in recorded.items() if "adjacent intronic base" in v]
@@ -211,6 +218,18 @@ def _edge_calls(items, transcript, kind, edge):
         observations.append("one base into the intron in " + ("call " if len(adjacent) == 1 else "calls ")
                             + ", ".join(adjacent))
     return " and ".join(observations) or "no site-specific value recorded"
+
+
+def _edge_changes(records, kind, runs):
+    """Summarize every observation of an edge or point to the full table."""
+    if len(records) > 4:
+        return f" All {len(records)} {kind} records are in the prediction table."
+    changes = []
+    for item, site, _ in records:
+        call = item["call"]
+        changes.append(f"    * Call {call}, row {item['row']}, {runs[call]['reference']}. "
+                       f"Predicted {kind} changes at {_window(site, kind)} bp were {_change(site, kind)}.")
+    return "\n" + "\n".join(changes) if changes else ""
 
 
 def _lead_edges(lead):
@@ -253,19 +272,27 @@ def lead_junction_report(coverage, evidence):
         return ""
     items = next((x["observations"] for x in evidence["ranked"] if x["rank"] == 1), [])
     lines = ["## What did we check for the first choice?", ""]
+    runs = {r["call"]: r for r in evidence["runs"]}
     by_transcript = {name: [] for name in lead["junction_edges"]}
     for transcript, kind, edge in _lead_edges(lead):
         distance = edge["distance_bp"]
         where = "covers" if not distance else f"is {distance:,} bp from"
         text = f"The binding site {where} the exon {edge['exon']} {kind}"
-        if evidence["runs"]:
-            text += f" ({_edge_calls(items, transcript, kind, edge)})"
-        by_transcript[transcript].append(text + ".")
+        records = list(_edge_values(items, transcript, kind, edge)) if runs else []
+        if runs:
+            text += f" ({_edge_calls(records)})"
+        by_transcript[transcript].append(text + "." + _edge_changes(records, kind, runs))
     for transcript, details in by_transcript.items():
-        lines.append(f"* {transcript}. " + (" ".join(details) or "This transcript has no annotated splice junctions."))
+        if any("\n" in detail for detail in details):
+            lines.append(f"* {transcript}.")
+            lines.extend(f"  * {detail}" for detail in details)
+        else:
+            lines.append(f"* {transcript}. " + (" ".join(details) or "This transcript has no annotated splice junctions."))
     lines.append("")
     if evidence["runs"]:
-        lines.append("Call numbers refer to the preceding prediction table. "
+        lines.append("Call numbers and input rows refer to the preceding prediction table. "
+                     "Each pair of changes follows the simulation order shown for that call. "
+                     "A dash means no recorded value. Zero is a numerical result. "
                      "Only a donor or acceptor change recorded on that transcript counts here. "
                      "A missing change value leaves that boundary untested in this comparison.")
         lines.append("")
@@ -273,6 +300,23 @@ def lead_junction_report(coverage, evidence):
                  "For other sites they use the nearest internal donor and acceptor. "
                  "They do not establish whether normal splicing or RNA abundance is preserved.")
     return "\n".join(lines) + "\n\n"
+
+
+def _strand_notes(matches):
+    """Group only equal orientation pairs. Preserve exact row numbers in the table."""
+    groups = {}
+    for item in matches:
+        original, strand = item["input_strand"], item["prediction_strand"]
+        if original != strand:
+            groups.setdefault((original, strand), set()).add(item["row"])
+    labels = {"+": "plus (+)", "-": "minus (-)"}
+    notes = []
+    for (original, strand), rows in sorted(groups.items()):
+        ids = ", ".join(str(i) for i in sorted(rows))
+        start = f"Input row {ids} lists" if len(rows) == 1 else f"Input rows {ids} list"
+        notes.append(f" {start} the {labels[original]} strand. The predictor used the {labels[strand]} "
+                     "strand, matching the ranked target RNA.")
+    return "".join(notes)
 
 
 def prediction_report(evidence):
@@ -296,39 +340,41 @@ def prediction_report(evidence):
         "Compare scores only after checking the transcript, reference, span and site windows.",
         "",
     ])
-    used = {item["call"] for row in evidence["ranked"] for item in row["observations"]}
-    different = {item["call"] for row in evidence["ranked"] for item in row["observations"]
-                 if item.get("prediction_strand") != item.get("input_strand")}
+    used = {}
+    for row in evidence["ranked"]:
+        for item in row["observations"]:
+            used.setdefault(item["call"], []).append(item)
     for run in evidence["runs"]:
         if run["call"] not in used:
             continue
         method = run["method"]
         a, b = method["labels"]
         settings = method["settings"]
-        note = (" The submitted strand differs from the strand used for prediction. "
-                "See both in the evidence file." if run["call"] in different else "")
+        note = _strand_notes(used[run["call"]])
         lines.append(f"* Call {run['call']} · {method['predictor'] or 'Unknown predictor'} · "
                      f"{run['transcript'] or 'unspecified transcript'} · {run['reference']}. "
                      f"{a} / {b}." + (f" {settings}." if settings else "") + note)
-    lines.extend(["", "| Rank | Call | Span | Acceptor | Donor | Δ acceptor | Δ donor | Δ pair | Status |",
-                  "|---:|---:|---|---|---|---|---|---|---|"])
+    lines.extend(["", "| Rank | Call | Row | Span | Acceptor | Donor | Δ acceptor | Δ donor | Δ pair | Status |",
+                  "|---:|---:|---:|---|---|---|---|---|---|---|"])
     for row in evidence["ranked"]:
         rank = row["rank"]
         if not row["observations"]:
-            lines.append(f"| {rank} | — | — | — | — | — | — | — | {row['reason']} |")
+            reason = ("prediction records exist only for the opposite strand"
+                      if row.get("opposite_strand_calls") else row["reason"])
+            lines.append(f"| {rank} | — | — | — | — | — | — | — | — | {reason} |")
         for item in row["observations"]:
             call = item["call"]
             span = item.get("evaluation_span")
             bounds = f"{span[0]}–{span[1]}" if span else "—"
             if not item["sites"]:
                 reason = item["reason"] if item["reason"] in {"interval mismatch", "no site results"} else "no site scores"
-                lines.append(f"| {rank} | {call} | {bounds} | — | — | — | — | — | {reason} |")
+                lines.append(f"| {rank} | {call} | {item['row']} | {bounds} | — | — | — | — | — | {reason} |")
             for site in item["sites"]:
                 reason = "scored" if site["scores"] else {
                     "outside_evaluated_window": "outside window",
                     "site coordinates disagree": "site coordinates disagree",
                 }.get(site["status"], "unscored")
-                lines.append(f"| {rank} | {call} | {bounds} | {_position(site, 'acceptor')} | {_position(site, 'donor')} "
+                lines.append(f"| {rank} | {call} | {item['row']} | {bounds} | {_position(site, 'acceptor')} | {_position(site, 'donor')} "
                              f"| {_change(site, 'acceptor')} | {_change(site, 'donor')} "
                              f"| {_change(site, 'inclusion')} | {reason} |")
     return "\n".join([*lines, "", "Positions are one-based. The [evidence file](evidence.json) "

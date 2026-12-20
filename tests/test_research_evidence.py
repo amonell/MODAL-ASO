@@ -304,14 +304,89 @@ def test_prediction_uses_recorded_model_orientation_not_the_oligo_field(strand, 
     good = trace_intervals([entry], observations)
     match, = good["ranked"][0]["observations"]
     assert match["input_strand"] == other and match["prediction_strand"] == strand
-    assert "submitted strand differs" in prediction_report(good)
+    report = prediction_report(good)
+    signs = {"+": "plus (+)", "-": "minus (-)"}
+    assert f"Input row 1 lists the {signs[other]} strand." in report
+    assert f"The predictor used the {signs[strand]} strand, matching the ranked target RNA." in report
+    assert "submitted strand differs" not in report
     assert "1 of 1" in coverage_report(good)
     wrong = trace_intervals([dict(entry, target_strand=other)], observations)
-    assert "opposite strand" in prediction_report(wrong)
+    assert "prediction records exist only for the opposite strand" in prediction_report(wrong)
+    assert "matching the ranked target RNA" not in prediction_report(wrong)
     assert "0 of 1" in coverage_report(wrong)
     with capture_predictions("genome.fa") as unknown:
         observe_predictions(inputs, result)
     assert "0 of 1" in coverage_report(trace_intervals([entry], unknown))
+
+
+def test_strand_message_is_specific_to_the_input_row_and_call():
+    inputs, result = score()
+    second = dict(inputs[0], strand="-")
+    result["results"].append(dict(result["results"][0], row_index=2, strand="-"))
+    with capture_predictions("genome.fa") as observations:
+        observe_predictions([*inputs, second], result, prediction_strand="+")
+        observe_predictions([*inputs, second], result)
+    evidence = trace_intervals([intervals((8, 11))], observations)
+    report = prediction_report(evidence)
+    line, = [x for x in report.splitlines() if "matching the ranked target RNA" in x]
+    assert "Call 1 " in line and "Input row 2 lists the minus (-) strand." in line
+    assert "Input row 1" not in line
+    assert "Call 2 " in report
+    assert "| Rank | Call | Row | Span |" in report
+    assert "| 1 | 1 | 2 |" in report and "| 1 | 2 | 2 |" not in report
+
+
+def test_first_choice_prose_keeps_distinct_windows_and_marks_missing_measurements():
+    ref = catalog()
+    row = intervals((8, 11))
+    inputs, result = score()
+    with capture_predictions("genome.fa") as observations:
+        observe_predictions(inputs, result)
+        other = deepcopy(result)
+        other["ref_fasta"] = "unknown.fa"
+        other["results"][0]["splice_site_deltas"][0]["donor"]["window_bp"] = 8
+        observe_predictions(inputs, other)
+    ev = trace_intervals([row], observations, reference=ref)
+    before = deepcopy(ev)
+    report = lead_junction_report([binding_context(row, ref)], ev)
+    assert "Call 1, row 1, supplied genome. Predicted donor changes at 14 ±2" in report
+    assert "Call 2, row 1, other genome (unverified). Predicted donor changes at 14 ±8" in report
+    assert report.count("— / -0.004") == report.count("0 / —") == 2
+    assert "— / —" not in report
+    assert "A dash means no recorded value" in report
+    assert "No prediction" not in report
+    assert ev == before
+
+
+def test_multiple_input_rows_can_share_a_prediction_strand():
+    inputs, result = score()
+    inputs.append(deepcopy(inputs[0]))
+    result["results"].append(dict(result["results"][0], row_index=2))
+    with capture_predictions("genome.fa") as observations:
+        observe_predictions(inputs, result, prediction_strand="-")
+    entry = dict(intervals((8, 11)), target_strand="-")
+    split = dict(intervals((8, 9), (10, 11)), rank=2)
+    report = prediction_report(trace_intervals([entry, split], observations))
+    assert "Input rows 1, 2 list the plus (+) strand." in report
+    assert report.count("The predictor used the minus (-) strand") == 1
+    assert "a split binding site has no single genomic footprint" in report
+    assert all(line.count("|") == 11 for line in report.splitlines() if line.startswith("|"))
+
+
+def test_do_not_select_one_example_from_many_first_choice_values():
+    ref = catalog()
+    row = intervals((8, 11))
+    inputs, result = score()
+    with capture_predictions("genome.fa") as observations:
+        for i in range(6):
+            result["results"][0]["splice_site_deltas"][0]["delta_donor_replacement"] = -i
+            observe_predictions(inputs, result)
+    ev = trace_intervals([row], observations, reference=ref)
+    report = lead_junction_report([binding_context(row, ref)], ev)
+    assert "All 6 donor records are in the prediction table" in report
+    assert "All 6 acceptor records are in the prediction table" in report
+    assert "row 1," not in report
+    assert "— / -5" in prediction_report(ev)
 
 
 @pytest.mark.parametrize("field,value", [("strand", "-"), ("chrom", "chrY")])
