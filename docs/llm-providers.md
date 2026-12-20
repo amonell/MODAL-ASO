@@ -103,7 +103,7 @@ A [paused hosted tool turn](https://platform.claude.com/docs/en/build-with-claud
 | `ASO_RUN_MAX_CALLS` | Positive integer. A pipeline invocation can start 160 model requests by default, including retries and parallel workers. |
 | `ASO_RUN_MAX_SECONDS` | Positive seconds. The pipeline starts its clock at the first model request, steric tiling step or splice calculation. It stops starting requests after 2,700 active seconds by default. Time between controller passes, including time spent answering the CLI's questions, is excluded. |
 | `ASO_RUN_MAX_AUTO_TILES` | Positive integer. Pause for review before a steric search that includes automatically derived regions exceeds 10,000 possible starts by default. |
-| `ASO_RUN_IDLE_SECONDS` | Positive seconds of network inactivity allowed during a pipeline request. Defaults to 300. |
+| `ASO_RUN_IDLE_SECONDS` | Positive seconds allowed without response progress during a pipeline request. Defaults to 300. |
 | `ASO_REVIEW_MAX_CALLS` | Positive integer. Each automatic shortlist and safeguard review can start 64 model requests by default. Research mode allows 128. |
 | `ASO_REVIEW_MAX_SECONDS` | Positive seconds from the first model request. New calls stop after 1,200 seconds by default, or 2,700 in research mode. |
 | `ASO_REVIEW_IDLE_SECONDS` | Positive SDK inactivity timeout within a guarded review, 300 seconds by default. The shorter of this setting, the stage time allowance and any configured provider timeout applies. A stalled read leaves the turn pending without an automatic retry. |
@@ -150,12 +150,24 @@ and exits with code 75. Check the last completed step before resuming with
 call to the Python function `run_agentic_pipeline` starts a new allowance
 unless the caller wraps multiple passes in `aso_agents.review_limits.pipeline_window()`.
 
-The elapsed time includes waits for provider capacity and retry delays. The
-controller checks the deadline while waiting for a slot and again before
-dispatch. A request already sent can finish within its network timeout. Calls that
-return valid cached review records do not consume a new request. The limits
-do not change the output token allowance, cap the cost of a single reply or
-replace an evaluation spending plan.
+The elapsed time includes waits for provider capacity and retry delays.
+The controller checks the deadline while waiting for a slot, before
+dispatch and as response data arrive. A valid cached review costs no
+additional request. These controls leave the output token allowance
+unchanged. Use an evaluation spending plan to bound cost.
+
+### When the connection stays open without a reply
+
+During a guarded request, blank packets, server-sent event comments
+and ordinary ping events do not reset the inactivity clock. An answer
+can take longer than the idle interval while data continue to arrive
+within the active time allowance. The controller checks that allowance
+on each chunk. A blocked socket can take until its read timeout to close.
+
+If a read stalls, the controller discards the partial reply and pauses.
+It does not automatically resend the request. The provider could still
+charge for the first request. A spending plan keeps its reservation
+until usage can be verified. Check the last saved step before resuming.
 
 `OPENROUTER_BASE_URL` overrides the API endpoint. Credentials are read from the environment.
 

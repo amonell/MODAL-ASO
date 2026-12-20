@@ -809,6 +809,7 @@ def _dispatch_prepared_response(payload, resolved_config, prepared, attribution,
                         pending_call, status="interrupted", error_type=type(exc).__name__,
                         transport_details={**details, "attempt": attempt + 1, "will_retry": False},
                     )
+                    check_wait()
                     interrupt("transport", f"Review request timed out (idle limit {idle:g} seconds). "
                               "The review remains pending.")
                 if (deepseek and not adjusted_context and attempt < retry_policy.retries
@@ -1217,6 +1218,10 @@ def _get_client(config: ProviderConfig) -> Any:
                 client_kwargs["timeout"] = Timeout(None, connect=35.0, write=120.0, pool=35.0)
         if config.default_headers:
             client_kwargs["default_headers"] = dict(config.default_headers)
+        if idle_timeout() is not None and config.request_timeout_seconds is not None:
+            from .provider_read import guarded_client
+            client_kwargs["http_client"] = guarded_client(
+                config.name, client_kwargs.get("timeout", config.request_timeout_seconds))
         if config.name == "anthropic":
             from anthropic import Anthropic
             if config.max_retries is not None:

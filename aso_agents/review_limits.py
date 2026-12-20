@@ -184,6 +184,20 @@ def remaining_wait(seconds):
     return max(0, seconds)
 
 
+def response_deadline():
+    """Get the earliest absolute deadline for an admitted synchronous request.
+
+    A later sibling exhausting the shared request count must not discard an
+    answer already in flight. Read the clocks once when the request starts.
+    """
+    deadlines = []
+    for window in _windows():
+        with window.lock:
+            if window.started is not None:
+                deadlines.append(window.started + window.max_seconds)
+    return min(deadlines, default=float("inf"))
+
+
 def idle_timeout():
     """Bound stalled reads separately from the budget for starting new calls."""
     return min((w.idle_seconds for w in _windows()), default=None)
