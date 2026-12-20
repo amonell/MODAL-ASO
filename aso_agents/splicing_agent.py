@@ -1334,6 +1334,8 @@ def evaluate_splice_shifts_on_tiles(
 
     if sp is None:
         return {"error": "SpliceTransformer initialization failed: unknown_error"}
+    from .inference_reuse import reuse_identical_inputs
+    reuse_identical_inputs(sp)
     try:
         sp.ref_fasta = Fasta(ref_fasta_path)
     except Exception as exc:
