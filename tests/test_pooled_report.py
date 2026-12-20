@@ -9,6 +9,8 @@ import pytest
 from aso_agents.pooled_report import ReportContractError, rank_saved_observations
 from aso_agents import pipeline_tools as pipeline
 
+from aso_agents.pipeline import tasks as pipeline_tasks
+
 
 CONTRACT = {"transcript_id": "ENST00000001.2", "exon_ordinal": 3,
             "binding_requirement": "exact_antisense_in_exon", "ranking_metric": "absolute_gc_distance",
@@ -109,14 +111,14 @@ def test_native_comparison_uses_one_calculation_for_csv_and_report(tmp_path, mon
                 "task": {"task_type": "compare_aso_sets", "native": True},
                 "task_request_envelope": state["request_envelope"],
                 "task_context": {"comparison_contract": CONTRACT}}
-    monkeypatch.setattr(pipeline, "_prepare_v2_task_execution", lambda **_: prepared)
+    monkeypatch.setattr(pipeline_tasks, "_prepare_v2_task_execution", lambda **_: prepared)
     captured_dependencies=[]
     def load_evaluation(*_, task_ids=None):
         captured_dependencies.append(task_ids)
         return {"provided_asos": [1]}
-    monkeypatch.setattr(pipeline, "_load_task_payload_by_type", load_evaluation)
+    monkeypatch.setattr(pipeline_tasks, "_load_task_payload_by_type", load_evaluation)
     monkeypatch.setattr(pipeline, "_collect_aso_compare_sets", lambda **_: sets)
-    monkeypatch.setattr(pipeline, "_complete_v2_task", lambda **kwargs: kwargs)
+    monkeypatch.setattr(pipeline_tasks, "_complete_v2_task", lambda **kwargs: kwargs)
     result = pipeline.tool_compare_aso_sets(str(tmp_path / "state.json"))
     assert captured_dependencies == [{"design", "evaluate"}]
     with open(result["artifacts"]["comparison_table_csv"], newline="") as stream:

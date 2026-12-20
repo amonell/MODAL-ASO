@@ -9,6 +9,7 @@ from aso_agents.route_request import ranker_context, response_evidence, saved_re
 from aso_agents.report_explainer import _build_design_output_summary_markdown
 
 from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import stage as pipeline_stage
 
 
 @pytest.mark.parametrize("source", ["saved_request", "child_task", "unavailable"])
@@ -119,12 +120,12 @@ def test_pipeline_reads_saved_request_into_job_without_rewriting_the_goal(tmp_pa
         "steric_tiling_results_by_job": {"one": {"scored_tiles_path": str(table)}},
     }
     monkeypatch.setattr(
-        pipeline,
+        pipeline_stage,
         "_prepare_execution_stage",
         lambda **kw: {"status": "ok", "state": {}, "run_dir": str(tmp_path)},
     )
-    monkeypatch.setattr(pipeline, "_resolve_run_splice_router", lambda path: True)
-    monkeypatch.setattr(pipeline, "_artifact_markers_for_run", lambda path: {})
+    monkeypatch.setattr(pipeline_stage, "_resolve_run_splice_router", lambda path: True)
+    monkeypatch.setattr(pipeline_stage, "_artifact_markers_for_run", lambda path: {})
     monkeypatch.setattr(
         pipeline,
         "_load_goal_context_from_run_dir",

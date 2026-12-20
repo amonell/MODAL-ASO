@@ -5,6 +5,10 @@ from pathlib import Path
 from typing import Any, Optional
 
 from aso_agents.feature_identity import exon_number
+from aso_agents.llm_provider import get_provider_config, provider_credentials_available  # noqa: F401
+from aso_agents.paths import runs_root as managed_runs_root  # noqa: F401
+from aso_agents.species_config import get_species_config  # noqa: F401
+from aso_agents.splicing_agent import resolve_splice_eval_backend  # noqa: F401
 
 
 def _repo_root() -> Path:

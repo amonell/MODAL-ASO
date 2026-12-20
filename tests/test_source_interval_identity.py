@@ -10,6 +10,8 @@ from aso_agents.candidate_region_gate import filter_final_rows_by_regions
 from aso_agents.region_interval_summary import nominated_region_interval_summary
 from aso_agents.region_projection import genomic_sources, source_intervals
 
+from aso_agents.pipeline import stage as pipeline_stage
+
 
 def intervals(row, **_):
     return row['intervals']
@@ -184,7 +186,7 @@ def test_native_export_enforces_two_same_named_program_intervals_and_total_panel
                      'coordinate_system': '0based_half_open', 'Strand': '+'})
     monkeypatch.setattr(pipeline, '_collect_generated_candidate_rows', lambda *a, **k: rows)
     monkeypatch.setattr(pipeline, '_collect_generated_stage_sets', lambda *a: {})
-    monkeypatch.setattr(pipeline, '_goal_payload_context', lambda *a: {'structured_goal': goal})
+    monkeypatch.setattr(pipeline_stage, '_goal_payload_context', lambda *a: {'structured_goal': goal})
     files = pipeline._emit_v2_generated_design_artifacts(str(tmp_path))
     panel = json.loads(Path(files['generated_aso_set_json']).read_text())
     assert len(panel['rows']) == 4

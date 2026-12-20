@@ -27,7 +27,16 @@ from aso_agents.parameter_constraints import (
 from aso_agents import pipeline_tools
 from aso_agents.run_layout import resolve_run_path
 
+from aso_agents.pipeline import answers as pipeline_answers
+from aso_agents.pipeline import clarifications as pipeline_clarifications
+from aso_agents.pipeline import contracts as pipeline_contracts
+from aso_agents.pipeline import goal_audit as pipeline_goal_audit
+from aso_agents.pipeline import goal_validation as pipeline_goal_validation
+from aso_agents.pipeline import planning_agents as pipeline_planning_agents
+from aso_agents.pipeline import programs as pipeline_programs
+from aso_agents.pipeline import repair as pipeline_repair
 from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import stage as pipeline_stage
 
 splicing_agent_module = importlib.import_module("aso_agents.splicing_agent")
 splice_strategy_router_module = importlib.import_module(
@@ -2287,7 +2296,7 @@ def test_semantic_goal_audit_replaces_unsupported_value_from_request_evidence(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
@@ -2542,7 +2551,7 @@ def test_auditor_can_remove_unsupported_optional_field_that_triggers_dependencie
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
@@ -2680,12 +2689,12 @@ def test_semantic_audit_reserves_verification_and_exposes_repair_cycles(
 
     monkeypatch.setenv("ASO_GOAL_CONTRACT_AUDIT_MAX_ROUNDS", "1")
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_contracts,
         "_build_request_envelope",
         lambda *, raw_envelope, **_kwargs: deepcopy(raw_envelope),
     )
@@ -2709,12 +2718,12 @@ def test_semantic_audit_reserves_verification_and_exposes_repair_cycles(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_repair,
         "_apply_goal_audit_patches",
         apply_test_repairs,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_goal_validation,
         "_resolved_declared_contract_blocks",
         lambda request_envelope: (deepcopy(request_envelope), False),
     )
@@ -2950,7 +2959,7 @@ def test_goal_intake_clarification_defers_to_complete_verified_intake_restart(
     monkeypatch: Any,
     clarification_kind: str,
 ) -> None:
-    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: False)
+    monkeypatch.setattr(pipeline_runtime, "provider_credentials_available", lambda: False)
     request_text = "Use an 18-nt steric design for the supplied target."
     envelope = {
         "schema_version": "v3",
@@ -3002,7 +3011,7 @@ def test_goal_intake_clarification_defers_to_complete_verified_intake_restart(
         )
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fail_legacy_patch_audit,
     )
@@ -3066,7 +3075,7 @@ def test_contract_repair_applies_evidence_backed_patch_to_exact_missing_path(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_repair,
     )
@@ -3160,7 +3169,7 @@ def test_contract_repair_fills_all_validator_paths_without_user_clarification(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
@@ -3243,7 +3252,7 @@ def test_semantic_audit_builds_missing_design_goal_from_evidence(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
@@ -3344,7 +3353,7 @@ def test_goal_replacement_channel_checks_task_identity_and_source_evidence(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
@@ -3699,7 +3708,7 @@ def test_semantic_audit_retries_rejected_task_type_with_canonical_registry(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
@@ -3770,7 +3779,7 @@ def test_contract_audit_rejects_patch_without_verified_source_evidence(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
@@ -4577,12 +4586,12 @@ def test_semantic_audit_applies_repairs_before_optional_unresolved_question(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_goal_audit,
         "_run_goal_unresolved_adjudication_sync",
         lambda _payload: {
             "verdicts": [
@@ -4662,7 +4671,7 @@ def test_semantic_audit_treats_noop_only_verdict_as_verified(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
@@ -4835,7 +4844,7 @@ def test_contract_audit_surfaces_exhausted_incomplete_response_without_clarifica
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
@@ -4907,7 +4916,7 @@ def test_contract_audit_uses_validator_feedback_to_correct_rejected_patch(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
@@ -7055,9 +7064,9 @@ def test_resolved_target_consistency_review_blocks_task_with_canonical_missing_f
     state["task_statuses"] = {"design": {"status": "in_progress"}}
     state_path = tmp_path / "run_state.json"
     state_path.write_text(json.dumps(state), encoding="utf-8")
-    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: True)
+    monkeypatch.setattr(pipeline_runtime, "provider_credentials_available", lambda: True)
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_goal_audit,
         "_run_resolved_target_consistency_sync",
         lambda _payload: {
             "status": "needs_clarification",
@@ -7328,9 +7337,9 @@ def test_resolved_target_consistency_verifier_can_overrule_consistent_review(
     state["task_statuses"] = {"design": {"status": "in_progress"}}
     state_path = tmp_path / "run_state.json"
     state_path.write_text(json.dumps(state), encoding="utf-8")
-    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: True)
+    monkeypatch.setattr(pipeline_runtime, "provider_credentials_available", lambda: True)
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_goal_audit,
         "_run_resolved_target_consistency_sync",
         lambda _payload: {
             "status": "consistent",
@@ -7340,7 +7349,7 @@ def test_resolved_target_consistency_verifier_can_overrule_consistent_review(
         },
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_goal_audit,
         "_run_resolved_target_consistency_verification_sync",
         lambda _payload: {
             "status": "not_verified",
@@ -7349,7 +7358,7 @@ def test_resolved_target_consistency_verifier_can_overrule_consistent_review(
         },
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_goal_audit,
         "_run_resolved_target_consistency_adjudication_sync",
         lambda _payload: {
             "status": "needs_clarification",
@@ -7451,9 +7460,9 @@ def test_resolved_target_consistency_adjudication_can_reject_false_challenge(
     state["task_statuses"] = {"design": {"status": "in_progress"}}
     state_path = tmp_path / "run_state.json"
     state_path.write_text(json.dumps(state), encoding="utf-8")
-    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: True)
+    monkeypatch.setattr(pipeline_runtime, "provider_credentials_available", lambda: True)
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_goal_audit,
         "_run_resolved_target_consistency_sync",
         lambda _payload: {
             "status": "consistent",
@@ -7463,7 +7472,7 @@ def test_resolved_target_consistency_adjudication_can_reject_false_challenge(
         },
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_goal_audit,
         "_run_resolved_target_consistency_verification_sync",
         lambda _payload: {
             "status": "not_verified",
@@ -7472,7 +7481,7 @@ def test_resolved_target_consistency_adjudication_can_reject_false_challenge(
         },
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_goal_audit,
         "_run_resolved_target_consistency_adjudication_sync",
         lambda _payload: {
             "status": "consistent",
@@ -9803,7 +9812,7 @@ def test_restart_from_stage_clears_consumed_clarification_restart(monkeypatch, t
         ),
         encoding="utf-8",
     )
-    monkeypatch.setattr(pipeline_tools, "_reject_disallowed_tool_call", lambda **_kwargs: None)
+    monkeypatch.setattr(pipeline_clarifications, "_reject_disallowed_tool_call", lambda **_kwargs: None)
 
     result = pipeline_tools.restart_from_stage(
         str(state_path),
@@ -10969,7 +10978,7 @@ def test_apply_transcript_confirmation_keeps_unasked_pending_items_clean(
     tmp_path: Path,
     monkeypatch: Any,
 ) -> None:
-    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: False)
+    monkeypatch.setattr(pipeline_runtime, "provider_credentials_available", lambda: False)
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     pending_items = [
@@ -11030,12 +11039,12 @@ def test_apply_transcript_confirmation_keeps_unasked_pending_items_clean(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_answers,
         "interpret_transcript_confirmation_answer",
         fake_interpreter,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_clarifications,
         "list_transcripts",
         lambda **_kwargs: {"transcripts": []},
     )
@@ -12543,16 +12552,16 @@ def test_isoform_conversion_keeps_explicit_site_windows_without_exploration(
     def fail_derivation(**_kwargs):
         raise AssertionError("explicit user site windows should not trigger exploratory derivation")
 
-    monkeypatch.setattr(pipeline_tools, "_reject_disallowed_tool_call", lambda **_kwargs: None)
-    monkeypatch.setattr(pipeline_tools, "_resolve_intent_steric", lambda _run_dir: True)
-    monkeypatch.setattr(pipeline_tools, "_resolve_run_splice_eval", lambda _run_dir: True)
+    monkeypatch.setattr(pipeline_clarifications, "_reject_disallowed_tool_call", lambda **_kwargs: None)
+    monkeypatch.setattr(pipeline_stage, "_resolve_intent_steric", lambda _run_dir: True)
+    monkeypatch.setattr(pipeline_stage, "_resolve_run_splice_eval", lambda _run_dir: True)
     monkeypatch.setattr(
         pipeline_tools,
         "_collect_exploratory_splice_site_entries",
         lambda _goal: ([{"site": "donor", "position": 100}], "unit"),
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_programs,
         "_splice_modulation_isoform_conversion_policy",
         lambda *_args, **_kwargs: {"enabled": True, "priority": "primary"},
     )

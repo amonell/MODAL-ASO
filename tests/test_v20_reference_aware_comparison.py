@@ -7,6 +7,9 @@ from aso_agents import pipeline_tools as pipeline
 from aso_agents.provided_set_comparison import submitted_set_response, write_submitted_set_table
 from aso_agents.grounded_mixed_report import grounded_mixed_report
 
+from aso_agents.pipeline import model_calls as pipeline_model_calls
+from aso_agents.pipeline import planning_agents as pipeline_planning_agents
+
 
 def test_submitted_set_csv_is_two_sets_not_a_self_comparison(tmp_path):
     path = tmp_path / "submitted.csv"
@@ -62,12 +65,12 @@ def test_mandatory_public_reference_cannot_route_to_self_contained_sandbox(monke
     async def finalize(_prompt, proposal):
         return proposal
 
-    monkeypatch.setattr(pipeline, "_run_request_workbench_agent_once", plan)
+    monkeypatch.setattr(pipeline_model_calls, "_run_request_workbench_agent_once", plan)
     async def no_clarification(_prompt, proposal, *, source_artifacts=None):
         return proposal
-    monkeypatch.setattr(pipeline, "_review_request_clarifications_if_needed", no_clarification)
-    monkeypatch.setattr(pipeline, "_run_request_graph_review_agent_once", review)
-    monkeypatch.setattr(pipeline, "_finalize_verified_request_plan", finalize)
+    monkeypatch.setattr(pipeline_planning_agents, "_review_request_clarifications_if_needed", no_clarification)
+    monkeypatch.setattr(pipeline_planning_agents, "_run_request_graph_review_agent_once", review)
+    monkeypatch.setattr(pipeline_planning_agents, "_finalize_verified_request_plan", finalize)
     result = asyncio.run(pipeline._run_verified_request_workbench_agent_once(
         "Compare supplied ASOs against a public transcript."))
     assert result == corrected

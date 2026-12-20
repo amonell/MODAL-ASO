@@ -9,6 +9,7 @@ import pytest
 from aso_agents import pipeline_tools
 
 from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import stage as pipeline_stage
 
 
 @pytest.mark.parametrize(
@@ -44,9 +45,9 @@ def test_variant_answer_restarts_intake_and_preserves_request(
     }
     context = {"payload": {"request": request}, "structured_goal": goal,
                "final_payload": {"structured_goal": goal}, "request_envelope": {}}
-    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: False)
+    monkeypatch.setattr(pipeline_runtime, "provider_credentials_available", lambda: False)
     monkeypatch.setattr(
-        pipeline_tools, "_prepare_execution_stage",
+        pipeline_stage, "_prepare_execution_stage",
         lambda **kwargs: {"status": "ok", "state": state, "run_dir": str(run_dir)},
     )
     monkeypatch.setattr(pipeline_tools, "_load_goal_context_from_run_dir", lambda _: context)

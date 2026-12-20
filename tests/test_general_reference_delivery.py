@@ -11,6 +11,9 @@ from aso_agents.target_accessibility import select_panel_rows, unpaired_probabil
 from aso_agents.transcript_sequence import reference_cdna
 import aso_agents.transcript_sequence as transcript_sequence
 
+from aso_agents.pipeline import references as pipeline_references
+from aso_agents.pipeline import stage as pipeline_stage
+
 
 def decision(action, answer, scope="resources", **extras):
     return dict(action=action, scope=scope, species=[], answer_index=0, evidence=answer,
@@ -88,12 +91,12 @@ def test_reference_resources_follow_actual_sequence_operation(monkeypatch, tmp_p
     secondary = tmp_path / "absent-secondary.fa"
     goal = {"species": "human", "design_programs": [{"modality": modality}],
             "cross_species_requirement": {"species": ["human", "neutral_species"], "required": True}}
-    monkeypatch.setattr(pipeline, "_goal_payload_context", lambda _: {"structured_goal": goal})
-    monkeypatch.setattr(pipeline, "_resolve_run_splice_eval", lambda _: False)
-    monkeypatch.setattr(pipeline, "resolve_ensembl_species", lambda _: {"status": "resolved"})
-    monkeypatch.setattr(pipeline, "resolve_openspliceai_model", lambda _: pytest.fail("no splice prediction requested"))
-    monkeypatch.setattr(pipeline, "_required_tiling_reference_files", lambda key: [str(human if key == "human" else secondary)])
-    monkeypatch.setattr(pipeline, "_tiling_reference_requirement_groups", lambda key: [("genome", [str(secondary)])])
+    monkeypatch.setattr(pipeline_stage, "_goal_payload_context", lambda _: {"structured_goal": goal})
+    monkeypatch.setattr(pipeline_stage, "_resolve_run_splice_eval", lambda _: False)
+    monkeypatch.setattr(pipeline_references, "resolve_ensembl_species", lambda _: {"status": "resolved"})
+    monkeypatch.setattr(pipeline_references, "resolve_openspliceai_model", lambda _: pytest.fail("no splice prediction requested"))
+    monkeypatch.setattr(pipeline_references, "_required_tiling_reference_files", lambda key: [str(human if key == "human" else secondary)])
+    monkeypatch.setattr(pipeline_stage, "_tiling_reference_requirement_groups", lambda key: [("genome", [str(secondary)])])
     result = pipeline._preflight_reference_requirements(str(tmp_path))
     assert (str(secondary) in result["missing_files"]) is secondary_genome
     assert result["model_missing_species"] == []
@@ -188,9 +191,9 @@ def test_report_stage_materializes_species_evidence_and_preserves_panel_history(
              "row_count": 1, "candidate_selection": selection}}
     payload = {"request": "Design a conserved panel.", "final_payload": final}
     pipeline._save_goal_payload(str(tmp_path), payload, goal, final)
-    monkeypatch.setattr(pipeline, "_prepare_execution_stage", lambda **kwargs: {
+    monkeypatch.setattr(pipeline_stage, "_prepare_execution_stage", lambda **kwargs: {
         "status": "ok", "state_path": str(tmp_path / "state.json"), "state": {}, "run_dir": str(tmp_path)})
-    monkeypatch.setattr(pipeline, "_promote_atomic_status", lambda **kwargs: kwargs)
+    monkeypatch.setattr(pipeline_stage, "_promote_atomic_status", lambda **kwargs: kwargs)
     pipeline.tool_build_report_payload(str(tmp_path / "state.json"))
     generated = json.loads((candidates / "generated_aso_set.json").read_text())
     assert generated["candidate_selection"]["method"] == selection["method"]

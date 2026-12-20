@@ -11,7 +11,9 @@ from aso_agents.evaluation_identity import (
     bind_primary_evaluation_identity, declared_evaluation_context, screening_catalog_labels,
 )
 
+from aso_agents.pipeline import design_goals as pipeline_design_goals
 from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import tasks as pipeline_tasks
 
 
 def entry(species, gene, transcript='TX_BETA'):
@@ -30,7 +32,7 @@ def references(tmp_path, monkeypatch):
         configs[species] = SimpleNamespace(genome_fasta=fasta, ensembl_assembly=species + '-fixture')
     monkeypatch.setattr(transcript_reference, 'get_species_config', configs.__getitem__)
     monkeypatch.setattr(runtime, 'get_species_config', configs.__getitem__)
-    monkeypatch.setattr(pipeline, 'get_species_config', configs.__getitem__)
+    monkeypatch.setattr(pipeline_runtime, 'get_species_config', configs.__getitem__)
     monkeypatch.setattr(runtime, '_load_genome_fasta', lambda species: Fasta(str(configs[species].genome_fasta)))
     return {'TX_ALPHA': entry('human', 'GENE_ALPHA', 'TX_ALPHA'),
             'TX_BETA': entry('mouse', 'GENE_BETA')}
@@ -152,8 +154,8 @@ def test_evaluator_uses_reference_for_screening_and_preserves_foreign_mapping(
     catalog = deepcopy(references)
     earlier = {'species': 'human', 'gene_id': 'GENE_ALPHA', 'gene_symbol': 'EarlierGene'}
     monkeypatch.setattr(pipeline_runtime, '_goal_runtime_module', lambda: runtime)
-    monkeypatch.setattr(pipeline, '_candidate_run_dirs_for_task', lambda *_: [])
-    monkeypatch.setattr(pipeline, '_reference_goal_context_for_request', lambda *_: {'structured_goal': earlier})
+    monkeypatch.setattr(pipeline_tasks, '_candidate_run_dirs_for_task', lambda *_: [])
+    monkeypatch.setattr(pipeline_design_goals, '_reference_goal_context_for_request', lambda *_: {'structured_goal': earlier})
     monkeypatch.setattr(pipeline, '_ensure_eval_transcript_catalog', lambda *_: (catalog, catalog, []))
     monkeypatch.setattr(pipeline, '_choose_eval_transcript',
                         lambda *_: ('TX_BETA', 'TX_BETA', deepcopy(catalog['TX_BETA'])))

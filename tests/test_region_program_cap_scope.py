@@ -8,6 +8,8 @@ from aso_agents import pipeline_tools as pipeline
 from aso_agents.candidate_minimums import region_minimum_delivery
 from aso_chemistry import encode_idt_oligo
 
+from aso_agents.pipeline import stage as pipeline_stage
+
 
 @pytest.mark.parametrize("policy", ["hard_nonoverlap", "joint_objective"])
 @pytest.mark.parametrize("scope", ["per_region", "explicit_program_bound", "explicit_global_bound", "legacy_program_scope"])
@@ -45,7 +47,7 @@ def test_region_quota_does_not_replace_an_explicit_program_limit(tmp_path, monke
                                               "aggregate": "sum", "direction": "minimize"}]
     monkeypatch.setattr(pipeline, "_collect_generated_candidate_rows", lambda *a, **k: rows)
     monkeypatch.setattr(pipeline, "_collect_generated_stage_sets", lambda *a: {})
-    monkeypatch.setattr(pipeline, "_goal_payload_context", lambda *a: {"structured_goal": goal})
+    monkeypatch.setattr(pipeline_stage, "_goal_payload_context", lambda *a: {"structured_goal": goal})
     artifacts = pipeline._emit_v2_generated_design_artifacts(str(tmp_path))
     panel = json.loads(Path(artifacts["generated_aso_set_json"]).read_text())
     selection = panel["candidate_selection"]

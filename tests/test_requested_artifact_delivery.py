@@ -7,6 +7,8 @@ import pytest
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.requested_artifacts import requested_artifact_errors
 
+from aso_agents.pipeline import artifacts as pipeline_artifacts
+from aso_agents.pipeline import checkpoints as pipeline_checkpoints
 from aso_agents.pipeline import exports as pipeline_exports
 
 
@@ -118,7 +120,7 @@ def test_requested_files_materialize_even_with_separate_scientific_blocker(tmp_p
         result["ok"] = False
         return result
 
-    monkeypatch.setattr(pipeline, "_extract_pipeline_integrity", with_scientific_blocker)
+    monkeypatch.setattr(pipeline_checkpoints, "_extract_pipeline_integrity", with_scientific_blocker)
     monkeypatch.setattr(pipeline, "_run_sandbox_analysis_sync", export_program)
     result = pipeline.finalize_run_state(str(state_path))
     assert (run / "requested.json").is_file()
@@ -184,7 +186,7 @@ def test_failed_delivery_keeps_independent_scientific_blockers(tmp_path, monkeyp
         (run / "requested.json").write_text('{"unknown": null}')
         return {"ok": False, "error": "Content validation failed"}
 
-    monkeypatch.setattr(pipeline, "_extract_pipeline_integrity", with_scientific_blocker)
+    monkeypatch.setattr(pipeline_checkpoints, "_extract_pipeline_integrity", with_scientific_blocker)
     monkeypatch.setattr(pipeline_exports, "_materialize_requested_final_outputs", failed_delivery)
     result = pipeline.finalize_run_state(str(state_path))
     assert result["terminal_status"] == "fatal"
@@ -256,7 +258,7 @@ def test_requested_export_prompt_uses_bounded_inventory_with_real_source_paths(t
                 "aggregate": {"file_count_indexed": 250, "file_count_truncated": False}}}
         return original(request_envelope)
 
-    monkeypatch.setattr(pipeline, "_build_artifact_context", oversized_index)
+    monkeypatch.setattr(pipeline_artifacts, "_build_artifact_context", oversized_index)
     captured = []
     def generate(payload):
         captured.append(payload["declared_inputs"])

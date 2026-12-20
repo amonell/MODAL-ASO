@@ -9,9 +9,11 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from . import runtime as runtime_services
+from . import (
+    jobs as design_jobs, planning as action_plan, references as reference_checks,
+    runtime as runtime_services, stage as stage_control, tasks as task_results,
+)
 from .runtime import _coerce_bool
-from aso_agents import pipeline_tools as pipeline_api
 from aso_agents.artifact_io import controller_json
 from aso_agents.planning_inputs import planning_inputs
 from aso_agents.run_layout import (
@@ -184,7 +186,7 @@ def _load_state(state_path: str) -> Dict[str, Any]:
     try:
         state = _read_json(path)
         if isinstance(state, dict):
-            pipeline_api._ensure_v2_request_metadata(state)
+            task_results._ensure_v2_request_metadata(state)
         return state
     except json.JSONDecodeError:
         snapshot_dir = path.parent / "state_snapshots"
@@ -196,7 +198,7 @@ def _load_state(state_path: str) -> Dict[str, Any]:
                     continue
                 recovered["_state_recovered_from_snapshot"] = str(snapshot_path)
                 if isinstance(recovered, dict):
-                    pipeline_api._ensure_v2_request_metadata(recovered)
+                    task_results._ensure_v2_request_metadata(recovered)
                 return recovered
         raise
 
@@ -212,9 +214,9 @@ def _save_state(state_path: str, state: Dict[str, Any], snapshot_reason: str = "
     state["last_snapshot_path"] = str(snapshot_path)
     state["last_snapshot_reason"] = snapshot_reason
     with planning_inputs():
-        pipeline_api._ensure_v2_request_metadata(state)
+        task_results._ensure_v2_request_metadata(state)
         try:
-            state["planning"] = pipeline_api._actions_for_current_request(state)
+            state["planning"] = action_plan._actions_for_current_request(state)
         except Exception:
             pass
     run_dir = state.get("run_dir")
@@ -325,7 +327,7 @@ def _run_agentic_pipeline_to_terminal(
         except Exception:
             reference_data_root = ""
     if reference_data_root:
-        pipeline_api._apply_reference_data_root_choice(reference_data_root)
+        reference_checks._apply_reference_data_root_choice(reference_data_root)
     controller_pass_limit = max(64, int(max_steps) * 4)
     controller_stall_limit = 3
     controller_passes = 0
@@ -464,7 +466,7 @@ def _external_service_can_retry(
 ) -> bool:
     return bool(
         _error_has_retryable_external_service(error)
-        and pipeline_api._stage_attempt_count(state, stage_name) <= _max_external_service_retries(state)
+        and action_plan._stage_attempt_count(state, stage_name) <= _max_external_service_retries(state)
     )
 
 
@@ -557,10 +559,11 @@ def _core_artifact_files(run_dir: str) -> Dict[str, Any]:
 
 
 def _discover_core_artifacts(run_dir: str) -> Dict[str, Any]:
+    from aso_agents import pipeline_tools as pipeline_api
     run_path = Path(run_dir).expanduser()
     files = _core_artifact_files(run_dir)
     exists = files["exists"]
-    context = pipeline_api._goal_payload_context(str(run_path))
+    context = stage_control._goal_payload_context(str(run_path))
     final_payload = context.get("final_payload") if isinstance(context, dict) else {}
     structured_goal = context.get("structured_goal") if isinstance(context, dict) else {}
     if not isinstance(final_payload, dict):
@@ -578,8 +581,8 @@ def _discover_core_artifacts(run_dir: str) -> Dict[str, Any]:
         if isinstance(tiling_results, dict) and isinstance(tiling_results.get("splice_transformer"), dict)
         else {}
     )
-    steric_uniqueness_jobs = pipeline_api._steric_jobs_requiring_uniqueness(final_payload, structured_goal)
-    steric_router_jobs = pipeline_api._steric_jobs_requiring_splice_router(final_payload, structured_goal)
+    steric_uniqueness_jobs = design_jobs._steric_jobs_requiring_uniqueness(final_payload, structured_goal)
+    steric_router_jobs = design_jobs._steric_jobs_requiring_splice_router(final_payload, structured_goal)
     per_job_routing_present = bool(
         steric_router_jobs
         and pipeline_api._design_results_cover_for_jobs(

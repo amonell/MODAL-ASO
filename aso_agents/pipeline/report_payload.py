@@ -6,10 +6,9 @@ import os
 from copy import deepcopy
 from typing import Any, Dict, List, Optional
 
-from . import runtime as runtime_services
+from . import jobs as design_jobs, programs as program_rules, runtime as runtime_services
 from .runtime import _coerce_bool, _coerce_positive_int
 from agents import Runner
-from aso_agents import pipeline_tools as pipeline_api
 from aso_agents.async_utils import run_async_from_sync
 from aso_agents.report_explainer import (
     build_fallback_report_explainer, build_report_explainer_context, normalize_report_explainer,
@@ -62,6 +61,7 @@ def _preview_site_labels(entries: Any, max_items: int = 8) -> List[str]:
 
 
 def _compact_structured_goal_for_report(structured_goal: Dict[str, Any]) -> Dict[str, Any]:
+    from aso_agents import pipeline_tools as pipeline_api
     if not isinstance(structured_goal, dict):
         return {}
     compact: Dict[str, Any] = {}
@@ -99,7 +99,7 @@ def _compact_structured_goal_for_report(structured_goal: Dict[str, Any]) -> Dict
             if isinstance(item, dict)
         ]
 
-    design_programs = pipeline_api._design_programs(structured_goal)
+    design_programs = program_rules._design_programs(structured_goal)
     if design_programs:
         compact["design_programs"] = [
             {
@@ -349,7 +349,7 @@ def _collect_report_pipeline_alerts(structured_goal: Dict[str, Any], final_paylo
         if note not in alerts:
             alerts.append(note)
     for modality in ("steric", "gapmer"):
-        for job in pipeline_api._get_design_jobs(final_payload, modality):
+        for job in design_jobs._get_design_jobs(final_payload, modality):
             if not isinstance(job, dict):
                 continue
             job_label = str(job.get("label") or job.get("job_id") or modality).strip()
@@ -390,14 +390,14 @@ def _collect_report_pipeline_alerts(structured_goal: Dict[str, Any], final_paylo
 
 
 def _summarize_skipped_design_jobs(jobs: List[Dict[str, Any]], modality: str) -> str:
-    skipped_jobs = [job for job in jobs if pipeline_api._design_job_is_skipped(job)]
+    skipped_jobs = [job for job in jobs if design_jobs._design_job_is_skipped(job)]
     if not skipped_jobs:
         return ""
     count = len(skipped_jobs)
     verb = "was" if count == 1 else "were"
     noun = f"{modality.lower()} design job" if count == 1 else f"{modality.lower()} design jobs"
     summary = f"{count} {noun} {verb} skipped."
-    first_reason = str(skipped_jobs[0].get("reason") or pipeline_api._design_job_skip_reason(skipped_jobs[0]) or "").strip()
+    first_reason = str(skipped_jobs[0].get("reason") or design_jobs._design_job_skip_reason(skipped_jobs[0]) or "").strip()
     if first_reason:
         summary += f" {first_reason}"
     return summary
@@ -405,7 +405,7 @@ def _summarize_skipped_design_jobs(jobs: List[Dict[str, Any]], modality: str) ->
 
 def _empty_design_branch_status(jobs: List[Dict[str, Any]], *, constraints_exhausted: bool = False) -> str:
     """An absent plan is not evidence that a scientific search was exhausted."""
-    reasons = {pipeline_api._design_job_empty_reason_code(job) for job in jobs if isinstance(job, dict)}
+    reasons = {design_jobs._design_job_empty_reason_code(job) for job in jobs if isinstance(job, dict)}
     if reasons == {"constraints_exhausted"} or (
         constraints_exhausted and reasons <= {"constraints_exhausted", "planning_missing"}
     ):
@@ -421,16 +421,16 @@ def _build_branch_outcomes_for_report(
 ) -> Dict[str, Dict[str, Any]]:
     outcomes: Dict[str, Dict[str, Any]] = {}
 
-    steric_jobs = pipeline_api._get_design_jobs(final_payload, "steric")
-    gapmer_jobs = pipeline_api._get_design_jobs(final_payload, "gapmer")
+    steric_jobs = design_jobs._get_design_jobs(final_payload, "steric")
+    gapmer_jobs = design_jobs._get_design_jobs(final_payload, "gapmer")
     steric_requested = bool(
         steric_jobs
-        or pipeline_api._design_programs(structured_goal, "steric")
+        or program_rules._design_programs(structured_goal, "steric")
         # Match planner precedence: an explicit gapmer-only program does not
         # request steric work merely because legacy run labels/flags remain.
         # Real steric programs and job records above still require accounting.
         or (
-            not pipeline_api._design_programs_are_gapmer_only(structured_goal)
+            not program_rules._design_programs_are_gapmer_only(structured_goal)
             and (
                 str(structured_goal.get("intent") or "").strip().lower() in {"splice_modulation", "binding"}
                 or _coerce_bool(final_payload.get("run_splice_eval"))
@@ -439,11 +439,11 @@ def _build_branch_outcomes_for_report(
         )
     )
     routing = final_payload.get("strategy_routing", structured_goal.get("strategy_routing"))
-    gapmer_requested = bool(gapmer_jobs or pipeline_api._gapmer_work_required(structured_goal, routing))
+    gapmer_requested = bool(gapmer_jobs or program_rules._gapmer_work_required(structured_goal, routing))
 
     if steric_requested:
         steric_all_empty = bool(steric_jobs) and all(
-            not pipeline_api._normalize_region_rows(job.get("region_rows")) for job in steric_jobs if isinstance(job, dict)
+            not design_jobs._normalize_region_rows(job.get("region_rows")) for job in steric_jobs if isinstance(job, dict)
         )
         steric_skipped_summary = _summarize_skipped_design_jobs(steric_jobs, "steric")
         steric_constraints_exhausted = bool(
@@ -468,7 +468,7 @@ def _build_branch_outcomes_for_report(
                 "status": "no_candidates_after_constraints",
                 "reason": "Requested steric region constraints exhausted the steric search space.",
             }
-        elif viability is None and pipeline_api._gapmer_programs_are_conditional_fallback_only(structured_goal):
+        elif viability is None and program_rules._gapmer_programs_are_conditional_fallback_only(structured_goal):
             outcomes["steric"] = {
                 "requested": True, "status": "unknown",
                 "reason": "Primary route viability is unresolved. The conditional fallback is pending.",
@@ -493,7 +493,7 @@ def _build_branch_outcomes_for_report(
 
     if gapmer_requested:
         gapmer_all_empty = bool(gapmer_jobs) and all(
-            not pipeline_api._normalize_region_rows(job.get("region_rows")) for job in gapmer_jobs if isinstance(job, dict)
+            not design_jobs._normalize_region_rows(job.get("region_rows")) for job in gapmer_jobs if isinstance(job, dict)
         )
         gapmer_skipped_summary = _summarize_skipped_design_jobs(gapmer_jobs, "gapmer")
         gapmer_region_filter = (
@@ -552,7 +552,7 @@ def _build_branch_outcomes_for_report(
     materialized = final_payload.get("materialized_region_constraints") or structured_goal.get("materialized_region_constraints") or {}
     for modality, outcome in outcomes.items():
         entries = list(materialized.get("global") or [])
-        for program in pipeline_api._design_programs(structured_goal, modality):
+        for program in program_rules._design_programs(structured_goal, modality):
             entries.extend((materialized.get("by_program") or {}).get(program.get("program_id")) or [])
         searches = [{"constraint_id": entry.get("constraint_id"), "source_type": entry.get("source_type"),
                      **deepcopy(entry["materialization_summary"])} for entry in entries
@@ -607,8 +607,9 @@ def _compact_job_results_for_report(job_result: Any) -> Dict[str, Any]:
 
 
 def _compact_design_job_bundles_for_report(final_payload: Dict[str, Any], modality: str) -> List[Dict[str, Any]]:
-    jobs = pipeline_api._get_design_jobs(final_payload, modality)
-    results = final_payload.get(pipeline_api._design_results_key(modality))
+    from aso_agents import pipeline_tools as pipeline_api
+    jobs = design_jobs._get_design_jobs(final_payload, modality)
+    results = final_payload.get(program_rules._design_results_key(modality))
     results_by_job = results if isinstance(results, dict) else {}
     compact_jobs: List[Dict[str, Any]] = []
     for job in jobs[:120]:
@@ -618,7 +619,7 @@ def _compact_design_job_bundles_for_report(final_payload: Dict[str, Any], modali
         job_result = results_by_job.get(job_id)
         job_status = str(job.get("status") or (job_result or {}).get("status") or "").strip()
         job_reason = str(job.get("reason") or (job_result or {}).get("reason") or "").strip()
-        inferred_skip_reason = pipeline_api._design_job_skip_reason(job)
+        inferred_skip_reason = design_jobs._design_job_skip_reason(job)
         if inferred_skip_reason:
             job_status = "skipped"
             job_reason = inferred_skip_reason
@@ -662,6 +663,7 @@ def _build_report_payload_manifest(
     final_payload: Dict[str, Any],
     run_dir: Optional[str] = None,
 ) -> Dict[str, Any]:
+    from aso_agents import pipeline_tools as pipeline_api
     compact_goal = _compact_structured_goal_for_report(structured_goal)
     effective_parameter_constraints = pipeline_api._merge_parameter_constraints(deepcopy(structured_goal))
     if not effective_parameter_constraints and isinstance(final_payload, dict):

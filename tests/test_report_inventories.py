@@ -11,6 +11,8 @@ from aso_agents.dependency_references import sequence_inventory_available
 from aso_agents.delimited_tables import open_table
 from aso_agents.requested_artifacts import copy_native_export
 
+from aso_agents.pipeline import provided_inputs as pipeline_provided_inputs
+
 
 def collect(monkeypatch, root, paths):
     stages = {"scored": [*paths, *paths], "expression_annotation": list(reversed(paths))}
@@ -91,7 +93,7 @@ def test_failed_normalization_does_not_get_reported_as_an_absent_source(tmp_path
     def fails(value):
         raise ValueError("unexpected normalizer error")
 
-    monkeypatch.setattr(pipeline, "_normalize_aso_sequence", fails)
+    monkeypatch.setattr(pipeline_provided_inputs, "_normalize_aso_sequence", fails)
     with pytest.raises(ValueError, match="normalizer"):
         collect(monkeypatch, tmp_path, [path])
 
@@ -146,7 +148,7 @@ def test_wide_field_limit_restored_if_consumer_fails(tmp_path, monkeypatch, defa
     def fail(_):
         raise RuntimeError("failure after reading the large field")
 
-    monkeypatch.setattr(pipeline, "_normalize_aso_sequence", fail)
+    monkeypatch.setattr(pipeline_provided_inputs, "_normalize_aso_sequence", fail)
     with pytest.raises(RuntimeError, match="large field"):
         collect(monkeypatch, tmp_path, [file])
 

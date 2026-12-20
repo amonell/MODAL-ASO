@@ -9,6 +9,8 @@ import pytest
 from aso_agents import pipeline_tools as p
 from aso_agents import response_assembly as assembly
 
+from aso_agents.pipeline import model_calls as pipeline_model_calls
+
 
 def inputs():
     rows = [{'input_row_id': 'alpha', 'name': 'Alpha'},
@@ -50,7 +52,7 @@ def test_blocking_provider_pages_overlap_preserve_context_and_join_before_return
         finished.set()
         return result
 
-    monkeypatch.setattr(p, '_run_schema_validated_agent_once', blocking_provider)
+    monkeypatch.setattr(pipeline_model_calls, '_run_schema_validated_agent_once', blocking_provider)
     if fail_one_page:
         with pytest.raises(RuntimeError, match='neutral worker failure'):
             asyncio.run(assembly.review_assembled_response(payload, response, artifact_dir=tmp_path))

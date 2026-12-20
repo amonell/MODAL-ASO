@@ -18,7 +18,9 @@ from test_candidate_assessment import row
 from test_report_explorer import run_fixture
 from test_splice_priority_scope import same_record
 
+from aso_agents.pipeline import checkpoints as pipeline_checkpoints
 from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import stage as pipeline_stage
 
 
 def shared(strand='+'):
@@ -181,12 +183,12 @@ def test_resolution_returns_limit_before_any_design_or_review(tmp_path, monkeypa
                  run_dir=str(tmp_path), active_runner={'tool': 'tool_resolve_isoforms_and_sites'}, force_rerun_stages=[])
     path.write_text(json.dumps(state))
     context = {'payload': {}, 'structured_goal': goal, 'final_payload': {'structured_goal': goal}, 'request_envelope': {}}
-    monkeypatch.setattr(pipeline, '_prepare_execution_stage',
+    monkeypatch.setattr(pipeline_stage, '_prepare_execution_stage',
                         lambda **_: {'status': 'ok', 'state': state, 'run_dir': str(tmp_path)})
-    monkeypatch.setattr(pipeline, 'provider_credentials_available', lambda: False)
+    monkeypatch.setattr(pipeline_runtime, 'provider_credentials_available', lambda: False)
     monkeypatch.setattr(pipeline, '_load_goal_context_from_run_dir', lambda _: context)
-    monkeypatch.setattr(pipeline, '_save_goal_payload', lambda *_: None)
-    monkeypatch.setattr(pipeline, '_maybe_rename_run_dir_with_gene', lambda **_: (
+    monkeypatch.setattr(pipeline_checkpoints, '_save_goal_payload', lambda *_: None)
+    monkeypatch.setattr(pipeline_checkpoints, '_maybe_rename_run_dir_with_gene', lambda **_: (
         str(tmp_path), context['payload'], goal, context['final_payload'], False, str(path)))
     monkeypatch.setattr(pipeline_runtime, '_goal_runtime_module',
                         lambda: SimpleNamespace(_resolve_isoform_transcripts=lambda *a, **kw: deepcopy(saved)))

@@ -7,6 +7,8 @@ import pytest
 
 from aso_agents import pipeline_tools as pipeline
 
+from aso_agents.pipeline import model_calls as pipeline_model_calls
+
 
 def envelope(path, *, kind="evaluate_existing_aso_set", extra=None, required=True, dual=False):
     context = {"provided_aso_files": [{"path": str(path), "required": required}], **(extra or {})}
@@ -86,7 +88,7 @@ def review_questions(monkeypatch, request, proposals, extras):
                     for key, question in extras.items()],
                 "reason": "Awaiting user input"}
 
-    monkeypatch.setattr(pipeline, "_run_schema_validated_agent_once", review)
+    monkeypatch.setattr(pipeline_model_calls, "_run_schema_validated_agent_once", review)
     result = asyncio.run(pipeline._review_request_clarifications_if_needed(
         request["request_text"], plan, source_artifacts=[]))
     assert plan == before

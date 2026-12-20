@@ -8,7 +8,9 @@ import pytest
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.artifact_io import controller_json, write_intake_records
 
+from aso_agents.pipeline import planning as pipeline_planning
 from aso_agents.pipeline import state as pipeline_state
+from aso_agents.pipeline import tasks as pipeline_tasks
 
 
 def record():
@@ -22,8 +24,8 @@ def compact(value):
 
 
 def isolate(monkeypatch):
-    monkeypatch.setattr(pipeline, "_ensure_v2_request_metadata", lambda state: state)
-    monkeypatch.setattr(pipeline, "_actions_for_current_request", lambda state: {"step": 4})
+    monkeypatch.setattr(pipeline_tasks, "_ensure_v2_request_metadata", lambda state: state)
+    monkeypatch.setattr(pipeline_planning, "_actions_for_current_request", lambda state: {"step": 4})
     monkeypatch.setattr(pipeline_state, "_timestamp", lambda: "time recorded")
 
 

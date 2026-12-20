@@ -6,6 +6,9 @@ from pathlib import Path
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.request_artifact_evidence import collect_request_artifacts, append_request_artifact_evidence
 
+from aso_agents.pipeline import model_calls as pipeline_model_calls
+from aso_agents.pipeline import planning_agents as pipeline_planning_agents
+
 
 def test_complete_small_table_is_available_before_first_planner_and_question_review(tmp_path, monkeypatch):
     table = tmp_path / "molecules.csv"
@@ -23,8 +26,8 @@ def test_complete_small_table_is_available_before_first_planner_and_question_rev
         assert request in prompt
         assert source_artifacts[0]['file_sha256'] == hashlib.sha256(raw).hexdigest()
         return {"error": "test_boundary_reached"}
-    monkeypatch.setattr(pipeline, "_run_request_workbench_agent_once", plan)
-    monkeypatch.setattr(pipeline, "_review_request_clarifications_if_needed", review)
+    monkeypatch.setattr(pipeline_model_calls, "_run_request_workbench_agent_once", plan)
+    monkeypatch.setattr(pipeline_planning_agents, "_review_request_clarifications_if_needed", review)
     result = asyncio.run(pipeline._run_verified_request_workbench_agent_once(request))
     assert result == {"error": "test_boundary_reached"}
     assert len(calls) == 1 and table.read_bytes() == raw
@@ -41,7 +44,7 @@ def test_only_original_user_paths_are_read_not_generated_proposal_paths(tmp_path
         assert 'available user data' in value
         assert 'not authorized by original request' not in value
         return {"error": "test_boundary_reached"}
-    monkeypatch.setattr(pipeline, "_run_request_workbench_agent_once", plan)
+    monkeypatch.setattr(pipeline_model_calls, "_run_request_workbench_agent_once", plan)
     asyncio.run(pipeline._run_verified_request_workbench_agent_once(prompt, request_evidence=original))
 
 

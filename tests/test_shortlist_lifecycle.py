@@ -5,7 +5,10 @@ import pytest
 
 from aso_agents import pipeline_tools as pipeline
 
+from aso_agents.pipeline import checkpoints as pipeline_checkpoints
+from aso_agents.pipeline import goal_audit as pipeline_goal_audit
 from aso_agents.pipeline import report_payload as pipeline_report_payload
+from aso_agents.pipeline import stage as pipeline_stage
 
 
 def test_late_answer_preserves_science_history_and_resumes_only_report(tmp_path,monkeypatch):
@@ -21,11 +24,11 @@ def test_late_answer_preserves_science_history_and_resumes_only_report(tmp_path,
     state_path.write_text(json.dumps(state))
     goal = {"gene_symbol":"TEST", "species":"human", "intent":"knockdown"}
     context = {"payload":{},"structured_goal":goal,"final_payload":{"structured_goal":goal}}
-    monkeypatch.setattr(pipeline,"_prepare_execution_stage",lambda **kwargs:{"status":"ok","state":pipeline._load_state(str(state_path)),"run_dir":str(run)})
+    monkeypatch.setattr(pipeline_stage,"_prepare_execution_stage",lambda **kwargs:{"status":"ok","state":pipeline._load_state(str(state_path)),"run_dir":str(run)})
     monkeypatch.setattr(pipeline,"_load_goal_context_from_run_dir",lambda _:context)
     monkeypatch.setattr(pipeline,"_collect_generated_candidate_rows",lambda *args:[{"Sequence":"ACGT"}])
-    monkeypatch.setattr(pipeline,"_save_goal_payload",lambda *args:None)
-    monkeypatch.setattr(pipeline,"_run_clarification_request_scope_sync",lambda *args:pytest.fail("Size answer must not launch a new model/intake pass"))
+    monkeypatch.setattr(pipeline_checkpoints,"_save_goal_payload",lambda *args:None)
+    monkeypatch.setattr(pipeline_goal_audit,"_run_clarification_request_scope_sync",lambda *args:pytest.fail("Size answer must not launch a new model/intake pass"))
     # Resume an older run that already asked this question. New runs choose a
     # compact panel automatically, while saved pending answers remain supported.
     from aso_agents.shortlist_clarification import size_question
@@ -59,13 +62,13 @@ def test_new_report_reviews_candidates_without_a_size_question(tmp_path, monkeyp
     goal = {'gene_symbol': 'TEST', 'intent': 'knockdown'}
     context = {'payload': {}, 'structured_goal': goal, 'final_payload': {}}
     seen = []
-    monkeypatch.setattr(pipeline, '_prepare_execution_stage', lambda **kw: {
+    monkeypatch.setattr(pipeline_stage, '_prepare_execution_stage', lambda **kw: {
         'status': 'ok', 'state': state, 'run_dir': str(tmp_path)})
     monkeypatch.setattr(pipeline, '_load_goal_context_from_run_dir', lambda _: context)
     monkeypatch.setattr(pipeline, '_emit_v2_generated_design_artifacts', lambda *a, **kw: seen.append(kw) or {})
     monkeypatch.setattr(pipeline_report_payload, '_build_report_payload_manifest', lambda **kw: {'report': True})
-    monkeypatch.setattr(pipeline, '_save_goal_payload', lambda *a: None)
-    monkeypatch.setattr(pipeline, '_promote_atomic_status', lambda **kw: kw)
+    monkeypatch.setattr(pipeline_checkpoints, '_save_goal_payload', lambda *a: None)
+    monkeypatch.setattr(pipeline_stage, '_promote_atomic_status', lambda **kw: kw)
     result = pipeline.tool_build_report_payload(str(state_path))
     assert result['status'] == 'report_payload_ready'
     assert seen == [{'review_recommendations': True, 'retry_recommendations': False}]

@@ -7,7 +7,10 @@ import run_goal_intake as native
 from aso_agents import pipeline_tools as pipeline
 from test_program_feature_boundaries import candidate, filter_pool, reference_goal, region_rule
 
+from aso_agents.pipeline import checkpoints as pipeline_checkpoints
+from aso_agents.pipeline import jobs as pipeline_jobs
 from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import stage as pipeline_stage
 
 
 @pytest.mark.parametrize("modality", ["steric", "gapmer"])
@@ -34,17 +37,17 @@ def test_region_tool_preserves_base_predicate_in_job_artifact(tmp_path, monkeypa
         _select_primary_transcript=lambda *_: ("TXA.3", "primary"),
     )
     monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: runtime)
-    monkeypatch.setattr(pipeline, "_prepare_execution_stage", lambda **_: {
+    monkeypatch.setattr(pipeline_stage, "_prepare_execution_stage", lambda **_: {
         "status": "ok", "state": {}, "run_dir": str(tmp_path)})
     monkeypatch.setattr(pipeline, "_load_goal_context_from_run_dir", lambda *_: context)
-    monkeypatch.setattr(pipeline, "_artifact_markers_for_run", lambda *_: {})
-    monkeypatch.setattr(pipeline, "_resolve_intent_steric", lambda *_: True)
-    monkeypatch.setattr(pipeline, "_resolve_intent_knockdown", lambda *_: True)
-    monkeypatch.setattr(pipeline, "_save_goal_payload", lambda *_: None)
+    monkeypatch.setattr(pipeline_stage, "_artifact_markers_for_run", lambda *_: {})
+    monkeypatch.setattr(pipeline_stage, "_resolve_intent_steric", lambda *_: True)
+    monkeypatch.setattr(pipeline_stage, "_resolve_intent_knockdown", lambda *_: True)
+    monkeypatch.setattr(pipeline_checkpoints, "_save_goal_payload", lambda *_: None)
     monkeypatch.setattr(pipeline, "_ensure_program_chemistry_profiles", lambda **_: None)
-    monkeypatch.setattr(pipeline, "_promote_atomic_status", lambda **kwargs: kwargs)
+    monkeypatch.setattr(pipeline_stage, "_promote_atomic_status", lambda **kwargs: kwargs)
     captured = {}
-    monkeypatch.setattr(pipeline, "_ensure_design_jobs_metadata", lambda **kwargs: captured.update(kwargs))
+    monkeypatch.setattr(pipeline_jobs, "_ensure_design_jobs_metadata", lambda **kwargs: captured.update(kwargs))
     tool = pipeline.tool_build_steric_regions if modality == "steric" else pipeline.tool_build_gapmer_regions
     result = tool(str(tmp_path / "state.json"))
     assert result["status"] == f"{modality}_regions_ready"

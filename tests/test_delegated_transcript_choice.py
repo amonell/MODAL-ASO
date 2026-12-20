@@ -10,6 +10,8 @@ import run_goal_intake as intake
 from aso_agents import pipeline_tools
 from aso_agents.run_layout import resolve_run_path
 
+from aso_agents.pipeline import clarifications as pipeline_clarifications
+
 chooser = importlib.import_module("aso_agents.transcript_chooser_agent")
 REFERENCE = "ENST00000123456.7"
 ALTERNATE = "ENST00000123457.8"
@@ -156,7 +158,7 @@ def test_applied_and_resumed_delegation_keeps_method_uncertainty_and_version(tmp
     state_path = tmp_path / "run_state.json"
     state_path.write_text(json.dumps(state))
     stub(monkeypatch)
-    monkeypatch.setattr(pipeline_tools, "list_transcripts", lambda **_k: {"transcripts": CATALOG})
+    monkeypatch.setattr(pipeline_clarifications, "list_transcripts", lambda **_k: {"transcripts": CATALOG})
     result = pipeline_tools.apply_clarification_to_goal(str(state_path))
     assert result["status"] == "ok" and result["applied_transcript_confirmations"] == 1
     saved = json.loads(resolve_run_path(run, "structured_goal.json").read_text())

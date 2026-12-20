@@ -9,6 +9,7 @@ from aso_agents import report_recovery as recovery
 from aso_agents import evaluation_evidence
 
 from aso_agents.pipeline import exports as pipeline_exports
+from aso_agents.pipeline import workbench as pipeline_workbench
 
 
 def fixture_inputs(tmp_path):
@@ -32,7 +33,7 @@ def test_regeneration_uses_unchanged_evidence_and_fresh_native_components(tmp_pa
     async def native(payload, **kwargs):
         seen.append((payload, kwargs))
         return {'answer_summary': 'No observations recorded.', 'evaluation_assessments': []}
-    monkeypatch.setattr(p, '_run_workbench_response_agent_once', native)
+    monkeypatch.setattr(pipeline_workbench, '_run_workbench_response_agent_once', native)
     monkeypatch.setattr(pipeline_exports, '_write_v2_response_outputs', lambda **kwargs: {'captured': kwargs['response_payload']})
     result = asyncio.run(recovery.recover_existing_aso_report(**args, retain_drafts=False))
     assert len(seen) == 1 and seen[0][0] == source
@@ -92,7 +93,7 @@ def test_current_report_writer_round_trips_through_recovery(tmp_path, monkeypatc
         response['native_consistency_review'] = response_audit_receipt(response, payload, attempts=1, model='neutral')
         return response
 
-    monkeypatch.setattr(p, '_compose_workbench_response_batch', compose)
+    monkeypatch.setattr(pipeline_workbench, '_compose_workbench_response_batch', compose)
     history = args['previous_history']
     asyncio.run(p._run_workbench_response_agent_once(source, artifact_dir=history))
     assert sorted(calls) == [('row_0', False), ('row_1', False)]

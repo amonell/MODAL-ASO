@@ -10,6 +10,7 @@ from aso_agents import pipeline_tools as tools
 
 from aso_agents.pipeline import controller_policy as pipeline_controller_policy
 from aso_agents.pipeline import state as pipeline_state
+from aso_agents.pipeline import tasks as pipeline_tasks
 
 
 def make_goal(run, label):
@@ -41,7 +42,7 @@ def test_same_intake_read_once_for_each_decision(tmp_path, monkeypatch, operatio
     def refresh(data, *args, **kwargs):
         refreshed.append(data.get("status"))
         return original(data, *args, **kwargs)
-    monkeypatch.setattr(tools, "_ensure_v2_request_metadata", refresh)
+    monkeypatch.setattr(pipeline_tasks, "_ensure_v2_request_metadata", refresh)
     state = {"run_dir": str(run), "request": "Record a result", "status": "initialized"}
     for label in ("one", "two"):
         make_goal(run, label)
@@ -125,7 +126,7 @@ def test_failed_metadata_does_not_replace_checkpoint(tmp_path, monkeypatch):
     path.write_text('{"original":true}')
     def broken(state):
         raise ValueError("incomplete request")
-    monkeypatch.setattr(tools, "_ensure_v2_request_metadata", broken)
+    monkeypatch.setattr(pipeline_tasks, "_ensure_v2_request_metadata", broken)
     with pytest.raises(ValueError, match="incomplete request"):
         tools._save_state(str(path), {})
     assert path.read_text() == '{"original":true}'

@@ -8,7 +8,9 @@ import pytest
 import run_goal_intake as intake
 from aso_agents import report_explainer, pipeline_tools, transcript_rules
 
+from aso_agents.pipeline import checkpoints as pipeline_checkpoints
 from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import stage as pipeline_stage
 
 
 A = "ENST00000000112"
@@ -600,16 +602,16 @@ def test_missing_id_requests_a_correction_instead_of_silently_selecting_alternat
     monkeypatch.setattr(
         transcript_rules, "resolve_transcript_rule", lambda *a: {"status": "not_applicable"}
     )
-    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: False)
+    monkeypatch.setattr(pipeline_runtime, "provider_credentials_available", lambda: False)
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_stage,
         "_prepare_execution_stage",
         lambda **kw: {"status": "ok", "state": state, "run_dir": str(tmp_path)},
     )
     monkeypatch.setattr(pipeline_tools, "_load_goal_context_from_run_dir", lambda _: context)
-    monkeypatch.setattr(pipeline_tools, "_save_goal_payload", lambda *a: None)
+    monkeypatch.setattr(pipeline_checkpoints, "_save_goal_payload", lambda *a: None)
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_checkpoints,
         "_maybe_rename_run_dir_with_gene",
         lambda **kw: (
             str(tmp_path),

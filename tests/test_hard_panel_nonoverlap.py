@@ -11,6 +11,8 @@ import pytest
 
 from aso_agents.region_panel_selection import select_region_minimum_panel
 
+from aso_agents.pipeline import stage as pipeline_stage
+
 
 def row(index, blocks):
     sequence = "ACGTACGTACGTACGT" + "".join("ACGT"[(index // (4 ** n)) % 4] for n in range(4))
@@ -147,7 +149,7 @@ def test_native_export_selects_from_full_pool_across_duplicate_program_rows(tmp_
                                 for program in ["first", "second"]]}
     monkeypatch.setattr(pipeline, "_collect_generated_candidate_rows", lambda *a, **k: rows)
     monkeypatch.setattr(pipeline, "_collect_generated_stage_sets", lambda *a: {})
-    monkeypatch.setattr(pipeline, "_goal_payload_context", lambda *a: {"structured_goal": goal})
+    monkeypatch.setattr(pipeline_stage, "_goal_payload_context", lambda *a: {"structured_goal": goal})
     artifacts = pipeline._emit_v2_generated_design_artifacts(str(tmp_path))
     panel = json.loads(Path(artifacts["generated_aso_set_json"]).read_text())
     assert len(panel["rows"]) == 2

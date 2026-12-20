@@ -9,7 +9,10 @@ from aso_agents import agentic_runner, pipeline_tools as pipeline, shortlist_rev
 from test_generated_export_reuse import run  # Native export fixture.
 from test_shortlist_review import pool, selector
 
+from aso_agents.pipeline import checkpoints as pipeline_checkpoints
+from aso_agents.pipeline import controller as pipeline_controller
 from aso_agents.pipeline import report_tools as pipeline_report_tools
+from aso_agents.pipeline import stage as pipeline_stage
 
 
 def forbid_review(monkeypatch):
@@ -83,11 +86,11 @@ def test_report_stages_persist_policy_before_export(tmp_path, monkeypatch, tool,
     final = {}
     context = {'payload': {}, 'structured_goal': {}, 'final_payload': final}
     saved = []
-    monkeypatch.setattr(pipeline, '_prepare_execution_stage', lambda **kw: {
+    monkeypatch.setattr(pipeline_stage, '_prepare_execution_stage', lambda **kw: {
         'status': 'ok', 'state': state, 'run_dir': str(tmp_path)})
     monkeypatch.setattr(pipeline, '_load_goal_context_from_run_dir', lambda _: context)
     monkeypatch.setattr(pipeline_report_tools, '_prepare_exon_identity_for_execution', lambda *a: None)
-    monkeypatch.setattr(pipeline, '_save_goal_payload', lambda *a: saved.append(deepcopy(a[-1])))
+    monkeypatch.setattr(pipeline_checkpoints, '_save_goal_payload', lambda *a: saved.append(deepcopy(a[-1])))
     class ReachedExport(Exception):
         pass
     def export(*args, **kwargs):
@@ -103,7 +106,7 @@ def test_report_stages_persist_policy_before_export(tmp_path, monkeypatch, tool,
 def test_new_skip_run_is_initialized_before_controller_and_survives_resume(tmp_path, monkeypatch):
     root = tmp_path / 'run'
     root.mkdir()
-    monkeypatch.setattr(pipeline, '_make_managed_run_dir', lambda _: str(root))
+    monkeypatch.setattr(pipeline_controller, '_make_managed_run_dir', lambda _: str(root))
     monkeypatch.setattr(agentic_runner.Runner, '_run_sync', lambda *a, **kw: pytest.fail('Controller called'))
     states = []
     def planned(path, **kwargs):

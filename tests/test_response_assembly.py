@@ -14,6 +14,8 @@ from aso_agents.response_assembly import (
 )
 from aso_agents.response_context import merge_evaluation_responses
 
+from aso_agents.pipeline import model_calls as pipeline_model_calls
+
 
 def fixture():
     rows = [{'input_row_id': 'input_a', 'name': 'duplicate', 'sequence': 'AACG'},
@@ -276,7 +278,7 @@ def test_pending_review_page_survives_an_earlier_invalid_page(monkeypatch, tmp_p
             raise ValueError("Invalid review")
         interrupt("spending_limit", "Next page pending")
 
-    monkeypatch.setattr(p, "_run_schema_validated_agent_once", review)
+    monkeypatch.setattr(pipeline_model_calls, "_run_schema_validated_agent_once", review)
     with pytest.raises(ProviderInterruption) as paused, interruptible_turn():
         asyncio.run(review_assembled_response(payload, response, artifact_dir=tmp_path))
     assert paused.value.reason == "spending_limit"

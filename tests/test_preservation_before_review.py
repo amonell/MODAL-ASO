@@ -9,6 +9,11 @@ import run_goal_intake as runtime
 from aso_agents import pipeline_tools as pipeline, safeguard_review as review
 from test_preservation_measurement_scope import fixture
 
+from aso_agents.pipeline import checkpoints as pipeline_checkpoints
+from aso_agents.pipeline import jobs as pipeline_jobs
+from aso_agents.pipeline import stage as pipeline_stage
+from aso_agents.pipeline import state as pipeline_state
+
 
 def setup_plan(monkeypatch, tmp_path, modes):
     goal = fixture()
@@ -159,17 +164,20 @@ def test_controller_and_user_see_the_exclusion_with_other_work_intact(monkeypatc
                 'route_audits': {'routes': [{'label': 'one'}, {'label': 'two'}]},
                 'excluded_preservation_routes': [{'label': 'one'}, {'label': 'two'}]}
 
-    monkeypatch.setattr(pipeline, '_prepare_execution_stage', lambda **kw: {
+    monkeypatch.setattr(pipeline_stage, '_prepare_execution_stage', lambda **kw: {
         'status': 'ok', 'state': {}, 'run_dir': str(tmp_path), 'force_stage': True})
-    monkeypatch.setattr(pipeline, '_resolve_run_splice_router', lambda _: True)
+    monkeypatch.setattr(pipeline_stage, '_resolve_run_splice_router', lambda _: True)
     monkeypatch.setattr(pipeline, '_load_goal_context_from_run_dir', lambda _: context)
     monkeypatch.setattr(pipeline, '_ensure_design_results_map', lambda **kw: results)
-    monkeypatch.setattr(pipeline, '_steric_jobs_requiring_splice_router', lambda *args: jobs)
+    monkeypatch.setattr(pipeline_jobs, '_steric_jobs_requiring_splice_router', lambda *args: jobs)
     monkeypatch.setattr(pipeline, '_goal_for_routing_job', lambda **kw: {})
     monkeypatch.setattr(pipeline, '_build_atomic_routing_plan', planning)
-    for name in ('_artifact_markers_for_run', '_discover_core_artifacts', '_save_goal_payload',
-                 '_save_state', '_mark_last_tool', '_event'):
-        monkeypatch.setattr(pipeline, name, lambda *args, **kwargs: {})
+    monkeypatch.setattr(pipeline_stage, '_artifact_markers_for_run', lambda *args, **kwargs: {})
+    monkeypatch.setattr(pipeline_state, '_discover_core_artifacts', lambda *args, **kwargs: {})
+    monkeypatch.setattr(pipeline_checkpoints, '_save_goal_payload', lambda *args, **kwargs: {})
+    monkeypatch.setattr(pipeline_state, '_save_state', lambda *args, **kwargs: {})
+    monkeypatch.setattr(pipeline_state, '_mark_last_tool', lambda *args, **kwargs: {})
+    monkeypatch.setattr(pipeline_state, '_event', lambda *args, **kwargs: {})
     reply = pipeline.tool_build_routing_plan(state_path=str(tmp_path / 'state.json'))
     assert note in json.dumps(reply)
     decision = results['a']['strategy_routing']

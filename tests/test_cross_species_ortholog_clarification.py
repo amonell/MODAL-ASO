@@ -401,7 +401,7 @@ def test_tool_build_gapmer_regions_blocks_for_ambiguous_ortholog(
 
 
 def test_apply_cross_species_ortholog_clarification_unblocks_task(tmp_path: Path, monkeypatch: Any) -> None:
-    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: False)
+    monkeypatch.setattr(pipeline_runtime, "provider_credentials_available", lambda: False)
     run_dir = tmp_path / "run"
     request_envelope = _write_cross_species_goal(run_dir)
     _structured_goal, _pending, question = _seed_ambiguous_ortholog_goal(run_dir, request_envelope)
@@ -438,7 +438,7 @@ def test_apply_cross_species_ortholog_clarification_reprompts_wrong_species_id(
     tmp_path: Path,
     monkeypatch: Any,
 ) -> None:
-    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: False)
+    monkeypatch.setattr(pipeline_runtime, "provider_credentials_available", lambda: False)
     run_dir = tmp_path / "run"
     request_envelope = _write_cross_species_goal(run_dir)
     _structured_goal, _pending, question = _seed_ambiguous_ortholog_goal(run_dir, request_envelope)

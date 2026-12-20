@@ -19,6 +19,8 @@ os.environ.setdefault(_CREDENTIAL_HINT, "test-only")
 
 from aso_agents.llm_provider import selected_provider_name
 
+from aso_agents.pipeline import references as pipeline_references
+
 
 _TEST_CREDENTIAL_NAMES = {
     "anthropic": "ANTHROPIC_API_KEY",
@@ -109,12 +111,12 @@ def _stub_runtime_binaries(request: pytest.FixtureRequest, monkeypatch: pytest.M
             "input_sha256": payload["input_sha256"], "decision": "unspecified",
             "evidence_ref": None, "evidence_quote": None,
             "reason": "External intent classification is stubbed in unit tests."})
-        monkeypatch.setattr(pipeline_tools, "bowtie_1_ready", _ready)
+        monkeypatch.setattr(pipeline_references, "bowtie_1_ready", _ready)
         monkeypatch.setattr(pipeline_tools, "ensure_bowtie_1", _ensure_bowtie)
-        monkeypatch.setattr(pipeline_tools, "snakemake_ready", _ready)
+        monkeypatch.setattr(pipeline_references, "snakemake_ready", _ready)
         monkeypatch.setattr(pipeline_tools, "ensure_snakemake", _ensure_snakemake)
-        monkeypatch.setattr(pipeline_tools, "tiling_cli_tools_ready", _ready)
-        monkeypatch.setattr(pipeline_tools, "tiling_cli_missing", lambda: [])
+        monkeypatch.setattr(pipeline_references, "tiling_cli_tools_ready", _ready)
+        monkeypatch.setattr(pipeline_references, "tiling_cli_missing", lambda: [])
         monkeypatch.setattr(pipeline_tools, "ensure_run_runtime", _ensure_runtime)
         monkeypatch.setattr(pipeline_tools, "bind_snakemake_command", lambda command: str(command or ""))
         # Existing unit tests isolate external model calls. Contract-review

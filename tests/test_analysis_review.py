@@ -6,6 +6,8 @@ import pytest
 from aso_agents.analysis_execution import execute_analysis_program
 from aso_agents.analysis_review import assess_review, program_digest
 
+from aso_agents.pipeline import workbench as pipeline_workbench
+
 
 REQUEST = "Return the exact sum of the supplied numbers in totals.json."
 
@@ -291,7 +293,7 @@ def test_production_review_receives_actual_bounded_output_preview(tmp_path, monk
     async def review(payload):
         captured.append(payload)
         return {"program_sha256": payload["program_sha256"], "checks": [satisfied()]}
-    monkeypatch.setattr(pipeline, "_run_analysis_contract_review_agent_once", review)
+    monkeypatch.setattr(pipeline_workbench, "_run_analysis_contract_review_agent_once", review)
     code = "print(5)"
     result = pipeline._run_analysis_contract_review_sync({
         "program": code, "program_sha256": program_digest(code),

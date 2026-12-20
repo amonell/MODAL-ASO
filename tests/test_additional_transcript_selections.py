@@ -9,6 +9,9 @@ from aso_agents import pipeline_tools
 from aso_agents.clarification_identity import apply_confirmed_transcript_identities
 from aso_agents.run_layout import resolve_run_path
 
+from aso_agents.pipeline import answers as pipeline_answers
+from aso_agents.pipeline import clarifications as pipeline_clarifications
+
 chooser = importlib.import_module("aso_agents.transcript_chooser_agent")
 OLD = "ENST00000000111.1"
 NEW = "ENST00000000222.4"
@@ -120,9 +123,9 @@ def test_actual_confirmation_boundary_applies_also_to_previously_resolved_isofor
     state_path = tmp_path / "run_state.json"
     state_path.write_text(json.dumps(state))
     stub(monkeypatch, [response()])
-    monkeypatch.setattr(pipeline_tools, "interpret_transcript_confirmation_answer", lambda *_a, **_k:
+    monkeypatch.setattr(pipeline_answers, "interpret_transcript_confirmation_answer", lambda *_a, **_k:
                         {"decision": "accept", "transcript_id": PRIMARY, "rationale": "Explicit primary choice."})
-    monkeypatch.setattr(pipeline_tools, "list_transcripts", lambda **_k: {"transcripts": []})
+    monkeypatch.setattr(pipeline_clarifications, "list_transcripts", lambda **_k: {"transcripts": []})
     result = pipeline_tools.apply_clarification_to_goal(str(state_path))
     assert result["status"] == "ok" and result["applied_transcript_confirmations"] == 2
     saved = json.loads(resolve_run_path(run, "structured_goal.json").read_text())

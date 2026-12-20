@@ -9,13 +9,15 @@ from aso_agents import pipeline_tools as pipeline
 from aso_agents.artifact_io import write_json
 from aso_chemistry import encode_idt_oligo
 
+from aso_agents.pipeline import stage as pipeline_stage
+
 
 @pytest.fixture
 def run(tmp_path, monkeypatch):
     goal = {'species': 'human', 'candidate_limit': 2,
             'design_programs': [{'program_id': 'neutral', 'modality': 'steric', 'length': 20}]}
     context = {'structured_goal': goal, 'final_payload': {'structured_goal': goal}}
-    monkeypatch.setattr(pipeline, '_goal_payload_context', lambda *_: context)
+    monkeypatch.setattr(pipeline_stage, '_goal_payload_context', lambda *_: context)
     path = pipeline._write_run_path(tmp_path, 'tiling', 'steric_scored_uniqueness.json')
     rows = []
     for index in range(4):

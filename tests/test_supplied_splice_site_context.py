@@ -5,7 +5,9 @@ import pytest
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.splicing_agent import _nearest_splice_site_for_mid
 
+from aso_agents.pipeline import design_goals as pipeline_design_goals
 from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import tasks as pipeline_tasks
 
 
 def reference(strand="+"):
@@ -146,9 +148,9 @@ def test_evaluation_dispatches_only_declared_splice_work(scope, request_text, tm
     ref["metadata"].update(species="human", assembly_name="neutral-fixture")
     catalog = {"TX_NEUTRAL": ref}
     monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: runtime)
-    monkeypatch.setattr(pipeline, "_candidate_run_dirs_for_task", lambda *_: [])
+    monkeypatch.setattr(pipeline_tasks, "_candidate_run_dirs_for_task", lambda *_: [])
     base_goal = {"intent": "splice_modulation"} if scope == "intent" else {}
-    monkeypatch.setattr(pipeline, "_reference_goal_context_for_request", lambda *_: {"structured_goal": base_goal})
+    monkeypatch.setattr(pipeline_design_goals, "_reference_goal_context_for_request", lambda *_: {"structured_goal": base_goal})
     monkeypatch.setattr(pipeline, "_ensure_eval_transcript_catalog", lambda *_: (catalog, catalog, []))
     monkeypatch.setattr(pipeline, "_choose_eval_transcript", lambda *_: ("TX_NEUTRAL", "TX_NEUTRAL", ref))
     monkeypatch.setattr(pipeline, "_score_provided_asos_with_existing_pipeline", lambda **_: {})

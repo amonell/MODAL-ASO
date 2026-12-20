@@ -11,6 +11,8 @@ import pytest
 from aso_agents import gpu_resources, local_work, review_limits as limits, splice_recovery
 from aso_agents.provider_recovery import ProviderInterruption, interruptible_turn
 
+from aso_agents.pipeline import stage as pipeline_stage
+
 
 AUTO = {"design_programs": [{"targeting_policy": "exploratory_derived"}]}
 
@@ -45,9 +47,9 @@ def test_preflight_blocks_all_groups_before_snakemake(tmp_path, monkeypatch):
     configs = [group(tmp_path, "a", [(0, 500)], 20), group(tmp_path, "b", [(0, 10000)], 20)]
     goal = {**AUTO, "steric_bed": {"rows": [["x", 0, 500, "a", 0, "-"]]}}
     state = {}
-    monkeypatch.setattr(pipeline, "_prepare_execution_stage",
+    monkeypatch.setattr(pipeline_stage, "_prepare_execution_stage",
                         lambda **kw: {"status": "ok", "run_dir": str(tmp_path), "state": state})
-    monkeypatch.setattr(pipeline, "_artifact_markers_for_run", lambda root: {})
+    monkeypatch.setattr(pipeline_stage, "_artifact_markers_for_run", lambda root: {})
     monkeypatch.setattr(pipeline, "_load_goal_context_from_run_dir",
                         lambda root: {"structured_goal": goal, "payload": {}, "final_payload": {}})
     monkeypatch.setattr(pipeline, "_materialize_atomic_homopolymer_constraints", lambda **kw: None)

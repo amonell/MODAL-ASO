@@ -10,7 +10,12 @@ from aso_agents.design_delivery import design_delivery
 from aso_agents.analysis_runtime import describe
 from scripts import encode_rbp_peaks as encode
 
+from aso_agents.pipeline import clarifications as pipeline_clarifications
+from aso_agents.pipeline import controller as pipeline_controller
+from aso_agents.pipeline import stage as pipeline_stage
 from aso_agents.pipeline import state as pipeline_state
+from aso_agents.pipeline import target_questions as pipeline_target_questions
+from aso_agents.pipeline import tasks as pipeline_tasks
 
 
 def goal():
@@ -181,7 +186,7 @@ def test_downstream_evaluation_loads_only_declared_molecules_in_synthesis_orient
     tasks = [{'task_id': 'design', 'task_type': 'design_new_asos'},
              {'task_id': 'other', 'task_type': 'design_new_asos'},
              {'task_id': 'evaluate', 'task_type': 'evaluate_existing_aso_set', 'depends_on': ['design']}]
-    monkeypatch.setattr(pipeline, '_task_graph_tasks', lambda _: tasks)
+    monkeypatch.setattr(pipeline_tasks, '_task_graph_tasks', lambda _: tasks)
     used = []
     def source(state, task):
         used.append(task); return path
@@ -266,14 +271,14 @@ def test_aliases_of_the_same_organism_are_not_anchor_conflicts():
 
 @pytest.mark.parametrize('kind', ['general', 'artifact', 'goal_contract', 'target_context'])
 def test_attachment_paths_in_unrelated_answers_cannot_reconfigure_references(monkeypatch, tmp_path, kind):
-    monkeypatch.setattr(pipeline, '_parse_reference_provisioning_decision', lambda *_: pytest.fail('Unrelated answer interpreted as provisioning'))
+    monkeypatch.setattr(pipeline_target_questions, '_parse_reference_provisioning_decision', lambda *_: pytest.fail('Unrelated answer interpreted as provisioning'))
     state = {'clarification': {'kind': kind, 'last_answers': [{'answer': f'Read the supplied inputs in {tmp_path}.'}]}}
     assert pipeline._reference_root_from_scoped_clarification(state) == ''
 
 
 @pytest.mark.parametrize('action,expected', [('use_existing', '/declared/reference'), ('continue', ''), ('download', ''), ('ask', '')])
 def test_only_typed_existing_reference_decision_changes_root(monkeypatch, action, expected):
-    monkeypatch.setattr(pipeline, '_parse_reference_provisioning_decision', lambda *_: {'action': action, 'reference_data_root': '/declared/reference'})
+    monkeypatch.setattr(pipeline_target_questions, '_parse_reference_provisioning_decision', lambda *_: {'action': action, 'reference_data_root': '/declared/reference'})
     assert pipeline._reference_root_from_scoped_clarification({'clarification': {'kind': 'reference_preflight'}}) == expected
 
 
@@ -347,9 +352,9 @@ def test_empty_executed_search_exports_inventory_and_visible_provenance(tmp_path
 
 def test_report_stage_cannot_skip_unexecuted_design(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline_state, '_load_state', lambda _: {'run_dir': str(tmp_path)})
-    monkeypatch.setattr(pipeline, '_reject_disallowed_tool_call', lambda **_: None)
+    monkeypatch.setattr(pipeline_clarifications, '_reject_disallowed_tool_call', lambda **_: None)
     monkeypatch.setattr(pipeline_state, '_mark_last_tool', lambda *_: None)
-    monkeypatch.setattr(pipeline, '_relocate_agentic_state_into_run_dir', lambda state, path, run: path)
+    monkeypatch.setattr(pipeline_controller, '_relocate_agentic_state_into_run_dir', lambda state, path, run: path)
     monkeypatch.setattr(pipeline, '_load_goal_context_from_run_dir', lambda _: {
         'structured_goal': {'intent': 'binding'}, 'final_payload': {}})
     result = pipeline._prepare_execution_stage(state_path=str(tmp_path / 'state.json'),
@@ -421,8 +426,8 @@ def test_single_delegated_design_checks_child_without_requiring_duplicate_parent
     result_path = pipeline._write_run_path(str(tmp_path), 'v3_tasks', 'd', 'design_task_result.json')
     result_path.parent.mkdir(parents=True)
     result_path.write_text(json.dumps({'task_id': 'd', 'child_status': 'run_complete', 'child_run_dir': str(child)}))
-    monkeypatch.setattr(pipeline, '_resolve_run_splice_router', lambda _: True)
-    monkeypatch.setattr(pipeline, '_routing_required_after_splice_eval', lambda _: False)
+    monkeypatch.setattr(pipeline_stage, '_resolve_run_splice_router', lambda _: True)
+    monkeypatch.setattr(pipeline_stage, '_routing_required_after_splice_eval', lambda _: False)
     integrity = pipeline._extract_pipeline_integrity(str(tmp_path), {'exists': {'report_md': True, 'report_html': True}}, skip_router=True)
     assert integrity['ok'] is deliver
     assert integrity['scoped_design_integrity']['design_delivery']['distinct_oligos'] == int(deliver)

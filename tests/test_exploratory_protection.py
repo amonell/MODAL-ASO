@@ -8,6 +8,9 @@ from aso_agents import pipeline_tools as pipeline
 from aso_agents.preservation import protected_junctions
 from aso_agents.preservation_window import plan_conflicts
 
+from aso_agents.pipeline import clarifications as pipeline_clarifications
+from aso_agents.pipeline import stage as pipeline_stage
+
 
 def example(*, distance=7500, strand="+", second=False, all_shared=False):
     # All records have the same variant-independent catalog and a declared physical identity.
@@ -284,9 +287,9 @@ def test_file_backed_review_and_both_reports_explain_unknown_coverage(tmp_path, 
             )
         )
     )
-    monkeypatch.setattr(pipeline, "_reject_disallowed_tool_call", lambda **kw: None)
-    monkeypatch.setattr(pipeline, "_resolve_intent_steric", lambda *_: True)
-    monkeypatch.setattr(pipeline, "_resolve_run_splice_eval", lambda *_: True)
+    monkeypatch.setattr(pipeline_clarifications, "_reject_disallowed_tool_call", lambda **kw: None)
+    monkeypatch.setattr(pipeline_stage, "_resolve_intent_steric", lambda *_: True)
+    monkeypatch.setattr(pipeline_stage, "_resolve_run_splice_eval", lambda *_: True)
     notes = []
     with warning_handler(notes.append):
         result = pipeline.tool_derive_exploratory_steric_regions(str(state))

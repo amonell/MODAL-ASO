@@ -5,6 +5,8 @@ from copy import deepcopy
 
 from aso_agents import pipeline_tools as pipeline
 
+from aso_agents.pipeline import planning_agents as pipeline_planning_agents
+
 
 def ready_plan():
     return {
@@ -39,9 +41,9 @@ def test_ready_plan_is_synthesized_before_its_final_necessity_review(monkeypatch
         ]
         return current
 
-    monkeypatch.setattr(pipeline, "_review_request_execution_completeness", complete)
-    monkeypatch.setattr(pipeline, "_synthesize_missing_design_goals", synthesize)
-    monkeypatch.setattr(pipeline, "_review_request_clarifications_if_needed", necessity)
+    monkeypatch.setattr(pipeline_planning_agents, "_review_request_execution_completeness", complete)
+    monkeypatch.setattr(pipeline_planning_agents, "_synthesize_missing_design_goals", synthesize)
+    monkeypatch.setattr(pipeline_planning_agents, "_review_request_clarifications_if_needed", necessity)
 
     result = asyncio.run(
         pipeline._finalize_verified_request_plan("The supplied request", planned)
@@ -69,9 +71,9 @@ def test_new_completeness_question_still_blocks_synthesis(monkeypatch):
     async def forbidden_synthesis(*args):
         raise AssertionError("A required private input is still missing")
 
-    monkeypatch.setattr(pipeline, "_review_request_execution_completeness", complete)
-    monkeypatch.setattr(pipeline, "_review_request_clarifications_if_needed", necessity)
-    monkeypatch.setattr(pipeline, "_synthesize_missing_design_goals", forbidden_synthesis)
+    monkeypatch.setattr(pipeline_planning_agents, "_review_request_execution_completeness", complete)
+    monkeypatch.setattr(pipeline_planning_agents, "_review_request_clarifications_if_needed", necessity)
+    monkeypatch.setattr(pipeline_planning_agents, "_synthesize_missing_design_goals", forbidden_synthesis)
 
     result = asyncio.run(pipeline._finalize_verified_request_plan("request", ready_plan()))
 
@@ -96,9 +98,9 @@ def test_synthesis_question_is_reviewed_before_leaving_finalization(monkeypatch)
         seen_questions.append(current["questions"])
         return current
 
-    monkeypatch.setattr(pipeline, "_review_request_execution_completeness", complete)
-    monkeypatch.setattr(pipeline, "_synthesize_missing_design_goals", synthesize)
-    monkeypatch.setattr(pipeline, "_review_request_clarifications_if_needed", necessity)
+    monkeypatch.setattr(pipeline_planning_agents, "_review_request_execution_completeness", complete)
+    monkeypatch.setattr(pipeline_planning_agents, "_synthesize_missing_design_goals", synthesize)
+    monkeypatch.setattr(pipeline_planning_agents, "_review_request_clarifications_if_needed", necessity)
 
     result = asyncio.run(pipeline._finalize_verified_request_plan("request", ready_plan()))
 
@@ -115,9 +117,9 @@ def test_completeness_error_does_not_enter_synthesis_or_review(monkeypatch):
     async def forbidden(*args):
         raise AssertionError("Completeness failed")
 
-    monkeypatch.setattr(pipeline, "_review_request_execution_completeness", complete)
-    monkeypatch.setattr(pipeline, "_synthesize_missing_design_goals", forbidden)
-    monkeypatch.setattr(pipeline, "_review_request_clarifications_if_needed", forbidden)
+    monkeypatch.setattr(pipeline_planning_agents, "_review_request_execution_completeness", complete)
+    monkeypatch.setattr(pipeline_planning_agents, "_synthesize_missing_design_goals", forbidden)
+    monkeypatch.setattr(pipeline_planning_agents, "_review_request_clarifications_if_needed", forbidden)
 
     assert asyncio.run(
         pipeline._finalize_verified_request_plan("request", ready_plan())

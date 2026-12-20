@@ -7,6 +7,9 @@ import pytest
 
 from aso_agents import pipeline_tools as pipeline
 
+from aso_agents.pipeline import model_calls as pipeline_model_calls
+from aso_agents.pipeline import planning_agents as pipeline_planning_agents
+
 
 @pytest.fixture
 def supplied_analysis(tmp_path):
@@ -88,10 +91,10 @@ def test_supplied_reference_plan_still_requires_both_independent_reviews(
         finalized.append(proposed)
         return proposed
 
-    monkeypatch.setattr(pipeline, "_run_request_workbench_agent_once", plan)
-    monkeypatch.setattr(pipeline, "_review_request_clarifications_if_needed", clarification)
-    monkeypatch.setattr(pipeline, "_run_request_graph_review_agent_once", review)
-    monkeypatch.setattr(pipeline, "_finalize_verified_request_plan", finalize)
+    monkeypatch.setattr(pipeline_model_calls, "_run_request_workbench_agent_once", plan)
+    monkeypatch.setattr(pipeline_planning_agents, "_review_request_clarifications_if_needed", clarification)
+    monkeypatch.setattr(pipeline_planning_agents, "_run_request_graph_review_agent_once", review)
+    monkeypatch.setattr(pipeline_planning_agents, "_finalize_verified_request_plan", finalize)
     result = asyncio.run(pipeline._run_verified_request_workbench_agent_once(
         "Audit ENST00000000001.7 using the supplied finite reference and coordinate map.",
     ))

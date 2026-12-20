@@ -8,7 +8,9 @@ import run_goal_intake as runtime
 from aso_agents import pipeline_tools, reference_setup, runtime_warnings
 from aso_agents.transcript_chooser_agent import EnsemblServiceError
 
+from aso_agents.pipeline import design_goals as pipeline_design_goals
 from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import stage as pipeline_stage
 from aso_agents.pipeline import state as pipeline_state
 
 
@@ -90,12 +92,12 @@ def test_warning_precedes_lookup_is_saved_and_is_not_repeated(local_files, monke
                 assert "Local human reference files are unavailable" in capsys.readouterr().out
             raise EnsemblServiceError("Temporary outage", retryable=True, status_code=503)
 
-    monkeypatch.setattr(pipeline_tools, "_prepare_execution_stage", lambda **kw: {"status": "ok", "state": state, "run_dir": str(tmp_path)})
+    monkeypatch.setattr(pipeline_stage, "_prepare_execution_stage", lambda **kw: {"status": "ok", "state": state, "run_dir": str(tmp_path)})
     monkeypatch.setattr(pipeline_tools, "_load_goal_context_from_run_dir", lambda _: {
         "payload": {}, "final_payload": {"structured_goal": goal}, "structured_goal": goal,
     })
-    monkeypatch.setattr(pipeline_tools, "_restore_design_objective_preseed_to_payload", lambda *a, **k: False)
-    monkeypatch.setattr(pipeline_tools, "_normalized_design_objective_preseed", lambda *a, **k: {})
+    monkeypatch.setattr(pipeline_design_goals, "_restore_design_objective_preseed_to_payload", lambda *a, **k: False)
+    monkeypatch.setattr(pipeline_design_goals, "_normalized_design_objective_preseed", lambda *a, **k: {})
     monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: FakeRuntime())
     monkeypatch.setattr(pipeline_state, "_save_state", lambda *a, **k: saved.append(k.get("snapshot_reason")))
 

@@ -7,6 +7,9 @@ import pytest
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.analysis_review import assess_review
 
+from aso_agents.pipeline import checkpoints as pipeline_checkpoints
+from aso_agents.pipeline import tasks as pipeline_tasks
+
 
 USER_REQUEST = ('  Write the total in analysis.json with fields total and n_used.\n'
                 'Separately, render a plot in chart.svg.  ')
@@ -29,11 +32,11 @@ def prepared_task(tmp_path, monkeypatch, *, request=USER_REQUEST,
                 'run_dir': str(tmp_path), 'task_id': 'numbers', 'task': task,
                 'task_request_envelope': pipeline._task_scoped_request_envelope(envelope, task),
                 'task_context': {}}
-    monkeypatch.setattr(pipeline, '_task_output_dir', lambda *a, **k: tmp_path / 'task')
-    monkeypatch.setattr(pipeline, '_build_sandbox_declared_inputs', lambda *_args, **_kwargs: {'observations': [2, 3]})
-    monkeypatch.setattr(pipeline, '_should_finalize_current_task', lambda *a: False)
-    monkeypatch.setattr(pipeline, '_complete_v2_task', lambda **kw: kw)
-    monkeypatch.setattr(pipeline, '_tool_failure', lambda **kw: kw)
+    monkeypatch.setattr(pipeline_tasks, '_task_output_dir', lambda *a, **k: tmp_path / 'task')
+    monkeypatch.setattr(pipeline_tasks, '_build_sandbox_declared_inputs', lambda *_args, **_kwargs: {'observations': [2, 3]})
+    monkeypatch.setattr(pipeline_tasks, '_should_finalize_current_task', lambda *a: False)
+    monkeypatch.setattr(pipeline_tasks, '_complete_v2_task', lambda **kw: kw)
+    monkeypatch.setattr(pipeline_checkpoints, '_tool_failure', lambda **kw: kw)
     return prepared
 
 

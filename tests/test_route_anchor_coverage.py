@@ -57,7 +57,7 @@ def test_selected_secondary_route_is_not_subject_to_nearby_fallback_window(monke
 
 def test_route_metadata_records_resolved_provider_model(monkeypatch):
     runtime(monkeypatch)
-    monkeypatch.setattr(pipeline, 'get_provider_config', lambda: SimpleNamespace(
+    monkeypatch.setattr(pipeline_runtime, 'get_provider_config', lambda: SimpleNamespace(
         resolve_model=lambda _: 'provider/actual-model'))
     monkeypatch.setattr(pipeline, 'rank_route_candidates_with_llm', lambda _: {
         'ranked_routes':[{'label':'acceptor@100','direction':'decrease',

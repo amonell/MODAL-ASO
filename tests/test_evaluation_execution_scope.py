@@ -7,6 +7,8 @@ import pytest
 
 from aso_agents.evaluation_execution_scope import complete_evaluation_scope, scope_input, scope_errors
 
+from aso_agents.pipeline import tasks as pipeline_tasks
+
 
 REQUEST = "Evaluate the supplied panel against its named references. Skip external transcriptome screening."
 TASK = {"task_id": "evaluate", "task_type": "evaluate_existing_aso_set", "label": "Evaluate the supplied panel"}
@@ -127,7 +129,7 @@ def test_native_scope_completion_reaches_runtime_without_external_calls(tmp_path
 def test_native_evaluation_checks_scope_before_runtime_dispatch(tmp_path, monkeypatch):
     from aso_agents import pipeline_tools as pipeline
     monkeypatch.setattr(pipeline, "_run_evaluation_screening_scope_sync", lambda p: {"error": "unavailable"})
-    monkeypatch.setattr(pipeline, "_candidate_run_dirs_for_task", lambda *a: pytest.fail("Evaluation proceeded with unresolved scope"))
+    monkeypatch.setattr(pipeline_tasks, "_candidate_run_dirs_for_task", lambda *a: pytest.fail("Evaluation proceeded with unresolved scope"))
     result = pipeline._evaluate_existing_asos_payload(state={"request": REQUEST},
         request_envelope={"provided_asos": [{"name": "x", "sequence": "ACGTACGT"}]},
         run_dir=str(tmp_path), task_id="evaluate")

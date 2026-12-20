@@ -7,6 +7,8 @@ from pathlib import Path
 
 from aso_agents import pipeline_tools, reference_decisions
 
+from aso_agents.pipeline import stage as pipeline_stage
+
 def typed_interpreter(monkeypatch, action, scope="resources", **fields):
     def interpret(_name, _instructions, payload, _schema, validator):
         answer = payload["answers"][0]["answer"]
@@ -42,7 +44,7 @@ def test_reference_skip_classifies_as_skipped(monkeypatch) -> None:
             },
         }
 
-    monkeypatch.setattr(pipeline_tools, "_goal_payload_context", fake_context)
+    monkeypatch.setattr(pipeline_stage, "_goal_payload_context", fake_context)
     outcome = pipeline_tools._classify_design_outcome(
         child_run_dir="/tmp/agentaso_reference_skip_unit",
         task_context={"species": "rattus_norvegicus", "gene_symbol": "MAPT"},

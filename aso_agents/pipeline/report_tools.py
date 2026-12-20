@@ -4,16 +4,19 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, Dict
 
-from . import report_payload as report_builder, runtime as runtime_services, state as run_state
+from . import (
+    answers as caller_answers, checkpoints as checkpoint_store, clarifications as clarification_rules,
+    report_payload as report_builder, runtime as runtime_services, stage as stage_control,
+    state as run_state, tasks as task_results,
+)
 from agents import function_tool
-from aso_agents import pipeline_tools as pipeline_api
 from aso_agents.report_explainer import render_report_markdown, report_explainer_is_valid
 from aso_agents.run_layout import write_layout_manifest
 
 
 def _request_exon_identity_clarification(state_path, run_dir, payload, structured_goal, final_payload, exc):
     from ..exon_identity_clarification import pending_ordinal_choice
-    pipeline_api._save_goal_payload(run_dir, payload, structured_goal, final_payload)
+    checkpoint_store._save_goal_payload(run_dir, payload, structured_goal, final_payload)
     # Register the execution blocker before deriving the next action. Otherwise
     # a generic intake question can replace this question and its restart stage.
     state = run_state._load_state(state_path)
@@ -27,10 +30,10 @@ def _request_exon_identity_clarification(state_path, run_dir, payload, structure
         'why_this_matters': 'The location determines which sequences MODAL-ASO evaluates.',
         'recommendation': 'Specify the transcript and exon number, or the genomic coordinates and assembly.',
     }
-    pipeline_api._apply_clarification_request_to_state(state, request)
+    task_results._apply_clarification_request_to_state(state, request)
     run_state._save_state(state_path, state, snapshot_reason='exon_identity_clarification_pending')
     request['clarification_kind'] = request.pop('kind')
-    return pipeline_api._record_clarification(state_path=state_path, from_execution=True, **request)
+    return caller_answers._record_clarification(state_path=state_path, from_execution=True, **request)
 
 
 def _prepare_exon_identity_for_execution(state_path, run_dir, payload, structured_goal, final_payload):
@@ -41,7 +44,7 @@ def _prepare_exon_identity_for_execution(state_path, run_dir, payload, structure
         require_resolved_exon_identities(structured_goal)
     except ExonIdentityClarification as exc:
         return _request_exon_identity_clarification(state_path, run_dir, payload, structured_goal, final_payload, exc)
-    pipeline_api._save_goal_payload(run_dir, payload, structured_goal, final_payload)
+    checkpoint_store._save_goal_payload(run_dir, payload, structured_goal, final_payload)
     return None
 
 
@@ -52,7 +55,8 @@ def tool_build_report_payload(
     issue_summary: str = "",
 ) -> Dict[str, Any]:
     """Atomic report tool: build normalized report payload from current run outputs."""
-    prepared = pipeline_api._prepare_execution_stage(
+    from aso_agents import pipeline_tools as pipeline_api
+    prepared = stage_control._prepare_execution_stage(
         state_path=state_path,
         tool_name="tool_build_report_payload",
         stage_name="report",
@@ -76,7 +80,7 @@ def tool_build_report_payload(
         return clarification
     if (state.get("flags") or {}).get("skip_shortlist") is True:
         final_payload.setdefault("execution_options", {})["skip_shortlist"] = True
-    pipeline_api._save_goal_payload(run_dir, payload, structured_goal, final_payload)
+    checkpoint_store._save_goal_payload(run_dir, payload, structured_goal, final_payload)
     existing_payload = final_payload.get("report_payload") if isinstance(final_payload.get("report_payload"), dict) else {}
     generated_artifacts = pipeline_api._emit_v2_generated_design_artifacts(run_dir, review_recommendations=True,
                                                            retry_recommendations=force_stage)
@@ -99,10 +103,10 @@ def tool_build_report_payload(
     if existing_payload != report_payload or payload_changed:
         final_payload["report_payload"] = report_payload
         final_payload["report_payload_built_at"] = run_state._timestamp()
-        pipeline_api._save_goal_payload(run_dir, payload, structured_goal, final_payload)
+        checkpoint_store._save_goal_payload(run_dir, payload, structured_goal, final_payload)
 
     if existing_payload and not force_stage and "steric_jobs" in report_payload and "gapmer_jobs" in report_payload:
-        return pipeline_api._finish_stage_idempotent(
+        return stage_control._finish_stage_idempotent(
             state=state,
             state_path=state_path,
             tool_name="tool_build_report_payload",
@@ -114,7 +118,7 @@ def tool_build_report_payload(
             extra={"report_payload_summary": report_builder._report_payload_tool_summary(report_payload)},
         )
 
-    return pipeline_api._promote_atomic_status(
+    return stage_control._promote_atomic_status(
         state_path=state_path,
         tool_name="tool_build_report_payload",
         status="report_payload_ready",
@@ -132,7 +136,8 @@ def tool_write_markdown_report(
     issue_summary: str = "",
 ) -> Dict[str, Any]:
     """Atomic report tool: render and persist report markdown from report payload."""
-    prepared = pipeline_api._prepare_execution_stage(
+    from aso_agents import pipeline_tools as pipeline_api
+    prepared = stage_control._prepare_execution_stage(
         state_path=state_path,
         tool_name="tool_write_markdown_report",
         stage_name="report",
@@ -151,7 +156,7 @@ def tool_write_markdown_report(
     report_md_path = run_state._run_path(run_dir, "report.md")
     report_explainer_path = run_state._run_path(run_dir, "report_explainer.json")
     if report_md_path.exists() and report_explainer_path.exists() and not force_stage:
-        return pipeline_api._finish_stage_idempotent(
+        return stage_control._finish_stage_idempotent(
             state=state,
             state_path=state_path,
             tool_name="tool_write_markdown_report",
@@ -169,7 +174,7 @@ def tool_write_markdown_report(
     structured_goal = context["structured_goal"]
     if (state.get("flags") or {}).get("skip_shortlist") is True:
         final_payload.setdefault("execution_options", {})["skip_shortlist"] = True
-        pipeline_api._save_goal_payload(run_dir, payload, structured_goal, final_payload)
+        checkpoint_store._save_goal_payload(run_dir, payload, structured_goal, final_payload)
     generated_artifacts = pipeline_api._emit_v2_generated_design_artifacts(run_dir, review_recommendations=True)
     if generated_artifacts:
         pipeline_api._publish_generated_artifacts(structured_goal, final_payload, generated_artifacts)
@@ -191,9 +196,9 @@ def tool_write_markdown_report(
     if existing_payload != report_payload or payload_changed:
         final_payload["report_payload"] = report_payload
         final_payload["report_payload_built_at"] = run_state._timestamp()
-        pipeline_api._save_goal_payload(run_dir, payload, structured_goal, final_payload)
+        checkpoint_store._save_goal_payload(run_dir, payload, structured_goal, final_payload)
     if not report_payload:
-        return pipeline_api._tool_failure(
+        return checkpoint_store._tool_failure(
             state=state,
             state_path=state_path,
             tool_name="tool_write_markdown_report",
@@ -212,7 +217,7 @@ def tool_write_markdown_report(
     )
     explainer_payload = explainer_result.get("explainer") if isinstance(explainer_result.get("explainer"), dict) else {}
     if not report_explainer_is_valid(explainer_payload):
-        return pipeline_api._tool_failure(
+        return checkpoint_store._tool_failure(
             state=state,
             state_path=state_path,
             tool_name="tool_write_markdown_report",
@@ -225,7 +230,7 @@ def tool_write_markdown_report(
     try:
         run_state._write_json(report_explainer_path, explainer_payload)
     except Exception as exc:
-        return pipeline_api._tool_failure(
+        return checkpoint_store._tool_failure(
             state=state,
             state_path=state_path,
             tool_name="tool_write_markdown_report",
@@ -291,7 +296,7 @@ def tool_write_markdown_report(
     from ..report_presentation import append_requested_downloads
     markdown_text = append_requested_downloads(markdown_text, run_dir)
     if not markdown_text:
-        return pipeline_api._tool_failure(
+        return checkpoint_store._tool_failure(
             state=state,
             state_path=state_path,
             tool_name="tool_write_markdown_report",
@@ -304,7 +309,7 @@ def tool_write_markdown_report(
     try:
         report_md_path.write_text(markdown_text + "\n", encoding="utf-8")
     except Exception as exc:
-        return pipeline_api._tool_failure(
+        return checkpoint_store._tool_failure(
             state=state,
             state_path=state_path,
             tool_name="tool_write_markdown_report",
@@ -319,8 +324,8 @@ def tool_write_markdown_report(
     final_payload["report_explainer_path"] = str(report_explainer_path)
     structured_goal["report_md_path"] = str(report_md_path)
     structured_goal["report_explainer_path"] = str(report_explainer_path)
-    pipeline_api._save_goal_payload(run_dir, payload, structured_goal, final_payload)
-    return pipeline_api._promote_atomic_status(
+    checkpoint_store._save_goal_payload(run_dir, payload, structured_goal, final_payload)
+    return stage_control._promote_atomic_status(
         state_path=state_path,
         tool_name="tool_write_markdown_report",
         status="report_markdown_ready",
@@ -338,7 +343,8 @@ def tool_write_aux_exports(
     issue_summary: str = "",
 ) -> Dict[str, Any]:
     """Atomic report tool: generate HTML and auxiliary exports (Excel/GenBank)."""
-    prepared = pipeline_api._prepare_execution_stage(
+    from aso_agents import pipeline_tools as pipeline_api
+    prepared = stage_control._prepare_execution_stage(
         state_path=state_path,
         tool_name="tool_write_aux_exports",
         stage_name="report",
@@ -357,7 +363,7 @@ def tool_write_aux_exports(
     html_path = run_state._run_path(run_dir, "report.html")
     report_explainer_path = run_state._run_path(run_dir, "report_explainer.json")
     if html_path.exists() and report_explainer_path.exists() and not force_stage:
-        return pipeline_api._finish_stage_idempotent(
+        return stage_control._finish_stage_idempotent(
             state=state,
             state_path=state_path,
             tool_name="tool_write_aux_exports",
@@ -394,7 +400,7 @@ def tool_write_aux_exports(
     generated_artifacts = pipeline_api._emit_v2_generated_design_artifacts(run_dir)
     if generated_artifacts:
         pipeline_api._publish_generated_artifacts(structured_goal, final_payload, generated_artifacts)
-        pipeline_api._save_goal_payload(run_dir, payload, structured_goal, final_payload)
+        checkpoint_store._save_goal_payload(run_dir, payload, structured_goal, final_payload)
 
     genbank_export_path = None
     export_genbank = getattr(runtime, "_auto_export_genbank", None)
@@ -414,7 +420,7 @@ def tool_write_aux_exports(
             if isinstance(generated, str) and generated.strip():
                 html_export_path = generated.strip()
         except Exception as exc:
-            return pipeline_api._tool_failure(
+            return checkpoint_store._tool_failure(
                 state=state,
                 state_path=state_path,
                 tool_name="tool_write_aux_exports",
@@ -427,7 +433,7 @@ def tool_write_aux_exports(
     if not html_export_path and html_path.exists():
         html_export_path = str(html_path)
     if not html_export_path or not Path(html_export_path).exists():
-        return pipeline_api._tool_failure(
+        return checkpoint_store._tool_failure(
             state=state,
             state_path=state_path,
             tool_name="tool_write_aux_exports",
@@ -446,8 +452,8 @@ def tool_write_aux_exports(
         "genbank_export_path": genbank_export_path,
     }
     structured_goal["report_html_path"] = html_export_path
-    pipeline_api._save_goal_payload(run_dir, payload, structured_goal, final_payload)
-    return pipeline_api._promote_atomic_status(
+    checkpoint_store._save_goal_payload(run_dir, payload, structured_goal, final_payload)
+    return stage_control._promote_atomic_status(
         state_path=state_path,
         tool_name="tool_write_aux_exports",
         status="report_exports_ready",
@@ -465,7 +471,8 @@ def tool_persist_run_outputs(
     issue_summary: str = "",
 ) -> Dict[str, Any]:
     """Atomic report tool: persist canonical run artifacts back to run directory."""
-    prepared = pipeline_api._prepare_execution_stage(
+    from aso_agents import pipeline_tools as pipeline_api
+    prepared = stage_control._prepare_execution_stage(
         state_path=state_path,
         tool_name="tool_persist_run_outputs",
         stage_name="report",
@@ -487,7 +494,7 @@ def tool_persist_run_outputs(
     report_md_path = run_state._run_path(run_dir, "report.md")
     report_html_path = run_state._run_path(run_dir, "report.html")
     if not report_md_path.exists() or not report_html_path.exists():
-        return pipeline_api._tool_failure(
+        return checkpoint_store._tool_failure(
             state=state,
             state_path=state_path,
             tool_name="tool_persist_run_outputs",
@@ -505,7 +512,7 @@ def tool_persist_run_outputs(
     runtime = runtime_services._goal_runtime_module()
     persist_outputs = getattr(runtime, "_persist_outputs", None)
     if not callable(persist_outputs):
-        return pipeline_api._tool_failure(
+        return checkpoint_store._tool_failure(
             state=state,
             state_path=state_path,
             tool_name="tool_persist_run_outputs",
@@ -517,13 +524,13 @@ def tool_persist_run_outputs(
             fatal=True,
         )
 
-    pipeline_api._save_goal_payload(run_dir, payload, structured_goal, final_payload)
+    checkpoint_store._save_goal_payload(run_dir, payload, structured_goal, final_payload)
     request_text = str(state.get("request") or "")
-    qa_history = pipeline_api._clarification_qa_history(state)
+    qa_history = clarification_rules._clarification_qa_history(state)
     try:
         persist_outputs(run_dir, request_text, final_payload, qa_history)
     except Exception as exc:
-        return pipeline_api._tool_failure(
+        return checkpoint_store._tool_failure(
             state=state,
             state_path=state_path,
             tool_name="tool_persist_run_outputs",
@@ -543,10 +550,10 @@ def tool_persist_run_outputs(
     generated_artifacts = pipeline_api._emit_v2_generated_design_artifacts(run_dir)
     if generated_artifacts:
         pipeline_api._publish_generated_artifacts(structured_goal, final_payload, generated_artifacts)
-        pipeline_api._save_goal_payload(run_dir, payload, structured_goal, final_payload)
+        checkpoint_store._save_goal_payload(run_dir, payload, structured_goal, final_payload)
     write_layout_manifest(run_dir)
 
-    return pipeline_api._promote_atomic_status(
+    return stage_control._promote_atomic_status(
         state_path=state_path,
         tool_name="tool_persist_run_outputs",
         status="report_ready",

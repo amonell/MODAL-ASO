@@ -12,6 +12,8 @@ import pytest
 
 from aso_agents.region_panel_selection import select_region_minimum_panel
 
+from aso_agents.pipeline import stage as pipeline_stage
+
 
 def candidate(index, blocks):
     sequence = "ACGTACGTACGTACGT" + "".join("ACGT"[(index // 4**n) % 4] for n in range(4))
@@ -124,7 +126,7 @@ def test_export_enforces_spacing_even_if_policy_was_left_ranked(tmp_path, monkey
             "candidate_selection_policy": "ranked", "candidate_minimum_genomic_gap_nt": 9}
     monkeypatch.setattr(pipeline, "_collect_generated_candidate_rows", lambda *a, **k: rows)
     monkeypatch.setattr(pipeline, "_collect_generated_stage_sets", lambda *a: {})
-    monkeypatch.setattr(pipeline, "_goal_payload_context", lambda *a: {"structured_goal": goal})
+    monkeypatch.setattr(pipeline_stage, "_goal_payload_context", lambda *a: {"structured_goal": goal})
     result = pipeline._emit_v2_generated_design_artifacts(str(tmp_path))
     panel = json.loads(Path(result["generated_aso_set_json"]).read_text())
     assert [r["selection_rank"] for r in panel["rows"]] == [1, 3]

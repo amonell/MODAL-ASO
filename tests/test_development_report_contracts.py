@@ -9,6 +9,7 @@ from aso_agents.reference_provenance import evaluation_catalog_provenance
 from aso_agents import pipeline_tools
 
 from aso_agents.pipeline import exports as pipeline_exports
+from aso_agents.pipeline import tasks as pipeline_tasks
 
 
 @pytest.mark.parametrize('modality', ['steric', 'gapmer'])
@@ -101,7 +102,7 @@ def test_requested_export_receives_bounded_native_evaluation_evidence(monkeypatc
            {'status': 'resolved', 'exons': [{'transcript_exon_ordinal': 3}]},
            'mapping_hits': [{'transcript_id': 'TX.2', 'cdna_start': 11, 'cdna_end': 16,
                              'reference_identity': {'sequence_evidence': {'mature_cdna_sequence': 'A' * 1000}}}]}
-    monkeypatch.setattr(pipeline_tools, '_collect_completed_task_outputs', lambda state: ({}, [
+    monkeypatch.setattr(pipeline_tasks, '_collect_completed_task_outputs', lambda state: ({}, [
         {'task_id': 'evaluate', 'task_type': 'evaluate_existing_aso_set',
          'payload': {'evaluation_summary': {'context_summary': {'transcript_id': 'TX.2'},
                                             'provided_asos': [row]}}}]))
@@ -121,8 +122,8 @@ def test_multi_set_comparison_composes_evidence_and_survives_into_parent_report(
     prepared = {'status':'ok','state_path':str(tmp_path/'state.json'),'state':{'request':'Compare strengths.'},
         'run_dir':str(tmp_path),'task_id':'compare','task':{'task_type':'compare_aso_sets'},
         'task_request_envelope':{'request_text':'Compare strengths.'},'task_context':{}}
-    monkeypatch.setattr(pipeline_tools,'_prepare_v2_task_execution',lambda **_: prepared)
-    monkeypatch.setattr(pipeline_tools,'_load_task_payload_by_type',lambda *_, **__: {})
+    monkeypatch.setattr(pipeline_tasks,'_prepare_v2_task_execution',lambda **_: prepared)
+    monkeypatch.setattr(pipeline_tasks,'_load_task_payload_by_type',lambda *_, **__: {})
     monkeypatch.setattr(pipeline_tools,'_collect_aso_compare_sets',lambda **_: sets)
     calls, written = [], {}
     write_native = pipeline_tools._write_v2_task_result_files
@@ -134,7 +135,7 @@ def test_multi_set_comparison_composes_evidence_and_survives_into_parent_report(
         return write_native(**kw)
     monkeypatch.setattr(pipeline_tools,'_build_compare_aso_sets_response',compose)
     monkeypatch.setattr(pipeline_exports,'_write_v2_task_result_files',write)
-    monkeypatch.setattr(pipeline_tools,'_complete_v2_task',lambda **kw: kw)
+    monkeypatch.setattr(pipeline_tasks,'_complete_v2_task',lambda **kw: kw)
     pipeline_tools.tool_compare_aso_sets(str(tmp_path/'state.json'))
     assert len(calls) == 1
     row = calls[0]['comparison_payload']['candidate_evidence_by_set'][0]['top_rows_in_source_order'][0]

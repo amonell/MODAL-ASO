@@ -8,8 +8,9 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from . import runtime as runtime_services, state as run_state
-from aso_agents import pipeline_tools as pipeline_api
+from . import (
+    artifacts as file_inventory, runtime as runtime_services, state as run_state, tasks as task_results,
+)
 from aso_agents.excel_values import (
     excel_cell_value as _v2_excel_cell_value, ordered_columns as _v2_excel_columns,
 )
@@ -93,12 +94,12 @@ def _composite_design_tab_entries(response_payload: Dict[str, Any], run_dir: str
         child_md_path = run_state._run_path(child_run_dir, "report.md")
         structured_goal = payload.get("child_structured_goal") if isinstance(payload.get("child_structured_goal"), dict) else {}
         task_context = payload.get("task_context") if isinstance(payload.get("task_context"), dict) else {}
-        program_key = pipeline_api._design_program_key_from_structured_goal(structured_goal, task_context)
+        program_key = task_results._design_program_key_from_structured_goal(structured_goal, task_context)
         program_label = {"gapmer_knockdown": "Gapmer ASOs", "splice_switching": "Splicing ASOs"}.get(program_key, "ASO design")
         gene_label = str(structured_goal.get("gene_symbol") or task_context.get("gene_symbol") or "").strip()
         tab_label = f"{gene_label} · {program_label}" if gene_label else program_label
         title = str(payload.get("task_label") or payload.get("label") or "").strip() or tab_label
-        summary = pipeline_api._report_summary_line(str(payload.get("report_excerpt") or ""))
+        summary = task_results._report_summary_line(str(payload.get("report_excerpt") or ""))
         rel_html = artifact_href(child_html_path, run_dir)
         rel_md = artifact_href(child_md_path, run_dir) if child_md_path.exists() else ""
         rel_dir = artifact_href(child_run_dir, run_dir)
@@ -329,7 +330,7 @@ def _bounded_completed_evaluation_evidence(
     state: Dict[str, Any], *, evidence_directory: Optional[Path] = None,
 ) -> List[Dict[str, Any]]:
     """Carry attested per-molecule measurements to downstream report writers."""
-    _, completed_tasks = pipeline_api._collect_completed_task_outputs(state)
+    _, completed_tasks = task_results._collect_completed_task_outputs(state)
     task_artifacts = state.get("task_artifacts") if isinstance(state.get("task_artifacts"), dict) else {}
     evaluation_evidence = []
     for task in completed_tasks:
@@ -393,6 +394,7 @@ def _bounded_completed_evaluation_evidence(
 
 def _materialize_requested_final_outputs(state: Dict[str, Any], run_dir: str) -> Dict[str, Any]:
     """Render explicit files from native results without replacing those results."""
+    from aso_agents import pipeline_tools as pipeline_api
     from ..analysis_execution import execute_analysis_program
     from ..requested_artifacts import (
         requested_artifact_errors, requested_artifact_sha256,
@@ -498,14 +500,14 @@ def _materialize_requested_final_outputs(state: Dict[str, Any], run_dir: str) ->
     prior_attempts = [p for p in (directory / "execution_attempts").glob("*") if p.is_dir() and p.name.isdigit()]
     if len(prior_attempts) >= 3:
         return {"ok": False, "error": "requested_output_execution_budget_exhausted"}
-    declared = pipeline_api._build_sandbox_declared_inputs(state, envelope)
+    declared = task_results._build_sandbox_declared_inputs(state, envelope)
     # Inputs can belong to individual task contexts rather than the outer
     # envelope. Retain those producer boundaries and actual source schemas;
     # the writer must not reconstruct them from a prose result or a sibling.
     declared["task_inputs"] = [
         {"task_id": task_id, "task_type": task.get("task_type"),
-         "declared_inputs": pipeline_api._build_sandbox_declared_inputs(
-             {}, pipeline_api._task_scoped_request_envelope(envelope, task))}
+         "declared_inputs": task_results._build_sandbox_declared_inputs(
+             {}, task_results._task_scoped_request_envelope(envelope, task))}
         for task_id, task in tasks_by_id.items()
     ]
     # Generated code reads this manifest at runtime. Keep its task-scoped
@@ -519,7 +521,7 @@ def _materialize_requested_final_outputs(state: Dict[str, Any], run_dir: str) ->
     # Keep the source paths and a bounded inventory. Large completed runs can
     # have hundreds of intermediate files; sending every indexed sample to the
     # report provider can exceed its context window before export begins.
-    completed_context = pipeline_api._build_artifact_context({"artifact_refs": [{"path": run_dir}]})
+    completed_context = file_inventory._build_artifact_context({"artifact_refs": [{"path": run_dir}]})
     completed_index = completed_context.get("artifact_index") or {}
     declared["completed_run"] = {
         "run_dir": run_dir,
@@ -527,7 +529,7 @@ def _materialize_requested_final_outputs(state: Dict[str, Any], run_dir: str) ->
         "artifact_context": {
             "artifact_refs": completed_context.get("artifact_refs", []),
             "entries": completed_context.get("entries", []),
-            "key_tables": pipeline_api._artifact_index_key_tables(completed_index, limit=20),
+            "key_tables": file_inventory._artifact_index_key_tables(completed_index, limit=20),
             "key_artifacts": [
                 item for ref in completed_index.get("refs", [])
                 for item in (ref.get("key_artifacts") or [])
@@ -798,7 +800,7 @@ def _write_v2_task_result_files(
     request_envelope: Optional[Dict[str, Any]] = None,
     task_context: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, str]:
-    output_dir = pipeline_api._task_output_dir(run_dir, task_id, request_envelope=request_envelope)
+    output_dir = task_results._task_output_dir(run_dir, task_id, request_envelope=request_envelope)
     json_path = output_dir / f"{basename}.json"
     json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     artifacts: Dict[str, str] = {"json": str(json_path), "dir": str(output_dir)}

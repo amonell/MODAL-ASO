@@ -13,6 +13,8 @@ import pytest
 
 from aso_agents.role_selection import select_ordered_roles, reconcile_role_obligation
 
+from aso_agents.pipeline import stage as pipeline_stage
+
 
 def criterion(metric="gc_percent", **kwargs):
     return {"metric": metric, "direction": "minimize", **kwargs}
@@ -289,7 +291,7 @@ def test_native_export_preserves_roles_full_eligible_pool_and_delivery_gate(tmp_
         row.update(Chrom=axis, Start=start, End=end, Strand="+", source_modality="steric")
     monkeypatch.setattr(pipeline, "_collect_generated_candidate_rows", lambda *a, **k: rows)
     monkeypatch.setattr(pipeline, "_collect_generated_stage_sets", lambda *a: {})
-    monkeypatch.setattr(pipeline, "_goal_payload_context", lambda *a: {"structured_goal": request})
+    monkeypatch.setattr(pipeline_stage, "_goal_payload_context", lambda *a: {"structured_goal": request})
     output = pipeline._emit_v2_generated_design_artifacts(str(tmp_path))
     path = Path(output["generated_aso_set_json"])
     panel = json.loads(path.read_text())

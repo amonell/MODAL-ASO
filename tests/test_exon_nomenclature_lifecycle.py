@@ -14,6 +14,7 @@ from test_curated_exon_nomenclature import fixture, mock_sources
 
 from aso_agents.pipeline import report_payload as pipeline_report_payload
 from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import stage as pipeline_stage
 
 
 def goal_for(entry, *, label=2, modality='gapmer'):
@@ -279,9 +280,9 @@ def test_resumed_report_resolves_before_shortlist_and_persists_before_render(mon
     goal = goal_for(entry)
     final = {'structured_goal': goal}; payload = {'final_payload': final}
     pipeline._save_goal_payload(str(tmp_path), payload, goal, final)
-    monkeypatch.setattr(pipeline, '_prepare_execution_stage', lambda **_: {
+    monkeypatch.setattr(pipeline_stage, '_prepare_execution_stage', lambda **_: {
         'status': 'ok', 'state': {}, 'run_dir': str(tmp_path)})
-    monkeypatch.setattr(pipeline, '_promote_atomic_status', lambda **kw: kw)
+    monkeypatch.setattr(pipeline_stage, '_promote_atomic_status', lambda **kw: kw)
     observed = []
     def review(run_dir, **kwargs):
         stored = pipeline._goal_payload_context(run_dir)['structured_goal']
@@ -330,11 +331,11 @@ def test_final_artifact_publication_preserves_native_nomenclature(monkeypatch, t
     pipeline._save_goal_payload(str(tmp_path), {'request': 'Design ASOs', 'final_payload': final}, goal, final)
     (tmp_path/'report.md').write_text('Report')
     (tmp_path/'report.html').write_text('<html>Report</html>')
-    monkeypatch.setattr(pipeline, '_prepare_execution_stage', lambda **_: {
+    monkeypatch.setattr(pipeline_stage, '_prepare_execution_stage', lambda **_: {
         'status': 'ok', 'state': {'request': 'Design ASOs'}, 'run_dir': str(tmp_path)})
     monkeypatch.setattr(pipeline_runtime, '_goal_runtime_module', lambda: SimpleNamespace(_persist_outputs=native._persist_outputs))
     monkeypatch.setattr(pipeline, '_emit_v2_generated_design_artifacts', lambda *_: {'generated_aso_set_json': str(tmp_path/'generated.json')})
-    monkeypatch.setattr(pipeline, '_promote_atomic_status', lambda **kw: kw)
+    monkeypatch.setattr(pipeline_stage, '_promote_atomic_status', lambda **kw: kw)
     pipeline.tool_persist_run_outputs(str(tmp_path/'state.json'))
     saved = pipeline._goal_payload_context(str(tmp_path))['structured_goal']
     assert saved['isoform_transcripts']['requested RNA']['metadata']['curated_exon_nomenclature']['status'] == 'verified'

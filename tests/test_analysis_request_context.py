@@ -11,6 +11,8 @@ from aso_agents.analysis_execution import execute_analysis_program
 from aso_agents.analysis_repair import code_digest, plan_digest
 from aso_agents.analysis_review import assess_review, program_digest, review_schema
 
+from aso_agents.pipeline import model_calls as pipeline_model_calls
+
 
 def test_named_table_contract_is_shared_by_writer_reviewer_and_repair():
     from aso_agents import sandbox_analysis_agent as agents
@@ -103,7 +105,7 @@ def test_repair_keeps_original_program_binding_and_all_failure_evidence(monkeypa
         assert kwargs['contract_validator']({**repair, 'base_sha256': code_digest(code + ' ')})
         return repair
 
-    monkeypatch.setattr(pipeline, '_run_schema_validated_agent_once', generate)
+    monkeypatch.setattr(pipeline_model_calls, '_run_schema_validated_agent_once', generate)
     result = asyncio.run(pipeline._run_sandbox_analysis_agent_once(original))
     assert len(calls) == 1 and original == before
     assert result['python_code'].splitlines()[1] == repair['patches'][0]['replacement']
@@ -131,7 +133,7 @@ def test_contract_review_preserves_program_results_and_review_schema(monkeypatch
         assert kwargs['schema']['properties']['program_sha256']['enum'] == [reply['program_sha256']]
         return reply
 
-    monkeypatch.setattr(pipeline, '_run_schema_validated_agent_once', generate)
+    monkeypatch.setattr(pipeline_model_calls, '_run_schema_validated_agent_once', generate)
     result = asyncio.run(pipeline._run_analysis_contract_review_agent_once(original))
     assert result == reply
     assert assess_review(result, original['program'], original['request_text'])['status'] == 'no_concrete_violation_identified'

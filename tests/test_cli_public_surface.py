@@ -7,6 +7,7 @@ from io import StringIO
 from pathlib import Path
 from typing import Any
 
+from aso_agents.pipeline import planning as pipeline_planning
 from aso_agents.pipeline import runtime as pipeline_runtime
 
 
@@ -239,7 +240,7 @@ def test_relocate_agentic_state_moves_sibling_folder_into_run_dir(monkeypatch, t
 
     monkeypatch.setattr(pipeline_runtime, "_repo_root", lambda: tmp_path)
     monkeypatch.setenv("ASO_RUNS_DIR", str(tmp_path / "runs"))
-    monkeypatch.setattr(pipeline_tools, "_derive_next_actions", lambda _state: {})
+    monkeypatch.setattr(pipeline_planning, "_derive_next_actions", lambda _state: {})
     run_dir = tmp_path / "runs" / "goal_123_MAPT"
     run_dir.mkdir(parents=True)
     agentic_dir = tmp_path / "runs" / "agentic_123"
@@ -259,7 +260,7 @@ def test_relocate_agentic_state_moves_sibling_folder_into_run_dir(monkeypatch, t
 def test_rename_run_dir_rewrites_nested_agentic_state_path(tmp_path: Path, monkeypatch: Any) -> None:
     from aso_agents import pipeline_tools
 
-    monkeypatch.setattr(pipeline_tools, "_derive_next_actions", lambda _state: {})
+    monkeypatch.setattr(pipeline_planning, "_derive_next_actions", lambda _state: {})
     old_run = tmp_path / "goal_123_GOAL"
     agentic_dir = old_run / "agentic_456"
     agentic_dir.mkdir(parents=True)

@@ -12,6 +12,8 @@ from aso_agents.candidate_region_gate import filter_final_rows_by_global_regions
 from aso_agents.binding_region_reports import memberships
 from aso_agents.mature_steric import compile_regions, build_tiles, uses_mature_rna
 
+from aso_agents.pipeline import planning_agents as pipeline_planning_agents
+
 
 def fixture(strand='+'):
     exons=[{'index':1,'start':1001,'end':1020},{'index':2,'start':2001,'end':2040}]
@@ -205,7 +207,7 @@ def test_coordinate_answers_reach_semantic_review_without_keyword_adoption(monke
     async def review(evidence,planned):
         seen.append((json.loads(evidence),planned))
         return {**planned,'status':status,'questions':[] if status=='ready' else planned['questions']}
-    monkeypatch.setattr(pipeline,'_review_request_clarifications_if_needed',review)
+    monkeypatch.setattr(pipeline_planning_agents,'_review_request_clarifications_if_needed',review)
     request='Use chr8:100-140.'
     assert pipeline._review_coordinate_convention_question(request,[],envelope)['status']=='need_clarification'
     assert seen==[]

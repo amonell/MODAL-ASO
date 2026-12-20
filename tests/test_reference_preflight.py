@@ -5,6 +5,9 @@ from typing import Any
 
 from aso_agents import pipeline_tools
 
+from aso_agents.pipeline import references as pipeline_references
+from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import stage as pipeline_stage
 from aso_agents.pipeline import state as pipeline_state
 
 
@@ -12,7 +15,7 @@ def test_missing_reference_preflight_returns_clarification_context(monkeypatch, 
     missing_fasta = tmp_path / "missing.fa"
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_stage,
         "_goal_payload_context",
         lambda _run_dir: {
             "structured_goal": {
@@ -23,14 +26,14 @@ def test_missing_reference_preflight_returns_clarification_context(monkeypatch, 
             "final_payload": {},
         },
     )
-    monkeypatch.setattr(pipeline_tools, "_resolve_run_splice_eval", lambda _run_dir: False)
+    monkeypatch.setattr(pipeline_stage, "_resolve_run_splice_eval", lambda _run_dir: False)
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_references,
         "_required_tiling_reference_files",
         lambda _species: [str(missing_fasta)],
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_stage,
         "_tiling_reference_requirement_groups",
         lambda _species: [("human genome FASTA", [str(missing_fasta)])],
     )
@@ -79,12 +82,12 @@ def test_static_reference_download_accepts_custom_data_dir(monkeypatch, tmp_path
             "reference_download_results": kwargs.get("extra", {}).get("reference_download_results"),
         }
 
-    monkeypatch.setattr(pipeline_tools, "_prepare_execution_stage", fake_prepare_execution_stage)
+    monkeypatch.setattr(pipeline_stage, "_prepare_execution_stage", fake_prepare_execution_stage)
     monkeypatch.setattr(pipeline_tools.subprocess, "run", fake_run)
     monkeypatch.setattr(pipeline_state, "_save_state", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(pipeline_tools, "_promote_atomic_status", fake_promote_atomic_status)
+    monkeypatch.setattr(pipeline_stage, "_promote_atomic_status", fake_promote_atomic_status)
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_references,
         "_apply_reference_data_root_choice",
         lambda root: str(Path(root).expanduser().resolve()),
     )
@@ -106,7 +109,7 @@ def test_mouse_splice_preflight_passes_with_explicit_local_assets(monkeypatch, t
         path.write_text("placeholder", encoding="utf-8")
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_stage,
         "_goal_payload_context",
         lambda _run_dir: {
             "structured_goal": {
@@ -120,19 +123,19 @@ def test_mouse_splice_preflight_passes_with_explicit_local_assets(monkeypatch, t
             "final_payload": {},
         },
     )
-    monkeypatch.setattr(pipeline_tools, "_resolve_run_splice_eval", lambda _run_dir: True)
-    monkeypatch.setattr(pipeline_tools, "_required_tiling_reference_files", lambda _species: [str(reference)])
+    monkeypatch.setattr(pipeline_stage, "_resolve_run_splice_eval", lambda _run_dir: True)
+    monkeypatch.setattr(pipeline_references, "_required_tiling_reference_files", lambda _species: [str(reference)])
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_stage,
         "_tiling_reference_requirement_groups",
         lambda _species: [("mouse genome FASTA", [str(reference)])],
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_references,
         "_required_openspliceai_files",
         lambda _model_path=None: [str(script), str(model)],
     )
-    monkeypatch.setattr(pipeline_tools, "_openspliceai_runtime_missing_reason", lambda: "")
+    monkeypatch.setattr(pipeline_references, "_openspliceai_runtime_missing_reason", lambda: "")
 
     preflight = pipeline_tools._preflight_reference_requirements(str(tmp_path))
 
@@ -150,7 +153,7 @@ def test_missing_human_splice_eval_assets_generate_clarification_question(monkey
     reference.write_text("placeholder", encoding="utf-8")
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_stage,
         "_goal_payload_context",
         lambda _run_dir: {
                 "structured_goal": {
@@ -165,17 +168,17 @@ def test_missing_human_splice_eval_assets_generate_clarification_question(monkey
             "final_payload": {},
         },
     )
-    monkeypatch.setattr(pipeline_tools, "resolve_ensembl_species", lambda _species: {"status": "resolved"})
-    monkeypatch.setattr(pipeline_tools, "_resolve_run_splice_eval", lambda _run_dir: True)
-    monkeypatch.setattr(pipeline_tools, "resolve_splice_eval_backend", lambda _species: {"backend": "splicetransformer"})
-    monkeypatch.setattr(pipeline_tools, "_required_tiling_reference_files", lambda _species: [str(reference)])
+    monkeypatch.setattr(pipeline_references, "resolve_ensembl_species", lambda _species: {"status": "resolved"})
+    monkeypatch.setattr(pipeline_stage, "_resolve_run_splice_eval", lambda _run_dir: True)
+    monkeypatch.setattr(pipeline_runtime, "resolve_splice_eval_backend", lambda _species: {"backend": "splicetransformer"})
+    monkeypatch.setattr(pipeline_references, "_required_tiling_reference_files", lambda _species: [str(reference)])
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_stage,
         "_tiling_reference_requirement_groups",
         lambda _species: [("human genome FASTA", [str(reference)])],
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_references,
         "_required_human_splice_eval_files",
         lambda: [str(missing_checkpoint), str(missing_hg38)],
     )
@@ -220,7 +223,7 @@ def test_reference_preflight_tool_pauses_for_missing_splice_assets(monkeypatch, 
     pipeline_tools._save_state(str(state_path), state, snapshot_reason="unit_seed")
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_stage,
         "_goal_payload_context",
         lambda _run_dir: {
             "structured_goal": {
@@ -235,16 +238,16 @@ def test_reference_preflight_tool_pauses_for_missing_splice_assets(monkeypatch, 
             "final_payload": {},
         },
     )
-    monkeypatch.setattr(pipeline_tools, "resolve_ensembl_species", lambda _species: {"status": "resolved"})
-    monkeypatch.setattr(pipeline_tools, "_resolve_run_splice_eval", lambda _run_dir: True)
-    monkeypatch.setattr(pipeline_tools, "resolve_splice_eval_backend", lambda _species: {"backend": "splicetransformer"})
-    monkeypatch.setattr(pipeline_tools, "_required_tiling_reference_files", lambda _species: [str(reference)])
+    monkeypatch.setattr(pipeline_references, "resolve_ensembl_species", lambda _species: {"status": "resolved"})
+    monkeypatch.setattr(pipeline_stage, "_resolve_run_splice_eval", lambda _run_dir: True)
+    monkeypatch.setattr(pipeline_runtime, "resolve_splice_eval_backend", lambda _species: {"backend": "splicetransformer"})
+    monkeypatch.setattr(pipeline_references, "_required_tiling_reference_files", lambda _species: [str(reference)])
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_stage,
         "_tiling_reference_requirement_groups",
         lambda _species: [("human genome FASTA", [str(reference)])],
     )
-    monkeypatch.setattr(pipeline_tools, "_required_human_splice_eval_files", lambda: [str(missing_checkpoint)])
+    monkeypatch.setattr(pipeline_references, "_required_human_splice_eval_files", lambda: [str(missing_checkpoint)])
 
     result = pipeline_tools.tool_reference_preflight(str(state_path))
     saved_state = pipeline_tools._load_state(str(state_path))
@@ -295,7 +298,7 @@ def test_reference_preflight_reuses_cached_ok_without_rechecking(monkeypatch, tm
     def fail_if_rechecked(_run_dir: str) -> dict[str, Any]:
         raise AssertionError("cached successful preflight should not be rechecked")
 
-    monkeypatch.setattr(pipeline_tools, "_preflight_reference_requirements", fail_if_rechecked)
+    monkeypatch.setattr(pipeline_references, "_preflight_reference_requirements", fail_if_rechecked)
 
     result = pipeline_tools.tool_reference_preflight(str(state_path))
     saved_state = pipeline_tools._load_state(str(state_path))
@@ -341,7 +344,7 @@ def test_reference_preflight_force_rerun_persists_recomputed_ok(monkeypatch, tmp
     pipeline_tools._save_state(str(state_path), state, snapshot_reason="unit_seed")
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_stage,
         "_goal_payload_context",
         lambda _run_dir: {
                 "structured_goal": {
@@ -353,11 +356,11 @@ def test_reference_preflight_force_rerun_persists_recomputed_ok(monkeypatch, tmp
             "final_payload": {},
         },
     )
-    monkeypatch.setattr(pipeline_tools, "resolve_ensembl_species", lambda _species: {"status": "resolved"})
-    monkeypatch.setattr(pipeline_tools, "_resolve_run_splice_eval", lambda _run_dir: False)
-    monkeypatch.setattr(pipeline_tools, "_required_tiling_reference_files", lambda _species: [str(reference)])
+    monkeypatch.setattr(pipeline_references, "resolve_ensembl_species", lambda _species: {"status": "resolved"})
+    monkeypatch.setattr(pipeline_stage, "_resolve_run_splice_eval", lambda _run_dir: False)
+    monkeypatch.setattr(pipeline_references, "_required_tiling_reference_files", lambda _species: [str(reference)])
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_stage,
         "_tiling_reference_requirement_groups",
         lambda _species: [("human genome FASTA", [str(reference)])],
     )
@@ -382,7 +385,7 @@ def test_preflight_does_not_offer_download_without_bowtie(monkeypatch, tmp_path:
     missing_fasta = tmp_path / "missing.fa"
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_stage,
         "_goal_payload_context",
         lambda _run_dir: {
             "structured_goal": {
@@ -393,18 +396,18 @@ def test_preflight_does_not_offer_download_without_bowtie(monkeypatch, tmp_path:
             "final_payload": {},
         },
     )
-    monkeypatch.setattr(pipeline_tools, "_resolve_run_splice_eval", lambda _run_dir: False)
+    monkeypatch.setattr(pipeline_stage, "_resolve_run_splice_eval", lambda _run_dir: False)
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_references,
         "_required_tiling_reference_files",
         lambda _species: [str(missing_fasta)],
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_stage,
         "_tiling_reference_requirement_groups",
         lambda _species: [("human genome FASTA", [str(missing_fasta)])],
     )
-    monkeypatch.setattr(pipeline_tools, "bowtie_1_ready", lambda: False)
+    monkeypatch.setattr(pipeline_references, "bowtie_1_ready", lambda: False)
 
     preflight = pipeline_tools._preflight_reference_requirements(str(tmp_path))
     questions, reason, _context = pipeline_tools._reference_preflight_questions(preflight)
@@ -420,21 +423,21 @@ def test_preflight_fails_when_files_exist_but_bowtie_is_missing(monkeypatch, tmp
     reference = tmp_path / "human.fa"
     reference.write_text("placeholder", encoding="utf-8")
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_stage,
         "_goal_payload_context",
         lambda _run_dir: {
             "structured_goal": {"species": "human", "intent": "knockdown", "design_programs": [{"modality": "gapmer"}]},
             "final_payload": {},
         },
     )
-    monkeypatch.setattr(pipeline_tools, "_resolve_run_splice_eval", lambda _run_dir: False)
-    monkeypatch.setattr(pipeline_tools, "_required_tiling_reference_files", lambda _species: [str(reference)])
+    monkeypatch.setattr(pipeline_stage, "_resolve_run_splice_eval", lambda _run_dir: False)
+    monkeypatch.setattr(pipeline_references, "_required_tiling_reference_files", lambda _species: [str(reference)])
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_stage,
         "_tiling_reference_requirement_groups",
         lambda _species: [("human genome FASTA", [str(reference)])],
     )
-    monkeypatch.setattr(pipeline_tools, "bowtie_1_ready", lambda: False)
+    monkeypatch.setattr(pipeline_references, "bowtie_1_ready", lambda: False)
 
     preflight = pipeline_tools._preflight_reference_requirements(str(tmp_path))
 
@@ -455,7 +458,7 @@ def test_reference_download_refuses_without_bowtie(monkeypatch, tmp_path: Path) 
     }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_stage,
         "_prepare_execution_stage",
         lambda **_kwargs: {"status": "ok", "state": state, "run_dir": str(run_dir)},
     )
@@ -510,23 +513,23 @@ def test_preflight_fails_when_files_exist_but_tiling_cli_is_missing(monkeypatch,
     reference = tmp_path / "human.fa"
     reference.write_text("placeholder", encoding="utf-8")
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_stage,
         "_goal_payload_context",
         lambda _run_dir: {
             "structured_goal": {"species": "human", "intent": "knockdown", "design_programs": [{"modality": "steric"}]},
             "final_payload": {},
         },
     )
-    monkeypatch.setattr(pipeline_tools, "_resolve_run_splice_eval", lambda _run_dir: False)
-    monkeypatch.setattr(pipeline_tools, "_required_tiling_reference_files", lambda _species: [str(reference)])
+    monkeypatch.setattr(pipeline_stage, "_resolve_run_splice_eval", lambda _run_dir: False)
+    monkeypatch.setattr(pipeline_references, "_required_tiling_reference_files", lambda _species: [str(reference)])
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_stage,
         "_tiling_reference_requirement_groups",
         lambda _species: [("human genome FASTA", [str(reference)])],
     )
-    monkeypatch.setattr(pipeline_tools, "tiling_cli_tools_ready", lambda: False)
-    monkeypatch.setattr(pipeline_tools, "tiling_cli_missing", lambda: ["bedtools", "samtools"])
-    monkeypatch.setattr(pipeline_tools, "tiling_cli_install_hint", lambda: "Install BEDTools with Homebrew: brew install bedtools")
+    monkeypatch.setattr(pipeline_references, "tiling_cli_tools_ready", lambda: False)
+    monkeypatch.setattr(pipeline_references, "tiling_cli_missing", lambda: ["bedtools", "samtools"])
+    monkeypatch.setattr(pipeline_references, "tiling_cli_install_hint", lambda: "Install BEDTools with Homebrew: brew install bedtools")
 
     preflight = pipeline_tools._preflight_reference_requirements(str(tmp_path))
     questions, reason, _context = pipeline_tools._reference_preflight_questions(preflight)
@@ -544,21 +547,21 @@ def test_preflight_fails_when_files_exist_but_snakemake_is_missing(monkeypatch, 
     reference = tmp_path / "human.fa"
     reference.write_text("placeholder", encoding="utf-8")
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_stage,
         "_goal_payload_context",
         lambda _run_dir: {
             "structured_goal": {"species": "human", "intent": "knockdown", "design_programs": [{"modality": "steric"}]},
             "final_payload": {},
         },
     )
-    monkeypatch.setattr(pipeline_tools, "_resolve_run_splice_eval", lambda _run_dir: False)
-    monkeypatch.setattr(pipeline_tools, "_required_tiling_reference_files", lambda _species: [str(reference)])
+    monkeypatch.setattr(pipeline_stage, "_resolve_run_splice_eval", lambda _run_dir: False)
+    monkeypatch.setattr(pipeline_references, "_required_tiling_reference_files", lambda _species: [str(reference)])
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_stage,
         "_tiling_reference_requirement_groups",
         lambda _species: [("human genome FASTA", [str(reference)])],
     )
-    monkeypatch.setattr(pipeline_tools, "snakemake_ready", lambda: False)
+    monkeypatch.setattr(pipeline_references, "snakemake_ready", lambda: False)
 
     preflight = pipeline_tools._preflight_reference_requirements(str(tmp_path))
     questions, reason, _context = pipeline_tools._reference_preflight_questions(preflight)
@@ -609,7 +612,7 @@ def test_reference_preflight_installs_splice_assets_instead_of_reasking(monkeypa
     pipeline_tools._save_state(str(state_path), state, snapshot_reason="unit_seed")
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_stage,
         "_prepare_execution_stage",
         lambda **_kwargs: {
             "status": "ok",
@@ -620,7 +623,7 @@ def test_reference_preflight_installs_splice_assets_instead_of_reasking(monkeypa
         },
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_stage,
         "_goal_payload_context",
         lambda _run_dir: {
             "structured_goal": {
@@ -632,12 +635,12 @@ def test_reference_preflight_installs_splice_assets_instead_of_reasking(monkeypa
             "final_payload": {},
         },
     )
-    monkeypatch.setattr(pipeline_tools, "resolve_ensembl_species", lambda _species: {"status": "resolved"})
-    monkeypatch.setattr(pipeline_tools, "_resolve_run_splice_eval", lambda _run_dir: True)
-    monkeypatch.setattr(pipeline_tools, "resolve_splice_eval_backend", lambda _species: {"backend": "splicetransformer"})
-    monkeypatch.setattr(pipeline_tools, "_required_tiling_reference_files", lambda _species: [str(reference)])
+    monkeypatch.setattr(pipeline_references, "resolve_ensembl_species", lambda _species: {"status": "resolved"})
+    monkeypatch.setattr(pipeline_stage, "_resolve_run_splice_eval", lambda _run_dir: True)
+    monkeypatch.setattr(pipeline_runtime, "resolve_splice_eval_backend", lambda _species: {"backend": "splicetransformer"})
+    monkeypatch.setattr(pipeline_references, "_required_tiling_reference_files", lambda _species: [str(reference)])
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_stage,
         "_tiling_reference_requirement_groups",
         lambda _species: [("human genome FASTA", [str(reference)])],
     )
@@ -651,7 +654,7 @@ def test_reference_preflight_installs_splice_assets_instead_of_reasking(monkeypa
         checkpoint.write_text("weights", encoding="utf-8")
         return {"status": "ok", "steps": [{"status": "ok", "action": "downloaded"}], "missing_files": []}
 
-    monkeypatch.setattr(pipeline_tools, "_required_human_splice_eval_files", _required_files)
+    monkeypatch.setattr(pipeline_references, "_required_human_splice_eval_files", _required_files)
     monkeypatch.setattr(pipeline_tools, "ensure_splicetransformer_assets", _install)
 
     result = pipeline_tools.tool_reference_preflight(str(state_path))

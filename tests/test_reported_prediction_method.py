@@ -10,7 +10,9 @@ from aso_agents.evaluation_evidence import attach_measurement_references
 from aso_agents.evaluation_report import evaluation_markdown
 from aso_agents.evaluation_response_audit import splice_metric_index
 
+from aso_agents.pipeline import design_goals as pipeline_design_goals
 from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import tasks as pipeline_tasks
 
 
 def method(mask):
@@ -95,8 +97,8 @@ def test_previous_candidate_match_alone_cannot_pass_a_splice_check(
     source, expected, splice, tmp_path, monkeypatch
 ):
     monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: SimpleNamespace())
-    monkeypatch.setattr(pipeline, "_candidate_run_dirs_for_task", lambda *_: [str(tmp_path)])
-    monkeypatch.setattr(pipeline, "_reference_goal_context_for_request", lambda *_: {})
+    monkeypatch.setattr(pipeline_tasks, "_candidate_run_dirs_for_task", lambda *_: [str(tmp_path)])
+    monkeypatch.setattr(pipeline_design_goals, "_reference_goal_context_for_request", lambda *_: {})
     monkeypatch.setattr(pipeline, "_ensure_eval_transcript_catalog", lambda *_: ({}, {}, []))
     monkeypatch.setattr(pipeline, "_choose_eval_transcript", lambda *_: ("T.2", "T", {}))
     monkeypatch.setattr(pipeline, "_build_sequence_mapping_hits", lambda **kw: [])

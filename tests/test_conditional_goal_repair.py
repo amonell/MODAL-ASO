@@ -6,6 +6,9 @@ import pytest
 
 from aso_agents import pipeline_tools as tools
 
+from aso_agents.pipeline import goal_audit as pipeline_goal_audit
+from aso_agents.pipeline import planning_agents as pipeline_planning_agents
+
 
 ROOT = "/tasks/0/context/structured_goal/evaluation_targets/0"
 
@@ -121,8 +124,8 @@ def test_existing_repair_loop_can_fix_controlling_role_without_direction_or_ques
             "canonical_path": condition["controlling_field"], "evidence_value_json": json.dumps("identity_anchor"),
             "reason": "The supplied region establishes target identity, not an abundance outcome."}]}
 
-    monkeypatch.setattr(tools, "_run_goal_contract_audit_agent_once", audit)
-    monkeypatch.setattr(tools, "_run_goal_unresolved_adjudication_sync", adjudicate)
+    monkeypatch.setattr(pipeline_planning_agents, "_run_goal_contract_audit_agent_once", audit)
+    monkeypatch.setattr(pipeline_goal_audit, "_run_goal_unresolved_adjudication_sync", adjudicate)
     result = tools._repair_request_envelope_if_needed(request_text=request, run_dir="",
         structured_goal={}, request_envelope=value, qa_history=[], semantic_audit=True)
     assert result["status"] == "ready", result

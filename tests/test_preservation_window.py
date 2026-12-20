@@ -14,6 +14,7 @@ from aso_agents.preservation_window import (
 from aso_agents.route_checks import RouteChecks
 
 from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import stage as pipeline_stage
 
 splicing_agent = import_module("aso_agents.splicing_agent")
 
@@ -144,11 +145,11 @@ def test_current_job_warns_before_work_and_refreshes_obsolete_warning(tmp_path, 
     before = deepcopy((goal, payload))
     events = []
     monkeypatch.setattr(
-        pipeline,
+        pipeline_stage,
         "_prepare_execution_stage",
         lambda **kw: {"status": "ok", "run_dir": str(tmp_path), "state": {}},
     )
-    monkeypatch.setattr(pipeline, "_artifact_markers_for_run", lambda root: {})
+    monkeypatch.setattr(pipeline_stage, "_artifact_markers_for_run", lambda root: {})
     monkeypatch.setattr(
         pipeline,
         "_load_goal_context_from_run_dir",

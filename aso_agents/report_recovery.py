@@ -150,7 +150,7 @@ async def recover_existing_aso_report(*, response_input_path, computed_evaluatio
                                       previous_history, output_run_dir, assembly_only=False,
                                       retain_drafts=True):
     """Native report continuation; previous artifacts remain untouched."""
-    from .pipeline import exports
+    from .pipeline import exports, provided_inputs, workbench
     from . import pipeline_tools as p
     from .evaluation_evidence import bind_assessment_measurements
     if assembly_only and not retain_drafts:
@@ -197,12 +197,12 @@ async def recover_existing_aso_report(*, response_input_path, computed_evaluatio
         response = await review_assembled_response(source, assembled,
             artifact_dir=history / 'assembly')
     else:
-        response = await p._run_workbench_response_agent_once(source, artifact_dir=history,
+        response = await workbench._run_workbench_response_agent_once(source, artifact_dir=history,
             initial_drafts={key:item['draft'] for key,item in retained.items()},
             initial_findings={key:item['unresolved_findings'] for key,item in retained.items()})
     response = bind_assessment_measurements(response, compact)
     markdown = str(response.get('markdown') or response.get('answer_summary') or '').strip()
-    orientation = p._provided_aso_orientation_markdown(computed)
+    orientation = provided_inputs._provided_aso_orientation_markdown(computed)
     if orientation:
         markdown = '\n\n'.join(part for part in (orientation, markdown) if part)
     final = {**response, 'evaluation_summary': computed, 'response_evaluation_summary': compact,

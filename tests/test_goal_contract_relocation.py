@@ -15,6 +15,10 @@ from aso_agents.structured_outputs import (
     GOAL_CONTRACT_REPAIR_OUTPUT_SCHEMA,
 )
 
+from aso_agents.pipeline import contracts as pipeline_contracts
+from aso_agents.pipeline import planning_agents as pipeline_planning_agents
+from aso_agents.pipeline import workbench as pipeline_workbench
+
 
 def _design_envelope(extra_goal: dict[str, Any] | None = None) -> dict[str, Any]:
     goal: dict[str, Any] = {
@@ -511,12 +515,12 @@ def test_semantic_checker_relocates_unknown_field_through_repair_agent(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_workbench,
         "_run_goal_contract_repair_agent_once",
         fake_repair,
     )
@@ -597,12 +601,12 @@ def test_unsupported_unknown_field_is_removed_without_clarification(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_workbench,
         "_run_goal_contract_repair_agent_once",
         fake_repair,
     )
@@ -650,7 +654,7 @@ def test_contract_gap_is_actionable_failure_not_a_new_alias(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
@@ -753,7 +757,7 @@ def test_runtime_projection_is_not_applied_to_staged_audit_envelope(
         envelope["runtime_projection_applied"] = True
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_contracts,
         "_normalize_request_envelope_embedded_parameter_constraints",
         fake_projection,
     )

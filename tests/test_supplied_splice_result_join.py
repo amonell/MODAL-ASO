@@ -9,27 +9,27 @@ import pytest
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.evaluation_report import evaluation_markdown
 
+from aso_agents.pipeline import design_goals as pipeline_design_goals
+from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import tasks as pipeline_tasks
+
 
 def panel(tmp_path, monkeypatch, *, outcome="subset", repeated=False, groups=False,
           request="Evaluate these records."):
     runtime = SimpleNamespace(_build_splice_sites_for_eval=lambda *a, **kw: [])
     catalog = {name: {"transcript_id": name} for name in ("TX.1", "TY.2")}
-    for key, func in {
-        "_goal_runtime_module": lambda: runtime,
-        "_candidate_run_dirs_for_task": lambda *a: [],
-        "_reference_goal_context_for_request": lambda *a: {},
-        "_ensure_eval_transcript_catalog": lambda *a: (catalog, catalog, []),
-        "_choose_eval_transcript": lambda *a: ("TX.1", "TX.1", catalog["TX.1"]),
-        "_score_provided_asos_with_existing_pipeline": lambda **kw: {},
-        "_provided_splice_site_context": lambda *a, **kw: (
+    monkeypatch.setattr(pipeline_runtime, '_goal_runtime_module', lambda: runtime)
+    monkeypatch.setattr(pipeline_tasks, '_candidate_run_dirs_for_task', lambda *a: [])
+    monkeypatch.setattr(pipeline_design_goals, '_reference_goal_context_for_request', lambda *a: {})
+    monkeypatch.setattr(pipeline, '_ensure_eval_transcript_catalog', lambda *a: (catalog, catalog, []))
+    monkeypatch.setattr(pipeline, '_choose_eval_transcript', lambda *a: ("TX.1", "TX.1", catalog["TX.1"]))
+    monkeypatch.setattr(pipeline, '_score_provided_asos_with_existing_pipeline', lambda **kw: {})
+    monkeypatch.setattr(pipeline, '_provided_splice_site_context', lambda *a, **kw: (
             [{"label": "example"}],
             {"coverage": "fixture"},
-        ),
-        "_best_locus_near_matches": lambda **kw: [],
-        "alternative_transcripts_without_exact_binding": lambda *a: [],
-    }.items():
-        if hasattr(pipeline, key):
-            monkeypatch.setattr(pipeline, key, func)
+        ))
+    monkeypatch.setattr(pipeline, '_best_locus_near_matches', lambda **kw: [])
+    monkeypatch.setattr(pipeline, 'alternative_transcripts_without_exact_binding', lambda *a: [])
     mapped = []
 
     def mapping(**kw):
