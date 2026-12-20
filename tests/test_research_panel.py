@@ -160,9 +160,14 @@ def test_root_search_does_not_count_as_a_successful_inspection(provider, monkeyp
     assert [c["returned"] for c in result["tool_calls"]] == [False, True]
 
 
+@pytest.mark.parametrize("provider", ["openrouter", "anthropic"])
 @pytest.mark.parametrize("edits", [False, True])
-def test_advisory_check_allows_unchanged_answers_and_records_missing_evidence(edits, monkeypatch, inputs, tmp_path):
+def test_advisory_check_allows_unchanged_answers_and_records_missing_evidence(
+        provider, edits, monkeypatch, inputs, tmp_path):
     from aso_agents.research_evidence import observe_predictions
+
+    monkeypatch.setenv("ASO_LLM_PROVIDER", provider)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fake")
 
     @function_tool
     def analyze():
@@ -178,6 +183,10 @@ def test_advisory_check_allows_unchanged_answers_and_records_missing_evidence(ed
     assert result["status"] == "completed" and result["submissions"] == 2
     note = json.loads((dest / "proposal-001.json").read_text())["lead_review"]
     assert note["calls_with_site_values"] == []
+    assert [row["rank"] for row in note["rank_comparison"]["entries"]] == [1, 2]
+    assert all(row["scored_site_records"] == 0 for row in note["rank_comparison"]["entries"])
+    assert "split" in note["rank_comparison"]["entries"][1]["coverage"]
+    assert "compare" in seen[2]["input"][-1]["output"].lower()
     assert all(v["recorded"] == 0 for v in note["boundaries"])
     assert "check_evidence" in seen[2]["input"][-1]["output"]
     assert json.loads((dest / "proposal-002.json").read_text())["proposal"] == revised

@@ -10,6 +10,7 @@ from aso_agents.artifact_io import file_sha256
 from aso_agents.research_context import binding_context
 from aso_agents.research_evidence import capture_predictions, lead_review, observe_predictions, trace_intervals
 from aso_agents.research_panel import publish
+from aso_agents.research_measurements import rank_comparison
 from aso_agents.splice_prediction_records import SITE_METRICS
 from test_research_evidence import catalog, intervals, score
 
@@ -103,6 +104,102 @@ def test_pair_requires_two_verified_distinct_boundaries_on_one_exon(tmp_path):
     assert [r["pair_scope"] for r in data[:3]] == [
         "same exon", "no pair score", "different exons"]
     assert "pairs_at_transcript_ends" not in audit
+
+
+@pytest.mark.parametrize("strand,ordinal", [("+", 2), ("-", 3)])
+def test_first_choice_shows_matching_pairs_and_missing_values_in_the_same_place(tmp_path, strand, ordinal):
+    def change(out):
+        first, skipped = out["results"][0]["splice_site_deltas"]
+        first.update(delta_inclusion_deletion=0, delta_inclusion_replacement=-0.038967)
+        skipped["acceptor"] = {"position": 19, "window_bp": 1}
+        skipped["donor"] = {"position": 22, "window_bp": 1}
+        if strand == "-":
+            for s in (first, skipped):
+                s["acceptor"], s["donor"] = s["donor"], s["acceptor"]
+    data, panel, text, _ = export(tmp_path, change, strand=strand)
+    front = text.split("## Ranked hypotheses")[0]
+    assert "Splice predictions for the first choice" in front
+    assert f"A.1 exon {ordinal}" in front and f"A.1 exon {5-ordinal}" in front
+    assert "0 / -0.03897" in front and "outside the evaluation window" in front
+    assert "N mask" in front and "supplied genome" in front and "row 1" in front
+    assert "untrusted" not in front
+    assert panel[0]["prediction_coverage"] in front
+    assert "0 / -0.03897" in panel[0]["prediction_coverage"]
+    assert "split" in panel[1]["prediction_coverage"] and "no matching" in panel[2]["prediction_coverage"]
+    assert data[0]["delta_inclusion_deletion"] == "0" and not data[1]["delta_inclusion_deletion"]
+
+
+def test_shared_center_and_terminal_center_are_never_internal_pairs(tmp_path):
+    def change(out):
+        first, skipped = out["results"][0]["splice_site_deltas"]
+        first["donor"]["position"] = 8
+        first.update(delta_inclusion_deletion=-0.319)
+        skipped["evaluation_status"] = "evaluated"
+        skipped["donor"] = {"position": 34}
+        skipped.update(delta_inclusion_deletion=0.733)
+    data, panel, text, _ = export(tmp_path, change)
+    assert [x["pair_scope"] for x in data[:2]] == ["shared center", "includes transcript end"]
+    overview = panel[0]["prediction_coverage"]
+    assert "0.319" not in overview and "0.733" not in overview
+    assert "transcript end" in overview and "shared center" in overview
+    assert "0.319" in text and "0.733" in text
+
+
+def test_show_every_internal_pair_or_only_counts_never_a_favorable_subset(tmp_path):
+    def change(out):
+        first = out["results"][0]["splice_site_deltas"][0]
+        first.update(delta_inclusion_deletion=0.7025)
+    data, panel, text, _ = export(tmp_path, change, calls=9)
+    assert "0.7025" in text
+    overview = panel[0]["prediction_coverage"]
+    assert "0.7025" not in overview and "18 site records" in overview
+    assert "9 without values" in overview and "splice_measurements.csv" in overview
+    assert len(data) == 20
+
+
+def test_keep_different_references_and_missing_methods_explicit(tmp_path):
+    def change(out):
+        out["ref_fasta"] = "other.fa"
+        out.pop("perturbation_model")
+        first = out["results"][0]["splice_site_deltas"][0]
+        first.update(delta_inclusion_replacement=0)
+    data, panel, text, _ = export(tmp_path, change)
+    front = text.split("## Ranked hypotheses")[0]
+    assert "other genome (unverified)" in front and "method unknown" in front and "— / 0" in front
+    assert "other genome (unverified)" in panel[0]["prediction_coverage"]
+    assert not data[0]["delta_inclusion_deletion"]
+
+
+def test_panel_comparison_preserves_numbers_and_scope_for_each_rank(tmp_path):
+    def change(out):
+        row = out["results"][0]
+        row["splice_site_deltas"][0].update(delta_inclusion_replacement=-0.04)
+        bounds = {"scope": {"start_1based": 1, "end_1based": 37, "chrom": "chrZ", "strand": "+"}}
+        row["cryptic_splice_evidence"] = {"deletion": bounds, "replacement": bounds}
+    _, panel, _, audit = export(tmp_path, change)
+    data = audit["rank_comparison"]
+    assert [row["coverage"] for row in data["entries"]] == [row["prediction_coverage"] for row in panel]
+    assert data["ranks"] == 3 and "N mask" in data["simulation_order"]["1"][0]
+    lead = data["entries"][0]
+    assert "span 1–37" in lead["coverage"] and "— / -0.04" in lead["coverage"]
+    assert lead["scored_site_records"] == lead["unscored_site_records"] == 1
+    assert lead["binding_allele"] == "reference" and "verify" in data["scope"]
+    assert not any("-0.04" in item["coverage"] for item in data["entries"][1:])
+
+
+def test_limit_comparison_for_all_ranks_together(tmp_path):
+    _, _, _, audit = export(tmp_path, calls=10)
+    comparison = audit["rank_comparison"]
+    assert len(comparison["entries"]) == 3
+    assert all("coverage" not in row for row in comparison["entries"])
+    assert [row["scored_site_records"] for row in comparison["entries"]] == [10, 0, 0]
+    assert "Counts only" in comparison["reason"]
+    trace = {"rank": 1, "allele": "reference", "observations": [], "reason": "a" * 501}
+    for n in (8, 9):
+        comparison = rank_comparison({"ranked": [dict(trace, rank=i+1) for i in range(n)], "runs": []})
+        assert len(comparison["entries"]) == (8 if n == 8 else 0)
+        assert comparison["ranks"] == n and "reason" in comparison
+        assert all("coverage" not in row for row in comparison["entries"])
 
 
 @pytest.mark.parametrize("mode", ["none", "skipped", "conflict", "unverified", "failed"])

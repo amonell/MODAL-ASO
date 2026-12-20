@@ -11,7 +11,7 @@ from .artifact_io import atomic_text, file_sha256, write_json
 from .research_context import binding_context, exon_overlap_text, intron_location, junction_report, product_report
 from .research_evidence import (boundary_note, boundary_role_check, coverage_report, lead_junction_report,
                                 prediction_report, trace_intervals)
-from .research_measurements import measurement_rows, summary as measurement_summary
+from .research_measurements import measurement_rows, prediction_coverage, summary as measurement_summary
 
 
 def _object(**fields):
@@ -197,10 +197,12 @@ def publish(directory, draft, reference, proofs, *, context=None, observations=(
                           "binding_blocks": coverage, "splice_predictions": predictions})
     rows = [_table_row(row, reference, draft["chemistry"], proof, item)
             for row, proof, item in zip(draft["entries"], proofs, coverage, strict=True)]
+    runs = {run["call"]: run for run in predictions["runs"]}
     for row, item, trace in zip(rows, coverage, predictions["ranked"], strict=True):
         row["boundary_check"] = boundary_note(boundary_role_check(item, trace["observations"]))
         row["exon_overlap"] = exon_overlap_text(item)
         row.update(measurement_summary(trace))
+        row["prediction_coverage"] = prediction_coverage(trace, runs) if runs else "No recorded splice predictions."
     for path, records in ((table, iter(rows)), (measurements, measurement_rows(draft["entries"], predictions))):
         first = next(records)
         with atomic_text(path) as handle:
@@ -221,6 +223,19 @@ def publish(directory, draft, reference, proofs, *, context=None, observations=(
                      f"{warning}"
                      f"## Preferred site and alternative\n\n{draft['decision']}\n\n")
         handle.write(f"## Evidence and open questions\n\n{draft['limitations']}\n\n")
+        if runs:
+            handle.write("## Splice predictions for the first choice\n\n" + rows[0]["prediction_coverage"] + "\n\n")
+            first_calls = sorted({item["call"] for item in predictions["ranked"][0]["observations"]})
+            if 0 < len(first_calls) <= 4:
+                for call in first_calls:
+                    handle.write(f"* Call {call} used "
+                                 + " / ".join(runs[call]["method"]["labels"]) + ".\n")
+                handle.write("\n")
+            handle.write("This summary shows paired changes only for windows at the two edges of one internal "
+                         "exon or immediately adjacent to them. The simulations appear in the stated order. "
+                         "A dash means no value was recorded. Check individual junctions and missing results "
+                         "in the [measurement table](splice_measurements.csv). These predictions cannot "
+                         "establish preservation of normal splicing.\n\n")
         handle.write(f"## Ranked hypotheses\n\n{draft['chemistry']}\n\n")
         for entry, item, row in zip(draft["entries"], coverage, rows, strict=True):
             handle.write(f"### Rank {row['rank']} · {row['transcript_id']}\n\n"

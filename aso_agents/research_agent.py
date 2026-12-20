@@ -185,7 +185,12 @@ def _investigate(request, reference, sources, tools, directory, guide, model, ca
                     **({"lead_review": record["lead_review"]} if "lead_review" in record else {})}
         if "lead_review" in record:
             return {"status": "check_evidence", "lead_review": record["lead_review"],
-                    "details": "The physical checks passed. Review the first choice before final submission. "
+                    "details": "The physical checks passed. Compare the first choice with the strongest "
+                               "alternative on both the requested effect and preservation. Reconsider the "
+                               "ranking if a different entry has stronger evidence under the same conditions. "
+                               "Counts describe coverage only. Check transcript, reference, strand, evaluation "
+                               "span and site windows before comparing any values. A pair change cannot "
+                               "stand in for a missing boundary. "
                                "Distances show overlap at zero. A count of zero means no recorded boundary "
                                "change value, not a measured zero. Check requested effects and preservation "
                                "separately. Distinguish structural evidence, simulated changes and untested "

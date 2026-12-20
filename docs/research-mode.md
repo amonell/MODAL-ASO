@@ -111,11 +111,18 @@ directory. The original request and saved proposals may contain sensitive data.
 * Each `delta_*_deletion` column gives the first simulation, which may be
   an N mask. The `delta_*_replacement` columns give the second simulation.
   The table names the simulations for each call. Use `pair_scope` to check
-  whether the two centers refer to one exon, different exons or a transcript
-  end. A combined score that uses a transcript end cannot establish what
+  whether the two windows refer to one exon, different exons, a shared
+  center or a transcript end. A combined score that uses a transcript end cannot establish what
   happens at two splice junctions. Check each internal boundary separately.
   An unresolved annotation leaves the scope uncertain. The original numbers
   remain available at full precision in the table and the evidence file.
+* The `prediction_coverage` column puts the available and missing values
+  together. The report repeats this summary for the first choice. It gives
+  a paired change only for two distinct centers at the internal edges of
+  the same annotated exon or one base into their respective introns.
+  The summary identifies nearby intronic centers. For more than six site
+  records or more than four matching input rows, it gives counts and points
+  to the complete table. It never chooses a subset by score.
 * `delivery/evidence.json` records the catalog comparison, the accessions
   containing each exact set of binding blocks as a continuous segment of
   mature RNA, and any predictions captured in the current process. Zero
@@ -223,6 +230,16 @@ boundary for up to 16 boundaries. It can inspect the complete output,
 perform a focused check or submit the same answer again. The check never
 changes a rank or assigns a value to an unmeasured site. The proposal
 file records the check. The final report retains all matching site data.
+
+At the same step, the model compares its first choice with its strongest
+alternative. It sees the coverage of every rank for panels of up to eight
+entries. If these summaries exceed 3,600 characters or span more than
+eight calls, it receives counts for every rank. For larger panels it is
+directed to the original results. These prompts add no automatic predictor
+or review calls. Coverage counts describe what was examined. When comparing
+predictions, check the original genome, transcript, evaluation span, site
+windows and simulation settings. The allele used to check a binding
+sequence cannot verify which input genome another tool used.
 
 The software checks each rank for a specific source of misleading claims.
 A calculation can record an acceptor score at an annotated donor or a
