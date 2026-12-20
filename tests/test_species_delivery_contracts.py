@@ -10,6 +10,7 @@ from aso_agents.design_delivery import design_delivery
 from aso_agents.analysis_runtime import describe
 from scripts import encode_rbp_peaks as encode
 
+from aso_agents.intake import services as intake_services
 from aso_agents.pipeline import clarifications as pipeline_clarifications
 from aso_agents.pipeline import comparisons as pipeline_comparisons
 from aso_agents.pipeline import controller as pipeline_controller
@@ -204,7 +205,7 @@ def test_downstream_evaluation_loads_only_declared_molecules_in_synthesis_orient
 
 def test_completed_empty_rbp_search_retains_dataset_and_reference_evidence(tmp_path, monkeypatch):
     from pathlib import Path
-    monkeypatch.setattr(native, '_select_encode_rbp_dataset', lambda **_: {'selected': {
+    monkeypatch.setattr(intake_services, '_select_encode_rbp_dataset', lambda **_: {'selected': {
         'file_format': 'bed', 'download_url': 'https://neutral.invalid/peaks.bed',
         'file_accession': 'neutral', 'assembly': 'GRCh38'}})
     monkeypatch.setattr(native, '_download_encode_peak_file', lambda url, path: Path(path).write_text('chr9\t1\t9\tpeak\t1\t+\n'))

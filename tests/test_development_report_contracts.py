@@ -8,6 +8,8 @@ from aso_agents.evaluation_evidence import attach_measurement_references, bind_a
 from aso_agents.reference_provenance import evaluation_catalog_provenance
 from aso_agents import pipeline_tools
 
+from aso_agents.intake import html as intake_html
+from aso_agents.intake import services as intake_services
 from aso_agents.pipeline import comparisons as pipeline_comparisons
 from aso_agents.pipeline import exports as pipeline_exports
 from aso_agents.pipeline import tasks as pipeline_tasks
@@ -17,8 +19,8 @@ from aso_agents.pipeline import tasks as pipeline_tasks
 def test_single_modality_export_is_not_counted_as_both(modality, tmp_path, monkeypatch):
     folder = tmp_path / 'candidates'; folder.mkdir()
     path = folder / (modality + '_uniqueness_ranked.csv'); path.write_text('fixture')
-    monkeypatch.setattr(runtime, '_load_ranked_asos_csv', lambda p: [{'sequence': 'ACGT', 'source': str(p)}])
-    monkeypatch.setattr(runtime, 'resolve_run_path', lambda root, name: folder/'generated_aso_set.json' if name == 'generated_aso_set.json' else tmp_path/name)
+    monkeypatch.setattr(intake_html, '_load_ranked_asos_csv', lambda p: [{'sequence': 'ACGT', 'source': str(p)}])
+    monkeypatch.setattr(intake_services, 'resolve_run_path', lambda root, name: folder/'generated_aso_set.json' if name == 'generated_aso_set.json' else tmp_path/name)
     own, other = ('tiling_results', 'gapmer_tiling_results') if modality == 'steric' else ('gapmer_tiling_results', 'tiling_results')
     goal = {own: {'uniqueness_csv': str(path)}}
     assert len(runtime._collect_ranked_asos(goal, str(tmp_path), own)) == 1

@@ -27,6 +27,8 @@ from aso_agents.parameter_constraints import (
 from aso_agents import pipeline_tools
 from aso_agents.run_layout import resolve_run_path
 
+from aso_agents.intake import intake as intake_intake
+from aso_agents.intake import services as intake_services
 from aso_agents.pipeline import answers as pipeline_answers
 from aso_agents.pipeline import clarifications as pipeline_clarifications
 from aso_agents.pipeline import contracts as pipeline_contracts
@@ -10792,7 +10794,7 @@ def test_goal_intake_step_autodefaults_missing_target_context(
             },
         }
 
-    monkeypatch.setattr(run_goal_intake, "_run_goal_intake_agent_once", fake_intake_once)
+    monkeypatch.setattr(intake_intake, "_run_goal_intake_agent_once", fake_intake_once)
 
     intake = asyncio.run(
         run_goal_intake.run_goal_intake_step(
@@ -12680,7 +12682,7 @@ def test_orphan_blocked_task_pauses_for_clarification_without_api_call() -> None
 
 
 def test_request_text_intervals_and_union_answer_clear_binding_coverage_block(monkeypatch: Any) -> None:
-    monkeypatch.setattr(run_goal_intake, "provider_credentials_available", lambda: False)
+    monkeypatch.setattr(intake_services, "provider_credentials_available", lambda: False)
     request_text = (
         "Design 20mer target-site blocker ASOs for human CDKN1B 3' UTR in Human HEK293T cells in an "
         "in vitro CDKN1B/p27 mRNA and protein upregulation assay. Target these hg38 intervals and "
@@ -12851,7 +12853,7 @@ def test_request_text_intervals_override_inferred_binding_sources() -> None:
 
 
 def test_mixed_genome_build_interval_request_blocks_before_design(monkeypatch: Any) -> None:
-    monkeypatch.setattr(run_goal_intake, "provider_credentials_available", lambda: False)
+    monkeypatch.setattr(intake_services, "provider_credentials_available", lambda: False)
     request_text = (
         "Design steric ASOs for human CDKN1B in HEK293T cells using hg19 "
         "chr12:12721208-12721253 for one regulatory site and hg38 "

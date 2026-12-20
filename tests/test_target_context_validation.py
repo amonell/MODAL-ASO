@@ -7,6 +7,7 @@ from typing import Any
 from aso_agents import pipeline_tools
 from aso_agents.run_layout import resolve_run_path
 
+from aso_agents.intake import intake as intake_intake
 from aso_agents.pipeline import clarifications as pipeline_clarifications
 from aso_agents.pipeline import planning_agents as pipeline_planning_agents
 from aso_agents.pipeline import runtime as pipeline_runtime
@@ -151,7 +152,7 @@ def test_goal_schema_reconciles_single_task_field_before_required_check(
     # This checks reconciliation of an existing field. Keep provider-assisted
     # repair from filling the field that the deterministic merge must supply.
     import run_goal_intake
-    monkeypatch.setattr(run_goal_intake, "_repair_binding_site_constraints_sync", lambda _, payload: payload)
+    monkeypatch.setattr(intake_intake, "_repair_binding_site_constraints_sync", lambda _, payload: payload)
     state_path, run_dir = _seed_goal_state(tmp_path, "general human baseline")
     goal_path = resolve_run_path(run_dir, "goal_intake.json")
     payload = json.loads(goal_path.read_text())

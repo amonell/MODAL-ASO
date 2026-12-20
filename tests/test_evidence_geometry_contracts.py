@@ -11,6 +11,8 @@ from aso_agents.mapping_evidence import annotate_reference_junctions
 from aso_agents.regulatory_feature_scope import restrict_source_rows
 from aso_agents.report_coordinates import attach_genomic_marker
 
+from aso_agents.intake import services as intake_services
+
 
 def transcript(strand='+', name='TX.4'):
     bounds = [(101,130),(201,230),(301,330)]
@@ -166,7 +168,7 @@ def test_discontiguous_reference_feature_does_not_fill_introns_or_duplicate_inte
 def test_native_rbp_materializer_uses_source_assembly_and_selected_feature(tmp_path,monkeypatch,assembly,compatible):
     source={'file_format':'bed','download_url':'https://source.invalid/peaks.bed',
             'file_accession':'neutral_peaks','assembly':assembly}
-    monkeypatch.setattr(native,'_select_encode_rbp_dataset',lambda **_: {'selected':source})
+    monkeypatch.setattr(intake_services,'_select_encode_rbp_dataset',lambda **_: {'selected':source})
     monkeypatch.setattr(native,'_download_encode_peak_file',lambda _,dest: Path(dest).write_text(
         'chr8\t90\t115\tcrosses\t10\t+\nchr8\t140\t155\tinside\t10\t+\nchr8\t190\t210\toutside\t10\t+\n'))
     monkeypatch.setattr(native,'_compute_gene_span',lambda _: {'chrom':'chr8','start0':80,'end':250})

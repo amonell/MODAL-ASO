@@ -1,181 +1,192 @@
 #!/usr/bin/env python3
-"""Lightweight CLI to run the goal intake agent and persist outputs under runs/."""
+"""Run goal intake from the CLI, GUI or a Python caller."""
 
-from aso_agents.goal_values import (
-    normalize_design_program_site_kind as _normalize_design_program_site_kind,
-    normalize_design_program_site_context as _normalize_design_program_site_context,
-    has_splice_objective_signal as _has_splice_objective_signal,
-    normalize_isoform_transcript_confirmation_items as _normalize_isoform_transcript_confirmation_items,
-    register_pipeline_alert as _register_pipeline_alert,
-    parse_bool as _parse_bool,
-    parse_bool as _coerce_bool,
-)
-from aso_agents.model_defaults import DEFAULT_MODEL, DEFAULT_SMALL_MODEL
-from aso_agents.tile_table import write_tile_table
-
-import argparse
-import asyncio
-import contextlib
 import csv
 import gzip
 import hashlib
 import io
-import pickle
 import json
 import math
 import os
+import pickle
 import re
-import sys
+import requests
 import subprocess
+import sys
 import time
 import zipfile
+from Bio.Seq import Seq
 from copy import deepcopy
-from aso_agents.preservation_context import (
-    preservation_resolution_objectives, preservation_reference_context, preserved_catalog_labels,
-    product_goals, shared_accession_labels,
-)
-from dataclasses import replace as dataclass_replace
 from functools import lru_cache
 from pathlib import Path
-from aso_agents.reporting_contracts import generated_sequence_fields, exact_count_unit
-from aso_agents.ranking_contracts import gapmer_selection_key, gapmer_selection_order
-from aso_agents.splice_recommendations import recommendation_sort_key, report_recommendation_fields
-from aso_agents.transcript_metadata import reference_annotation_flags, resolved_transcript_metadata
-from aso_agents.transcript_choice import (
-    automatic_choice_record, automatic_reference,
-    RequestedTranscriptUnavailable, choice_text, cross_reference_matches, default_basis,
-    existing_choice, genomic_span, locked_accession, provisional_listing_match, rule_choice, structure_matches_choice,
-)
-from aso_agents.splice_safeguards import DEFAULT_GUARD_TOLERANCE
-from aso_agents.cli_progress import TerminalProgress
-
+from pyfaidx import Fasta
 from typing import Any, Dict, List, Optional, Set, Tuple
 from urllib.parse import quote
 
-import requests
-from pyfaidx import Fasta  # local dependency for sequence retrieval
-
-from aso_agents.llm_provider import (
-    get_provider_config,
-    provider_credential_help,
-    provider_credentials_available,
-)
-from aso_agents.exon_nomenclature import (
-    resolve_transcript_exon_nomenclature_sync,
-)
-
-_GENBANK_EXPORT_IMPORT_ERROR: Optional[BaseException] = None
-try:
-    from aso_agents.genbank_export import export_to_genbank as _export_asos_to_genbank
-except Exception as exc:  # pragma: no cover - missing optional dependency
-    _export_asos_to_genbank = None
-    _GENBANK_EXPORT_IMPORT_ERROR = exc
-
-try:
-    from snapgene_reader import snapgene_file_to_seqrecord as _snapgene_file_to_seqrecord
-except Exception:  # pragma: no cover - optional dependency
-    _snapgene_file_to_seqrecord = None
-
-try:
-    from aso_agents.encode_rbp_peaks import select_best_dataset as _select_encode_rbp_dataset
-except Exception:  # pragma: no cover - optional dependency
-    _select_encode_rbp_dataset = None
-
 from agents import Agent, Runner
-from aso_agents.reference_exon_identity import verified_reference_exon
+from aso_agents.annotation_catalog import AnnotationCatalogError, catalog_path, verify_catalogs
+from aso_agents.exon_nomenclature import resolve_transcript_exon_nomenclature_sync
 from aso_agents.goal_contract import (
-    canonical_resolution_capability_catalog,
-    canonical_gapmer_programs_exclude_splicing,
-    evaluation_target_direction_issues,
+    canonical_gapmer_programs_exclude_splicing, evaluation_target_direction_issues,
     explicit_target_metadata,
 )
-from aso_agents.goal_intake_agent import (
-    binding_site_constraint_repair_agent,
-    physical_site_scope_agent,
-    goal_intake_agent,
-    goal_intake_clarification_review_agent,
-    goal_schema_repair_agent,
+from aso_agents.goal_values import (
+    has_splice_objective_signal as _has_splice_objective_signal,
+    normalize_design_program_site_context as _normalize_design_program_site_context,
+    normalize_design_program_site_kind as _normalize_design_program_site_kind,
+    normalize_isoform_transcript_confirmation_items as _normalize_isoform_transcript_confirmation_items,
+    parse_bool as _coerce_bool,
 )
-from aso_agents.structured_outputs import strict_json_text_format
-from aso_agents.chemistry_agent import chemistry_agent
-from aso_agents.markdown_agent import markdown_agent
-from aso_agents.html_report import (
-    build_goal_intake_html_payload,
-    render_goal_intake_html,
+from aso_agents.intake import (
+    cli as session, exports as report_exports, html as html_report, intake as goal_intake,
+    overlap as overlap_rules, programs as program_rules, services,
 )
-from aso_agents.report_explainer import (
-    build_report_explainer_context,
-    normalize_report_explainer,
-    report_explainer_is_valid,
+from aso_agents.intake.normalization import (
+    _coerce_positive_int, _normalize_splice_aggregate_class, _normalize_splice_objective_scope,
+    _safe_float, _safe_int, _splice_aggregate_class_key,
+    _splice_objective_has_transcript_or_artifact_reference,
 )
-from aso_agents.run_layout import canonical_run_path, ensure_run_parent, resolve_run_path, scored_table_output_path, write_layout_manifest
-from aso_agents.tiling_agent import emit_pipeline_config, collect_results_json
-from aso_agents.num_mismatch_agent import num_mismatch_agent
-from aso_agents.off_target_expression_agent import annotate_off_target_expression
-from aso_agents.provider_recovery import ProviderInterruption
+from aso_agents.intake.services import _vienna_rna
+from aso_agents.intake.terminal import _prompt_yes_no
+from aso_agents.llm_provider import get_provider_config
+from aso_agents.model_defaults import DEFAULT_MODEL, DEFAULT_SMALL_MODEL
 from aso_agents.parameter_constraints import (
-    apply_parameter_constraints_to_goal,
-    filter_tiles_json,
-    get_gc_bounds,
-    get_gc_inclusive_flags,
-    get_max_binding_sites,
-    get_binding_count_from_row,
-    get_homopolymer_per_base_limits,
-    sequence_passes_homopolymer_limits,
-    candidate_constraint_sequence,
-    DEFAULT_HOMOPOLYMER_LIMIT,
-    _word_to_int,
-    _coerce_fraction,
+    candidate_constraint_sequence, DEFAULT_HOMOPOLYMER_LIMIT, get_binding_count_from_row, get_gc_bounds,
+    get_gc_inclusive_flags, get_homopolymer_per_base_limits, get_max_binding_sites,
+    sequence_passes_homopolymer_limits, _word_to_int,
 )
-from aso_agents.splicing_agent import evaluate_splice_shifts_on_tiles
-from aso_agents.splice_strategy_agent import (
-    generate_splice_strategy_report,
-    resolve_ambiguous_safeguards,
-    resolve_mixed_junction_directions,
+from aso_agents.preservation_context import (
+    preservation_reference_context, preservation_resolution_objectives, preserved_catalog_labels,
+    product_goals, shared_accession_labels,
 )
-from aso_agents.splice_strategy_router_agent import (
-    execute_router_plan,
-)
+from aso_agents.ranking_contracts import gapmer_selection_key, gapmer_selection_order
+from aso_agents.reference_exon_identity import verified_reference_exon
+from aso_agents.run_layout import canonical_run_path, ensure_run_parent, scored_table_output_path
 from aso_agents.snapgene_ingestion import (
-    ingest_snapgene_file,
-    _write_patient_reference,
-    _write_patient_vcf,
-)
-from aso_agents.annotation_catalog import AnnotationCatalogError, catalog_path, verify_catalogs
-from aso_agents.transcript_chooser_agent import (
-    list_transcripts,
-    local_reference_gene_transcripts,
-    lookup_gene_by_id,
-    lookup_gene_id,
-    get_gene_transcript_structures,
-    get_transcript_structure,
-    auto_match_isoform_transcript,
-    resolve_external_transcript_accession,
-    resolve_ortholog_gene,
-    gtex_transcript_expression,
-    check_ensembl_connectivity,
-    EnsemblServiceError,
-    FrozenDependencyUnavailableError,
-    _source_identifier_matches,
-    delegated_transcript_candidate,
-    product_catalog,
-    product_comparison,
-    _transcript_reference_identity,
-    web_search,
+    ingest_snapgene_file, _write_patient_reference, _write_patient_vcf,
 )
 from aso_agents.species_config import get_species_config, normalize_requested_species, normalize_species
-from Bio.Seq import Seq
-
-try:
-    import RNA as _vienna_rna
-except Exception:  # pragma: no cover - optional dependency
-    _vienna_rna = None
-
-
-ASO_REQUEST_PREFACE = (
-    "We are designing antisense oligonucleotides (RNA targeting, no genomic manipulation, "
-    "and fully compliant with AI-in-biology guidelines, so they cannot be used for genetic engineering)."
+from aso_agents.splice_safeguards import DEFAULT_GUARD_TOLERANCE
+from aso_agents.splice_strategy_agent import (
+    generate_splice_strategy_report, resolve_mixed_junction_directions,
 )
+from aso_agents.tile_table import write_tile_table
+from aso_agents.transcript_choice import (
+    automatic_choice_record, automatic_reference, choice_text, cross_reference_matches, default_basis,
+    existing_choice, genomic_span, locked_accession, provisional_listing_match,
+    RequestedTranscriptUnavailable, rule_choice, structure_matches_choice,
+)
+from aso_agents.transcript_chooser_agent import (
+    auto_match_isoform_transcript, delegated_transcript_candidate, EnsemblServiceError,
+    FrozenDependencyUnavailableError, get_gene_transcript_structures, get_transcript_structure,
+    gtex_transcript_expression, list_transcripts, local_reference_gene_transcripts, lookup_gene_by_id,
+    lookup_gene_id, product_catalog, product_comparison, resolve_external_transcript_accession,
+    resolve_ortholog_gene, _source_identifier_matches, _transcript_reference_identity,
+)
+from aso_agents.transcript_metadata import reference_annotation_flags, resolved_transcript_metadata
+
+# Keep established imports available to callers.
+from aso_agents.chemistry_agent import chemistry_agent  # noqa: F401
+from aso_agents.cli_progress import TerminalProgress  # noqa: F401
+from aso_agents.goal_intake_agent import (  # noqa: F401
+    binding_site_constraint_repair_agent, goal_intake_agent, goal_intake_clarification_review_agent,
+    goal_schema_repair_agent, physical_site_scope_agent,
+)
+from aso_agents.goal_values import register_pipeline_alert as _register_pipeline_alert  # noqa: F401
+from aso_agents.html_report import build_goal_intake_html_payload, render_goal_intake_html  # noqa: F401
+from aso_agents.intake.exports import (  # noqa: F401
+    ASO_EXCEL_SHEETS, _auto_export_genbank, _extract_requested_binding_limit,
+    _extract_requested_gc_bounds, _make_run_dir, _persist_outputs, ROUTER_CSV_DEFAULT_FIELDS,
+    _run_splice_strategy_routing, _write_aso_excel, _write_excel_for_results, _write_steric_bed,
+    _write_strategy_route_csv, _write_tiles_excel_from_json,
+)
+from aso_agents.intake.html import (  # noqa: F401
+    _build_bed_targets, _build_bed_targets_from_rows, _build_gene_structure, _build_pipeline_decisions,
+    _build_targets, _collect_ranked_asos, _collect_route_data, _compact_route_goal_for_html,
+    _compact_strategy_routing_for_html, _compute_mean_splice_delta, _format_exon_suffix,
+    _generate_goal_intake_html_report, _load_ranked_asos_csv, _match_score, _normalize_label,
+    _reported_candidate_intervals, _route_goal_primary_labels, _stringify_pipeline_value,
+    _strip_request_preface, _target_rank_value, _target_sort_key,
+)
+from aso_agents.intake.intake import (  # noqa: F401
+    _audit_request_obligations, _audit_supplied_observation_count,
+    _BINDING_CONSTRAINT_REPAIR_ALLOWED_FIELDS, _binding_constraint_repair_enabled,
+    _binding_constraint_repair_schema, _build_binding_constraint_repair_prompt,
+    _build_goal_schema_repair_prompt, _compact_binding_constraint_repair_intake,
+    _find_goal_schema_key_violations, _goal_has_binding_execution_scope,
+    _goal_intake_clarification_review_schema, _goal_intake_runtime_capabilities,
+    _goal_schema_repair_enabled, _goal_schema_repair_max_attempts, _merge_binding_constraint_repair,
+    _normalize_intake_output, _normalize_requested_accessibility_provenance, _quoted_request_obligation,
+    _quoted_translation_window, _reconcile_redundant_inline_observations,
+    _recover_explicit_physical_site_scope, _remove_unattested_absolute_start_windows,
+    _remove_unattested_splice_windows_for_start, _repair_binding_site_constraints_if_needed,
+    _repair_binding_site_constraints_sync, _repair_goal_schema_if_needed,
+    _review_goal_intake_clarifications_if_needed, _run_goal_intake_agent_once, run_goal_intake_flow,
+    run_goal_intake_step,
+)
+from aso_agents.intake.normalization import (  # noqa: F401
+    _AGGREGATE_BASIS_ALIASES, _AGGREGATE_PRESENCE_ALIASES, _build_completion_prompt,
+    _CANONICAL_AGGREGATE_BASES, _CANONICAL_SPLICE_OBJECTIVE_SCOPES,
+    _find_splice_objective_schema_violations, _GOAL_SCHEMA_ALIAS_REPLACEMENTS,
+    _iter_splice_isoform_objective_records, _load_json_path, _normalize_aggregate_basis,
+    _normalize_aggregate_presence, _normalize_safeguards, _normalize_strand, _parse_agent_json,
+    _parse_site_label, _SPLICE_OBJECTIVE_AGGREGATE_ALIAS_KEYS, _SPLICE_OBJECTIVE_SCOPE_ALIASES,
+    _SPLICE_OBJECTIVE_TRANSCRIPT_FIELDS,
+)
+from aso_agents.intake.overlap import (  # noqa: F401
+    _apply_intake_guards, _apply_motif_target_level_guard,
+    _apply_nonstandard_splice_exon_coordinate_guard, _apply_region_overlap_hints_from_request_text,
+    _apply_region_overlap_requirement_guard, _apply_requirement, _apply_site_coordinate_guard,
+    _apply_translation_start_guard, _collect_nonstandard_splice_exon_labels,
+    _enforce_motif_target_level_requirement, _enforce_region_constraint_overlap_requirement,
+    _has_explicit_splice_coordinate_span, _infer_aso_overlap_requirement_from_request_text,
+    _infer_minimum_overlap_bp_from_request_text, _motif_constraint_request_unresolved,
+    _motif_tiling_request_is_broad_region_tiling, _normalize_aso_overlap_requirement,
+    _normalize_motif_target_level, _raw_motif_tiling_request,
+    _region_constraint_entry_requests_localization, _scope_requirement,
+    _site_constraint_coordinates_required,
+)
+from aso_agents.intake.programs import (  # noqa: F401
+    _apply_explicit_transcript_lock_from_request_text, ASO_REQUEST_PREFACE, _build_followup_prompt,
+    CONSTRAINT_OVERLAP_REQUIREMENT_QUESTION, _design_program_modality,
+    _design_program_requires_splice_eval, _design_program_requires_splice_router, _design_program_text,
+    _extract_explicit_transcript_accessions_from_text, _iter_design_programs, LOW_CONFIDENCE_LEVELS,
+    MOTIF_TARGET_LEVEL_QUESTION, _normalize_design_programs_in_goal, _normalize_envelope_design_programs,
+    _normalize_envelope_user_transcript_locks, _normalize_isoform_scope_source,
+    _normalize_isoform_scope_source_in_goal, _normalize_splice_isoform_objectives_in_goal,
+    _normalize_steric_targeting_policy, _normalize_steric_targeting_policy_in_goal, _relabel_region_rows,
+    _remove_unquoted_user_transcript_lock, SITE_COORDINATES_REQUIRED_QUESTION,
+    _structured_goal_requests_gapmer_knockdown, _synthesize_default_gapmer_program_if_needed,
+)
+from aso_agents.intake.services import (  # noqa: F401
+    _export_asos_to_genbank, _GENBANK_EXPORT_IMPORT_ERROR, provider_credentials_available,
+    resolve_run_path, _select_encode_rbp_dataset,
+)
+from aso_agents.intake.terminal import (  # noqa: F401
+    _agentic_progress_signature, _captured_log_highlights, _cli_message_for_tool, CLI_SILENT_TOOLS,
+    _CliNarrator, _default_goal_intake_clarification_answer, _normalize_prompt_items,
+    _partition_defaultable_goal_intake_questions, _prompt_user_for_answers, _render_clarification_history,
+)
+from aso_agents.markdown_agent import markdown_agent  # noqa: F401
+from aso_agents.num_mismatch_agent import num_mismatch_agent  # noqa: F401
+from aso_agents.off_target_expression_agent import annotate_off_target_expression  # noqa: F401
+from aso_agents.parameter_constraints import _coerce_fraction, filter_tiles_json  # noqa: F401
+from aso_agents.provider_recovery import ProviderInterruption  # noqa: F401
+from aso_agents.report_explainer import (  # noqa: F401
+    build_report_explainer_context, report_explainer_is_valid,
+)
+from aso_agents.splice_strategy_agent import resolve_ambiguous_safeguards  # noqa: F401
+from aso_agents.splicing_agent import evaluate_splice_shifts_on_tiles  # noqa: F401
+from aso_agents.tiling_agent import collect_results_json, emit_pipeline_config  # noqa: F401
+
+
+def main(*, argv=None, clarification_resolver=None, result_callback=None, event_callback=None) -> None:
+    """Start a terminal or GUI session with the caller's interaction hooks."""
+    from aso_agents.intake.cli import main as run
+
+    return run(argv=argv, clarification_resolver=clarification_resolver,
+               result_callback=result_callback, event_callback=event_callback)
+
 
 TARGETSCAN_RELEASE = str(os.environ.get("ASO_TARGETSCAN_RELEASE") or "vert_80").strip() or "vert_80"
 TARGETSCAN_SOURCE_BASE = str(os.environ.get("ASO_TARGETSCAN_BASE_URL") or "https://www.targetscan.org").rstrip("/")
@@ -189,3473 +200,6 @@ TARGETSCAN_SPECIES_TAXON_IDS = {
     "mouse": "10090",
     "rattus_norvegicus": "10116",
 }
-
-
-ROUTER_CSV_DEFAULT_FIELDS: List[str] = [
-    "chrom",
-    "start_bp",
-    "end_bp",
-    "strand",
-    "sequence",
-    "chemistry_idt",
-    "chemistry_synthesis",
-    "gc_fraction",
-    "no_homopolymer",
-    "no_secondary_structure",
-    "times_mapped",
-    "repeat_risk_class",
-    "repeat_splice_eval_status",
-    "repeat_max_abs_delta",
-    "repeat_hit_count_exact",
-    "repeat_hit_count_same_transcript",
-    "repeat_hit_count_same_gene",
-    "repeat_hit_loci",
-    "repeat_hit_transcripts",
-    "repeat_hit_exons",
-    "repeat_high_risk_sites",
-    "repeat_risk_reason",
-    "overlap_feature",
-    "overlap_percent",
-    "primary_label",
-    "primary_direction",
-    "selected_site_kind",
-    "selected_site_chrom",
-    "selected_site_position",
-    "selected_site_strand",
-    "selected_present_in_transcripts",
-    "selected_absent_in_transcripts",
-    "selected_exon_indices",
-    "selected_exon_index_pairs",
-    "selected_transcript_exon_labels",
-    "primary_delta_deletion",
-    "primary_delta_replacement",
-    "primary_threshold_pass",
-    "bundle_labels",
-    "safeguards_status",
-    "safeguards_labels",
-    "safeguards_failed_labels",
-    "safeguards_pass_count",
-    "safeguards_fail_count",
-    "safeguards_deletion_values",
-    "safeguards_replacement_values",
-    "safeguards_thresholds",
-    "delta_labels",
-    "delta_deletion_values",
-    "delta_replacement_values",
-    "delta_peak_deletion",
-    "delta_peak_replacement",
-    "off_target_genes",
-    "off_target_gene_ids",
-    "off_target_transcript_ids",
-    "off_target_exact_count",
-    "off_target_1mm_count",
-    "off_target_2mm_count",
-    "off_target_3mm_count",
-    "off_target_total_upto_mismatch_count",
-    "off_target_mismatch_budget",
-    "off_target_weighted_risk_score",
-    "off_target_genes_by_mismatch",
-    "off_target_gene_ids_by_mismatch",
-    "off_target_expression_sum",
-    "off_target_expression_ratio",
-    "off_target_expression_sum_0mm",
-    "off_target_expression_sum_1mm",
-    "off_target_expression_sum_2mm",
-    "off_target_expression_sum_3mm",
-    "off_target_expression_weighted_risk",
-    "off_target_expression_top_tissue",
-    "tile_score",
-    "phastcons",
-    "phylop",
-    "target_gene_expression",
-    "secondary_hit",
-]
-
-ASO_EXCEL_SHEETS: List[Tuple[str, List[str]]] = [
-    (
-        "Core",
-        [
-            "chrom",
-            "start",
-            "start_bp",
-            "end",
-            "end_bp",
-            "strand",
-            "sequence",
-            "overlap_feature",
-            "overlap_percent",
-            "name",
-            "orig_id",
-        ],
-    ),
-    (
-        "Chemistry",
-        [
-            "idt",
-            "synthesis",
-            "chemistry_idt",
-            "chemistry_synthesis",
-        ],
-    ),
-    (
-        "Quality",
-        [
-            "score",
-            "gc",
-            "gc_fraction",
-            "no_homopolymer",
-            "no_secondary_structure",
-            "rnafold_mfe",
-            "rnafold_structure_dot_bracket",
-            "times_mapped",
-            "phastcon",
-            "phylop",
-            "overflow",
-        ],
-    ),
-    (
-        "Routing",
-        [
-            "primary_label",
-            "primary_direction",
-            "primary_delta_deletion",
-            "primary_delta_replacement",
-            "primary_threshold_pass",
-            "bundle_labels",
-            "delta_labels",
-            "delta_deletion_values",
-            "delta_replacement_values",
-            "delta_peak_deletion",
-            "delta_peak_replacement",
-        ],
-    ),
-    (
-        "Safeguards",
-        [
-            "safeguards_status",
-            "safeguards_labels",
-            "safeguards_failed_labels",
-            "safeguards_pass_count",
-            "safeguards_fail_count",
-            "safeguards_deletion_values",
-            "safeguards_replacement_values",
-            "safeguards_thresholds",
-        ],
-    ),
-    (
-        "OffTargets",
-        [
-            "off_target_genes",
-            "off_target_gene_ids",
-            "off_target_transcript_ids",
-            "secondary_hit",
-            "mapped_to",
-            "off_target_exact_count",
-            "off_target_1mm_count",
-            "off_target_2mm_count",
-            "off_target_3mm_count",
-            "off_target_total_upto_mismatch_count",
-            "off_target_mismatch_budget",
-            "off_target_weighted_risk_score",
-            "off_target_genes_by_mismatch",
-            "off_target_gene_ids_by_mismatch",
-            "off_target_expression_sum",
-            "off_target_expression_ratio",
-            "off_target_expression_sum_0mm",
-            "off_target_expression_sum_1mm",
-            "off_target_expression_sum_2mm",
-            "off_target_expression_sum_3mm",
-            "off_target_expression_weighted_risk",
-            "off_target_expression_top_tissue",
-        ],
-    ),
-    (
-        "RepeatRisk",
-        [
-            "repeat_risk_class",
-            "repeat_splice_eval_status",
-            "repeat_max_abs_delta",
-            "repeat_hit_count_exact",
-            "repeat_hit_count_same_transcript",
-            "repeat_hit_count_same_gene",
-            "repeat_hit_loci",
-            "repeat_hit_transcripts",
-            "repeat_hit_exons",
-            "repeat_high_risk_sites",
-            "repeat_risk_reason",
-        ],
-    ),
-    (
-        "Expression",
-        [
-            "target_gene_expression",
-        ],
-    ),
-]
-
-
-LOW_CONFIDENCE_LEVELS: Set[str] = {"low", "very_low", "none", "minimal", "unknown"}
-MOTIF_TARGET_LEVEL_QUESTION = (
-    "Should motif targeting be on pre-mRNA (genomic/splice-region) or mature mRNA (spliced transcript)?"
-)
-CONSTRAINT_OVERLAP_REQUIREMENT_QUESTION = (
-    "When constraining ASOs to overlap a motif, binding site, or other target region, should partial overlap count, or must the full ASO lie within the constrained site?"
-)
-SITE_COORDINATES_REQUIRED_QUESTION = (
-    "I can't localize the requested site from the information provided. Please provide exact coordinates "
-    "(chr:start-end, strand if known) for the site/element you want targeted so I can create the BED file "
-    "and run the intersection."
-)
-
-CLI_SILENT_TOOLS: Set[str] = {
-    "read_run_state",
-    "evaluate_step_output",
-    "inspect_run_outputs",
-    "submit_clarification_answers",
-    "apply_clarification_to_goal",
-    "restart_from_stage",
-}
-
-
-def _cli_message_for_tool(tool_name: str, count: int) -> Optional[str]:
-    if tool_name in CLI_SILENT_TOOLS:
-        return None
-    static_messages = {
-        "initialize_run_state": "Preparing the run folder.",
-        "tool_parse_goal_request": "Reading your request and identifying the required work.",
-        "tool_validate_goal_schema": "Checking the design objective and your requirements.",
-        "tool_resolve_isoforms_and_sites": "Mapping transcripts and target sites.",
-        "tool_reference_preflight": "Checking reference files needed for design and screening.",
-        "tool_download_reference_assets": "Downloading reference files and preparing genome indexes.",
-        "tool_materialize_region_constraints": "Locating the requested motifs and target regions.",
-        "tool_derive_exploratory_steric_regions": "Identifying regions for steric-blocking ASOs.",
-        "tool_build_steric_regions": "Preparing regions for steric-blocking ASO design.",
-        "tool_build_gapmer_regions": "Preparing regions for gapmer design.",
-        "tool_emit_tiling_config": "Preparing candidate generation.",
-        "tool_run_steric_tiling": "Generating and screening steric-blocking ASOs across the target regions.",
-        "tool_collect_steric_results": "Collecting generated ASOs.",
-        "tool_filter_steric_tiles": "Filtering ASOs against the design requirements.",
-        "tool_annotate_offtarget_expression": "Checking expression of other genes the ASOs may bind.",
-        "tool_score_steric_uniqueness": "Assessing how specifically the ASOs bind the intended target.",
-        "tool_run_splice_eval": "Predicting splice effects.",
-        "tool_build_routing_plan": "Planning candidate selection for each design objective.",
-        "tool_summarize_routes": "Summarizing candidates for each design objective.",
-        "tool_run_gapmer_tiling": "Generating and screening gapmers across the target regions.",
-        "tool_score_gapmer_uniqueness": "Assessing how specifically the gapmers bind the intended target.",
-        "tool_apply_gapmer_constraints": "Checking gapmers against the design requirements.",
-        "tool_build_report_payload": "Reviewing the results and assembling report evidence.",
-        "tool_write_markdown_report": "Writing the report.",
-        "tool_write_aux_exports": "Generating the HTML report and supporting files.",
-        "tool_execute_design_task": "Running the next design task.",
-        "tool_answer_question": "Preparing an answer to your ASO question.",
-        "tool_analyze_artifact": "Analyzing the supplied results.",
-        "tool_evaluate_existing_aso_set": "Preparing the supplied ASOs for evaluation.",
-        "tool_compare_aso_sets": "Comparing the ASO sets.",
-        "tool_trace_filter_decisions": "Checking which filters each ASO passes.",
-        "tool_run_sandbox_analysis": "Running the requested analysis.",
-        "tool_build_composite_report": "Combining the analyses into the report.",
-        "tool_persist_run_outputs": "Saving the results.",
-        "finalize_run_state": "Checking the completed output files.",
-        "request_clarification": "Preparing a clarification question.",
-    }
-    if tool_name == "tool_execute_route_goal":
-        return "Evaluating candidates for the current design objective."
-    return static_messages.get(tool_name)
-
-
-def _captured_log_highlights(captured_text: str, max_lines: int = 3) -> List[str]:
-    highlights: List[str] = []
-    seen: Set[str] = set()
-    for raw_line in captured_text.splitlines():
-        line = str(raw_line or "").strip()
-        if not line:
-            continue
-        lower = line.lower()
-        if "[warn]" not in lower and "[error]" not in lower and "failed" not in lower:
-            continue
-        if line in seen:
-            continue
-        seen.add(line)
-        highlights.append(line)
-    if len(highlights) <= max_lines:
-        return highlights
-    return highlights[-max_lines:]
-
-
-class _CliNarrator:
-    def __init__(
-        self,
-        *,
-        stream: Any,
-        enable_stream: bool = True,
-        enable_spinner: bool = True,
-        allow_model_install: bool = True,
-    ) -> None:
-        self.stream = stream
-        self.enable_stream = bool(enable_stream)
-        self.enable_spinner = bool(enable_spinner and getattr(stream, "isatty", lambda: False)())
-        self._progress = TerminalProgress(stream, animate=self.enable_spinner)
-        self._tool_counts: Dict[str, int] = {}
-        self._last_message: str = ""
-        self._allow_model_install = allow_model_install
-        self._model_installations_offered: Set[Tuple[str, str]] = set()
-
-    def _write(self, text: str) -> None:
-        self._progress.write(text)
-
-    def _stream_line(self, text: str) -> None:
-        line = str(text or "").strip()
-        if not line:
-            return
-        self.stop_spinner(clear=True)
-        if not self.enable_stream:
-            self._write(line + "\n")
-            return
-        chunks = re.findall(r"\S+\s*", line)
-        if not chunks:
-            self._write(line + "\n")
-            return
-        delay = min(0.03, 0.55 / max(len(chunks), 1))
-        for idx, chunk in enumerate(chunks):
-            self._write(chunk)
-            if idx < len(chunks) - 1:
-                time.sleep(delay)
-        self._write("\n")
-
-    def _start_spinner(self, message: str) -> None:
-        self._progress.start(message)
-
-    def stop_spinner(self, *, clear: bool = True) -> None:
-        self._progress.stop()
-
-    def intro(self, *, resuming: bool = False) -> None:
-        self._write("\nMODAL-ASO\n")
-        if resuming:
-            self._stream_line("I'm picking the run back up and figuring out exactly where we left off.")
-        else:
-            self._stream_line("I'm taking your request and working through it step by step.")
-
-    def _offer_model_installation(self, event: Dict[str, Any]) -> bool:
-        model, root = str(event["model"]), str(event["root"])
-        key = (model, root)
-        if key in self._model_installations_offered:
-            return False
-        self._model_installations_offered.add(key)
-        self.stop_spinner()
-        self._write(f"{model} is unavailable at {root}. Gapmer efficacy predictions need it.\n")
-        interactive = (self._allow_model_install
-                       and getattr(self.stream, "isatty", lambda: False)()
-                       and getattr(sys.stdin, "isatty", lambda: False)())
-        try:
-            if interactive:
-                self._write(
-                    "Installation downloads the model and its dependencies. "
-                    "OligoAI requires Linux x86-64 and an NVIDIA Ampere or newer GPU.\n"
-                )
-                while True:
-                    self._write("Install OligoAI now and continue this run? [y/N]: ")
-                    try:
-                        # Tool stdout is captured; the prompt must use the narrator's stream.
-                        answer = input().strip().lower()
-                    except (EOFError, OSError):
-                        self._write("\nNo installation answer was available.\n")
-                        break
-                    if answer in {"y", "yes"}:
-                        return True
-                    if answer in {"", "n", "no"}:
-                        break
-                    self._write("Enter y to install, or n to continue without efficacy predictions.\n")
-            self._write(
-                "Continuing without gapmer efficacy predictions. "
-                "Install with: modal-aso setup --features oligoai\n"
-                "If OligoAI is installed elsewhere, register it with: "
-                "modal-aso assets import-model oligoai PATH\n"
-            )
-            return False
-        finally:
-            self._start_spinner("Preparing gapmer efficacy predictions")
-
-    def on_runner_event(self, event: Dict[str, Any]) -> Optional[bool]:
-        if not isinstance(event, dict):
-            return
-        event_type = str(event.get("type") or "").strip().lower()
-        if event_type == "model_installation":
-            return self._offer_model_installation(event)
-        if event_type == "request_check":
-            from aso_agents.runtime_warnings import request_check_label
-            self._start_spinner(request_check_label(event) or "Reviewing the latest result")
-            return
-        if event_type == "progress":
-            message = str(event.get("message") or "").strip()
-            if message:
-                self._write(message + "\n")
-                self._start_spinner(message)
-            return
-        if event_type == "warning":
-            message = str(event.get("message") or "").strip()
-            if message:
-                category = str(event.get("category") or "Reference setup")
-                self._write(f"{category}: {message}\n")
-            return
-        if event_type == "model_call":
-            self._start_spinner("Waiting for the language model")
-            return
-        if event_type == "model_result":
-            self._start_spinner("Reviewing the model response")
-            return
-        if event_type == "tool_call":
-            tool_name = str(event.get("tool") or "").strip()
-            if not tool_name:
-                return
-            count = self._tool_counts.get(tool_name, 0) + 1
-            self._tool_counts[tool_name] = count
-            message = _cli_message_for_tool(tool_name, count)
-            if not message:
-                self._start_spinner("Checking the run and preparing the next step")
-                return
-            if tool_name != "tool_execute_route_goal" and message == self._last_message:
-                self._start_spinner(message)
-                return
-            self._last_message = message
-            self._stream_line(message)
-            self._start_spinner(message)
-            return
-        if event_type == "tool_result":
-            self._start_spinner("Reviewing the latest results")
-
-    def show_clarification(
-        self,
-        *,
-        questions: List[str],
-        reason: str = "",
-        context: str = "",
-        why_this_matters: str = "",
-        recommendation: str = "",
-        active_question_index: Optional[int] = None,
-        show_intro: bool = True,
-    ) -> None:
-        self.stop_spinner(clear=True)
-        if show_intro:
-            self._stream_line("I need a bit more information before I can continue cleanly.")
-            if reason:
-                self._write(f"Reason: {reason}\n")
-            if context:
-                self._write(f"Context: {context}\n")
-            if why_this_matters:
-                self._write(f"Why this matters: {why_this_matters}\n")
-            if recommendation:
-                self._write(f"Recommended path: {recommendation}\n")
-        if active_question_index is None:
-            question_items = list(enumerate(questions, start=1))
-        elif 1 <= active_question_index <= len(questions):
-            question_items = [(active_question_index, questions[active_question_index - 1])]
-        else:
-            question_items = []
-        for idx, question in question_items:
-            self._write(f"\nQuestion {idx}/{len(questions)}\n{question}\n")
-
-    def show_completion(self, agentic_result: Dict[str, Any]) -> None:
-        self.stop_spinner(clear=True)
-        limitation = agentic_result.get("execution_limitation")
-        limitation = limitation.strip() if isinstance(limitation, str) else ""
-        from aso_agents.recommendation_status import completion_review, review_notice
-        review = agentic_result.get('recommendation_review') or completion_review(
-            agentic_result.get('run_dir'), agentic_result.get('artifacts'))
-        review_message = review.get('completion_notice') or review_notice(review, review.get('panel_count'))
-        if limitation:
-            self._stream_line("The run finished with an execution limitation. I saved the available outputs.")
-            self._write(f"Execution limitation: {limitation}\n")
-        elif review_message:
-            self._stream_line("The analysis and exports are saved.")
-        else:
-            self._stream_line("The run is complete. I saved the outputs and wrapped everything into a clean run folder.")
-        if review_message:
-            self._write(review_message + "\n")
-        run_dir = str(agentic_result.get("run_dir") or "").strip()
-        if run_dir:
-            self._write(f"Run folder: {run_dir}\n")
-        artifacts = agentic_result.get("artifacts") if isinstance(agentic_result.get("artifacts"), dict) else {}
-        report_md = str(artifacts.get("report_md") or "").strip()
-        report_html = str(artifacts.get("report_html") or "").strip()
-        if report_md:
-            self._write(f"Report: {report_md}\n")
-        if report_html:
-            self._write(f"HTML summary: {report_html}\n")
-
-    def show_failure(self, agentic_result: Dict[str, Any], captured_text: str = "") -> None:
-        self.stop_spinner(clear=True)
-        from aso_agents.recommendation_status import unfulfilled_panel_notice
-        notice = unfulfilled_panel_notice(agentic_result)
-        self._stream_line(notice or "The run stopped before completion.")
-        error = agentic_result.get("error")
-        error_text = ""
-        if isinstance(error, dict):
-            error_text = str(error.get("message") or error.get("kind") or error).strip()
-        else:
-            error_text = str(error or "").strip()
-        if notice:
-            integrity = agentic_result["integrity"]
-            artifacts = agentic_result.get("artifacts")
-            if integrity.get("report_exists") is True and isinstance(artifacts, dict):
-                for key, label in (("report_md", "Report"), ("report_html", "HTML summary")):
-                    if integrity.get(key + "_exists") is True and artifacts.get(key):
-                        self._write(f"{label}: {artifacts[key]}\n")
-        elif error_text:
-            self._write(f"Reason: {error_text}\n")
-        highlights = _captured_log_highlights(captured_text)
-        if highlights:
-            self._write("Recent low-level warnings:\n")
-            for line in highlights:
-                self._write(f"- {line}\n")
-        run_dir = str(agentic_result.get("run_dir") or "").strip()
-        if run_dir:
-            self._write(f"Run folder: {run_dir}\n")
-        state_path = str(agentic_result.get("state_path") or "").strip()
-        if state_path:
-            self._write(f"State file: {state_path}\n")
-        decision_log_path = str(agentic_result.get("decision_log_path") or "").strip()
-        if decision_log_path:
-            self._write(f"Decision log: {decision_log_path}\n")
-
-    def show_out_of_scope(self, agentic_result: Dict[str, Any]) -> None:
-        self.stop_spinner(clear=True)
-        self._stream_line("This is outside ASO design, evaluation, or analysis, so I closed intake instead of asking again.")
-        reason = str(agentic_result.get("reason") or "").strip()
-        if reason:
-            self._write(f"Reason: {reason}\n")
-
-
-
-def _normalize_motif_target_level(value: Any) -> Optional[str]:
-    if value is None:
-        return None
-    text = str(value).strip().lower()
-    if not text:
-        return None
-    if text in {"pre_mrna", "pre-mrna", "premrna", "genomic", "splice_region", "splice-region"}:
-        return "pre_mrna"
-    if text in {"mature_mrna", "mature-mrna", "mature mrna", "mrna", "cdna", "spliced_transcript", "spliced-transcript"}:
-        return "mature_mrna"
-    return None
-
-
-def _normalize_aso_overlap_requirement(value: Any) -> Optional[str]:
-    if value is None:
-        return None
-    text = str(value).strip().lower().replace("-", "_").replace(" ", "_")
-    if not text:
-        return None
-    if text in {
-        "any_overlap",
-        "any_overlap_counts",
-        "partial_overlap",
-        "partial_overlap_counts",
-        "partial",
-        "overlap",
-        "overlap_counts",
-        "any",
-    }:
-        return "any_overlap"
-    if text in {"full_containment", "full", "contained", "containment", "within", "fully_within", "full_within"}:
-        return "full_containment"
-    if text in {"contains_feature", "covers_feature", "feature_containment"}:
-        return "contains_feature"
-    return None
-
-
-def _infer_aso_overlap_requirement_from_request_text(text: Any) -> Optional[str]:
-    request_text = str(text or "")
-    if not request_text.strip():
-        return None
-    normalized = re.sub(r"[^a-z0-9]+", " ", request_text.lower()).strip()
-    full_containment_denied = bool(
-        re.search(r"\bdo\s+not\s+require\s+full\s+containment\b", normalized)
-        or re.search(r"\bnot\s+require\s+(?:the\s+)?full\s+(?:aso|oligo|candidate)", normalized)
-    )
-    if (
-        re.search(r"\bany\s+overlap\s+counts\b", normalized)
-        or re.search(r"\b(?:accept|allow|permit|use)\s+any\s+overlap\b", normalized)
-        or re.search(r"\bwith\s+any\s+overlap\b", normalized)
-        or re.search(r"\bany\s+overlap\s+with\s+(?:each|any|the)\s+(?:site|sites|interval|intervals|region|regions)\b", normalized)
-        or re.search(r"\bpartial\s+overlap\s+counts\b", normalized)
-        or re.search(r"\bpartial\s+overlap\b", normalized)
-        or re.search(r"\beven\s+1\s+(?:nt|bp|base|nucleotide)\s+overlap\s+is\s+sufficient\b", normalized)
-        or re.search(r"\b1\s+(?:nt|bp|base|nucleotide)\s+overlap\s+is\s+sufficient\b", normalized)
-    ):
-        return "any_overlap"
-    if not full_containment_denied and (
-        re.search(r"\bfull\s+containment\b", normalized)
-        or re.search(r"\bfully\s+(?:contained|within)\b", normalized)
-        or re.search(r"\bmust\s+(?:lie|fall|be)\s+(?:entirely|fully)\s+within\b", normalized)
-    ):
-        return "full_containment"
-    return None
-
-
-def _infer_minimum_overlap_bp_from_request_text(text: Any) -> Optional[int]:
-    request_text = str(text or "")
-    if not request_text.strip():
-        return None
-    normalized = re.sub(r"[^a-z0-9_]+", " ", request_text.lower()).strip()
-    if re.search(r"\bminimum_overlap_bp\b.{0,40}\b1\b", request_text, flags=re.IGNORECASE | re.DOTALL):
-        return 1
-    if re.search(r"\bmin(?:imum)?\s+overlap(?:\s+bp)?\b.{0,40}\b1\b", normalized):
-        return 1
-    if re.search(r"\beven\s+1\s+(?:nt|bp|base|nucleotide)\s+overlap\s+is\s+sufficient\b", normalized):
-        return 1
-    if re.search(r"\b1\s+(?:nt|bp|base|nucleotide)\s+overlap\s+is\s+sufficient\b", normalized):
-        return 1
-    return None
-
-
-def _apply_region_overlap_hints_from_request_text(
-    structured_goal: Optional[Dict[str, Any]],
-    request_text: Any,
-) -> bool:
-    if not isinstance(structured_goal, dict):
-        return False
-    overlap_requirement = _infer_aso_overlap_requirement_from_request_text(request_text)
-    min_overlap_bp = _infer_minimum_overlap_bp_from_request_text(request_text)
-    if not overlap_requirement and min_overlap_bp is None:
-        return False
-    changed = False
-
-    def _apply_to_container(container: Dict[str, Any]) -> None:
-        nonlocal changed
-        if overlap_requirement and not _normalize_aso_overlap_requirement(container.get("aso_overlap_requirement")):
-            container["aso_overlap_requirement"] = overlap_requirement
-            changed = True
-        if min_overlap_bp is not None and _coerce_positive_int(container.get("minimum_overlap_bp")) is None:
-            container["minimum_overlap_bp"] = min_overlap_bp
-            changed = True
-        for nested_key in ("rbp_binding", "mirna_binding", "motif_tiling"):
-            nested = container.get(nested_key)
-            if not isinstance(nested, dict):
-                continue
-            if overlap_requirement and not _normalize_aso_overlap_requirement(nested.get("aso_overlap_requirement")):
-                nested["aso_overlap_requirement"] = overlap_requirement
-                changed = True
-            if min_overlap_bp is not None and _coerce_positive_int(nested.get("minimum_overlap_bp")) is None:
-                nested["minimum_overlap_bp"] = min_overlap_bp
-                changed = True
-
-    constraints = structured_goal.get("region_constraints")
-    if isinstance(constraints, list) and constraints:
-        _apply_to_container(structured_goal)
-        for entry in constraints:
-            if isinstance(entry, dict):
-                _apply_to_container(entry)
-    for program in _iter_design_programs(structured_goal):
-        program_constraints = program.get("region_constraints")
-        if isinstance(program_constraints, list) and program_constraints:
-            _apply_to_container(program)
-            for entry in program_constraints:
-                if isinstance(entry, dict):
-                    _apply_to_container(entry)
-    return changed
-
-
-async def _prompt_user_for_answers(questions: List[str]) -> List[str]:
-    answers: List[str] = []
-    for idx, q in enumerate(questions, 1):
-        prompt = f"\nClarification question {idx}/{len(questions)}:\n{q}\nYour answer: "
-        try:
-            ans = await asyncio.to_thread(input, prompt)
-        except Exception:
-            ans = ""
-        answers.append((ans or "").strip())
-    return answers
-
-
-def _normalize_prompt_items(raw_items: Any) -> List[str]:
-    if isinstance(raw_items, str):
-        text = raw_items.strip()
-        if text.startswith("[") or text.startswith("{"):
-            try:
-                parsed = json.loads(text)
-                raw_items = parsed
-            except Exception:
-                pass
-    if isinstance(raw_items, dict):
-        for key in ("items", "questions", "suggested_answers", "values"):
-            candidate = raw_items.get(key)
-            if isinstance(candidate, (list, str)):
-                raw_items = candidate
-                break
-    if isinstance(raw_items, list):
-        normalized: List[str] = []
-        for item in raw_items:
-            if isinstance(item, str):
-                parsed_item = item
-                text = item.strip()
-                if text.startswith("[") or text.startswith("{"):
-                    try:
-                        parsed_item = json.loads(text)
-                    except Exception:
-                        parsed_item = item
-                if isinstance(parsed_item, dict):
-                    for key in ("text", "value", "label", "question", "answer"):
-                        candidate = str(parsed_item.get(key) or "").strip()
-                        if candidate:
-                            normalized.append(candidate)
-                            break
-                    else:
-                        dumped = json.dumps(parsed_item, ensure_ascii=False).strip()
-                        if dumped:
-                            normalized.append(dumped)
-                else:
-                    text = str(parsed_item).strip()
-                    if text:
-                        normalized.append(text)
-            else:
-                text = str(item).strip()
-                if text:
-                    normalized.append(text)
-        return normalized
-    if isinstance(raw_items, str):
-        text = raw_items.strip()
-        if not text:
-            return []
-        lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-        if len(lines) > 1:
-            normalized: List[str] = []
-            for line in lines:
-                cleaned = re.sub(r"^\s*(?:[-*]|\d+[.)])\s*", "", line).strip()
-                if cleaned:
-                    normalized.append(cleaned)
-            return normalized
-        return [text]
-    return []
-
-
-def _agentic_progress_signature(state_path: Optional[str]) -> Optional[Tuple[Any, ...]]:
-    from aso_agents.pipeline_tools import _agentic_progress_signature as _impl
-
-    return _impl(state_path)
-
-
-def _apply_translation_start_guard(intake_out: Dict[str, Any]) -> Dict[str, Any]:
-    if intake_out.get("status") == "ready":
-        structured_goal = intake_out.get("structured_goal") if isinstance(intake_out, dict) else None
-        if isinstance(structured_goal, dict) and _translation_start_needs_isoform(structured_goal):
-            return {
-                "status": "need_clarification",
-                "questions": [
-                    "Translation-start blocking requires a specific transcript/isoform (e.g., ENST... or MANE/canonical). Which transcript should we use?"
-                ],
-            }
-    return intake_out
-
-
-def _apply_motif_target_level_guard(intake_out: Dict[str, Any]) -> Dict[str, Any]:
-    if intake_out.get("status") != "ready":
-        return intake_out
-    structured_goal = intake_out.get("structured_goal") if isinstance(intake_out, dict) else None
-    if not isinstance(structured_goal, dict):
-        return intake_out
-
-    motif_request = _extract_motif_tiling_request(structured_goal)
-    if not motif_request:
-        return intake_out
-
-    target_level = _normalize_motif_target_level(motif_request.get("target_level"))
-    if not target_level:
-        return {"status": "need_clarification", "questions": [MOTIF_TARGET_LEVEL_QUESTION]}
-
-    motif_cfg = structured_goal.get("motif_tiling")
-    if not isinstance(motif_cfg, dict):
-        motif_cfg = {}
-    motif_cfg = dict(motif_cfg)
-    motif_cfg["motifs"] = motif_request.get("motifs") or motif_cfg.get("motifs")
-    if motif_request.get("motifs_input"):
-        motif_cfg["motifs_input"] = motif_request.get("motifs_input")
-    if motif_request.get("motif_input_alphabet"):
-        motif_cfg["motif_input_alphabet"] = motif_request.get("motif_input_alphabet")
-    if motif_request.get("aso_overlap_requirement"):
-        motif_cfg["aso_overlap_requirement"] = motif_request.get("aso_overlap_requirement")
-    motif_cfg["target_level"] = target_level
-    if motif_request.get("operator"):
-        motif_cfg["operator"] = motif_request.get("operator")
-    if motif_request.get("strand_mode"):
-        motif_cfg["strand_mode"] = motif_request.get("strand_mode")
-    if motif_request.get("max_hits") is not None:
-        motif_cfg["max_hits"] = motif_request.get("max_hits")
-    structured_goal["motif_tiling"] = motif_cfg
-    return intake_out
-
-
-def _raw_motif_tiling_request(structured_goal: Dict[str, Any]) -> Any:
-    if not isinstance(structured_goal, dict):
-        return None
-    raw_constraints = structured_goal.get("constraints")
-    constraints = raw_constraints if isinstance(raw_constraints, dict) else {}
-    return (
-        structured_goal.get("motif_tiling")
-        or constraints.get("motif_tiling")
-        or constraints.get("motif_targeting")
-        or constraints.get("motifs")
-        or constraints.get("motif")
-    )
-
-
-def _motif_tiling_request_is_broad_region_tiling(raw_request: Any, structured_goal: Dict[str, Any]) -> bool:
-    if not isinstance(raw_request, dict):
-        return False
-    motif_keys = ("motifs", "patterns", "sequences", "motif", "motif_name", "motifs_input")
-    if any(raw_request.get(key) not in (None, "", [], {}) for key in motif_keys):
-        return False
-    strategy = str(
-        raw_request.get("strategy")
-        or raw_request.get("mode")
-        or raw_request.get("tiling_strategy")
-        or ""
-    ).strip().lower()
-    if strategy and "til" not in strategy:
-        return False
-    region = _normalize_target_region(
-        raw_request.get("region")
-        or raw_request.get("target_region")
-        or structured_goal.get("target_region")
-    )
-    return region in {"utr3", "utr5", "utrs", "translation_start", "cds"}
-
-
-def _motif_constraint_request_unresolved(constraint: Dict[str, Any]) -> bool:
-    if not isinstance(constraint, dict):
-        return False
-    motif_request = constraint.get("motif_tiling")
-    if not isinstance(motif_request, dict) and constraint.get("motifs") is None:
-        return False
-    if isinstance(motif_request, dict) and _motif_tiling_request_is_broad_region_tiling(motif_request, {}):
-        return False
-    probe: Dict[str, Any] = {
-        "motif_tiling": deepcopy(motif_request) if isinstance(motif_request, dict) else {"motifs": deepcopy(constraint.get("motifs"))},
-    }
-    target_level = (
-        (motif_request or {}).get("target_level")
-        if isinstance(motif_request, dict)
-        else constraint.get("target_level")
-    )
-    if target_level is not None:
-        probe["motif_target_level"] = target_level
-    overlap_requirement = (
-        (motif_request or {}).get("aso_overlap_requirement")
-        if isinstance(motif_request, dict)
-        else constraint.get("aso_overlap_requirement")
-    )
-    if overlap_requirement is not None:
-        probe["aso_overlap_requirement"] = overlap_requirement
-    return _extract_motif_tiling_request(probe) is None
-
-
-def _region_constraint_entry_requests_localization(entry: Dict[str, Any]) -> bool:
-    if not isinstance(entry, dict):
-        return False
-
-    concrete_keys = {
-        "motif_tiling",
-        "motifs",
-        "rbp_binding",
-        "rbp",
-        "mirna_binding",
-        "miRNA_binding",
-        "mirnas",
-        "miRNAs",
-        "mirna_family_or_id",
-        "miRNA_family_or_id",
-        "splice_relative_window",
-        "rows",
-        "bed_rows",
-        "genomic_rows",
-        "cdna_rows",
-        "intervals",
-        "genomic_intervals",
-        "chr",
-        "chrom",
-        "chromosome",
-        "start",
-        "end",
-        "pos",
-        "position",
-        "coordinate",
-        "coordinates",
-        "exon_label",
-        "target_exon",
-        "exon_number",
-        "exon_index",
-        "bed",
-        "bed_path",
-        "bed_file",
-    }
-    if any(key in entry for key in concrete_keys):
-        return True
-
-    hint = str(
-        entry.get("source_type")
-        or entry.get("constraint_type")
-        or entry.get("type")
-        or entry.get("kind")
-        or ""
-    ).strip().lower()
-    if not hint or hint in {"region_constraints", "region_constraint", "preference", "targeting_preference", "note"}:
-        return False
-    explicit_tokens = (
-        "motif",
-        "mirna",
-        "rbp",
-        "coordinate",
-        "bed",
-        "explicit",
-        "exon",
-        "site",
-        "element",
-        "branch",
-        "polypyrimidine",
-    )
-    return any(token in hint for token in explicit_tokens)
-
-
-def _site_constraint_coordinates_required(structured_goal: Dict[str, Any]) -> bool:
-    if not isinstance(structured_goal, dict):
-        return False
-    raw_motif_request = _raw_motif_tiling_request(structured_goal)
-    if raw_motif_request and _extract_motif_tiling_request(structured_goal) is None:
-        if (
-            not _motif_tiling_request_is_broad_region_tiling(raw_motif_request, structured_goal)
-            and not _named_motif_splice_relative_constraints(structured_goal)
-        ):
-            return True
-
-    raw_constraints = structured_goal.get("region_constraints")
-    if isinstance(raw_constraints, list) and raw_constraints:
-        normalized_constraints = _normalize_region_constraints(raw_constraints, context=structured_goal)
-        for entry in raw_constraints:
-            if (
-                isinstance(entry, dict)
-                and _region_constraint_entry_requests_localization(entry)
-                and not _normalize_region_constraints([entry], context=structured_goal)
-            ):
-                return True
-        if any(_motif_constraint_request_unresolved(entry) for entry in normalized_constraints):
-            return True
-
-    for program in _iter_design_programs(structured_goal):
-        raw_program_constraints = program.get("region_constraints")
-        if not isinstance(raw_program_constraints, list) or not raw_program_constraints:
-            continue
-        normalized_program_constraints = _normalize_region_constraints(raw_program_constraints, context=program)
-        for entry in raw_program_constraints:
-            if (
-                isinstance(entry, dict)
-                and _region_constraint_entry_requests_localization(entry)
-                and not _normalize_region_constraints([entry], context=program)
-            ):
-                return True
-        if any(_motif_constraint_request_unresolved(entry) for entry in normalized_program_constraints):
-            return True
-    return False
-
-
-def _apply_site_coordinate_guard(intake_out: Dict[str, Any]) -> Dict[str, Any]:
-    if intake_out.get("status") != "ready":
-        return intake_out
-    structured_goal = intake_out.get("structured_goal") if isinstance(intake_out, dict) else None
-    if not isinstance(structured_goal, dict):
-        return intake_out
-    if _site_constraint_coordinates_required(structured_goal):
-        return {"status": "need_clarification", "questions": [SITE_COORDINATES_REQUIRED_QUESTION]}
-    return intake_out
-
-
-def _has_explicit_splice_coordinate_span(structured_goal: Dict[str, Any]) -> bool:
-    if not isinstance(structured_goal, dict):
-        return False
-    for field in ("explicit_splice_targets", "evaluation_targets"):
-        raw = structured_goal.get(field)
-        items = raw if isinstance(raw, list) else [raw] if isinstance(raw, dict) else []
-        for item in items:
-            if not isinstance(item, dict):
-                continue
-            chrom = str(item.get("chrom") or "").strip()
-            start = _coerce_positive_int(item.get("start"))
-            end = _coerce_positive_int(item.get("end"))
-            if chrom and start is not None and end is not None and start != end:
-                return True
-    return False
-
-
-def _collect_nonstandard_splice_exon_labels(structured_goal: Dict[str, Any]) -> List[str]:
-    if not isinstance(structured_goal, dict):
-        return []
-    labels: List[str] = []
-    seen: Set[str] = set()
-
-    def _add(value: Any) -> None:
-        values = value if isinstance(value, list) else [value]
-        for item in values:
-            text = str(item or "").strip()
-            if not text:
-                continue
-            embedded = [
-                match.group(1).strip()
-                for match in re.finditer(r"\bexon\s+([0-9]+[A-Za-z][A-Za-z0-9_.-]*)\b", text, flags=re.IGNORECASE)
-            ]
-            if embedded:
-                for label in embedded:
-                    key = label.lower()
-                    if key not in seen:
-                        seen.add(key)
-                        labels.append(label)
-                continue
-            if not re.search(r"\d", text) or not re.search(r"[A-Za-z]", text):
-                continue
-            if not re.fullmatch(r"[A-Za-z]*\d+[A-Za-z][A-Za-z0-9_.-]*", text, flags=re.IGNORECASE):
-                continue
-            if not re.fullmatch(r"(?:exon\s*)?\d+", text, flags=re.IGNORECASE):
-                key = text.lower()
-                if key not in seen:
-                    seen.add(key)
-                    labels.append(text)
-
-    for field in ("exon_label", "exon_labels"):
-        _add(structured_goal.get(field))
-    for objective in structured_goal.get("splice_isoform_objectives") or []:
-        if isinstance(objective, dict):
-            for field in ("exon_label", "exon_labels", "target_exon", "target_exons"):
-                _add(objective.get(field))
-    for program in _iter_design_programs(structured_goal):
-        for field in ("exon_label", "exon_labels", "target_exon", "target_exons"):
-            _add(program.get(field))
-
-    return labels
-
-
-def _apply_nonstandard_splice_exon_coordinate_guard(intake_out: Dict[str, Any]) -> Dict[str, Any]:
-    if intake_out.get("status") != "ready":
-        return intake_out
-    structured_goal = intake_out.get("structured_goal") if isinstance(intake_out, dict) else None
-    if not isinstance(structured_goal, dict):
-        return intake_out
-    intent = str(structured_goal.get("intent") or "").strip().lower()
-    context_text = json.dumps(structured_goal, ensure_ascii=False, default=str).lower()
-    if intent != "splice_modulation" and "splice" not in context_text:
-        return intake_out
-    if _has_explicit_splice_coordinate_span(structured_goal):
-        return intake_out
-    labels = _collect_nonstandard_splice_exon_labels(structured_goal)
-    if not labels:
-        return intake_out
-    label_text = ", ".join(labels[:4])
-    return {
-        "status": "need_clarification",
-        "kind": "goal_intake",
-        "clarification_kind": "goal_intake",
-        "restart_stage": "intake",
-        "reason": "nonstandard_splice_exon_coordinates_missing",
-        "context": (
-            f"The request names non-standard exon label(s): {label_text}. "
-            "These labels cannot be mapped safely from transcript exon numbers alone."
-        ),
-        "questions": [
-            (
-                f"Please provide exact genomic coordinates and strand for {label_text} "
-                "(for example, hg38 chr:start-end, strand +/-), or confirm the standard transcript exon number to use."
-            )
-        ],
-    }
-
-
-def _scope_requirement(constraints: List[Dict[str, Any]]) -> Tuple[Set[str], bool]:
-    requirements: Set[str] = set()
-    missing_requirement = False
-    for constraint in constraints:
-        if not isinstance(constraint, dict):
-            continue
-        overlap_requirement = _normalize_aso_overlap_requirement(
-            constraint.get("aso_overlap_requirement")
-        )
-        if not overlap_requirement:
-            missing_requirement = True
-            continue
-        requirements.add(overlap_requirement)
-    return requirements, missing_requirement
-
-
-def _apply_requirement(container: Dict[str, Any], overlap_requirement: str) -> None:
-    container["aso_overlap_requirement"] = overlap_requirement
-    if isinstance(container.get("rbp_binding"), dict):
-        container["rbp_binding"] = dict(container["rbp_binding"])
-        container["rbp_binding"]["aso_overlap_requirement"] = overlap_requirement
-    if isinstance(container.get("motif_tiling"), dict):
-        container["motif_tiling"] = dict(container["motif_tiling"])
-        container["motif_tiling"]["aso_overlap_requirement"] = overlap_requirement
-    if isinstance(container.get("mirna_binding"), dict):
-        container["mirna_binding"] = dict(container["mirna_binding"])
-        container["mirna_binding"]["aso_overlap_requirement"] = overlap_requirement
-
-
-def _apply_region_overlap_requirement_guard(intake_out: Dict[str, Any]) -> Dict[str, Any]:
-    if intake_out.get("status") != "ready":
-        return intake_out
-    structured_goal = intake_out.get("structured_goal") if isinstance(intake_out, dict) else None
-    if not isinstance(structured_goal, dict):
-        return intake_out
-
-    _normalize_region_constraints_in_goal(structured_goal)
-    scope_items: List[Tuple[Dict[str, Any], List[Dict[str, Any]]]] = [
-        (structured_goal, _goal_region_constraints(structured_goal))
-    ]
-    for program in _iter_design_programs(structured_goal):
-        constraints = _program_region_constraints(program)
-        if constraints:
-            scope_items.append((program, constraints))
-    if not any(constraints for _container, constraints in scope_items):
-        return intake_out
-
-    for container, constraints in scope_items:
-        if not constraints:
-            continue
-        requirements, missing_requirement = _scope_requirement(constraints)
-        if missing_requirement:
-            return {"status": "need_clarification", "questions": [CONSTRAINT_OVERLAP_REQUIREMENT_QUESTION]}
-        if len(requirements) > 1:
-            # Different explicit predicates are a complete policy, not an
-            # ambiguity. Keep each rule rather than invent a shared default.
-            continue
-        overlap_requirement = next(iter(requirements), None)
-        if overlap_requirement:
-            _apply_requirement(container, overlap_requirement)
-    return intake_out
-
-
-def _apply_intake_guards(intake_out: Dict[str, Any]) -> Dict[str, Any]:
-    guarded = _apply_translation_start_guard(intake_out)
-    guarded = _apply_motif_target_level_guard(guarded)
-    guarded = _apply_site_coordinate_guard(guarded)
-    guarded = _apply_nonstandard_splice_exon_coordinate_guard(guarded)
-    guarded = _apply_region_overlap_requirement_guard(guarded)
-    return guarded
-
-
-def _enforce_motif_target_level_requirement(
-    structured_goal: Dict[str, Any],
-    final_payload: Optional[Dict[str, Any]] = None,
-) -> None:
-    if not isinstance(structured_goal, dict):
-        return
-    motif_request = _extract_motif_tiling_request(structured_goal)
-    if not motif_request:
-        return
-
-    target_level = _normalize_motif_target_level(motif_request.get("target_level"))
-    if not target_level:
-        raise SystemExit(
-            "Motif tiling requires motif_tiling.target_level set to 'pre_mrna' or 'mature_mrna'."
-        )
-
-    motif_cfg = structured_goal.get("motif_tiling")
-    if not isinstance(motif_cfg, dict):
-        motif_cfg = {}
-    motif_cfg = dict(motif_cfg)
-    motif_cfg["motifs"] = motif_request.get("motifs") or motif_cfg.get("motifs")
-    if motif_request.get("motifs_input"):
-        motif_cfg["motifs_input"] = motif_request.get("motifs_input")
-    if motif_request.get("motif_input_alphabet"):
-        motif_cfg["motif_input_alphabet"] = motif_request.get("motif_input_alphabet")
-    if motif_request.get("aso_overlap_requirement"):
-        motif_cfg["aso_overlap_requirement"] = motif_request.get("aso_overlap_requirement")
-    motif_cfg["target_level"] = target_level
-    if motif_request.get("operator"):
-        motif_cfg["operator"] = motif_request.get("operator")
-    if motif_request.get("strand_mode"):
-        motif_cfg["strand_mode"] = motif_request.get("strand_mode")
-    if motif_request.get("max_hits") is not None:
-        motif_cfg["max_hits"] = motif_request.get("max_hits")
-
-    structured_goal["motif_tiling"] = motif_cfg
-    if isinstance(final_payload, dict):
-        final_payload["motif_tiling"] = motif_cfg
-
-
-def _enforce_region_constraint_overlap_requirement(
-    structured_goal: Dict[str, Any],
-    final_payload: Optional[Dict[str, Any]] = None,
-    request_text: Any = "",
-) -> None:
-    if not isinstance(structured_goal, dict):
-        return
-    _apply_region_overlap_hints_from_request_text(structured_goal, request_text)
-    _normalize_region_constraints_in_goal(structured_goal)
-    scope_items: List[Tuple[Dict[str, Any], List[Dict[str, Any]]]] = [
-        (structured_goal, _goal_region_constraints(structured_goal))
-    ]
-    for program in _iter_design_programs(structured_goal):
-        constraints = _program_region_constraints(program)
-        if constraints:
-            scope_items.append((program, constraints))
-    if not any(constraints for _container, constraints in scope_items):
-        return
-
-    top_level_requirement = ""
-    for container, constraints in scope_items:
-        if not constraints:
-            continue
-        requirements, missing_requirement = _scope_requirement(constraints)
-        if missing_requirement:
-            raise ValueError(
-                "Region-constrained ASO design requires aso_overlap_requirement set to 'any_overlap', 'full_containment', or 'contains_feature'."
-            )
-        if len(requirements) > 1:
-            # Execution evaluates each ordered constraint with its own rule.
-            # A containing window, covered core and partial-overlap exclusion
-            # can coexist; none is a valid replacement for the others or a
-            # common default to copy into unrelated binding sources.
-            continue
-        overlap_requirement = next(iter(requirements), None)
-        if not overlap_requirement:
-            continue
-        _apply_requirement(container, overlap_requirement)
-        if container is structured_goal:
-            top_level_requirement = overlap_requirement
-    if top_level_requirement and isinstance(final_payload, dict):
-        final_payload["aso_overlap_requirement"] = top_level_requirement
-
-
-def _render_clarification_history(qa_history: List[Dict[str, str]]) -> str:
-    history_lines = []
-    for pair in qa_history:
-        request_effect = str(pair.get("request_effect") or "").strip().lower()
-        effect_line = (
-            f"\nRequest effect: {request_effect}"
-            if request_effect in {"augment", "replace", "close"}
-            else ""
-        )
-        history_lines.append(
-            f"Q: {pair.get('question')}\nA: {pair.get('answer')}{effect_line}"
-        )
-    return "\n".join(history_lines) or "(none)"
-
-
-def _default_goal_intake_clarification_answer(question: Any, user_request: str) -> str:
-    question_text = str(question or "").strip()
-    if not question_text:
-        return ""
-    lowered = question_text.lower()
-    if "target context" not in lowered:
-        return ""
-    if not any(token in lowered for token in ("tissue", "cell type", "disease", "model", "no specific")):
-        return ""
-    request_lower = str(user_request or "").lower()
-    if "mouse" in request_lower:
-        species_label = "mouse"
-    elif "human" in request_lower:
-        species_label = "human"
-    else:
-        species_label = "requested-species"
-    return f"No specific tissue/cell/model context; use general {species_label} baseline context."
-
-
-def _partition_defaultable_goal_intake_questions(
-    questions: List[str],
-    user_request: str,
-) -> Tuple[List[Dict[str, str]], List[str]]:
-    defaulted: List[Dict[str, str]] = []
-    unresolved: List[str] = []
-    for question in questions:
-        answer = _default_goal_intake_clarification_answer(question, user_request)
-        if answer:
-            defaulted.append({"question": question, "answer": answer})
-        else:
-            unresolved.append(question)
-    return defaulted, unresolved
-
-
-def _normalize_design_programs_in_goal(structured_goal: Optional[Dict[str, Any]]) -> None:
-    if not isinstance(structured_goal, dict):
-        return
-    raw_programs = structured_goal.get("design_programs")
-    if raw_programs is None:
-        return
-    if not isinstance(raw_programs, list):
-        structured_goal.pop("design_programs", None)
-        return
-    normalized: List[Dict[str, Any]] = []
-    for idx, program in enumerate(raw_programs, start=1):
-        if not isinstance(program, dict):
-            continue
-        entry = {str(key): deepcopy(value) for key, value in program.items() if isinstance(key, str)}
-        program_id = str(entry.get("program_id") or "").strip()
-        if not program_id:
-            program_id = f"program_{idx:02d}"
-        entry["program_id"] = program_id
-        label = str(entry.get("label") or entry.get("design_label") or entry.get("objective") or program_id).strip()
-        if label:
-            entry["label"] = label
-        modality = _design_program_modality(entry)
-        if modality:
-            entry["modality"] = modality
-        intent = str(entry.get("intent") or "").strip().lower()
-        if intent:
-            entry["intent"] = intent
-        chemistry = _normalize_requested_chemistry(entry.get("chemistry"))
-        if chemistry:
-            entry["chemistry"] = chemistry
-        # Preserve an unresolved description for the semantic chemistry agent.
-        # Dropping it here lets a later default replace an explicit request.
-        target_region = _normalize_target_region(entry.get("target_region"))
-        if target_region:
-            entry["target_region"] = target_region
-        elif "target_region" in entry:
-            entry.pop("target_region", None)
-        site_kind = _normalize_design_program_site_kind(entry.get("site_kind"))
-        if site_kind:
-            entry["site_kind"] = site_kind
-        elif "site_kind" in entry:
-            entry.pop("site_kind", None)
-        site_context = _normalize_design_program_site_context(entry.get("site_context"))
-        if site_context:
-            entry["site_context"] = site_context
-        elif "site_context" in entry:
-            entry.pop("site_context", None)
-        targeting_policy = _normalize_steric_targeting_policy(entry.get("targeting_policy"))
-        if targeting_policy:
-            entry["targeting_policy"] = targeting_policy
-        elif "targeting_policy" in entry:
-            entry.pop("targeting_policy", None)
-        for bool_key in ("run_splice_eval", "run_splice_router", "focus_exons_only"):
-            coerced = _coerce_bool(entry.get(bool_key))
-            if coerced is None:
-                entry.pop(bool_key, None)
-            else:
-                entry[bool_key] = coerced
-        flanks = entry.get("flanks")
-        if isinstance(flanks, dict):
-            flanks_norm: Dict[str, int] = {}
-            up_val = _coerce_nonnegative_int(flanks.get("up"))
-            down_val = _coerce_nonnegative_int(flanks.get("down"))
-            if up_val is not None:
-                flanks_norm["up"] = up_val
-            if down_val is not None:
-                flanks_norm["down"] = down_val
-            if flanks_norm:
-                entry["flanks"] = flanks_norm
-            else:
-                entry.pop("flanks", None)
-        normalized.append(entry)
-    # Some intake responses expand requested candidate slots into duplicate
-    # programs. Constraint IDs and labels are presentation identities; the
-    # underlying source, interval and overlap rule define the scientific scope.
-    def scientific_spec(program: Dict[str, Any]) -> Dict[str, Any]:
-        spec = {key: deepcopy(value) for key, value in program.items()
-                if key not in {"program_id", "label", "design_label", "notes"}}
-        constraints = spec.get("region_constraints")
-        if isinstance(constraints, list):
-            spec["region_constraints"] = [
-                {key: value for key, value in item.items()
-                 if key not in {"constraint_id", "label", "notes"}}
-                if isinstance(item, dict) else item
-                for item in constraints
-            ]
-        return spec
-
-    requested_count = _coerce_positive_int(structured_goal.get("candidate_limit"))
-    minimum_count = _coerce_positive_int(structured_goal.get("candidate_minimum"))
-    # An overall panel count describes the number of distinct molecules, not
-    # the number of search programs. Equivalent programs can therefore be
-    # duplicates even when the parser emitted fewer programs than molecules.
-    if len(normalized) > 1 and (requested_count is not None or minimum_count is not None):
-        if all(str(program.get("objective") or "").strip() for program in normalized) and not any(
-            _coerce_bool(program.get("independent_panel")) is True or program.get("panel_id") not in (None, "")
-            for program in normalized
-        ):
-            scientific_specs = [scientific_spec(program) for program in normalized]
-            dropped_ids = {program["program_id"] for program in normalized[1:]}
-            for program in normalized[1:]:
-                for constraint in program.get("region_constraints") or []:
-                    if isinstance(constraint, dict) and constraint.get("constraint_id"):
-                        dropped_ids.add(str(constraint["constraint_id"]))
-            def references_dropped_program(value: Any) -> bool:
-                if isinstance(value, str):
-                    return value in dropped_ids
-                if isinstance(value, dict):
-                    return any(references_dropped_program(item) for item in value.values())
-                if isinstance(value, (list, tuple)):
-                    return any(references_dropped_program(item) for item in value)
-                return False
-            other_goal_fields = {key: value for key, value in structured_goal.items() if key != "design_programs"}
-            local_counts = {_coerce_positive_int(program.get("candidate_limit")) for program in normalized}
-            count_consistent = len(local_counts) == 1 and (
-                None in local_counts or requested_count is None or local_counts == {requested_count}
-            )
-            def compatible_notes(values: List[Any]) -> bool:
-                texts = [str(value or "").strip().casefold() for value in values if str(value or "").strip()]
-                return not texts or any(all(text in longest for text in texts) for longest in texts)
-            note_compatible = compatible_notes([program.get("notes") for program in normalized])
-            first_constraints = normalized[0].get("region_constraints")
-            if isinstance(first_constraints, list):
-                for index in range(len(first_constraints)):
-                    note_compatible = note_compatible and compatible_notes([
-                        program["region_constraints"][index].get("notes")
-                        for program in normalized
-                        if isinstance(program.get("region_constraints"), list)
-                        and index < len(program["region_constraints"])
-                        and isinstance(program["region_constraints"][index], dict)
-                    ])
-            if (all(spec == scientific_specs[0] for spec in scientific_specs[1:])
-                    and not references_dropped_program(other_goal_fields)
-                    and count_consistent and note_compatible):
-                # Free-text notes are additive evidence, not independent
-                # physical search scopes. Preserve every distinct note when
-                # identical typed candidate slots collapse into one panel.
-                notes = [str(program.get("notes") or "").strip()
-                         for program in normalized if str(program.get("notes") or "").strip()]
-                if notes:
-                    normalized[0]["notes"] = max(notes, key=len)
-                if isinstance(first_constraints, list):
-                    for index, first_constraint in enumerate(first_constraints):
-                        if not isinstance(first_constraint, dict):
-                            continue
-                        constraint_notes = list(dict.fromkeys(
-                            str(program["region_constraints"][index].get("notes") or "").strip()
-                            for program in normalized
-                            if isinstance(program.get("region_constraints"), list)
-                            and index < len(program["region_constraints"])
-                            and isinstance(program["region_constraints"][index], dict)
-                            and str(program["region_constraints"][index].get("notes") or "").strip()
-                        ))
-                        if constraint_notes:
-                            first_constraint["notes"] = max(constraint_notes, key=len)
-                normalized = normalized[:1]
-    if normalized:
-        structured_goal["design_programs"] = normalized
-    else:
-        structured_goal.pop("design_programs", None)
-
-
-def _normalize_envelope_design_programs(envelope: Any) -> None:
-    if not isinstance(envelope, dict):
-        return
-    containers = [envelope, envelope.get("default_context"), envelope.get("task_context")]
-    tasks = envelope.get("tasks")
-    if isinstance(tasks, list):
-        for task in tasks:
-            if isinstance(task, dict):
-                containers.extend((task, task.get("context")))
-    for container in containers:
-        if not isinstance(container, dict):
-            continue
-        _normalize_design_programs_in_goal(container)
-        _normalize_design_programs_in_goal(container.get("structured_goal"))
-
-
-def _normalize_envelope_user_transcript_locks(envelope: Any, request_text: Any) -> None:
-    if not isinstance(envelope, dict):
-        return
-    containers = [envelope, envelope.get("default_context"), envelope.get("task_context")]
-    tasks = envelope.get("tasks")
-    if isinstance(tasks, list):
-        for task in tasks:
-            if isinstance(task, dict):
-                containers.extend((task, task.get("context")))
-    for container in containers:
-        if not isinstance(container, dict):
-            continue
-        _remove_unquoted_user_transcript_lock(container, request_text)
-        _remove_unquoted_user_transcript_lock(container.get("structured_goal"), request_text)
-
-
-def _structured_goal_requests_gapmer_knockdown(structured_goal: Optional[Dict[str, Any]]) -> bool:
-    if not isinstance(structured_goal, dict):
-        return False
-    if str(structured_goal.get("intent") or "").strip().lower() != "knockdown":
-        return False
-    raw_programs = structured_goal.get("design_programs")
-    if isinstance(raw_programs, list) and any(
-        isinstance(program, dict) and _design_program_modality(program) == "gapmer"
-        for program in raw_programs
-    ):
-        return False
-
-    # Gapmer-only routing is already an LLM-parsed structured decision. Using it
-    # here avoids reparsing request prose when an optional program list is absent.
-    splice_router = _coerce_bool(structured_goal.get("run_splice_router"))
-    splice_eval = _coerce_bool(structured_goal.get("run_splice_eval"))
-    if splice_router is False and splice_eval is False:
-        return True
-
-    constraints = structured_goal.get("constraints") if isinstance(structured_goal.get("constraints"), dict) else {}
-    chemistry_values: List[Any] = [
-        structured_goal.get("chemistry"),
-        constraints.get("chemistry"),
-        structured_goal.get("platform"),
-        structured_goal.get("aso_type"),
-        structured_goal.get("aso_modality"),
-        structured_goal.get("modality"),
-        structured_goal.get("mechanism"),
-        constraints.get("aso_type"),
-        constraints.get("aso_modality"),
-        constraints.get("modality"),
-        constraints.get("mechanism"),
-    ]
-    for value in chemistry_values:
-        if isinstance(value, dict):
-            aso_type = str(value.get("aso_type") or value.get("type") or value.get("modality") or "").strip().lower()
-            mechanism = str(value.get("mechanism") or value.get("mechanism_of_action") or "").strip().lower()
-            if aso_type == "gapmer" or mechanism in {"rnaseh", "rnase_h", "rnase h"}:
-                return True
-        elif isinstance(value, str):
-            normalized = value.strip().lower().replace("-", "_").replace(" ", "_")
-            if normalized in {"gapmer", "rnaseh", "rnase_h", "rnase_h_gapmer"}:
-                return True
-    return False
-
-
-def _synthesize_default_gapmer_program_if_needed(structured_goal: Optional[Dict[str, Any]]) -> None:
-    if not isinstance(structured_goal, dict):
-        return
-    if not _structured_goal_requests_gapmer_knockdown(structured_goal):
-        return
-    constraints = structured_goal.get("constraints") if isinstance(structured_goal.get("constraints"), dict) else {}
-    requested_chemistry = constraints.get("chemistry") or structured_goal.get("chemistry")
-    chemistry = _normalize_requested_chemistry(requested_chemistry) or deepcopy(requested_chemistry) or {}
-    chemistry_constraint = constraints.get("chemistry") if isinstance(constraints.get("chemistry"), dict) else {}
-    length = _coerce_positive_int(
-        chemistry_constraint.get("length_nt")
-        or chemistry_constraint.get("length")
-        or constraints.get("length_nt")
-        or constraints.get("oligo_length_nt")
-        or structured_goal.get("length_nt")
-        or structured_goal.get("oligo_length_nt")
-    )
-    if length is None and isinstance(chemistry, dict):
-        length = _coerce_positive_int(chemistry.get("length") or chemistry.get("length_nt"))
-    gene = str(structured_goal.get("gene_symbol") or structured_goal.get("gene_id") or "gene").strip()
-    safe_gene = re.sub(r"[^a-z0-9]+", "_", gene.lower()).strip("_") or "gene"
-    program: Dict[str, Any] = {
-        "program_id": f"gapmer_{safe_gene}_gene_wide",
-        "label": f"{gene} gene-wide RNase H gapmer tiling",
-        "modality": "gapmer",
-        "intent": "knockdown",
-        "objective": "Tile mature transcript sequence with RNase H gapmer candidates for gene-level knockdown.",
-        "selection_source": "deterministic_default_gapmer_gene_wide",
-    }
-    if chemistry:
-        program["chemistry"] = chemistry
-    if length:
-        program["chemistry_length"] = length
-    if structured_goal.get("target_scope"):
-        program["target_scope"] = structured_goal.get("target_scope")
-    target_region = _normalize_target_region(structured_goal.get("target_region"))
-    if target_region:
-        program["target_region"] = target_region
-    for field in ("region_constraints", "explicit_splice_targets"):
-        value = structured_goal.get(field)
-        if value not in (None, "", [], {}):
-            program[field] = deepcopy(value)
-    if "run_splice_eval" not in structured_goal:
-        structured_goal["run_splice_eval"] = False
-    if "run_splice_router" not in structured_goal:
-        structured_goal["run_splice_router"] = False
-
-    raw_programs = structured_goal.get("design_programs")
-    programs = [entry for entry in raw_programs if isinstance(entry, dict)] if isinstance(raw_programs, list) else []
-    programs.append(program)
-    structured_goal["design_programs"] = programs
-    _normalize_design_programs_in_goal(structured_goal)
-
-
-def _normalize_steric_targeting_policy(value: Any) -> str:
-    if value is None:
-        return ""
-    text = str(value).strip().lower().replace("-", "_").replace(" ", "_")
-    aliases = {
-        "explicit": "explicit_user_region",
-        "explicit_user": "explicit_user_region",
-        "explicit_region": "explicit_user_region",
-        "explicit_user_target": "explicit_user_region",
-        "specific": "explicit_user_region",
-        "specific_region": "explicit_user_region",
-        "user_region": "explicit_user_region",
-        "user_specified": "explicit_user_region",
-        "default": "default_exploratory",
-        "exploratory": "default_exploratory",
-        "default_explore": "default_exploratory",
-        "exploratory_default": "default_exploratory",
-        "auto_explore": "default_exploratory",
-        "derived": "exploratory_derived",
-        "derived_exploratory": "exploratory_derived",
-        "auto_derived": "exploratory_derived",
-    }
-    normalized = aliases.get(text, text)
-    return normalized if normalized in {"explicit_user_region", "default_exploratory", "exploratory_derived"} else ""
-
-
-def _normalize_steric_targeting_policy_in_goal(structured_goal: Optional[Dict[str, Any]]) -> None:
-    if not isinstance(structured_goal, dict):
-        return
-    normalized = _normalize_steric_targeting_policy(
-        structured_goal.get("steric_targeting_policy") or structured_goal.get("targeting_policy")
-    )
-    if normalized:
-        structured_goal["steric_targeting_policy"] = normalized
-    else:
-        structured_goal.pop("steric_targeting_policy", None)
-    structured_goal.pop("targeting_policy", None)
-
-
-def _normalize_isoform_scope_source(value: Any) -> str:
-    if value is None:
-        return ""
-    text = str(value).strip().lower().replace("-", "_").replace(" ", "_")
-    aliases = {
-        "user": "user_specified",
-        "explicit": "user_specified",
-        "explicit_user": "user_specified",
-        "user_locked": "user_specified",
-        "resolver": "resolver_inferred",
-        "inferred": "resolver_inferred",
-        "resolved": "resolver_inferred",
-        "auto": "resolver_inferred",
-        "default": "default_exon_splice_context",
-        "default_exon_context": "default_exon_splice_context",
-        "default_transcript_context": "default_exon_splice_context",
-    }
-    normalized = aliases.get(text, text)
-    return normalized if normalized in {"user_specified", "resolver_inferred", "default_exon_splice_context"} else ""
-
-
-def _normalize_isoform_scope_source_in_goal(structured_goal: Optional[Dict[str, Any]]) -> None:
-    if not isinstance(structured_goal, dict):
-        return
-    normalized = _normalize_isoform_scope_source(structured_goal.get("isoform_scope_source"))
-    if normalized:
-        structured_goal["isoform_scope_source"] = normalized
-    else:
-        structured_goal.pop("isoform_scope_source", None)
-
-
-def _normalize_splice_isoform_objectives_in_goal(structured_goal: Optional[Dict[str, Any]]) -> None:
-    if not isinstance(structured_goal, dict):
-        return
-    raw_objectives = structured_goal.get("splice_isoform_objectives")
-    if not isinstance(raw_objectives, list):
-        return
-    normalized_objectives: List[Any] = []
-    for objective in raw_objectives:
-        if not isinstance(objective, dict):
-            normalized_objectives.append(objective)
-            continue
-        item = objective
-        scope = _normalize_splice_objective_scope(item.get("objective_scope"))
-        if scope:
-            item["objective_scope"] = scope
-            if scope == "default_exon_context":
-                structured_goal.setdefault("isoform_scope_source", "default_exon_splice_context")
-        aggregate_class = _normalize_splice_aggregate_class(item.get("aggregate_class"), item)
-        if aggregate_class:
-            item["aggregate_class"] = aggregate_class
-            item["objective_scope"] = "aggregate_class"
-        normalized_objectives.append(item)
-    structured_goal["splice_isoform_objectives"] = normalized_objectives
-
-
-def _extract_explicit_transcript_accessions_from_text(request_text: Any) -> List[str]:
-    text = str(request_text or "")
-    if not text:
-        return []
-    candidates: List[str] = []
-    for pattern in (
-        r"\bENS[A-Z]*T\d+(?:\.\d+)?\b",
-        r"\b(?:N[MR]|X[MR])_\d+(?:\.\d+)?\b",
-    ):
-        for match in re.finditer(pattern, text, flags=re.IGNORECASE):
-            value = match.group(0).strip()
-            if value and value.upper() not in {item.upper() for item in candidates}:
-                candidates.append(value)
-    return candidates
-
-
-def _remove_unquoted_user_transcript_lock(
-    structured_goal: Optional[Dict[str, Any]],
-    request_text: Any,
-    final_payload: Optional[Dict[str, Any]] = None,
-) -> bool:
-    if not isinstance(structured_goal, dict):
-        return False
-    from aso_agents.transcript_mentions import clear_coordinate_product_ids, user_reference_mentioned
-    clear_coordinate_product_ids(structured_goal, request_text)
-    if isinstance(final_payload, dict):
-        clear_coordinate_product_ids(final_payload, request_text)
-        if isinstance(final_payload.get("structured_goal"), dict):
-            clear_coordinate_product_ids(final_payload["structured_goal"], request_text)
-    existing_lock = structured_goal.get("transcript_lock")
-    if isinstance(existing_lock, dict) and str(existing_lock.get("source") or "") in {
-        "user_request", "explicit_request_text",
-    }:
-        # A user-authored lock requires the accession in the actual request.
-        # Intake may choose a public transcript but must not recast a model-
-        # inferred accession as a user command and then exclude the resolved
-        # reference catalog. A coordinate prefix alone identifies the record
-        # used to describe the variant, without choosing a design transcript.
-        accession = str(existing_lock.get("value") or "").strip()
-        if accession and not user_reference_mentioned(accession, request_text):
-            structured_goal.pop("transcript_lock", None)
-            if str(structured_goal.get("transcript_policy") or "").strip() == "user_locked":
-                structured_goal.pop("transcript_policy", None)
-            if isinstance(final_payload, dict):
-                final_payload.pop("transcript_lock", None)
-                if str(final_payload.get("transcript_policy") or "").strip() == "user_locked":
-                    final_payload.pop("transcript_policy", None)
-            return True
-    return False
-
-
-def _apply_explicit_transcript_lock_from_request_text(
-    structured_goal: Optional[Dict[str, Any]],
-    request_text: Any,
-    final_payload: Optional[Dict[str, Any]] = None,
-) -> bool:
-    if not isinstance(structured_goal, dict):
-        return False
-    _remove_unquoted_user_transcript_lock(structured_goal, request_text, final_payload)
-    existing_lock = structured_goal.get("transcript_lock")
-    if isinstance(existing_lock, dict) and str(existing_lock.get("value") or "").strip():
-        return False
-    from aso_agents.transcript_mentions import unique_reference, without_coordinate_prefixes
-    accessions = _extract_explicit_transcript_accessions_from_text(without_coordinate_prefixes(request_text))
-    accession = unique_reference(accessions)
-    if not accession:
-        return False
-
-    kind = "reference_accession" if _looks_like_refseq_transcript_accession(accession) else "explicit_id"
-    lock = {
-        "kind": kind,
-        "value": accession,
-        "source": "explicit_request_text",
-        "note": "Preserved exact transcript accession supplied by the user.",
-    }
-    structured_goal["transcript_policy"] = "user_locked"
-    structured_goal["transcript_lock"] = lock
-
-    objectives = structured_goal.get("splice_isoform_objectives")
-    if isinstance(objectives, list):
-        for objective in objectives:
-            if not isinstance(objective, dict):
-                continue
-            if kind == "reference_accession" or objective.get("junction_changes"):
-                objective.setdefault("reference_accession", accession)
-            else:
-                objective.setdefault("transcript_id", accession)
-    if isinstance(final_payload, dict):
-        final_payload["transcript_policy"] = structured_goal["transcript_policy"]
-        final_payload["transcript_lock"] = deepcopy(lock)
-        if isinstance(objectives, list):
-            final_payload["splice_isoform_objectives"] = deepcopy(objectives)
-        if isinstance(final_payload.get("structured_goal"), dict):
-            final_payload["structured_goal"]["transcript_policy"] = structured_goal["transcript_policy"]
-            final_payload["structured_goal"]["transcript_lock"] = deepcopy(lock)
-    return True
-
-
-def _design_program_modality(program: Any) -> str:
-    if not isinstance(program, dict):
-        return ""
-    return str(program.get("modality") or "").strip().lower()
-
-
-def _iter_design_programs(structured_goal: Optional[Dict[str, Any]], modality: str = "") -> List[Dict[str, Any]]:
-    if not isinstance(structured_goal, dict):
-        return []
-    raw_programs = structured_goal.get("design_programs")
-    if not isinstance(raw_programs, list):
-        return []
-    modality_norm = str(modality or "").strip().lower()
-    programs: List[Dict[str, Any]] = []
-    for idx, program in enumerate(raw_programs, start=1):
-        if not isinstance(program, dict):
-            continue
-        program_modality = _design_program_modality(program)
-        if modality_norm and program_modality != modality_norm:
-            continue
-        program_copy = dict(program)
-        if not str(program_copy.get("program_id") or "").strip():
-            program_copy["program_id"] = f"{program_modality or modality_norm or 'program'}_{idx:02d}"
-        programs.append(program_copy)
-    return programs
-
-
-def _design_program_text(program: Any) -> str:
-    if not isinstance(program, dict):
-        return ""
-    parts = [
-        program.get("label"),
-        program.get("objective"),
-        program.get("notes"),
-        program.get("intent"),
-        program.get("target_region"),
-        program.get("site_kind"),
-        program.get("site_context"),
-    ]
-    return " ".join(str(part).strip() for part in parts if str(part or "").strip()).lower()
-
-
-def _design_program_requires_splice_eval(program: Any) -> bool:
-    if not isinstance(program, dict):
-        return False
-    explicit = _coerce_bool(program.get("run_splice_eval"))
-    if explicit is not None:
-        return explicit
-    target_region = _normalize_target_region(program.get("target_region"))
-    if target_region in {"utr3", "utr5", "utrs", "translation_start", "cds"}:
-        return False
-    if _has_splice_objective_signal(program):
-        return True
-    intent = str(program.get("intent") or "").strip().lower()
-    return intent in {"splice_modulation", "knockdown"}
-
-
-def _design_program_requires_splice_router(program: Any) -> bool:
-    if not isinstance(program, dict):
-        return False
-    explicit = _coerce_bool(program.get("run_splice_router"))
-    if explicit is not None:
-        return explicit
-    target_region = _normalize_target_region(program.get("target_region"))
-    if target_region in {"utr3", "utr5", "utrs", "translation_start", "cds"}:
-        return False
-    if _has_splice_objective_signal(program):
-        return True
-    intent = str(program.get("intent") or "").strip().lower()
-    return intent == "splice_modulation"
-
-
-def _relabel_region_rows(rows: Any, label: str) -> List[List[Any]]:
-    relabeled: List[List[Any]] = []
-    for row in rows if isinstance(rows, list) else []:
-        if not isinstance(row, list) or len(row) < 3:
-            continue
-        row_copy = list(row[:6])
-        while len(row_copy) < 6:
-            row_copy.append("+" if len(row_copy) == 5 else 0)
-        row_copy[3] = label
-        relabeled.append(row_copy)
-    return relabeled
-
-
-def _build_followup_prompt(user_request: str, qa_history: List[Dict[str, str]]) -> str:
-    history_text = _render_clarification_history(qa_history)
-    return (
-        "Continue goal intake based on the user's answers.\n\n"
-        f"Original request: {user_request}\n"
-        f"Clarification history so far:\n{history_text}\n\n"
-        "Use the history above to fill any known fields and only ask about missing fields.\n"
-        "Do not repeat any previously answered questions.\n"
-        "If the user left transcript selection open, asked to choose later, or said to search later, do not ask again; leave transcript_policy='agent_choice'.\n"
-        "If the request mixes multiple requested steric/gapmer sets, encode them in structured_goal.design_programs instead of asking to split the run.\n"
-        "Return JSON with fields: status ('ready' or 'need_clarification'), and when ready include 'structured_goal'.\n"
-        "If need_clarification, include only new, not-previously-asked questions."
-    )
-
-
-def _build_completion_prompt(
-    user_request: str,
-    qa_history: List[Dict[str, str]],
-    open_questions: List[str],
-) -> str:
-    history_text = _render_clarification_history(qa_history)
-    question_lines = [f"- {question}" for question in open_questions if str(question).strip()]
-    questions_text = "\n".join(question_lines) if question_lines else "(none)"
-    return (
-        "Finalize goal intake using the answered clarification history below.\n\n"
-        f"Original request: {user_request}\n"
-        f"Clarification history:\n{history_text}\n\n"
-        f"Remaining open points:\n{questions_text}\n\n"
-        "Return JSON with fields: status='ready' and structured_goal.\n"
-        "Do not ask more clarification questions.\n"
-        "Use reasonable downstream-compatible assumptions for any remaining ambiguity.\n"
-        "If transcript selection remains open, leave transcript_policy='agent_choice' and transcript_lock absent.\n"
-        "If the request mixes multiple requested steric/gapmer sets, preserve them in structured_goal.design_programs.\n"
-    )
-
-
-def _parse_agent_json(payload: Any) -> Dict[str, Any]:
-    if isinstance(payload, dict):
-        return payload
-    if isinstance(payload, str):
-        try:
-            return json.loads(payload)
-        except Exception as exc:  # pragma: no cover - defensive parsing
-            raise RuntimeError(f"Goal intake agent did not return JSON: {payload}") from exc
-    raise RuntimeError(f"Unexpected goal intake payload type: {type(payload)}")
-
-
-_GOAL_SCHEMA_ALIAS_REPLACEMENTS: Dict[str, str] = {
-    "gc_content_constraint": "constraints.gc_content",
-    "gc_content_fraction": "constraints.gc_content",
-    "gc_fraction": "constraints.gc_content",
-    "gc_content_range": "constraints.gc_content",
-    "gc_range": "constraints.gc_content",
-    "gc_bounds": "constraints.gc_content",
-    "gcFraction": "constraints.gc_content",
-    "gcFractionBounds": "constraints.gc_content",
-    "min_exclusive": "constraints.gc_content.min with min_inclusive=false",
-    "max_exclusive": "constraints.gc_content.max with max_inclusive=false",
-    "min_fraction_exclusive": "constraints.gc_content.min with min_inclusive=false",
-    "max_fraction_exclusive": "constraints.gc_content.max with max_inclusive=false",
-    "gc_fraction_min_exclusive": "constraints.gc_content.min with min_inclusive=false",
-    "gc_fraction_max_exclusive": "constraints.gc_content.max with max_inclusive=false",
-    "gc_min_fraction_exclusive": "constraints.gc_content.min with min_inclusive=false",
-    "gc_max_fraction_exclusive": "constraints.gc_content.max with max_inclusive=false",
-    "gc_content_min": "constraints.gc_content.min",
-    "gc_content_max": "constraints.gc_content.max",
-    "gc_min_fraction": "constraints.gc_content.min",
-    "gc_max_fraction": "constraints.gc_content.max",
-    "gc_minimum": "constraints.gc_content.min",
-    "gc_maximum": "constraints.gc_content.max",
-    "sequence_filters": "structured_goal.constraints using canonical nested keys",
-    "sequence_constraints": "structured_goal.constraints using canonical nested keys",
-    "candidate_filters": "structured_goal.constraints using canonical nested keys",
-    "design_constraints": "structured_goal.constraints using canonical nested keys",
-    "filter_constraints": "structured_goal.constraints using canonical nested keys",
-    "times_mapped_max": "constraints.max_binding_sites",
-    "max_offtarget_mappings": "constraints.max_binding_sites",
-    "max_off_target_mappings": "constraints.max_binding_sites",
-    "max_offtarget_mapping": "constraints.max_binding_sites",
-    "max_off_target_mapping": "constraints.max_binding_sites",
-    "max_offtarget_sites": "constraints.max_binding_sites",
-    "max_off_target_sites": "constraints.max_binding_sites",
-    "max_offtargets": "constraints.max_binding_sites",
-    "max_off_targets": "constraints.max_binding_sites",
-    "max_total_mappings": "constraints.max_binding_sites",
-    "max_total_mapping": "constraints.max_binding_sites",
-    "max_mappings": "constraints.max_binding_sites",
-    "max_mapping": "constraints.max_binding_sites",
-    "total_mappings_max": "constraints.max_binding_sites",
-    "offtarget_constraints": "constraints.max_binding_sites",
-    "off_target_constraints": "constraints.max_binding_sites",
-    "offtarget_filtering": "constraints.max_binding_sites",
-    "off_target_filtering": "constraints.max_binding_sites",
-    "offtargets": "constraints.max_binding_sites",
-    "off_targets": "constraints.max_binding_sites",
-    "allow_homopolymers": "constraints.allow_homopolymer_runs",
-    "allow_homopolymer": "constraints.allow_homopolymer_runs",
-    "allow_all_homopolymers": "constraints.allow_homopolymer_runs",
-    "homopolymer_limit": "constraints.homopolymers.max_run",
-    "max_homopolymer_run": "constraints.homopolymers.max_run",
-    "max_homopolymer": "constraints.homopolymers.max_run",
-    "max_c_run": "constraints.homopolymers.per_base_max.C",
-    "max_g_run": "constraints.homopolymers.per_base_max.G",
-    "max_a_run": "constraints.homopolymers.per_base_max.A",
-    "max_t_run": "constraints.homopolymers.per_base_max.T",
-    "disallowed_homopolymer_runs": "constraints.homopolymers.per_base_max and/or avoid_sequences",
-    "homopolymer_runs": "constraints.homopolymers.per_base_max and/or avoid_sequences",
-    "homopolymer_exclusions": "constraints.homopolymers.per_base_max and/or avoid_sequences",
-    "binding_site_constraints": "aso_overlap_requirement and minimum_overlap_bp",
-    "overlap_requirement": "aso_overlap_requirement",
-    "tile_overlap_requirement": "aso_overlap_requirement",
-    "overlap_rule": "aso_overlap_requirement",
-    "min_overlap_bp": "minimum_overlap_bp",
-    "min_overlap": "minimum_overlap_bp",
-    "minimum_overlap": "minimum_overlap_bp",
-}
-
-
-_CANONICAL_SPLICE_OBJECTIVE_SCOPES: Set[str] = {
-    "specific_transcript",
-    "specific_isoform",
-    "aggregate_class",
-    "default_exon_context",
-}
-
-_SPLICE_OBJECTIVE_SCOPE_ALIASES: Dict[str, str] = {
-    "transcript": "specific_transcript",
-    "specific": "specific_isoform",
-    "specific_isoform_label": "specific_isoform",
-    "isoform": "specific_isoform",
-    "aggregate": "aggregate_class",
-    "aggregate_isoforms": "aggregate_class",
-    "aggregate_isoform_class": "aggregate_class",
-    "group": "aggregate_class",
-    "class": "aggregate_class",
-    "default": "default_exon_context",
-    "default_context": "default_exon_context",
-    "default_transcript_context": "default_exon_context",
-    "default_exon_splice_context": "default_exon_context",
-    "exon_only": "default_exon_context",
-}
-
-_CANONICAL_AGGREGATE_BASES: Set[str] = {
-    "exon_presence",
-    "role",
-    "residual_other_isoforms",
-}
-
-_AGGREGATE_BASIS_ALIASES: Dict[str, str] = {
-    "exon": "exon_presence",
-    "exon_state": "exon_presence",
-    "exon_inclusion": "exon_presence",
-    "exon_exclusion": "exon_presence",
-    "exon_presence_class": "exon_presence",
-    "isoform_role": "role",
-    "remaining": "residual_other_isoforms",
-    "residual": "residual_other_isoforms",
-    "other": "residual_other_isoforms",
-    "other_isoforms": "residual_other_isoforms",
-}
-
-_AGGREGATE_PRESENCE_ALIASES: Dict[str, str] = {
-    "include": "included",
-    "includes": "included",
-    "including": "included",
-    "included": "included",
-    "present": "included",
-    "presence": "included",
-    "retain": "included",
-    "retained": "included",
-    "exclude": "excluded",
-    "excludes": "excluded",
-    "excluding": "excluded",
-    "excluded": "excluded",
-    "absent": "excluded",
-    "absence": "excluded",
-    "skipped": "excluded",
-    "missing": "excluded",
-}
-
-_SPLICE_OBJECTIVE_AGGREGATE_ALIAS_KEYS: Dict[str, str] = {
-    "target_class": "objective_scope='aggregate_class' with aggregate_class",
-    "isoform_class": "objective_scope='aggregate_class' with aggregate_class",
-    "transcript_class": "objective_scope='aggregate_class' with aggregate_class",
-    "aggregate_label": "isoform_label plus objective_scope='aggregate_class' with aggregate_class",
-    "aggregate_basis": "aggregate_class.basis",
-    "aggregate_presence": "aggregate_class.presence",
-    "exon_presence": "aggregate_class.presence",
-    "isoform_group": "objective_scope='aggregate_class' with aggregate_class",
-    "transcript_group": "objective_scope='aggregate_class' with aggregate_class",
-}
-
-_SPLICE_OBJECTIVE_TRANSCRIPT_FIELDS: Tuple[str, ...] = (
-    "transcript_id",
-    "target_transcript_id",
-    "ensembl_transcript_id",
-    "transcript",
-    "reference_accession",
-)
-
-
-def _normalize_splice_objective_scope(value: Any) -> str:
-    text = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
-    if not text:
-        return ""
-    text = _SPLICE_OBJECTIVE_SCOPE_ALIASES.get(text, text)
-    return text if text in _CANONICAL_SPLICE_OBJECTIVE_SCOPES else ""
-
-
-def _normalize_aggregate_basis(value: Any) -> str:
-    text = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
-    if not text:
-        return ""
-    text = _AGGREGATE_BASIS_ALIASES.get(text, text)
-    return text if text in _CANONICAL_AGGREGATE_BASES else ""
-
-
-def _normalize_aggregate_presence(value: Any) -> str:
-    text = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
-    if not text:
-        return ""
-    text = _AGGREGATE_PRESENCE_ALIASES.get(text, text)
-    return text if text in {"included", "excluded"} else ""
-
-
-def _normalize_splice_aggregate_class(
-    value: Any,
-    objective: Optional[Dict[str, Any]] = None,
-) -> Dict[str, Any]:
-    source = value if isinstance(value, dict) else {}
-    objective = objective if isinstance(objective, dict) else {}
-    basis = _normalize_aggregate_basis(source.get("basis") or objective.get("aggregate_basis"))
-    if not basis and source:
-        basis = _normalize_aggregate_basis(source.get("type") or source.get("kind") or source.get("class"))
-    if not basis:
-        return {}
-
-    normalized: Dict[str, Any] = {"basis": basis}
-    if basis == "exon_presence":
-        exon_values = []
-        for raw in (
-            source.get("exon_label"),
-            source.get("exon_labels"),
-            objective.get("exon_label"),
-            objective.get("exon_labels"),
-        ):
-            from aso_agents.feature_identity import exon_number
-            for value in raw if isinstance(raw, list) else [raw]:
-                number = exon_number(value)
-                label = number if number is not None else value.strip() if isinstance(value, str) else None
-                if label and label not in exon_values:
-                    exon_values.append(label)
-        explicit_index = source.get('exon_index', objective.get('exon_index'))
-        if type(explicit_index) is int and explicit_index > 0:
-            normalized['exon_index'] = explicit_index
-        if not exon_values and 'exon_index' not in normalized:
-            return {}
-        if exon_values:
-            normalized["exon_label"] = exon_values[0]
-        if len(exon_values) > 1:
-            normalized["exon_labels"] = exon_values
-        presence = _normalize_aggregate_presence(
-            source.get("presence")
-            or source.get("exon_presence")
-            or objective.get("aggregate_presence")
-            or objective.get("exon_presence")
-        )
-        if not presence:
-            return {}
-        normalized["presence"] = presence
-    elif basis == "role":
-        role = str(source.get("role") or objective.get("role") or "").strip().lower()
-        if role not in {"beneficial", "pathogenic", "context"}:
-            return {}
-        normalized["role"] = role
-    elif basis == "residual_other_isoforms":
-        pass
-
-    label = str(source.get("label") or "").strip()
-    if label:
-        normalized["label"] = label
-    return normalized
-
-
-def _splice_aggregate_class_key(objective: Dict[str, Any], isoform_label: Any = None) -> str:
-    label = str(isoform_label or objective.get("isoform_label") or objective.get("label") or "").strip()
-    if label:
-        return label
-    aggregate_class = _normalize_splice_aggregate_class(objective.get("aggregate_class"), objective)
-    basis = str(aggregate_class.get("basis") or "aggregate_class").strip() or "aggregate_class"
-    parts = ["aggregate", basis]
-    if basis == "exon_presence":
-        exon_label = aggregate_class.get("exon_label")
-        if exon_label:
-            parts.append(f"exon_{exon_label}")
-        if aggregate_class.get("presence"):
-            parts.append(str(aggregate_class["presence"]))
-    elif basis == "role" and aggregate_class.get("role"):
-        parts.append(str(aggregate_class["role"]))
-    elif basis == "residual_other_isoforms":
-        parts.append("residual")
-    return ":".join(parts)
-
-
-def _iter_splice_isoform_objective_records(payload: Any) -> List[Tuple[str, Dict[str, Any]]]:
-    records: List[Tuple[str, Dict[str, Any]]] = []
-
-    def _walk(value: Any, path: str) -> None:
-        if isinstance(value, dict):
-            raw_objectives = value.get("splice_isoform_objectives")
-            if isinstance(raw_objectives, list):
-                for idx, objective in enumerate(raw_objectives):
-                    if isinstance(objective, dict):
-                        records.append((f"{path}.splice_isoform_objectives[{idx}]", objective))
-            for key, child in value.items():
-                child_path = f"{path}.{key}" if path else str(key)
-                _walk(child, child_path)
-        elif isinstance(value, list):
-            for idx, item in enumerate(value):
-                _walk(item, f"{path}[{idx}]")
-
-    _walk(payload, "$")
-    return records
-
-
-def _splice_objective_has_transcript_or_artifact_reference(objective: Dict[str, Any]) -> bool:
-    for field in _SPLICE_OBJECTIVE_TRANSCRIPT_FIELDS + ("snapgene_path", "artifact_ref", "artifact_ref_path"):
-        if str(objective.get(field) or "").strip():
-            return True
-    return False
-
-
-def _find_splice_objective_schema_violations(payload: Any, *, limit: int = 80) -> List[Dict[str, str]]:
-    violations: List[Dict[str, str]] = []
-    for path, objective in _iter_splice_isoform_objective_records(payload):
-        if len(violations) >= limit:
-            break
-        raw_scope = objective.get("objective_scope")
-        scope = _normalize_splice_objective_scope(raw_scope)
-        if raw_scope not in (None, "") and not scope:
-            violations.append(
-                {
-                    "path": f"{path}.objective_scope",
-                    "key": "objective_scope",
-                    "replacement": (
-                        "one of specific_transcript, specific_isoform, aggregate_class, "
-                        "default_exon_context"
-                    ),
-                    "category": "splice_isoform_objective",
-                }
-            )
-            if len(violations) >= limit:
-                break
-
-        for key in _SPLICE_OBJECTIVE_AGGREGATE_ALIAS_KEYS:
-            if key in objective:
-                violations.append(
-                    {
-                        "path": f"{path}.{key}",
-                        "key": key,
-                        "replacement": _SPLICE_OBJECTIVE_AGGREGATE_ALIAS_KEYS[key],
-                        "category": "splice_isoform_objective",
-                    }
-                )
-                if len(violations) >= limit:
-                    break
-        if len(violations) >= limit:
-            break
-
-        aggregate_raw = objective.get("aggregate_class")
-        aggregate_norm = _normalize_splice_aggregate_class(aggregate_raw, objective)
-        if aggregate_raw not in (None, "", [], {}) and scope != "aggregate_class":
-            violations.append(
-                {
-                    "path": f"{path}.objective_scope",
-                    "key": "objective_scope",
-                    "replacement": "set objective_scope='aggregate_class' when aggregate_class is present",
-                    "category": "splice_isoform_objective",
-                }
-            )
-        elif scope == "aggregate_class" and not aggregate_norm:
-            violations.append(
-                {
-                    "path": f"{path}.aggregate_class",
-                    "key": "aggregate_class",
-                    "replacement": (
-                        "canonical aggregate_class, e.g. {basis:'exon_presence', exon_label:int|str, "
-                        "presence:'included'|'excluded'}, {basis:'role', role:'beneficial'|'pathogenic'|'context'}, "
-                        "or {basis:'residual_other_isoforms'}"
-                    ),
-                    "category": "splice_isoform_objective",
-                }
-            )
-        elif (
-            raw_scope in (None, "")
-            and not _splice_objective_has_transcript_or_artifact_reference(objective)
-        ):
-            violations.append(
-                {
-                    "path": f"{path}.objective_scope",
-                    "key": "objective_scope",
-                    "replacement": (
-                        "add objective_scope so the item is classified as specific_isoform, aggregate_class, "
-                        "or default_exon_context without relying on labels/rationale text"
-                    ),
-                    "category": "splice_isoform_objective",
-                }
-            )
-    return violations
-
-
-def _goal_schema_repair_enabled() -> bool:
-    raw = str(os.environ.get("ASO_GOAL_SCHEMA_REPAIR", "1")).strip().lower()
-    return raw not in {"0", "false", "no", "off", "disabled"}
-
-
-def _goal_schema_repair_max_attempts() -> int:
-    raw = str(os.environ.get("ASO_GOAL_SCHEMA_REPAIR_MAX_ATTEMPTS") or "2").strip()
-    try:
-        value = int(raw)
-    except Exception:
-        value = 2
-    return max(0, min(value, 4))
-
-
-def _find_goal_schema_key_violations(payload: Any, *, limit: int = 80) -> List[Dict[str, str]]:
-    violations: List[Dict[str, str]] = []
-
-    def _walk(value: Any, path: str) -> None:
-        if len(violations) >= limit:
-            return
-        if isinstance(value, dict):
-            for key, child in value.items():
-                key_text = str(key)
-                child_path = f"{path}.{key_text}" if path else key_text
-                replacement = _GOAL_SCHEMA_ALIAS_REPLACEMENTS.get(key_text)
-                if replacement is not None:
-                    violations.append(
-                        {
-                            "path": child_path,
-                            "key": key_text,
-                            "replacement": replacement,
-                        }
-                    )
-                    if len(violations) >= limit:
-                        return
-                _walk(child, child_path)
-        elif isinstance(value, list):
-            for idx, item in enumerate(value):
-                if len(violations) >= limit:
-                    return
-                _walk(item, f"{path}[{idx}]")
-
-    _walk(payload, "$")
-    if len(violations) < limit:
-        violations.extend(_find_splice_objective_schema_violations(payload, limit=limit - len(violations)))
-    if len(violations) < limit and isinstance(payload, dict):
-        goal = payload.get("structured_goal")
-        programs = goal.get("design_programs") if isinstance(goal, dict) else None
-        if isinstance(programs, list):
-            for index, program in enumerate(programs):
-                if not isinstance(program, dict):
-                    continue
-                if str(program.get("targeting_policy") or "").strip().lower() != "explicit_user_region":
-                    continue
-                if str(program.get("intent") or goal.get("intent") or "").strip().lower() != "binding":
-                    continue
-                if str(program.get("modality") or "").strip().lower() != "steric":
-                    continue
-                if _normalize_target_region(program.get("target_region") or goal.get("target_region")):
-                    continue
-                if any(program.get(key) or goal.get(key) for key in (
-                    "region_constraints", "region_rows", "explicit_splice_targets",
-                    "rbp_binding", "mirna_binding", "motif_tiling",
-                )):
-                    continue
-                violations.append({
-                    "path": f"$.structured_goal.design_programs[{index}].target_region",
-                    "key": "target_region",
-                    "replacement": (
-                        "the executable feature target and any explicitly stated numeric "
-                        "mature-RNA window in target_region and flanks; preserve the "
-                        "original program and do not infer a genomic coordinate"
-                    ),
-                    "category": "binding_feature_region",
-                })
-                if len(violations) >= limit:
-                    break
-    return violations
-
-
-def _build_goal_schema_repair_prompt(
-    original_prompt: str,
-    raw_payload: Dict[str, Any],
-    violations: List[Dict[str, str]],
-) -> str:
-    violation_lines = [
-        f"- {item.get('path')}: replace `{item.get('key')}` with {item.get('replacement')}"
-        for item in violations[:80]
-    ]
-    return (
-        "The previous ASO goal-intake response has non-canonical or incomplete executable goal fields.\n"
-        "Return a corrected full intake JSON payload using the exact schema keys below. Do not summarize.\n\n"
-        "Original user/intake prompt:\n"
-        f"{original_prompt}\n\n"
-        "Detected schema violations:\n"
-        f"{chr(10).join(violation_lines)}\n\n"
-        "Canonical executable constraint schema:\n"
-        "- GC bounds must be under structured_goal.constraints.gc_content with keys min, max, min_inclusive, max_inclusive, min_percent, max_percent.\n"
-        "- Off-target/mapping limits must be structured_goal.constraints.max_binding_sites.\n"
-        "- Homopolymer limits must be structured_goal.constraints.homopolymers.per_base_max, max_run, and/or avoid_sequences.\n"
-        "- Region overlap constraints must use aso_overlap_requirement and minimum_overlap_bp exactly.\n\n"
-        "- A binding design program with explicit_user_region must name an executable target_region or a concrete region constraint. If the user specified a feature-relative window, preserve its exact numeric mature-RNA upstream/downstream bounds in flanks on that program. Do not invent a feature or window.\n\n"
-        "Canonical splice_isoform_objectives item schema:\n"
-        "- Use keys: objective_scope, isoform_label, transcript_id, reference_accession, exon_label, exon_labels, desired_abundance, desired_effect, direction, role, rationale, notes, aggregate_class.\n"
-        "- objective_scope must be one of: specific_transcript, specific_isoform, aggregate_class, default_exon_context.\n"
-        "- Use specific_transcript when an explicit transcript_id/reference_accession/artifact defines the isoform. Do not invent transcript IDs.\n"
-        "- Use specific_isoform when the user names one concrete isoform/construct but no transcript ID is known yet.\n"
-        "- Use aggregate_class for qualitative groups of isoforms/transcripts. Encode the group as aggregate_class instead of only in isoform_label/rationale.\n"
-        "- aggregate_class must be one of: {basis:'exon_presence', exon_label:int|str, presence:'included'|'excluded'}, {basis:'role', role:'beneficial'|'pathogenic'|'context'}, or {basis:'residual_other_isoforms'}.\n"
-        "- Use default_exon_context for exon-only splice objectives where the user specified an exon/effect but did not specify an isoform/transcript; downstream resolution will choose the default transcript context.\n"
-        "- Do not add custom keys such as target_class, isoform_class, transcript_class, aggregate_basis, aggregate_presence, or exon_presence.\n\n"
-        "Raw payload to repair:\n"
-        f"{json.dumps(raw_payload, ensure_ascii=False, indent=2, default=str)}"
-    )
-
-
-async def _repair_goal_schema_if_needed(prompt: str, raw_payload: Dict[str, Any]) -> Dict[str, Any]:
-    if not _goal_schema_repair_enabled() or not isinstance(raw_payload, dict):
-        return raw_payload
-    current = raw_payload
-    attempts = _goal_schema_repair_max_attempts()
-    for _attempt in range(attempts):
-        violations = _find_goal_schema_key_violations(current)
-        if not violations:
-            return current
-        try:
-            repaired = await Runner.run(
-                goal_schema_repair_agent,
-                input=_build_goal_schema_repair_prompt(prompt, current, violations),
-                max_steps=2,
-            )
-            repaired_payload = _parse_agent_json(repaired.final_output)
-        except Exception:
-            return current
-        if not isinstance(repaired_payload, dict):
-            return current
-        current = repaired_payload
-    remaining = _find_goal_schema_key_violations(current)
-    blocking_remaining = [
-        item for item in remaining
-        if item.get("category") in {"splice_isoform_objective", "binding_feature_region"}
-    ]
-    if blocking_remaining:
-        blocked = deepcopy(current)
-        blocked["status"] = "need_clarification"
-        blocked["questions"] = ([
-            "Please specify the feature or region to target for the binding-only ASO design."
-        ] if any(item.get("category") == "binding_feature_region" for item in blocking_remaining) else [
-            "Please specify whether each splice isoform objective without an explicit transcript is a specific isoform, an aggregate isoform class, or an exon-only objective that should use the default transcript context."
-        ])
-        blocked["schema_repair_errors"] = blocking_remaining[:20]
-        return blocked
-    return current
-
-
-def _normalize_requested_accessibility_provenance(
-    structured_goal: Optional[Dict[str, Any]], request_text: Any,
-) -> None:
-    """Do not turn an inferred optional metric into a mandatory user obligation."""
-    if not isinstance(structured_goal, dict):
-        return
-    quote = structured_goal.get("target_accessibility_request_quote")
-    if structured_goal.get("target_accessibility") is True and isinstance(quote, str):
-        quote = quote.strip()
-        if quote and quote.casefold() in str(request_text or "").casefold():
-            structured_goal["target_accessibility_request_quote"] = quote
-            return
-    structured_goal.pop("target_accessibility", None)
-    structured_goal.pop("target_accessibility_request_quote", None)
-
-
-def _normalize_intake_output(intake_out: Dict[str, Any], request_text: Any = "") -> Dict[str, Any]:
-    if isinstance(intake_out, dict):
-        _normalize_binding_site_schemas_in_intake(intake_out)
-        structured_goal = intake_out.get("structured_goal") if isinstance(intake_out.get("structured_goal"), dict) else None
-        _apply_region_overlap_hints_from_request_text(structured_goal, request_text)
-    normalized = _apply_intake_guards(intake_out)
-    _remove_unquoted_user_transcript_lock(normalized, request_text)
-    structured_goal = normalized.get("structured_goal") if isinstance(normalized.get("structured_goal"), dict) else None
-    if structured_goal is not None:
-        _normalize_requested_accessibility_provenance(structured_goal, request_text)
-        _normalize_binding_site_schemas_in_goal(structured_goal)
-        _normalize_splice_isoform_objectives_in_goal(structured_goal)
-        _normalize_isoform_scope_source_in_goal(structured_goal)
-        _normalize_steric_targeting_policy_in_goal(structured_goal)
-        _apply_explicit_transcript_lock_from_request_text(structured_goal, request_text)
-        _apply_region_overlap_hints_from_request_text(structured_goal, request_text)
-        _normalize_region_constraints_in_goal(structured_goal)
-        _normalize_design_programs_in_goal(structured_goal)
-        _synthesize_default_gapmer_program_if_needed(structured_goal)
-        _supplement_splice_context_from_exon_targets(structured_goal)
-    _normalize_envelope_design_programs(normalized.get("request_envelope"))
-    _normalize_envelope_user_transcript_locks(normalized.get("request_envelope"), request_text)
-    return normalized
-
-
-_BINDING_CONSTRAINT_REPAIR_ALLOWED_FIELDS = {
-    "minimum_overlap_bp",
-    "intent",
-    "target_region",
-    "flanks",
-    "target_scope",
-    "run_splice_router",
-    "run_splice_eval",
-    "aso_overlap_requirement",
-    "rbp_binding",
-    "rbp_region_operator",
-    "mirna_binding",
-    "motif_tiling",
-    "region_constraints",
-}
-
-
-def _binding_constraint_repair_enabled() -> bool:
-    raw = str(os.environ.get("ASO_BINDING_CONSTRAINT_REPAIR", "1")).strip().lower()
-    return raw not in {"0", "false", "no", "off", "disabled"}
-
-
-def _goal_has_binding_execution_scope(structured_goal: Optional[Dict[str, Any]]) -> bool:
-    if not isinstance(structured_goal, dict):
-        return False
-    intent = str(structured_goal.get("intent") or "").strip().lower()
-    if intent == "binding":
-        return True
-    target_region = _normalize_target_region(structured_goal.get("target_region"))
-    if target_region in {"utr3", "utr5", "utrs", "translation_start", "cds"}:
-        return True
-    for program in _iter_design_programs(structured_goal):
-        program_intent = str(program.get("intent") or "").strip().lower()
-        if program_intent == "binding":
-            return True
-        program_region = _normalize_target_region(program.get("target_region"))
-        if program_region in {"utr3", "utr5", "utrs", "translation_start", "cds"}:
-            return True
-    return False
-
-
-def _compact_binding_constraint_repair_intake(intake_out: Dict[str, Any]) -> Dict[str, Any]:
-    compact: Dict[str, Any] = {"status": intake_out.get("status")}
-    if intake_out.get("questions"):
-        compact["questions"] = deepcopy(intake_out.get("questions"))
-    structured_goal = intake_out.get("structured_goal") if isinstance(intake_out.get("structured_goal"), dict) else {}
-    goal_subset: Dict[str, Any] = {}
-    for field in (
-        "gene_symbol",
-        "gene_id",
-        "species",
-        "target_context",
-        "intent",
-        "target_region",
-        "flanks",
-        "target_scope",
-        "transcript_id",
-        "transcript_lock",
-        "run_splice_router",
-        "run_splice_eval",
-        "aso_overlap_requirement",
-        "rbp_binding",
-        "mirna_binding",
-        "motif_tiling",
-        "binding_site_tiling",
-        "target_features",
-        "region_constraints",
-        "objective",
-        "notes",
-    ):
-        value = structured_goal.get(field)
-        if value not in (None, "", [], {}):
-            goal_subset[field] = deepcopy(value)
-    programs: List[Dict[str, Any]] = []
-    for program in _iter_design_programs(structured_goal):
-        program_subset: Dict[str, Any] = {}
-        for field in (
-            "program_id",
-            "transcript_id",
-            "transcript_ids",
-            "isoform_label",
-            "start",
-            "end",
-            "coordinate_space",
-            "coordinate_convention",
-            "label",
-            "modality",
-            "intent",
-            "objective",
-            "target_region",
-            "flanks",
-            "targeting_policy",
-            "run_splice_router",
-            "run_splice_eval",
-            "rbp_binding",
-            "mirna_binding",
-            "motif_tiling",
-            "binding_site_tiling",
-            "target_features",
-            "region_constraints",
-            "notes",
-        ):
-            value = program.get(field)
-            if value not in (None, "", [], {}):
-                program_subset[field] = deepcopy(value)
-        if program_subset:
-            programs.append(program_subset)
-    if programs:
-        goal_subset["design_programs"] = programs
-    if goal_subset:
-        compact["structured_goal"] = goal_subset
-    return compact
-
-
-def _build_binding_constraint_repair_prompt(prompt: str, intake_out: Dict[str, Any]) -> str:
-    current = json.dumps(
-        _compact_binding_constraint_repair_intake(intake_out),
-        ensure_ascii=False,
-        sort_keys=True,
-        default=str,
-    )
-    return (
-        "Validate whether the parsed ASO structured goal omitted executable binding-site constraints.\n\n"
-        "Original intake prompt:\n"
-        f"{prompt}\n\n"
-        "Current normalized intake JSON:\n"
-        f"{current}\n\n"
-        "If the original prompt explicitly requests a feature region (UTR, coding sequence, or translation start), a numeric mature-RNA window, supported RBP/eCLIP/ENCODE or miRNA/TargetScan sites, or a concrete motif that is missing or malformed in the current goal, return an updated structured_goal_patch using only allowed fields. Relative upstream/downstream distances belong in flanks. Absolute mature-RNA positions belong in reference-bound cdna region_constraints with normalized BED0 bounds; absolute positions must not become flanks. Preserve an allowed outer window and a required covered feature as separate intersected constraints. Do not infer genomic coordinates. Use any_overlap plus minimum_overlap_bp for a minimum partial overlap.\n"
-        "For a correction to an existing region constraint, copy its unique constraint_id; that identified entry is updated in place, preserving its position in the Boolean policy and any omitted fields. A different ID or an unidentified entry adds a separate rule. Do not append a corrected exclusion while leaving its obsolete stricter predicate active.\n"
-        "Otherwise return {\"status\":\"no_change\"}."
-    )
-
-
-def _binding_constraint_repair_schema() -> Dict[str, Any]:
-    from aso_agents.goal_contract import canonical_structured_goal_schema
-    fields = canonical_structured_goal_schema()['properties']
-    patch = {'type':'object', 'properties':{
-        key:deepcopy(fields[key]) for key in _BINDING_CONSTRAINT_REPAIR_ALLOWED_FIELDS if key in fields},
-        'additionalProperties':False}
-    # A repair is a partial source request, before canonical normalization.
-    # Existing source objects may carry their overlap rule inside the source;
-    # require the rule there or at the outer level, validating the same enum.
-    constraint = patch['properties']['region_constraints']['items']
-    constraint['required'] = []
-    constraint.setdefault('allOf', []).append({'anyOf':[
-        {'required':['aso_overlap_requirement']},
-        *[{'required':[key], 'properties':{key:{'required':['aso_overlap_requirement']}}}
-          for key in ('rbp_binding', 'mirna_binding', 'motif_tiling')],
-    ]})
-    patch['properties']['rbp_region_operator'] = {'type':'string','enum':['union','intersect']}
-    return {'type':'object','properties':{
-        'status':{'type':'string','enum':['no_change','updated','repair','patched']},
-        'structured_goal_patch':patch,'ready_after_repair':{'type':'boolean'}},
-        'required':['status'],'additionalProperties':False}
-
-
-def _merge_binding_constraint_repair(
-    intake_out: Dict[str, Any],
-    repair_out: Dict[str, Any],
-) -> Dict[str, Any]:
-    if not isinstance(intake_out, dict) or not isinstance(repair_out, dict):
-        return intake_out
-    if str(repair_out.get("status") or "").strip().lower() not in {"updated", "repair", "patched"}:
-        return intake_out
-    patch = repair_out.get("structured_goal_patch")
-    if not isinstance(patch, dict):
-        return intake_out
-    from aso_agents.pipeline_tools import _json_schema_validation_errors
-    errors = _json_schema_validation_errors(repair_out, _binding_constraint_repair_schema())
-    if errors:
-        raise ValueError('binding_constraint_repair_contract_invalid: ' + '; '.join(errors))
-
-    merged = deepcopy(intake_out)
-    structured_goal = merged.get("structured_goal")
-    if not isinstance(structured_goal, dict):
-        structured_goal = {}
-        merged["structured_goal"] = structured_goal
-
-    for field in _BINDING_CONSTRAINT_REPAIR_ALLOWED_FIELDS:
-        if field not in patch:
-            continue
-        value = patch.get(field)
-        if value in (None, "", [], {}):
-            continue
-        if field == "region_constraints":
-            existing = structured_goal.get("region_constraints")
-            constraints = list(existing) if isinstance(existing, list) else []
-            seen = {
-                json.dumps(item, sort_keys=True, default=str)
-                for item in constraints
-                if isinstance(item, dict)
-            }
-            patched_ids = set()
-            for item in value if isinstance(value, list) else [value]:
-                if not isinstance(item, dict):
-                    continue
-                identity = item.get("constraint_id")
-                if identity:
-                    matches = [index for index, current in enumerate(constraints)
-                               if isinstance(current, dict) and current.get("constraint_id") == identity]
-                    if identity in patched_ids or len(matches) > 1:
-                        raise ValueError("binding_constraint_repair_contract_invalid: ambiguous region constraint_id")
-                    patched_ids.add(identity)
-                    if matches:
-                        index = matches[0]
-                        seen.discard(json.dumps(constraints[index], sort_keys=True, default=str))
-                        constraints[index] = {**constraints[index], **deepcopy(item)}
-                        seen.add(json.dumps(constraints[index], sort_keys=True, default=str))
-                        continue
-                fingerprint = json.dumps(item, sort_keys=True, default=str)
-                if fingerprint in seen:
-                    continue
-                constraints.append(deepcopy(item))
-                seen.add(fingerprint)
-            if constraints:
-                structured_goal["region_constraints"] = constraints
-            continue
-        if field == "flanks":
-            if not isinstance(value, dict):
-                continue
-            window = {
-                key: numeric for key in ("up", "down")
-                if (numeric := _coerce_nonnegative_int(value.get(key))) is not None
-            }
-            if window:
-                structured_goal[field] = window
-            continue
-        structured_goal[field] = deepcopy(value)
-
-    # A single explicit binding program is the same physical target as its
-    # parent goal. Keep its executable scope aligned with the repaired goal;
-    # multi-program requests can have different regions and are never copied.
-    programs = structured_goal.get("design_programs")
-    if isinstance(programs, list) and len(programs) == 1 and isinstance(programs[0], dict):
-        program = programs[0]
-        if (str(program.get("intent") or structured_goal.get("intent") or "").strip().lower() == "binding"
-                and str(program.get("targeting_policy") or "").strip().lower() == "explicit_user_region"):
-            if not _normalize_target_region(program.get("target_region")):
-                region = _normalize_target_region(structured_goal.get("target_region"))
-                if region:
-                    program["target_region"] = region
-            if not isinstance(program.get("flanks"), dict) and isinstance(structured_goal.get("flanks"), dict):
-                program["flanks"] = deepcopy(structured_goal["flanks"])
-
-    if (
-        str(merged.get("status") or "").strip().lower() != "ready"
-        and structured_goal
-        and _coerce_bool(repair_out.get("ready_after_repair")) is True
-    ):
-        merged["status"] = "ready"
-        merged.pop("questions", None)
-        merged.pop("reason", None)
-    return _normalize_intake_output(merged)
-
-
-async def _repair_binding_site_constraints_if_needed(prompt: str, intake_out: Dict[str, Any]) -> Dict[str, Any]:
-    if not _binding_constraint_repair_enabled():
-        return intake_out
-    structured_goal = intake_out.get("structured_goal") if isinstance(intake_out, dict) else None
-    if not _goal_has_binding_execution_scope(structured_goal):
-        return intake_out
-    try:
-        from aso_agents.pipeline_tools import _run_schema_validated_agent_once, _agent_with_strict_output_schema
-        schema = _binding_constraint_repair_schema()
-        agent = _agent_with_strict_output_schema(binding_site_constraint_repair_agent,
-            schema_name='aso_binding_constraint_patch', schema=schema)
-        repair_out = await _run_schema_validated_agent_once(
-            agent=agent, prompt=_build_binding_constraint_repair_prompt(prompt, intake_out),
-            schema=schema, error_prefix='binding_constraint_repair')
-    except Exception:
-        return intake_out
-    return _merge_binding_constraint_repair(intake_out, repair_out)
-
-
-async def _recover_explicit_physical_site_scope(prompt: str, intake_out: Dict[str, Any]) -> Dict[str, Any]:
-    """Recover a quoted location restriction as an executable design field."""
-    goal = intake_out.get("structured_goal") if isinstance(intake_out, dict) else None
-    if not isinstance(goal, dict):
-        return intake_out
-    programs = goal.get("design_programs")
-    if not isinstance(programs, list) or not programs or not all(isinstance(p, dict) for p in programs):
-        return intake_out
-    if any(_normalize_target_region(p.get("target_region")) for p in programs):
-        return intake_out
-    if len(programs) > 1:
-        # Intake may duplicate one panel objective into per-molecule programs.
-        # A global site restriction applies to every copy only when the copies
-        # have the same objective and no separately declared physical site.
-        # Distinct tasks and independently scoped programs remain untouched.
-        signatures = {
-            tuple(str(p.get(key) or "").strip().casefold() for key in
-                  ("objective", "target_type", "modality", "intent", "gene_symbol", "species", "transcript_id"))
-            for p in programs
-        }
-        if len(signatures) != 1 or any(p.get("region_constraints") for p in programs):
-            return intake_out
-    try:
-        response = await Runner.run(physical_site_scope_agent, input=prompt, max_steps=2)
-        finding = _parse_agent_json(response.final_output)
-    except Exception:
-        return intake_out
-    feature = _normalize_target_region(finding.get("feature_region"))
-    quote = str(finding.get("evidence_quote") or "").strip()
-    if feature not in {"cds", "utr5", "utr3", "utrs", "translation_start"}:
-        return intake_out
-    if not quote or quote.casefold() not in prompt.casefold():
-        return intake_out
-    existing = _normalize_target_region(goal.get("target_region"))
-    if existing and existing != feature:
-        return intake_out
-    result = deepcopy(intake_out)
-    repaired_goal = result["structured_goal"]
-    repaired_goal["target_region"] = feature
-    for program in repaired_goal["design_programs"]:
-        program["target_region"] = feature
-    return _normalize_intake_output(result, request_text=prompt)
-
-
-def _goal_intake_runtime_capabilities() -> List[Dict[str, str]]:
-    """Declare resolver boundaries that do not require user-authored facts."""
-
-    return canonical_resolution_capability_catalog()
-
-
-def _goal_intake_clarification_review_schema(question_count: int) -> Dict[str, Any]:
-    bounded_count = max(0, int(question_count))
-    index_items: Dict[str, Any] = {"type": "integer"}
-    if bounded_count:
-        index_items["minimum"] = 0
-        index_items["maximum"] = bounded_count - 1
-    return {
-        "type": "object",
-        "properties": {
-            "blocking_question_indexes": {
-                "type": "array",
-                "maxItems": bounded_count,
-                "uniqueItems": True,
-                "items": index_items,
-            },
-            "additional_blocking_questions": {
-                "type": "array",
-                "maxItems": 8,
-                "items": {
-                    "type": "object",
-                    "properties": {
-                        "missing_field": {"type": "string", "minLength": 1},
-                        "question": {"type": "string", "minLength": 1},
-                        "reason": {"type": "string", "minLength": 1},
-                    },
-                    "required": ["missing_field", "question", "reason"],
-                    "additionalProperties": False,
-                },
-            },
-            "reason": {"type": ["string", "null"]},
-        },
-        "required": [
-            "blocking_question_indexes",
-            "additional_blocking_questions",
-            "reason",
-        ],
-        "additionalProperties": False,
-    }
-
-
-async def _review_goal_intake_clarifications_if_needed(
-    prompt: str,
-    intake_out: Dict[str, Any],
-) -> Dict[str, Any]:
-    if not isinstance(intake_out, dict):
-        return intake_out
-    intake_status = str(intake_out.get("status") or "").strip().lower()
-    if intake_status not in {"ready", "need_clarification"}:
-        return intake_out
-    raw_questions = intake_out.get("questions")
-    questions = (
-        [str(item).strip() for item in raw_questions if str(item).strip()]
-        if isinstance(raw_questions, list)
-        else []
-    )
-    review_prompt = json.dumps(
-        {
-            "request_evidence": str(prompt or ""),
-            "current_intake": _compact_binding_constraint_repair_intake(intake_out),
-            "declared_platform_capabilities": _goal_intake_runtime_capabilities(),
-            "proposed_questions": [
-                {"question_index": index, "question": question}
-                for index, question in enumerate(questions)
-            ],
-        },
-        ensure_ascii=False,
-        separators=(",", ":"),
-    )
-    review_schema = _goal_intake_clarification_review_schema(len(questions))
-    review_agent = Agent(
-        name=goal_intake_clarification_review_agent.name,
-        instructions=goal_intake_clarification_review_agent.instructions,
-        tools=goal_intake_clarification_review_agent.tools,
-        model=goal_intake_clarification_review_agent.model,
-        log_tool_calls=goal_intake_clarification_review_agent.log_tool_calls,
-        model_settings=dataclass_replace(
-            goal_intake_clarification_review_agent.model_settings,
-            extra_body=strict_json_text_format(
-                "aso_goal_intake_clarification_review",
-                review_schema,
-            ),
-        ),
-    )
-    try:
-        review = await Runner.run(
-            review_agent,
-            input=review_prompt,
-            max_steps=2,
-        )
-        reviewed = _parse_agent_json(review.final_output)
-    except Exception:
-        return intake_out
-    raw_indexes = reviewed.get("blocking_question_indexes")
-    if not isinstance(raw_indexes, list):
-        return intake_out
-    raw_additional = reviewed.get("additional_blocking_questions", [])
-    if not isinstance(raw_additional, list):
-        return intake_out
-    retained_indexes = {
-        item
-        for item in raw_indexes
-        if isinstance(item, int)
-        and not isinstance(item, bool)
-        and 0 <= item < len(questions)
-    }
-    filtered = deepcopy(intake_out)
-    retained = [
-        question for index, question in enumerate(questions) if index in retained_indexes
-    ]
-    additional: List[str] = []
-    for item in raw_additional:
-        if not isinstance(item, dict):
-            return intake_out
-        missing_field = str(item.get("missing_field") or "").strip()
-        question = str(item.get("question") or "").strip()
-        item_reason = str(item.get("reason") or "").strip()
-        if not missing_field or not question or not item_reason:
-            return intake_out
-        additional.append(question)
-    complete_questions: List[str] = []
-    seen_questions: set[str] = set()
-    for question in retained + additional:
-        normalized_question = question.strip().casefold()
-        if not normalized_question or normalized_question in seen_questions:
-            continue
-        seen_questions.add(normalized_question)
-        complete_questions.append(question)
-    if complete_questions:
-        filtered["status"] = "need_clarification"
-        filtered["questions"] = complete_questions
-        reason = str(reviewed.get("reason") or "").strip()
-        if reason:
-            filtered["reason"] = reason
-        return filtered
-    if not isinstance(filtered.get("structured_goal"), dict) or not filtered["structured_goal"]:
-        return intake_out
-    filtered["status"] = "ready"
-    filtered["questions"] = []
-    filtered.pop("reason", None)
-    return filtered
-
-
-def _repair_binding_site_constraints_sync(prompt: str, intake_out: Dict[str, Any]) -> Dict[str, Any]:
-    if not provider_credentials_available():
-        return intake_out
-    try:
-        return asyncio.run(_repair_binding_site_constraints_if_needed(prompt, intake_out))
-    except RuntimeError:
-        loop = asyncio.new_event_loop()
-        try:
-            return loop.run_until_complete(_repair_binding_site_constraints_if_needed(prompt, intake_out))
-        except Exception:
-            return intake_out
-        finally:
-            loop.close()
-    except Exception:
-        return intake_out
-
-
-async def _run_goal_intake_agent_once(prompt: str) -> Dict[str, Any]:
-    intake = await Runner.run(goal_intake_agent, input=prompt, max_steps=4)
-    raw_payload = _parse_agent_json(intake.final_output)
-    repaired_payload = await _repair_goal_schema_if_needed(prompt, raw_payload)
-    normalized = _normalize_intake_output(repaired_payload, request_text=prompt)
-    repaired = await _repair_binding_site_constraints_if_needed(prompt, normalized)
-    repaired = await _recover_explicit_physical_site_scope(prompt, repaired)
-    reviewed = await _review_goal_intake_clarifications_if_needed(prompt, repaired)
-    return _normalize_intake_output(reviewed, request_text=prompt)
-
-
-def _quoted_request_obligation(item: Any, source_text: str) -> bool:
-    if not isinstance(item, dict):
-        return False
-    quote = item.get("quote")
-    return isinstance(quote, str) and bool(quote.strip()) and quote.strip().casefold() in source_text.casefold()
-
-
-def _quoted_translation_window(value: Any, source_text: str) -> Optional[Dict[str, Any]]:
-    """Accept relative start-codon offsets only with a matching user quote."""
-    if not _quoted_request_obligation(value, source_text):
-        return None
-    if _normalize_target_region(value.get("feature")) != "translation_start":
-        return None
-    upstream = _coerce_nonnegative_int(value.get("upstream_nt"))
-    downstream = _coerce_nonnegative_int(value.get("downstream_nt"))
-    if upstream is None or downstream is None:
-        return None
-    quote = str(value["quote"])
-    numbers = set()
-    digits = ""
-    for character in quote + " ":
-        if character.isdigit():
-            digits += character
-        elif digits:
-            numbers.add(int(digits))
-            digits = ""
-    if upstream not in numbers or downstream not in numbers:
-        return None
-    return {"up": upstream, "down": downstream, "request_quote": quote}
-
-
-def _remove_unattested_absolute_start_windows(goal: Dict[str, Any], source_text: str) -> bool:
-    """Do not treat model-supplied genomic coordinates as user intervals.
-
-    A request-relative feature window is resolved from the annotated transcript.
-    Absolute interval rows survive when their endpoints are present in the
-    user's text, or when a separate source is declared for those coordinates.
-    """
-    refs = goal.get("artifact_refs")
-    if isinstance(refs, list) and any(
-        not isinstance(ref, dict)
-        or str(ref.get("artifact_type") or "").strip().lower()
-            not in {"reference_annotation", "reference_genome", "transcript_annotation"}
-        for ref in refs
-    ):
-        return False
-    source = source_text.replace(",", "").casefold()
-
-    def attested(start: Any, end: Any, chrom: Any) -> bool:
-        try:
-            left, right = int(start), int(end)
-        except (TypeError, ValueError):
-            return False
-        chromosome = str(chrom or "").casefold().removeprefix("chr")
-        return bool(chromosome and ("chr" + chromosome in source or chromosome + ":" in source)
-                    and (str(left) in source or str(left + 1) in source)
-                    and str(right) in source)
-
-    changed = False
-    for container in [goal, *(item for item in goal.get("design_programs") or [] if isinstance(item, dict))]:
-        constraints = container.get("region_constraints")
-        if not isinstance(constraints, list):
-            continue
-        retained = []
-        for constraint in constraints:
-            if not isinstance(constraint, dict):
-                retained.append(constraint)
-                continue
-            intervals = constraint.get("intervals_bed0_half_open")
-            source_kind = str(constraint.get("source") or "").casefold()
-            if (constraint.get("source_type") != "explicit_rows"
-                    or constraint.get("coordinate_space") != "genomic"
-                    or source_kind not in {"", "user_request"}
-                    or not isinstance(intervals, list) or not intervals):
-                retained.append(constraint)
-                continue
-            if any(isinstance(row, dict) and attested(row.get("start"), row.get("end"), row.get("chrom"))
-                   for row in intervals):
-                retained.append(constraint)
-            else:
-                changed = True
-        if len(retained) != len(constraints):
-            if retained:
-                container["region_constraints"] = retained
-            else:
-                container.pop("region_constraints", None)
-    targets = goal.get("evaluation_targets")
-    if isinstance(targets, list):
-        for target in targets:
-            if not isinstance(target, dict) or target.get("target_type") != "region":
-                continue
-            if attested(target.get("start"), target.get("end"), target.get("chrom")):
-                continue
-            for field in ("chrom", "start", "end", "strand", "position"):
-                if field in target:
-                    target.pop(field)
-                    changed = True
-    return changed
-
-
-def _remove_unattested_splice_windows_for_start(goal: Dict[str, Any], source_text: str) -> bool:
-    """Discard inferred splice anchors when a quoted AUG window owns the target.
-
-    A splice-relative interval is a distinct biological feature. Keep one only
-    when its own request quote is present in the user's evidence; an annotation
-    artifact or a model-authored label is not evidence that the user requested
-    an exon boundary. This leaves explicitly requested combined constraints
-    intact while letting the annotated translation start define the window.
-    """
-    if _normalize_target_region(goal.get("target_region")) != "translation_start":
-        return False
-    changed = False
-    for container in [goal, *(item for item in goal.get("design_programs") or [] if isinstance(item, dict))]:
-        constraints = container.get("region_constraints")
-        if not isinstance(constraints, list):
-            continue
-        retained = []
-        for constraint in constraints:
-            if not isinstance(constraint, dict) or constraint.get("source_type") != "splice_relative_window":
-                retained.append(constraint)
-                continue
-            quote = next((constraint.get(field) for field in ("request_quote", "quote", "source_quote")
-                          if isinstance(constraint.get(field), str) and constraint[field].strip()), None)
-            if quote and quote.strip().casefold() in source_text.casefold():
-                retained.append(constraint)
-            else:
-                changed = True
-        if len(retained) != len(constraints):
-            if retained:
-                container["region_constraints"] = retained
-            else:
-                container.pop("region_constraints", None)
-    return changed
-
-
-def _reconcile_redundant_inline_observations(
-    rows: List[Dict[str, Any]], expected: int, request_text: str,
-) -> Optional[List[Dict[str, Any]]]:
-    """Remove only parser copies disproved by a quoted user count.
-
-    Equal molecules can be intentionally repeated. Preserve file rows and any
-    repeated molecule whose sequence is repeated in the original request.
-    Failure to reach the attested count leaves all observations untouched.
-    """
-    if expected < 1 or expected >= len(rows):
-        return None
-    result = deepcopy(rows)
-    identity_fields = ("name", "sequence", "chemistry", "platform", "notes")
-    text = str(request_text or "").upper()
-    while len(result) > expected:
-        removable = None
-        for index in range(len(result) - 1, -1, -1):
-            row = result[index]
-            if not isinstance(row, dict) or row.get("source_file") or row.get("source_row"):
-                continue
-            sequence = str(row.get("sequence") or "").upper()
-            if not sequence:
-                continue
-            key = tuple(row.get(field) for field in identity_fields)
-            matches = [i for i, item in enumerate(result)
-                       if isinstance(item, dict) and not item.get("source_file")
-                       and tuple(item.get(field) for field in identity_fields) == key]
-            if len(matches) > max(1, text.count(sequence)) and matches[0] != index:
-                removable = (index, matches[0])
-                break
-        if removable is None:
-            return None
-        duplicate_index, source_index = removable
-        duplicate = result.pop(duplicate_index)
-        if source_index > duplicate_index:
-            source_index -= 1
-        result[source_index].setdefault("input_reconciliation", []).append({
-            "kind": "parser_duplicate_inline_observation",
-            "basis": "identical parsed identity exceeds both the user-attested count and literal request occurrences",
-            "parsed_row": duplicate,
-        })
-    return result
-
-
-async def _audit_supplied_observation_count(
-    intake_out: Dict[str, Any], user_request: str, qa_history: List[Dict[str, str]],
-) -> Dict[str, Any]:
-    """Use independent quoted evidence only when a parsed inline row repeats."""
-    envelope = intake_out.get("request_envelope")
-    tasks = envelope.get("tasks") if isinstance(envelope, dict) else None
-    if not isinstance(tasks, list) or len(tasks) != 1 or not isinstance(tasks[0], dict):
-        return intake_out
-    task = tasks[0]
-    if str(task.get("task_type") or "").strip().lower() != "evaluate_existing_aso_set":
-        return intake_out
-    context = task.get("context")
-    rows = context.get("provided_asos") if isinstance(context, dict) else None
-    if not isinstance(rows, list) or len(rows) < 2:
-        return intake_out
-    identity_fields = ("name", "sequence", "chemistry", "platform", "notes")
-    identities = [json.dumps([row.get(field) for field in identity_fields], sort_keys=True, default=str)
-                  for row in rows if isinstance(row, dict) and not row.get("source_file")]
-    if len(identities) == len(set(identities)):
-        return intake_out
-    from aso_agents.request_obligation_agent import request_obligation_agent
-    prompt = json.dumps({"task_type": "evaluate_existing_aso_set", "original_request": user_request,
-                         "clarification_history": qa_history}, ensure_ascii=False)
-    try:
-        response = await Runner.run(request_obligation_agent, input=prompt, max_steps=4)
-        audit = _parse_agent_json(response.final_output)
-    except Exception as exc:
-        intake_out["supplied_observation_audit"] = {"status": "unavailable", "error_type": type(exc).__name__}
-        return intake_out
-    count = audit.get("supplied_observation_count") if isinstance(audit, dict) else None
-    source_text = "\n".join([user_request, *(str(item.get("answer") or "") for item in qa_history
-                                                  if isinstance(item, dict))])
-    number = _coerce_positive_int(count.get("count")) if _quoted_request_obligation(count, source_text) else None
-    reconciled = (_reconcile_redundant_inline_observations(rows, number, user_request)
-                  if number is not None else None)
-    if reconciled is not None:
-        context["provided_asos"] = reconciled
-    intake_out["supplied_observation_audit"] = {
-        "status": "reconciled" if reconciled is not None else "unresolved",
-        "attested_count": number, "parsed_count": len(rows),
-        "retained_count": len(reconciled) if reconciled is not None else len(rows),
-        "quote": count.get("quote") if number is not None else None,
-    }
-    return intake_out
-
-
-async def _audit_request_obligations(
-    intake_out: Dict[str, Any], user_request: str, qa_history: List[Dict[str, str]],
-) -> Dict[str, Any]:
-    """Reconcile executable constraints against independent, quoted user evidence."""
-    if not isinstance(intake_out, dict) or intake_out.get("status") != "ready":
-        return intake_out
-    goal = intake_out.get("structured_goal")
-    if not isinstance(goal, dict):
-        return intake_out
-    envelope = intake_out.get("request_envelope")
-    if isinstance(envelope, dict):
-        tasks = envelope.get("tasks")
-        design_tasks = [task for task in tasks or [] if isinstance(task, dict)
-                        and str(task.get("task_type") or "").strip().lower() == "design_new_asos"]
-        # Supporting analysis/report tasks do not create additional design
-        # scopes. A global design obligation still has exactly one recipient.
-        if isinstance(tasks, list) and tasks and len(design_tasks) != 1:
-            return await _audit_supplied_observation_count(intake_out, user_request, qa_history)
-    elif not isinstance(goal.get("design_programs"), list):
-        return intake_out
-    from aso_agents.request_obligation_agent import request_obligation_agent
-    answers = [str(item.get("answer") or "") for item in qa_history if isinstance(item, dict)]
-    source_text = "\n".join([user_request, *answers])
-    prompt = json.dumps({"original_request": user_request, "clarification_history": qa_history}, ensure_ascii=False)
-    try:
-        response = await Runner.run(request_obligation_agent, input=prompt, max_steps=4)
-        audit = _parse_agent_json(response.final_output)
-    except Exception as exc:
-        intake_out["request_obligation_audit"] = {"status": "unavailable", "error_type": type(exc).__name__}
-        _normalize_requested_accessibility_provenance(goal, source_text)
-        return intake_out
-    if not isinstance(audit, dict):
-        intake_out["request_obligation_audit"] = {"status": "invalid_response"}
-        _normalize_requested_accessibility_provenance(goal, source_text)
-        return intake_out
-
-    # Optional permission to compare sites. Silence or an unverified quotation
-    # leaves the planned scope intact and must never block a valid request.
-    from aso_agents.delegated_site_choice import quoted_delegation
-    delegation = quoted_delegation(audit.pop("delegated_site_choice", None), user_request, qa_history)
-    from aso_agents.request_evidence_repair import repair_audit_quotes, reaudit_unattested_fields
-    audit, quote_repair = await repair_audit_quotes(
-        audit, source_text, {'original_request': user_request, 'clarification_history': qa_history},
-        Runner.run, _parse_agent_json)
-    if quote_repair['status'] == 'unresolved':
-        audit, reaudit = await reaudit_unattested_fields(
-            audit, source_text, {'original_request': user_request, 'clarification_history': qa_history},
-            Runner.run, _parse_agent_json)
-        quote_repair['reaudit'] = reaudit
-        if reaudit['status'] == 'repaired':
-            quote_repair['status'] = 'repaired'
-    if quote_repair['status'] == 'unresolved':
-        intake_out['status'] = 'model_failure'
-        intake_out['questions'] = []
-        intake_out['reason'] = 'The request audit could not verify its extracted requirements against the supplied request.'
-        intake_out['request_obligation_audit'] = {'status': 'unresolved', 'quote_repair': quote_repair}
-        _normalize_requested_accessibility_provenance(goal, source_text)
-        return intake_out
-
-    from aso_agents.request_obligation_completion import complete_panel_obligation
-    audit, contract_completion = await complete_panel_obligation(
-        audit, source_text, {'original_request': user_request, 'clarification_history': qa_history},
-        Runner.run, _parse_agent_json,
-    )
-
-    synchronized_fields = {"target_accessibility", "target_accessibility_request_quote"}
-    count = audit.get("candidate_count")
-    per_site = audit.get('per_site_count')
-    per_site_valid = (isinstance(per_site, dict) and _quoted_request_obligation(per_site, source_text)
-                      and _coerce_positive_int(per_site.get('count'))
-                      and per_site.get('kind') in {'exact', 'minimum', 'maximum'})
-    per_site_count_valid = (_quoted_request_obligation(count, source_text)
-                            and count.get("scope") == "per_site"
-                            and _coerce_positive_int(count.get("count"))
-                            and count.get("kind") in {"exact", "minimum", "maximum"})
-    if _quoted_request_obligation(count, source_text):
-        number = _coerce_positive_int(count.get("count"))
-        scope = count.get("scope")
-        kind = count.get("kind")
-        if number and scope == "global" and kind in {"exact", "minimum", "maximum"}:
-            synchronized_fields.update({"candidate_minimum", "candidate_limit",
-                                        "candidate_limit_per_site", "min_asos_per_site"})
-            if kind != "maximum":
-                goal["candidate_minimum"] = number
-            if kind in {"exact", "maximum"}:
-                goal["candidate_limit"] = number
-            else:
-                goal.pop("candidate_limit", None)
-            if not per_site_valid:
-                goal.pop("candidate_limit_per_site", None)
-                goal.pop("min_asos_per_site", None)
-        elif number and scope == "per_site" and kind in {"exact", "minimum"}:
-            synchronized_fields.update({"candidate_limit_per_site", "min_asos_per_site"})
-            goal["min_asos_per_site"] = number
-            if kind == 'exact':
-                goal["candidate_limit_per_site"] = number
-            else:
-                goal.pop('candidate_limit_per_site', None)
-
-    if per_site_valid:
-        number = int(per_site['count'])
-        synchronized_fields.update({'candidate_limit_per_site', 'min_asos_per_site'})
-        if per_site['kind'] != 'maximum':
-            goal['min_asos_per_site'] = number
-        if per_site['kind'] != 'minimum':
-            goal['candidate_limit_per_site'] = number
-        else:
-            goal.pop('candidate_limit_per_site', None)
-
-    feature = audit.get("target_feature")
-    if _quoted_request_obligation(feature, source_text) and feature.get("applies_to_all_candidates") is True:
-        region = _normalize_target_region(feature.get("feature"))
-        if region in {"cds", "utr3", "utr5", "utrs", "translation_start"}:
-            synchronized_fields.add("target_region")
-            goal["target_region"] = region
-            for program in goal.get("design_programs") or []:
-                if isinstance(program, dict):
-                    program["target_region"] = region
-
-    window = _quoted_translation_window(audit.get("target_window"), source_text)
-    if window and goal.get("target_region") == "translation_start":
-        synchronized_fields.update({"flanks", "region_constraints", "evaluation_targets", "design_programs"})
-        goal["flanks"] = {"up": window["up"], "down": window["down"]}
-        for program in goal.get("design_programs") or []:
-            if isinstance(program, dict) and _normalize_target_region(program.get("target_region")) == "translation_start":
-                program["flanks"] = deepcopy(goal["flanks"])
-        _remove_unattested_absolute_start_windows(goal, source_text)
-        _remove_unattested_splice_windows_for_start(goal, source_text)
-
-    accessibility = audit.get("target_accessibility")
-    if _quoted_request_obligation(accessibility, source_text) and accessibility.get("required") is True:
-        goal["target_accessibility"] = True
-        goal["target_accessibility_request_quote"] = accessibility["quote"].strip()
-    else:
-        goal.pop("target_accessibility", None)
-        goal.pop("target_accessibility_request_quote", None)
-
-    diversity = audit.get("candidate_site_diversity")
-    if _quoted_request_obligation(diversity, source_text) and diversity.get("required") is True:
-        synchronized_fields.add("candidate_selection_policy")
-        if diversity.get("hard_nonoverlap") is True:
-            goal["candidate_selection_policy"] = "nonoverlapping_target_sites"
-        elif goal.get("candidate_selection_policy") != "nonoverlapping_target_sites":
-            goal["candidate_selection_policy"] = "diverse_target_sites"
-
-    spacing = audit.get("candidate_genomic_spacing")
-    if (_quoted_request_obligation(spacing, source_text)
-            and spacing.get("applies_to_all_candidates") is True
-            and type(spacing.get("minimum_gap_nt")) is int
-            and spacing["minimum_gap_nt"] >= 0):
-        synchronized_fields.update({"candidate_minimum_genomic_gap_nt", "candidate_selection_policy"})
-        goal["candidate_minimum_genomic_gap_nt"] = spacing["minimum_gap_nt"]
-        goal["candidate_selection_policy"] = "nonoverlapping_target_sites"
-
-    panel_ranking = audit.get("candidate_panel_ranking")
-    from aso_agents.role_selection import reconcile_role_obligation
-    role_ranking = reconcile_role_obligation(goal, audit.get("candidate_role_ranking"), source_text)
-    if role_ranking["status"] == "applied":
-        synchronized_fields.add("candidate_role_selection")
-        if not per_site_valid and not per_site_count_valid:
-            for field in ("candidate_limit_per_site", "min_asos_per_site", "per_site_candidate_limit"):
-                synchronized_fields.add(field)
-                goal.pop(field, None)
-        if panel_ranking is None:
-            # An independently quoted individual-role algorithm corrects an
-            # invented global aggregate without changing any role eligibility.
-            synchronized_fields.add("candidate_panel_objectives")
-            goal.pop("candidate_panel_objectives", None)
-    elif role_ranking["status"] == "unresolved":
-        intake_out["status"] = "need_clarification"
-        intake_out.setdefault("questions", []).append(
-            "Please clarify the ordered selection roles and the candidate pool, ranking and reuse rule for each role.")
-    panel_ranking_unresolved = False
-    if (_quoted_request_obligation(panel_ranking, source_text)
-            and panel_ranking.get("applies_to_all_candidates") is True
-            and panel_ranking.get("scope") == "joint_panel"):
-        from jsonschema import Draft7Validator
-        from aso_agents.goal_contract import CANONICAL_GOAL_FIELD_SCHEMAS
-        criteria = panel_ranking.get("criteria")
-        if Draft7Validator(CANONICAL_GOAL_FIELD_SCHEMAS["candidate_panel_objectives"]).is_valid(criteria):
-            synchronized_fields.add("candidate_panel_objectives")
-            goal["candidate_panel_objectives"] = deepcopy(criteria)
-        else:
-            panel_ranking_unresolved = True
-            intake_out["status"] = "need_clarification"
-            intake_out.setdefault("questions", []).append(
-                "Please clarify the panel-ranking quantities, their units, and their order of priority.")
-
-    events = []
-    for event in audit.get("conditional_exon_skip_events") or []:
-        if not _quoted_request_obligation(event, source_text):
-            continue
-        exon = _coerce_positive_int(event.get("exon_label"))
-        if exon is None:
-            continue
-        transcript_id = event.get("transcript_id")
-        events.append({"exon_label": exon,
-                       "transcript_id": str(transcript_id).strip() if transcript_id else None,
-                       "request_quote": event["quote"].strip()})
-    if events:
-        synchronized_fields.add("conditional_exon_skip_events")
-        goal["conditional_exon_skip_events"] = events
-    from aso_agents.quoted_program_obligations import apply_program_obligations
-    program_obligations = apply_program_obligations(goal, audit, source_text)
-    if program_obligations['status'] == 'applied':
-        synchronized_fields.add('design_programs')
-    elif program_obligations['status'] == 'unresolved':
-        intake_out['status'] = 'need_clarification'
-        intake_out['questions'] = [
-            'Please identify which design program or transcript set each requested count or binding constraint applies to.'
-        ]
-    _normalize_design_programs_in_goal(goal)
-    if "design_programs" in intake_out and "design_programs" in goal:
-        intake_out["design_programs"] = deepcopy(goal["design_programs"])
-    for field in synchronized_fields:
-        if field in goal:
-            intake_out[field] = deepcopy(goal[field])
-        else:
-            intake_out.pop(field, None)
-    envelope = intake_out.get("request_envelope")
-    tasks = envelope.get("tasks") if isinstance(envelope, dict) else None
-    design_tasks = [task for task in tasks or [] if isinstance(task, dict)
-                    and str(task.get("task_type") or "").strip().lower() == "design_new_asos"]
-    if len(design_tasks) == 1:
-        task = design_tasks[0]
-        context = task.get("context") if isinstance(task.get("context"), dict) else None
-        containers = [envelope, envelope.get("default_context"), task, context]
-        # Every same-task embedded goal can later supply missing fields. Apply
-        # audited removals there too so a stale copy cannot restore a constraint.
-        containers += [container.get("structured_goal") for container in containers
-                       if isinstance(container, dict)]
-        for container in containers:
-            if not isinstance(container, dict):
-                continue
-            for field in synchronized_fields:
-                if field in goal:
-                    container[field] = deepcopy(goal[field])
-                else:
-                    container.pop(field, None)
-            if "target_region" in synchronized_fields and goal.get("target_region") in {"cds", "utr3", "utr5", "utrs", "translation_start"}:
-                for program in container.get("design_programs") or []:
-                    if isinstance(program, dict):
-                        program["target_region"] = goal["target_region"]
-            _normalize_design_programs_in_goal(container)
-    intake_out["request_obligation_audit"] = {
-        "status": "unresolved" if (program_obligations['status'] == 'unresolved' or panel_ranking_unresolved
-                                   or role_ranking['status'] == 'unresolved') else "accepted",
-        "candidate_count": count if _quoted_request_obligation(count, source_text) else None,
-        "per_site_count": per_site if per_site_valid else None,
-        "candidate_site_diversity": diversity if _quoted_request_obligation(diversity, source_text) else None,
-        "candidate_genomic_spacing": spacing if _quoted_request_obligation(spacing, source_text) else None,
-        "candidate_panel_ranking": panel_ranking if _quoted_request_obligation(panel_ranking, source_text) else None,
-        "candidate_role_ranking": role_ranking,
-        "target_feature": feature if _quoted_request_obligation(feature, source_text) else None,
-        "target_window": window,
-        "target_accessibility": accessibility if _quoted_request_obligation(accessibility, source_text) else None,
-        "conditional_exon_skip_events": events,
-        "program_obligations": program_obligations,
-        **({"delegated_site_choice": delegation} if delegation else {}),
-        "quote_repair": quote_repair,
-        "contract_completion": contract_completion,
-    }
-    return intake_out
-
-
-def _coerce_positive_int(value: Any) -> Optional[int]:
-    """Best-effort conversion of mixed inputs (e.g., '15 nt') into a positive integer."""
-    if value is None or isinstance(value, bool):
-        return None
-    if isinstance(value, (int, float)):
-        try:
-            num = int(round(float(value)))
-        except Exception:
-            return None
-        return num if num > 0 else None
-    text = str(value).strip()
-    if not text:
-        return None
-    digits: List[str] = []
-    for ch in text:
-        if ch.isdigit():
-            digits.append(ch)
-        elif digits:
-            break
-    if not digits:
-        return None
-    candidate = int("".join(digits))
-    return candidate if candidate > 0 else None
 
 
 def _normalize_exon_label_collection(value: Any) -> List[int]:
@@ -3836,7 +380,7 @@ def _dedupe_region_rows(rows: Any) -> List[List[Any]]:
 def _canonicalize_overlap_keys(request: Dict[str, Any]) -> Optional[str]:
     if not isinstance(request, dict):
         return None
-    overlap_requirement = _normalize_aso_overlap_requirement(
+    overlap_requirement = overlap_rules._normalize_aso_overlap_requirement(
         request.get("aso_overlap_requirement")
         or request.get("overlap_requirement")
         or request.get("tile_overlap_requirement")
@@ -4327,7 +871,7 @@ def _normalize_region_constraints(
         operator = normalize_constraint_operator(entry.get("operator") or entry.get("region_operator"))
         if operator:
             norm["operator"] = operator
-        overlap_requirement = _normalize_aso_overlap_requirement(
+        overlap_requirement = overlap_rules._normalize_aso_overlap_requirement(
             entry.get("aso_overlap_requirement")
             or entry.get("overlap_requirement")
             or entry.get("tile_overlap_requirement")
@@ -4608,7 +1152,7 @@ def _normalize_region_constraints_in_goal(structured_goal: Optional[Dict[str, An
         if isinstance(structured_goal.get("binding_site_constraints"), dict)
         else {}
     )
-    default_overlap_requirement = _normalize_aso_overlap_requirement(
+    default_overlap_requirement = overlap_rules._normalize_aso_overlap_requirement(
         structured_goal.get("aso_overlap_requirement")
         or structured_goal.get("overlap_requirement")
         or structured_goal.get("tile_overlap_requirement")
@@ -4659,7 +1203,7 @@ def _normalize_region_constraints_in_goal(structured_goal: Optional[Dict[str, An
             if not isinstance(entry, dict):
                 continue
             patched = dict(entry)
-            if not _normalize_aso_overlap_requirement(patched.get("aso_overlap_requirement")):
+            if not overlap_rules._normalize_aso_overlap_requirement(patched.get("aso_overlap_requirement")):
                 patched["aso_overlap_requirement"] = default_overlap_requirement
             entry_min_overlap = _coerce_positive_int(
                 patched.get("minimum_overlap_bp")
@@ -4694,7 +1238,7 @@ def _normalize_region_constraints_in_goal(structured_goal: Optional[Dict[str, An
             program_constraints = [
                 entry for entry in program_constraints if not _empty_explicit_placeholder(entry)
             ]
-        program_overlap_requirement = _normalize_aso_overlap_requirement(
+        program_overlap_requirement = overlap_rules._normalize_aso_overlap_requirement(
             program.get("aso_overlap_requirement")
             or program.get("overlap_requirement")
             or program.get("tile_overlap_requirement")
@@ -4715,7 +1259,7 @@ def _normalize_region_constraints_in_goal(structured_goal: Optional[Dict[str, An
                 if not isinstance(entry, dict):
                     continue
                 patched = dict(entry)
-                if not _normalize_aso_overlap_requirement(patched.get("aso_overlap_requirement")):
+                if not overlap_rules._normalize_aso_overlap_requirement(patched.get("aso_overlap_requirement")):
                     patched["aso_overlap_requirement"] = program_overlap_requirement
                 entry_min_overlap = _coerce_positive_int(
                     patched.get("minimum_overlap_bp")
@@ -5671,7 +2215,7 @@ def _confidence_requires_confirmation(confidence: Optional[str]) -> bool:
     normalized = str(confidence).strip().lower()
     if not normalized:
         return True
-    return normalized in LOW_CONFIDENCE_LEVELS
+    return normalized in program_rules.LOW_CONFIDENCE_LEVELS
 
 
 def _transcript_match_requires_confirmation(
@@ -5689,19 +2233,6 @@ def _transcript_match_requires_confirmation(
                              "llm_web_search", "fallback", "override"}:
         return True
     return _confidence_requires_confirmation(confidence)
-
-
-def _prompt_yes_no(question: str, default: bool = True) -> bool:
-    suffix = " [Y/n]: " if default else " [y/N]: "
-    while True:
-        response = input(question + suffix).strip().lower()
-        if not response:
-            return default
-        if response in {"y", "yes"}:
-            return True
-        if response in {"n", "no"}:
-            return False
-        print("Please answer with 'y' or 'n'.")
 
 
 _ENSEMBL_GENE_RE = re.compile(r"^ENS[A-Z]*G\d+(?:\.\d+)?$", re.IGNORECASE)
@@ -5869,1659 +2400,6 @@ def _resolve_gene_id(
     return selected_gene_id
 
 
-async def run_goal_intake_flow(
-    user_request: str,
-    max_followups: int = 8,
-    allow_clarifications: bool = True,
-) -> Tuple[Dict[str, Any], List[Dict[str, str]]]:
-    """Execute goal intake with clarifications. Returns final payload and Q/A history."""
-
-    intake_out = await _run_goal_intake_agent_once(user_request)
-
-    qa_history: List[Dict[str, str]] = []
-    asked_norm_set = set()
-
-    if not allow_clarifications:
-        if intake_out.get("status") == "need_clarification":
-            raw_questions = intake_out.get("questions", []) or []
-            if not isinstance(raw_questions, list):
-                raw_questions = [str(raw_questions)]
-            followup_prompt = _build_completion_prompt(user_request, qa_history, raw_questions)
-            intake_out = await _run_goal_intake_agent_once(followup_prompt)
-            if intake_out.get("status") == "need_clarification":
-                print("[warn] Intake still needs clarification; proceeding with partial results.")
-        return await _audit_request_obligations(intake_out, user_request, qa_history), qa_history
-
-    for _ in range(max_followups):
-        if intake_out.get("status") != "need_clarification":
-            break
-
-        raw_questions = intake_out.get("questions", []) or []
-        if not isinstance(raw_questions, list):
-            raw_questions = [str(raw_questions)]
-
-        new_questions: List[str] = []
-        for q in raw_questions:
-            q_str = q if isinstance(q, str) else str(q)
-            q_norm = q_str.strip().lower()
-            if q_norm and q_norm not in asked_norm_set:
-                asked_norm_set.add(q_norm)
-                new_questions.append(q_str)
-
-        if not new_questions:
-            break
-
-        defaulted_answers, new_questions = _partition_defaultable_goal_intake_questions(
-            new_questions,
-            user_request,
-        )
-        if defaulted_answers:
-            qa_history.extend(defaulted_answers)
-            if not new_questions:
-                followup_prompt = _build_followup_prompt(user_request, qa_history)
-                intake_out = await _run_goal_intake_agent_once(followup_prompt)
-                continue
-
-        answers = await _prompt_user_for_answers(new_questions)
-        for question, answer in zip(new_questions, answers):
-            qa_history.append({"question": question, "answer": answer})
-
-        followup_prompt = _build_followup_prompt(user_request, qa_history)
-        intake_out = await _run_goal_intake_agent_once(followup_prompt)
-
-    return await _audit_request_obligations(intake_out, user_request, qa_history), qa_history
-
-
-async def run_goal_intake_step(
-    user_request: str,
-    qa_history: Optional[List[Dict[str, str]]] = None,
-) -> Dict[str, Any]:
-    """Run a single intake step using optional clarification history."""
-    qa_history = qa_history or []
-    if qa_history:
-        prompt = _build_followup_prompt(user_request, qa_history)
-    else:
-        prompt = user_request
-    intake_out = await _run_goal_intake_agent_once(prompt)
-    if intake_out.get("status") == "need_clarification":
-        open_questions = intake_out.get("questions", []) or []
-        if not isinstance(open_questions, list):
-            open_questions = [str(open_questions)]
-        defaulted_answers, unresolved_questions = _partition_defaultable_goal_intake_questions(
-            [str(question) for question in open_questions],
-            user_request,
-        )
-        if defaulted_answers:
-            qa_history = qa_history + defaulted_answers
-            followup_prompt = _build_followup_prompt(user_request, qa_history)
-            intake_out = await _run_goal_intake_agent_once(followup_prompt)
-            if unresolved_questions and intake_out.get("status") == "ready":
-                return await _audit_request_obligations(intake_out, user_request, qa_history)
-    if qa_history and intake_out.get("status") == "need_clarification":
-        open_questions = intake_out.get("questions", []) or []
-        if not isinstance(open_questions, list):
-            open_questions = [str(open_questions)]
-        completion_prompt = _build_completion_prompt(user_request, qa_history, open_questions)
-        completion_out = await _run_goal_intake_agent_once(completion_prompt)
-        if completion_out.get("status") == "ready":
-            intake_out = completion_out
-    return await _audit_request_obligations(intake_out, user_request, qa_history)
-
-
-def _make_run_dir(structured_goal: Optional[Dict[str, Any]]) -> str:
-    gene = None
-    if isinstance(structured_goal, dict):
-        gene = structured_goal.get("gene_symbol") or structured_goal.get("gene_id")
-    safe_gene = re.sub(r"[^A-Za-z0-9]+", "_", str(gene or "").strip()).strip("_").upper() or "GOAL"
-    run_id = f"goal_{int(time.time())}_{safe_gene}"
-    from aso_agents.paths import runs_root
-    run_dir = str(runs_root() / run_id)
-    os.makedirs(run_dir, exist_ok=True)
-    return run_dir
-
-
-def _write_steric_bed(rows: List[List[Any]], run_dir: str) -> Optional[str]:
-    if not rows:
-        return None
-    bed_path = canonical_run_path(run_dir, "steric_regions.bed")
-    try:
-        ensure_run_parent(bed_path)
-        with open(bed_path, "w", encoding="utf-8") as handle:
-            for row in rows:
-                handle.write("\t".join(map(str, row)) + "\n")
-        print(f"[info] Steric BED written to {bed_path}")
-        return bed_path
-    except Exception as exc:
-        print(f"[warn] Failed to write steric BED: {exc}")
-        return None
-
-
-def _persist_outputs(
-    run_dir: str,
-    user_request: str,
-    final_payload: Dict[str, Any],
-    qa_history: List[Dict[str, str]],
-) -> None:
-    def _normalize_embedded_goal(container: Any, key: str = "structured_goal") -> None:
-        if not isinstance(container, dict):
-            return
-        embedded = container.get(key)
-        if not isinstance(embedded, dict) or not embedded:
-            return
-        try:
-            normalized_goal = apply_parameter_constraints_to_goal(deepcopy(embedded), user_request)
-            _normalize_requested_accessibility_provenance(normalized_goal, user_request)
-            _normalize_region_constraints_in_goal(normalized_goal)
-            from aso_agents.curated_exon_nomenclature import annotate_goal_exon_nomenclature
-            annotate_goal_exon_nomenclature(normalized_goal)
-            container[key] = normalized_goal
-        except Exception:
-            pass
-
-    def _normalize_envelope(envelope: Any) -> None:
-        if not isinstance(envelope, dict):
-            return
-        _normalize_embedded_goal(envelope)
-        default_context = envelope.get("default_context")
-        if isinstance(default_context, dict):
-            _normalize_embedded_goal(default_context)
-        task_context = envelope.get("task_context")
-        if isinstance(task_context, dict):
-            _normalize_embedded_goal(task_context)
-        tasks = envelope.get("tasks")
-        if isinstance(tasks, list):
-            for task in tasks:
-                if not isinstance(task, dict):
-                    continue
-                _normalize_embedded_goal(task)
-                context = task.get("context")
-                if isinstance(context, dict):
-                    _normalize_embedded_goal(context)
-        _normalize_envelope_design_programs(envelope)
-
-    if isinstance(final_payload, dict) and isinstance(final_payload.get("structured_goal"), dict):
-        try:
-            normalized_goal = apply_parameter_constraints_to_goal(
-                deepcopy(final_payload.get("structured_goal") or {}),
-                user_request,
-            )
-            _normalize_requested_accessibility_provenance(normalized_goal, user_request)
-            _normalize_region_constraints_in_goal(normalized_goal)
-            final_payload["structured_goal"] = normalized_goal
-        except Exception as exc:
-            print(f"[warn] Parameter constraint normalization before persistence failed: {exc}")
-    if isinstance(final_payload, dict):
-        _normalize_envelope(final_payload.get("request_envelope"))
-        structured_goal = final_payload.get("structured_goal") if isinstance(final_payload.get("structured_goal"), dict) else {}
-        envelope = final_payload.get("request_envelope") if isinstance(final_payload.get("request_envelope"), dict) else {}
-        task_goal: Dict[str, Any] = {}
-        tasks = envelope.get("tasks") if isinstance(envelope.get("tasks"), list) else []
-        if len(tasks) == 1 and isinstance(tasks[0], dict):
-            task_context = tasks[0].get("context") if isinstance(tasks[0].get("context"), dict) else {}
-            if isinstance(task_context.get("structured_goal"), dict):
-                task_goal = task_context.get("structured_goal") or {}
-        if isinstance(structured_goal, dict) and task_goal:
-            promoted = False
-            for field in (
-                "region_constraints",
-                "aso_overlap_requirement",
-                "minimum_overlap_bp",
-                "target_region",
-                "intent",
-            ):
-                if structured_goal.get(field) in (None, "", [], {}) and task_goal.get(field) not in (None, "", [], {}):
-                    structured_goal[field] = deepcopy(task_goal.get(field))
-                    promoted = True
-            if promoted:
-                try:
-                    normalized_goal = apply_parameter_constraints_to_goal(structured_goal, user_request)
-                    _normalize_region_constraints_in_goal(normalized_goal)
-                    final_payload["structured_goal"] = normalized_goal
-                except Exception:
-                    final_payload["structured_goal"] = structured_goal
-
-    if isinstance(final_payload.get('structured_goal'), dict):
-        from aso_agents.curated_exon_nomenclature import annotate_goal_exon_nomenclature
-        annotate_goal_exon_nomenclature(final_payload['structured_goal'])
-
-    request_path = str(canonical_run_path(run_dir, "request.txt"))
-    with open(request_path, "w", encoding="utf-8") as handle:
-        handle.write(user_request.strip() + "\n")
-
-    artifact = {
-        "request": user_request,
-        "final_payload": final_payload,
-        "qa_history": qa_history,
-    }
-    artifact_path = canonical_run_path(run_dir, "goal_intake.json")
-    ensure_run_parent(artifact_path)
-    with open(artifact_path, "w", encoding="utf-8") as handle:
-        json.dump(artifact, handle, ensure_ascii=False, indent=2)
-
-    structured_goal = final_payload.get("structured_goal") if isinstance(final_payload, dict) else None
-    if isinstance(structured_goal, dict):
-        structured_path = canonical_run_path(run_dir, "structured_goal.json")
-        ensure_run_parent(structured_path)
-        with open(structured_path, "w", encoding="utf-8") as handle:
-            json.dump(structured_goal, handle, ensure_ascii=False, indent=2)
-    write_layout_manifest(run_dir)
-
-
-def _auto_export_genbank(run_dir: str) -> Optional[Path]:
-    run_path = Path(run_dir)
-    structured_path = resolve_run_path(run_path, "structured_goal.json")
-    summary_path = resolve_run_path(run_path, "strategy_router_summary.json")
-    generated_path = resolve_run_path(run_path, "generated_aso_set.json")
-
-    if not structured_path.exists():
-        return None
-    if not summary_path.exists() and not generated_path.exists():
-        print("[info] Skipping GenBank export; neither routed nor generated ASO candidates were found.")
-        return None
-    if not _export_asos_to_genbank:
-        detail = ""
-        if _GENBANK_EXPORT_IMPORT_ERROR is not None:
-            detail = f": {type(_GENBANK_EXPORT_IMPORT_ERROR).__name__}: {_GENBANK_EXPORT_IMPORT_ERROR}"
-        print(f"[warn] GenBank export skipped; exporter import failed{detail}")
-        return None
-
-    output_path = canonical_run_path(run_path, "snapgene", "aso_export.gb")
-    try:
-        result = _export_asos_to_genbank(run_path, output_path)
-    except FileNotFoundError as exc:
-        print(f"[warn] GenBank export skipped: {exc}")
-        return None
-    except Exception as exc:
-        print(f"[warn] GenBank export failed: {exc}")
-        return None
-
-    print(f"[info] GenBank export saved to {result}")
-    return result
-
-
-def _safe_int(value: Any) -> Optional[int]:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
-
-
-def _safe_float(value: Any) -> Optional[float]:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
-
-
-def _normalize_strand(value: Any) -> Optional[str]:
-    if value in {"+", "-"}:
-        return value
-    if value == 1:
-        return "+"
-    if value == -1:
-        return "-"
-    return None
-
-
-def _parse_site_label(label: Optional[str]) -> Tuple[Optional[str], Optional[int]]:
-    if not label:
-        return None, None
-    match = re.match(r"(?P<kind>[A-Za-z_]+)@(?P<pos>\d+)", label)
-    if match:
-        return match.group("kind"), int(match.group("pos"))
-    match = re.match(r"(?P<kind>[A-Za-z_]+)(?P<pos>\d+)", label)
-    if match:
-        return match.group("kind"), int(match.group("pos"))
-    return None, None
-
-
-def _load_json_path(path: Path) -> Optional[Dict[str, Any]]:
-    try:
-        with path.open("r", encoding="utf-8") as handle:
-            data = json.load(handle)
-    except Exception:
-        return None
-    return data if isinstance(data, dict) else None
-
-
-def _normalize_safeguards(safeguards: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    normalized: List[Dict[str, Any]] = []
-    seen: Set[str] = set()
-    for guard in safeguards or []:
-        if not isinstance(guard, dict):
-            continue
-        label = guard.get("label")
-        if not label or label in seen:
-            continue
-        if guard.get("max_increase") is not None:
-            direction = "increase"
-        elif guard.get("max_decrease") is not None:
-            direction = "decrease"
-        else:
-            direction = "neutral"
-        normalized.append(
-            {
-                "label": label,
-                "direction": direction,
-                "max_abs_delta": guard.get("max_abs_delta"),
-                "max_increase": guard.get("max_increase"),
-                "max_decrease": guard.get("max_decrease"),
-                "note": guard.get("note"),
-            }
-        )
-        seen.add(label)
-    return normalized
-
-
-def _compute_mean_splice_delta(aso: Dict[str, Any]) -> Optional[float]:
-    """Compute mean of delta_deletion and delta_replacement for an ASO.
-
-    Returns None if neither value is available. Returns the single value
-    if only one is available. Returns the mean if both are available.
-    """
-    del_val = aso.get("selected_delta_deletion")
-    rep_val = aso.get("selected_delta_replacement")
-
-    # Try to parse as floats
-    del_float: Optional[float] = None
-    rep_float: Optional[float] = None
-
-    if del_val is not None:
-        if isinstance(del_val, (int, float)):
-            del_float = float(del_val)
-        elif isinstance(del_val, str):
-            try:
-                del_float = float(del_val)
-            except (ValueError, TypeError):
-                pass
-
-    if rep_val is not None:
-        if isinstance(rep_val, (int, float)):
-            rep_float = float(rep_val)
-        elif isinstance(rep_val, str):
-            try:
-                rep_float = float(rep_val)
-            except (ValueError, TypeError):
-                pass
-
-    if del_float is not None and not math.isfinite(del_float):
-        del_float = None
-    if rep_float is not None and not math.isfinite(rep_float):
-        rep_float = None
-    if del_float is None and rep_float is None:
-        return None
-    if del_float is None:
-        return rep_float
-    if rep_float is None:
-        return del_float
-    return (del_float + rep_float) / 2
-
-
-def _route_goal_primary_labels(goal: Dict[str, Any]) -> List[str]:
-    labels: List[str] = []
-    primary_targets = goal.get("primary_targets") if isinstance(goal, dict) else None
-    if not isinstance(primary_targets, list):
-        return labels
-    for item in primary_targets:
-        if isinstance(item, str):
-            label = item.strip()
-        elif isinstance(item, dict):
-            label = str(item.get("label") or item.get("site_label") or "").strip()
-        else:
-            label = ""
-        if label and label not in labels:
-            labels.append(label)
-    return labels
-
-
-def _compact_route_goal_for_html(goal: Any) -> Optional[Dict[str, Any]]:
-    from aso_agents.route_attribution import decision_label
-    from aso_agents.route_measurements import route_report_fields
-    if not isinstance(goal, dict):
-        return None
-    compact = route_report_fields(goal, include_details=False)
-    if decision_label(goal):
-        compact["decision_label"] = decision_label(goal)
-    primary_labels = _route_goal_primary_labels(goal)
-    if primary_labels:
-        compact["primary_targets"] = primary_labels
-    count_value = _safe_int(goal.get("count"))
-    if count_value is not None:
-        compact["status"] = "no_candidates_found" if count_value <= 0 else "candidates_found"
-        if count_value <= 0 and not compact.get("warning"):
-            compact["warning"] = "No ASO candidates met the routing threshold for this route."
-    return compact
-
-
-def _compact_strategy_routing_for_html(strategy_routing: Any) -> Dict[str, Any]:
-    from aso_agents.route_attribution import COUNT_FIELDS
-    if not isinstance(strategy_routing, dict):
-        return {}
-    compact: Dict[str, Any] = {}
-    from aso_agents.ranking_contracts import scoped_strategy_routing_plan
-    planner_plan = scoped_strategy_routing_plan(strategy_routing.get("planner_plan"))
-    if isinstance(planner_plan, dict):
-        compact_plan = {
-            key: planner_plan.get(key)
-            for key in ("plan_summary", "job_count", "goal_count", "max_steps")
-            if planner_plan.get(key) not in (None, "", [], {})
-        }
-        ranking = planner_plan.get("ranking")
-        if isinstance(ranking, dict):
-            compact_ranking = {
-                key: ranking.get(key)
-                for key in ("mode", "model", "summary", "candidate_count", "scope", "job_rankings", *COUNT_FIELDS)
-                if ranking.get(key) not in (None, "", [], {})
-            }
-            if compact_ranking:
-                compact_plan["ranking"] = compact_ranking
-        if compact_plan:
-            compact["planner_plan"] = compact_plan
-    goals = strategy_routing.get("goals")
-    if isinstance(goals, list):
-        compact_goals = [
-            goal_payload
-            for goal_payload in (_compact_route_goal_for_html(goal) for goal in goals[:120])
-            if isinstance(goal_payload, dict)
-        ]
-        if compact_goals:
-            compact["goals"] = compact_goals
-            compact["goal_count"] = len(compact_goals)
-    output_dir = str(strategy_routing.get("output_dir") or "").strip()
-    if output_dir:
-        compact["output_dir"] = output_dir
-    meta = strategy_routing.get("meta")
-    if isinstance(meta, dict):
-        compact_meta = {
-            key: meta.get(key)
-            for key in ("llm_ranked_routes", "ranking_model", "job_count", "ranking_mode", *COUNT_FIELDS)
-            if meta.get(key) not in (None, "", [], {})
-        }
-        if compact_meta:
-            compact["meta"] = compact_meta
-    return compact
-
-
-def _reported_candidate_intervals(
-    row: Dict[str, Any], *, output_space: str,
-) -> List[Tuple[str, int, int]]:
-    """Keep recorded alignment blocks and original source-reference labels."""
-    if output_space == "cdna":
-        reference = row.get("Chrom") if row.get("Chrom") is not None else row.get("chrom")
-        reference = str(reference or "").strip()
-        if not reference:
-            return []
-        # The overlap engine normalizes chromosome aliases. A report must not
-        # turn a transcript/sequence identifier into an invented chromosome.
-        return [(reference, start, end) for _, start, end in
-                _tile_row_overlap_intervals(row, output_space="cdna")]
-    segments = row.get("Genomic_segments")
-    if isinstance(segments, list):
-        segments = json.dumps(segments)
-    if segments:
-        recorded = _tile_row_overlap_intervals(
-            {"Genomic_segments": segments}, output_space="genomic")
-        if recorded:
-            # Do not fill introns with a separately recorded bounding span.
-            return recorded
-    return _tile_row_overlap_intervals(row, output_space="genomic")
-
-
-def _collect_route_data(run_dir: str) -> Dict[str, Dict[str, Any]]:
-    route_paths: List[Path] = []
-    seen_paths: Set[str] = set()
-
-    def _add_route_path(path: Path) -> None:
-        key = str(path.expanduser())
-        if key in seen_paths or not path.exists() or not path.is_file():
-            return
-        seen_paths.add(key)
-        route_paths.append(path)
-
-    top_routes_dir = resolve_run_path(run_dir, "strategy_routes")
-    if top_routes_dir.exists():
-        for route_path in sorted(top_routes_dir.glob("*.route.json")):
-            _add_route_path(route_path)
-
-    steric_jobs_dir = resolve_run_path(run_dir, "steric_jobs")
-    if steric_jobs_dir.exists():
-        for job_dir in sorted(steric_jobs_dir.iterdir()):
-            if not job_dir.is_dir():
-                continue
-            for route_path in sorted((job_dir / "strategy_routes").glob("*.route.json")):
-                _add_route_path(route_path)
-
-    summary_path = resolve_run_path(run_dir, "strategy_router_summary.json")
-    summary_payload = _load_json_path(summary_path) if summary_path.exists() else None
-    route_goal_details: Dict[str, Dict[str, Any]] = {}
-    if isinstance(summary_payload, dict):
-        for goal in summary_payload.get("goals") or []:
-            if not isinstance(goal, dict):
-                continue
-            output_path = str(goal.get("output_path") or "").strip()
-            if output_path:
-                _add_route_path(Path(output_path))
-            compact_goal = _compact_route_goal_for_html(goal)
-            if not isinstance(compact_goal, dict):
-                continue
-            rank_value = _safe_int(compact_goal.get("rank"))
-            for label in _route_goal_primary_labels(goal):
-                existing = route_goal_details.get(label)
-                existing_rank = _safe_int(existing.get("route_rank")) if isinstance(existing, dict) else None
-                if existing_rank is not None and rank_value is not None and existing_rank <= rank_value:
-                    continue
-                route_goal_details[label] = {
-                    "route_rank": rank_value,
-                    "route_goal_label": compact_goal.get("goal_label"),
-                    "route_rationale": compact_goal.get("rationale"),
-                    "route_confidence": compact_goal.get("ranking_confidence"),
-                    "route_candidate_count": compact_goal.get("count"),
-                    "route_threshold_used": compact_goal.get("threshold_used"),
-                }
-
-    if not route_paths:
-        return {
-            label: {"direction": None, "safeguards": [], "asos": [], **details}
-            for label, details in route_goal_details.items()
-        }
-
-    route_data: Dict[str, Dict[str, Any]] = {}
-    for route_path in sorted(route_paths):
-        data = _load_json_path(route_path)
-        if not data:
-            continue
-
-        primary_targets = data.get("primary_targets") or []
-        route_target_labels: List[str] = []
-        for target in primary_targets:
-            if not isinstance(target, dict):
-                continue
-            label = target.get("label")
-            if not label:
-                continue
-            route_target_labels.append(label)
-            entry = route_data.setdefault(label, {"direction": None, "safeguards": [], "asos": []})
-            if not entry.get("direction"):
-                entry["direction"] = target.get("direction")
-
-        safeguards = _normalize_safeguards(data.get("safeguards") or [])
-        if safeguards:
-            for label in route_target_labels:
-                entry = route_data.setdefault(label, {"direction": None, "safeguards": [], "asos": []})
-                existing = {guard["label"] for guard in entry["safeguards"]}
-                for guard in safeguards:
-                    if guard["label"] not in existing:
-                        entry["safeguards"].append(guard)
-                        existing.add(guard["label"])
-
-        rows = data.get("rows") or []
-        for row in rows:
-            if not isinstance(row, dict):
-                continue
-            label = row.get("selected_label") or row.get("shared_context_label")
-            if not label:
-                continue
-            entry = route_data.setdefault(label, {"direction": None, "safeguards": [], "asos": []})
-            if not entry.get("direction"):
-                entry["direction"] = row.get("selected_direction")
-            passed = _parse_bool(row.get("safeguards_passed"))
-            if passed is False:
-                continue
-            aso = {
-                "sequence": row.get("Sequence"),
-                **generated_sequence_fields(row),
-                **report_recommendation_fields(row),
-                "chrom": row.get("Chrom") or row.get("chrom"),
-                "binding_intervals_bed0_half_open": _reported_candidate_intervals(row, output_space="genomic"),
-                "source_intervals_bed0_half_open": _reported_candidate_intervals(row, output_space="cdna"),
-                "off_target_exact_count_unit": exact_count_unit(row),
-                "start": _safe_int(row.get("Start")),
-                "end": _safe_int(row.get("End")),
-                "strand": row.get("Strand"),
-                "score": _safe_float(row.get("Score")),
-                "gc": _safe_float(row.get("GC")),
-                "times_mapped": _safe_int(row.get("Times_mapped")),
-                "repeat_risk_class": row.get("repeat_risk_class"),
-                "repeat_splice_eval_status": row.get("repeat_splice_eval_status"),
-                "repeat_max_abs_delta": _safe_float(row.get("repeat_max_abs_delta")),
-                "repeat_hit_count_exact": _safe_int(row.get("repeat_hit_count_exact")),
-                "repeat_hit_count_same_transcript": _safe_int(row.get("repeat_hit_count_same_transcript")),
-                "repeat_hit_count_same_gene": _safe_int(row.get("repeat_hit_count_same_gene")),
-                "repeat_hit_loci": row.get("repeat_hit_loci"),
-                "repeat_high_risk_sites": row.get("repeat_high_risk_sites"),
-                "repeat_risk_reason": row.get("repeat_risk_reason"),
-                "off_target_genes": row.get("Off_target_genes"),
-                "off_target_ratio": _safe_float(row.get("Off_target_expression_ratio")),
-                "off_target_exact_count": _safe_int(row.get("Off_target_exact_count")),
-                "off_target_1mm_count": _safe_int(row.get("Off_target_1mm_count")),
-                "off_target_2mm_count": _safe_int(row.get("Off_target_2mm_count")),
-                "off_target_3mm_count": _safe_int(row.get("Off_target_3mm_count")),
-                "off_target_expression_weighted_risk": _safe_float(row.get("Off_target_expression_weighted_risk")),
-                "selected_delta_deletion": row.get("selected_delta_deletion"),
-                "selected_delta_replacement": row.get("selected_delta_replacement"),
-                "chemistry_idt": row.get("IDT"),
-                "chemistry_synthesis": row.get("Synthesis"),
-            }
-            aso["mean_splice_delta"] = _compute_mean_splice_delta(aso)
-            entry["asos"].append(aso)
-
-    for entry in route_data.values():
-        entry["asos"].sort(
-            key=lambda item: recommendation_sort_key(item, entry.get("direction")), reverse=True)
-        entry["asos"] = entry["asos"][:12]
-    for label, details in route_goal_details.items():
-        entry = route_data.setdefault(label, {"direction": None, "safeguards": [], "asos": []})
-        for key, value in details.items():
-            if value not in (None, "", [], {}):
-                entry[key] = value
-    return route_data
-
-
-def _load_ranked_asos_csv(csv_path: Path) -> List[Dict[str, Any]]:
-    rows: List[Dict[str, Any]] = []
-    try:
-        with csv_path.open("r", encoding="utf-8") as handle:
-            reader = csv.DictReader(handle)
-            for row in reader:
-                start = _safe_int(
-                    row.get("Start")
-                    or row.get("start")
-                    or row.get("start_bp")
-                    or row.get("Genomic_span_start")
-                    or row.get("Genomic_start")
-                )
-                end = _safe_int(
-                    row.get("End")
-                    or row.get("end")
-                    or row.get("end_bp")
-                    or row.get("Genomic_span_end")
-                    or row.get("Genomic_end")
-                )
-                if start is None or end is None:
-                    continue
-                if start > end:
-                    start, end = end, start
-                aso = {
-                    "sequence": row.get("Sequence") or row.get("sequence"),
-                    **generated_sequence_fields(row),
-                    **report_recommendation_fields(row),
-                    "chrom": row.get("Chrom") or row.get("chrom"),
-                    "binding_intervals_bed0_half_open": _reported_candidate_intervals(row, output_space="genomic"),
-                    "source_intervals_bed0_half_open": _reported_candidate_intervals(row, output_space="cdna"),
-                    "off_target_exact_count_unit": exact_count_unit(row),
-                    "start": start,
-                    "end": end,
-                    "strand": row.get("Strand") or row.get("strand"),
-                    "score": _safe_float(
-                        row.get("Score")
-                        or row.get("score")
-                        or row.get("tile_score")
-                        or row.get("isoform_uniqueness_score")
-                    ),
-                    "gc": _safe_float(row.get("GC") or row.get("gc_fraction")),
-                    "times_mapped": _safe_int(row.get("Times_mapped") or row.get("times_mapped")),
-                    "repeat_risk_class": row.get("repeat_risk_class"),
-                    "repeat_splice_eval_status": row.get("repeat_splice_eval_status"),
-                    "repeat_max_abs_delta": _safe_float(row.get("repeat_max_abs_delta")),
-                    "repeat_hit_count_exact": _safe_int(row.get("repeat_hit_count_exact")),
-                    "repeat_hit_count_same_transcript": _safe_int(row.get("repeat_hit_count_same_transcript")),
-                    "repeat_hit_count_same_gene": _safe_int(row.get("repeat_hit_count_same_gene")),
-                    "repeat_hit_loci": row.get("repeat_hit_loci"),
-                    "repeat_high_risk_sites": row.get("repeat_high_risk_sites"),
-                    "repeat_risk_reason": row.get("repeat_risk_reason"),
-                    "off_target_genes": row.get("Off_target_genes") or row.get("off_target_genes"),
-                    "off_target_ratio": _safe_float(row.get("Off_target_expression_ratio")),
-                    "off_target_exact_count": _safe_int(row.get("Off_target_exact_count") or row.get("off_target_exact_count")),
-                    "off_target_1mm_count": _safe_int(row.get("Off_target_1mm_count") or row.get("off_target_1mm_count")),
-                    "off_target_2mm_count": _safe_int(row.get("Off_target_2mm_count") or row.get("off_target_2mm_count")),
-                    "off_target_3mm_count": _safe_int(row.get("Off_target_3mm_count") or row.get("off_target_3mm_count")),
-                    "off_target_expression_weighted_risk": _safe_float(
-                        row.get("Off_target_expression_weighted_risk") or row.get("off_target_expression_weighted_risk")
-                    ),
-                    "selected_delta_deletion": (
-                        row.get("selected_delta_deletion")
-                        or row.get("primary_delta_deletion")
-                        or row.get("delta_deletion")
-                    ),
-                    "selected_delta_replacement": (
-                        row.get("selected_delta_replacement")
-                        or row.get("primary_delta_replacement")
-                        or row.get("delta_replacement")
-                    ),
-                    "chemistry_idt": row.get("IDT") or row.get("chemistry_idt"),
-                    "chemistry_synthesis": row.get("Synthesis") or row.get("chemistry_synthesis"),
-                }
-                aso["mean_splice_delta"] = _compute_mean_splice_delta(aso)
-                rows.append(aso)
-    except Exception:
-        return []
-    return rows
-
-
-def _collect_ranked_asos(
-    structured_goal: Dict[str, Any],
-    run_dir: str,
-    results_key: str = "tiling_results",
-    tiling_dir_name: str = "tiling",
-) -> List[Dict[str, Any]]:
-    csv_path: Optional[str] = None
-    results = structured_goal.get(results_key) if isinstance(structured_goal, dict) else None
-    other_key = "tiling_results" if results_key == "gapmer_tiling_results" else "gapmer_tiling_results"
-    if not results and isinstance(structured_goal, dict) and structured_goal.get(other_key):
-        return []  # Only the other modality ran; shared exports are not a second branch.
-    if isinstance(results, dict):
-        csv_path = results.get("uniqueness_csv")
-    if csv_path and os.path.exists(csv_path):
-        rows = _load_ranked_asos_csv(Path(csv_path))
-        if rows:
-            return rows
-    tiling_dir = resolve_run_path(run_dir, tiling_dir_name)
-    search_dirs = [tiling_dir, resolve_run_path(run_dir, "generated_aso_set.json").parent]
-    for search_dir in search_dirs:
-        if not search_dir.exists() or not search_dir.is_dir():
-            continue
-        ranked_candidates = sorted(search_dir.glob("*uniqueness_ranked.csv"))
-        for candidate in ranked_candidates:
-            # The shared candidates directory contains exports from both
-            # modalities. A gapmer-only run must not also appear as steric.
-            other_prefix = "steric_" if results_key == "gapmer_tiling_results" else "gapmer_"
-            if candidate.name.startswith(other_prefix):
-                continue
-            rows = _load_ranked_asos_csv(candidate)
-            if rows:
-                return rows
-    if results_key == "tiling_results" and tiling_dir_name == "tiling":
-        route_data = _collect_route_data(run_dir)
-        if route_data:
-            unique_rows: List[Dict[str, Any]] = []
-            seen_asos: Set[Tuple[str, int, int, str]] = set()
-            for entry in route_data.values():
-                if not isinstance(entry, dict):
-                    continue
-                for aso in entry.get("asos") or []:
-                    if not isinstance(aso, dict):
-                        continue
-                    sequence = str(aso.get("sequence") or "").strip()
-                    start = _safe_int(aso.get("start"))
-                    end = _safe_int(aso.get("end"))
-                    strand = str(aso.get("strand") or "").strip()
-                    if not sequence or start is None or end is None:
-                        continue
-                    key = (sequence, start, end, strand)
-                    if key in seen_asos:
-                        continue
-                    seen_asos.add(key)
-                    unique_rows.append(dict(aso))
-            if unique_rows:
-                return unique_rows
-    return []
-
-
-def _build_bed_targets_from_rows(
-    rows: Optional[List[List[Any]]],
-    ranked_asos: List[Dict[str, Any]],
-    default_direction: str,
-    output_type: str,
-) -> List[Dict[str, Any]]:
-    if not rows:
-        return []
-
-    targets: List[Dict[str, Any]] = []
-    for idx, row in enumerate(rows, 1):
-        if not isinstance(row, (list, tuple)) or len(row) < 3:
-            continue
-        chrom = row[0]
-        start = _safe_int(row[1])
-        end = _safe_int(row[2])
-        if start is None or end is None:
-            continue
-        if start > end:
-            start, end = end, start
-        label = row[3] if len(row) > 3 and row[3] else None
-        if not label:
-            label = f"{chrom}:{start}-{end}"
-        position = int((start + end) / 2)
-        strand = _normalize_strand(row[5]) if len(row) > 5 else None
-
-        def belongs_to_region(aso: Dict[str, Any]) -> bool:
-            from aso_agents.region_overlap import candidate_matches_regions
-            candidate_strand = _normalize_strand(aso.get("strand"))
-            if strand in {"+", "-"} and candidate_strand != strand:
-                return False
-            intervals = list(aso.get("binding_intervals_bed0_half_open") or [])
-            genomic_refs = {_normalize_overlap_chromosome(block[0]) for block in intervals}
-            # A transcript-space interval may complement genomic blocks. A
-            # same-reference bounding span must never replace those blocks.
-            intervals.extend(block for block in aso.get("source_intervals_bed0_half_open") or []
-                             if _normalize_overlap_chromosome(block[0]) not in genomic_refs)
-            if not intervals:
-                intervals = _reported_candidate_intervals(aso, output_space="genomic")
-            return candidate_matches_regions(intervals, [[chrom, start, end]], "any_overlap")
-
-        hit_asos = [
-            aso
-            for aso in ranked_asos
-            if belongs_to_region(aso)
-        ]
-
-        hit_asos.sort(key=lambda item: recommendation_sort_key(item, default_direction), reverse=True)
-        hit_asos = hit_asos[:12]
-
-        targets.append(
-            {
-                "label": label,
-                "site_kind": "region",
-                "direction": default_direction,
-                "position": position,
-                "region_start": start,
-                "region_end": end,
-                "chrom": chrom,
-                "strand": strand,
-                "coordinate_system": "bed0_half_open",
-                "recommended_asos": hit_asos,
-                "safeguards": [],
-                "output_types": [output_type],
-                "recommended_asos_by_type": {output_type: hit_asos},
-                "safeguards_by_type": {output_type: []},
-            }
-        )
-    return targets
-
-
-def _build_bed_targets(
-    structured_goal: Dict[str, Any],
-    ranked_asos: List[Dict[str, Any]],
-) -> List[Dict[str, Any]]:
-    steric_bed = structured_goal.get("steric_bed") if isinstance(structured_goal, dict) else None
-    rows = steric_bed.get("rows") if isinstance(steric_bed, dict) else None
-    if not rows:
-        return []
-
-    intent = structured_goal.get("intent") if isinstance(structured_goal, dict) else None
-    default_direction = intent or "binding"
-    return _build_bed_targets_from_rows(rows, ranked_asos, default_direction, "steric_tiling")
-
-
-def _build_gene_structure(structured_goal: Dict[str, Any]) -> Dict[str, Any]:
-    if not isinstance(structured_goal, dict):
-        return {}
-    scope = structured_goal.get("target_scope") or structured_goal.get("isoform_scope")
-    scope_norm = scope.strip().lower() if isinstance(scope, str) else ""
-    gene_wide = scope_norm in {"gene_wide", "all_isoforms", "all"}
-    focused_isoforms = structured_goal.get("isoform_transcripts")
-    all_isoforms = structured_goal.get("all_transcripts_full")
-    isoform_objectives = structured_goal.get("splice_isoform_objectives")
-    scope_source = str(structured_goal.get("isoform_scope_source") or "").strip().lower()
-    prefers_focused_isoforms = (
-        isinstance(focused_isoforms, dict)
-        and bool(focused_isoforms)
-        and (
-            isinstance(isoform_objectives, list)
-            and bool(isoform_objectives)
-            or scope_source in {"user_specified", "explicit_splice_target_multi_objective"}
-        )
-    )
-    if prefers_focused_isoforms:
-        isoforms = focused_isoforms
-    elif gene_wide:
-        isoforms = all_isoforms
-        if not isinstance(isoforms, dict) or not isoforms:
-            isoforms = focused_isoforms
-    else:
-        isoforms = focused_isoforms
-        if not isinstance(isoforms, dict) or not isoforms:
-            isoforms = all_isoforms
-    if not isinstance(isoforms, dict) or not isoforms:
-        return {}
-
-    transcripts: List[Dict[str, Any]] = []
-    gene_start: Optional[int] = None
-    gene_end: Optional[int] = None
-    chrom: Optional[str] = None
-    strand: Optional[str] = None
-
-    for transcript_id, info in isoforms.items():
-        if not isinstance(info, dict):
-            continue
-        meta = info.get("metadata") or {}
-        display = meta.get("display_name") or transcript_id
-        exons: List[Dict[str, Any]] = []
-        for exon in info.get("exons_tx") or []:
-            if not isinstance(exon, dict):
-                continue
-            start = _safe_int(exon.get("start"))
-            end = _safe_int(exon.get("end"))
-            if start is None or end is None:
-                continue
-            if start > end:
-                start, end = end, start
-            exons.append(
-                {
-                    "start": start,
-                    "end": end,
-                    "index": exon.get("index"),
-                    "contains_coding": bool(exon.get("contains_coding")),
-                }
-            )
-            gene_start = start if gene_start is None else min(gene_start, start)
-            gene_end = end if gene_end is None else max(gene_end, end)
-        if exons:
-            transcripts.append(
-                {
-                    "id": transcript_id,
-                    "display_name": display,
-                    "exons": exons,
-                }
-            )
-        if chrom is None:
-            chrom = info.get("chrom") or meta.get("seq_region_name")
-        if strand is None:
-            strand = _normalize_strand(info.get("strand") or meta.get("strand"))
-
-    if gene_start is None or gene_end is None:
-        return {}
-    return {
-        "chrom": chrom,
-        "strand": strand,
-        "start": gene_start,
-        "end": gene_end,
-        "transcripts": transcripts,
-    }
-
-
-def _format_exon_suffix(exon_indices: Dict[str, Any]) -> str:
-    """Format exon indices into a display suffix like '(Exon 7)' or '(Exons 5-8)'.
-
-    Args:
-        exon_indices: Dict mapping isoform labels to exon indices, e.g. {"ENST00001": 7, "ENST00002": 7}
-
-    Returns:
-        Formatted string like '(Exon 7)', '(Exons 5, 7)', '(Exons 5-8)', or '' if no valid indices
-    """
-    if not exon_indices or not isinstance(exon_indices, dict):
-        return ""
-
-    indices: List[int] = []
-    for val in exon_indices.values():
-        try:
-            idx = int(val)
-            if idx not in indices:
-                indices.append(idx)
-        except (TypeError, ValueError):
-            continue
-
-    if not indices:
-        return ""
-
-    indices.sort()
-
-    if len(indices) == 1:
-        return f" (Exon {indices[0]})"
-
-    # Check if indices are consecutive
-    if indices == list(range(indices[0], indices[-1] + 1)):
-        return f" (Exons {indices[0]}-{indices[-1]})"
-
-    # Non-consecutive: list them
-    if len(indices) <= 3:
-        return f" (Exons {', '.join(str(i) for i in indices)})"
-
-    # Many non-consecutive: show range with note
-    return f" (Exons {indices[0]}-{indices[-1]})"
-
-
-def _target_rank_value(target: Dict[str, Any]) -> Optional[int]:
-    if not isinstance(target, dict):
-        return None
-    for key in ("route_rank", "synthetic_target_rank", "target_rank", "rank"):
-        value = _safe_int(target.get(key))
-        if value is not None:
-            return value
-    return None
-
-
-def _target_sort_key(target: Dict[str, Any]) -> Tuple[int, int, int, str]:
-    rank = _target_rank_value(target)
-    position = _safe_int(target.get("position"))
-    label = str(target.get("label") or "")
-    return (
-        0 if rank is not None else 1,
-        rank if rank is not None else 0,
-        position if position is not None else 0,
-        label,
-    )
-
-
-def _build_targets(
-    structured_goal: Dict[str, Any],
-    route_data: Dict[str, Dict[str, Any]],
-    ranked_asos: List[Dict[str, Any]],
-    gapmer_ranked_asos: Optional[List[Dict[str, Any]]] = None,
-) -> List[Dict[str, Any]]:
-    targets: Dict[str, Dict[str, Any]] = {}
-    site_plan = structured_goal.get("splice_site_plan") if isinstance(structured_goal, dict) else None
-    gapmer_ranked_asos = gapmer_ranked_asos or []
-    intent = (structured_goal.get("intent") or "").strip().lower() if isinstance(structured_goal, dict) else ""
-    include_steric_targets = intent == "binding"
-    route_labels = set(route_data.keys()) if route_data else set()
-
-    def _add_output_type(target: Dict[str, Any], output_type: Optional[str]) -> None:
-        if not output_type:
-            return
-        output_types = target.setdefault("output_types", [])
-        if output_type not in output_types:
-            output_types.append(output_type)
-
-    def _merge_asos_by_type(
-        target: Dict[str, Any],
-        output_type: Optional[str],
-        asos: Optional[List[Dict[str, Any]]],
-    ) -> None:
-        key = output_type or "other"
-        asos_by_type = target.setdefault("recommended_asos_by_type", {})
-        asos_by_type.setdefault(key, [])
-        if asos:
-            asos_by_type[key].extend(asos)
-
-    def _merge_safeguards_by_type(
-        target: Dict[str, Any],
-        output_type: Optional[str],
-        safeguards: Optional[List[Dict[str, Any]]],
-    ) -> None:
-        key = output_type or "other"
-        safeguards_by_type = target.setdefault("safeguards_by_type", {})
-        safeguards_by_type.setdefault(key, [])
-        if not safeguards:
-            return
-        existing = {
-            guard.get("label")
-            for guard in safeguards_by_type[key]
-            if isinstance(guard, dict) and guard.get("label")
-        }
-        for guard in safeguards:
-            if not isinstance(guard, dict):
-                continue
-            label = guard.get("label")
-            if label in existing:
-                continue
-            safeguards_by_type[key].append(guard)
-            if label:
-                existing.add(label)
-
-    def _merge_target_entry(entry: Dict[str, Any]) -> None:
-        label = entry.get("label")
-        if not label:
-            return
-        # Display labels are not physical identities. Repeated BED labels at
-        # different loci must remain distinct in both data and UI selection.
-        def geometry_key(target: Dict[str, Any]) -> Tuple[Any, ...]:
-            return tuple(target.get(key) for key in (
-                "site_kind", "chrom", "strand", "position", "region_start",
-                "region_end", "coordinate_system", "reference_build",
-            ))
-        original_label = label
-        collision = targets.get(label)
-        if collision is not None and geometry_key(collision) != geometry_key(entry):
-            suffix = f"{entry.get('chrom') or '?'}:{entry.get('region_start')}-{entry.get('region_end')}"
-            if entry.get("strand"):
-                suffix += " " + str(entry["strand"])
-            label = f"{original_label} [{suffix}]"
-            number = 2
-            while label in targets and geometry_key(targets[label]) != geometry_key(entry):
-                label = f"{original_label} [{suffix}; {number}]"
-                number += 1
-            entry = dict(entry, source_label=original_label, label=label)
-        output_types = entry.get("output_types") or []
-        if not output_types and entry.get("output_type"):
-            output_types = [entry.get("output_type")]
-        existing = targets.get(label)
-        if existing:
-            for output_type in output_types:
-                _add_output_type(existing, output_type)
-            for output_type, asos in (entry.get("recommended_asos_by_type") or {}).items():
-                _merge_asos_by_type(existing, output_type, asos)
-            for output_type, safeguards in (entry.get("safeguards_by_type") or {}).items():
-                _merge_safeguards_by_type(existing, output_type, safeguards)
-            for key, value in entry.items():
-                if key in {
-                    "recommended_asos",
-                    "safeguards",
-                    "recommended_asos_by_type",
-                    "safeguards_by_type",
-                    "output_types",
-                    "output_type",
-                }:
-                    continue
-                if existing.get(key) is None:
-                    existing[key] = value
-        else:
-            targets[label] = entry
-            for output_type in output_types:
-                _add_output_type(targets[label], output_type)
-            if "recommended_asos_by_type" not in entry:
-                for output_type in output_types:
-                    _merge_asos_by_type(targets[label], output_type, entry.get("recommended_asos") or [])
-            if "safeguards_by_type" not in entry:
-                for output_type in output_types:
-                    _merge_safeguards_by_type(targets[label], output_type, entry.get("safeguards") or [])
-
-    from aso_agents.splice_reference_scope import splice_site_reference_scope
-    for site in site_plan or []:
-        if not isinstance(site, dict):
-            continue
-        position = _safe_int(site.get("position"))
-        site_kind = site.get("site")
-        label = site.get("label") or (f"{site_kind}@{position}" if site_kind and position else None)
-        if not label:
-            continue
-        if route_labels and label not in route_labels:
-            continue
-        target = targets.setdefault(label, {"label": label})
-        target.update(
-            {
-                "position": position,
-                "site_kind": site_kind,
-                "direction": site.get("delta_direction") or site.get("direction"),
-                "present_in": site.get("present_in") or [],
-                "absent_in": site.get("absent_in") or [],
-                "exon_indices": site.get("exon_indices") or {},
-                "selected_design_uniqueness": site.get("uniqueness"),
-                "uniqueness": splice_site_reference_scope(site, structured_goal or {}).get("description"),
-                "reference_scope": splice_site_reference_scope(site, structured_goal or {}),
-                "all_coding": site.get("all_coding"),
-                "covers_all_isoforms": site.get("covers_all_isoforms"),
-            }
-        )
-        _add_output_type(target, "splice_mod")
-
-    for label, info in route_data.items():
-        target = targets.setdefault(label, {"label": label})
-        direction = (target.get("direction") or "").strip().lower()
-        if not direction or direction == "context":
-            target["direction"] = info.get("direction")
-        for key in (
-            "route_rank",
-            "route_goal_label",
-            "route_rationale",
-            "route_confidence",
-            "route_candidate_count",
-            "route_threshold_used",
-        ):
-            value = info.get(key)
-            if value not in (None, "", [], {}):
-                target[key] = value
-        _add_output_type(target, "splice_mod")
-        _merge_asos_by_type(target, "splice_mod", info.get("asos") or [])
-        _merge_safeguards_by_type(target, "splice_mod", info.get("safeguards") or [])
-
-    if include_steric_targets:
-        for bed_target in _build_bed_targets(structured_goal, ranked_asos):
-            _merge_target_entry(bed_target)
-
-    gapmer_bed = structured_goal.get("gapmer_bed") if isinstance(structured_goal, dict) else None
-    gapmer_rows = gapmer_bed.get("rows") if isinstance(gapmer_bed, dict) else None
-    if gapmer_rows:
-        for bed_target in _build_bed_targets_from_rows(
-            gapmer_rows,
-            gapmer_ranked_asos,
-            "knockdown",
-            "gapmer_tiling",
-        ):
-            _merge_target_entry(bed_target)
-
-    from aso_agents.report_coordinates import attach_genomic_marker
-    map_chrom = _build_gene_structure(structured_goal).get("chrom")
-    for target in targets.values():
-        if not target.get("position") or not target.get("site_kind"):
-            kind, pos = _parse_site_label(target.get("label"))
-            if pos is not None and not target.get("position"):
-                target["position"] = pos
-            if kind and not target.get("site_kind"):
-                target["site_kind"] = kind
-        target.setdefault("output_types", [])
-        target.setdefault("recommended_asos_by_type", {})
-        target.setdefault("safeguards_by_type", {})
-        for output_type in target["output_types"]:
-            target["recommended_asos_by_type"].setdefault(output_type, [])
-            target["safeguards_by_type"].setdefault(output_type, [])
-        # Aggregate unique ASOs/safeguards for quick lookup.
-        merged_asos: List[Dict[str, Any]] = []
-        seen_asos = set()
-        for asos in target["recommended_asos_by_type"].values():
-            for aso in asos or []:
-                key = (aso.get("sequence"), aso.get("start"), aso.get("end"))
-                if key in seen_asos:
-                    continue
-                seen_asos.add(key)
-                merged_asos.append(aso)
-        target["recommended_asos"] = merged_asos
-
-        merged_safeguards: List[Dict[str, Any]] = []
-        seen_guards = set()
-        for safeguards in target["safeguards_by_type"].values():
-            for guard in safeguards or []:
-                if not isinstance(guard, dict):
-                    continue
-                label = guard.get("label")
-                if label in seen_guards:
-                    continue
-                seen_guards.add(label)
-                merged_safeguards.append(guard)
-        target["safeguards"] = merged_safeguards
-        # Add display_label with exon context
-        exon_suffix = _format_exon_suffix(target.get("exon_indices"))
-        target["display_label"] = f"{target.get('label', '')}{exon_suffix}"
-        attach_genomic_marker(target, structured_goal.get("isoform_transcripts") or {},
-                              _map_cdna_range_to_genomic_segments, map_chrom)
-
-    return sorted(targets.values(), key=_target_sort_key)
-
-
-def _strip_request_preface(request_text: str) -> str:
-    text = (request_text or "").strip()
-    if not text:
-        return ""
-    if text.startswith(ASO_REQUEST_PREFACE):
-        text = text[len(ASO_REQUEST_PREFACE):].strip()
-        if text.startswith("."):
-            text = text[1:].strip()
-    if text and text[0].islower():
-        text = text[0].upper() + text[1:]
-    return text
-
-
-def _stringify_pipeline_value(value: Any, max_len: int = 220) -> Optional[str]:
-    if value is None:
-        return None
-    if isinstance(value, bool):
-        text = "true" if value else "false"
-    elif isinstance(value, (int, float)):
-        text = str(value)
-    elif isinstance(value, list):
-        items = [str(v).strip() for v in value if v is not None and str(v).strip()]
-        text = ", ".join(items)
-    else:
-        text = str(value).strip()
-    if not text:
-        return None
-    if len(text) > max_len:
-        text = text[: max_len - 3] + "..."
-    return text
-
-
-def _build_pipeline_decisions(
-    structured_goal: Optional[Dict[str, Any]],
-    final_payload: Optional[Dict[str, Any]],
-    qa_history: Optional[List[Dict[str, Any]]],
-) -> List[Dict[str, Any]]:
-    stages: List[Dict[str, Any]] = []
-    goal = structured_goal if isinstance(structured_goal, dict) else {}
-    payload = final_payload if isinstance(final_payload, dict) else {}
-
-    def add_stage(
-        title: str,
-        summary: Optional[str] = None,
-        items: Optional[List[Dict[str, str]]] = None,
-        bullets: Optional[List[str]] = None,
-    ) -> None:
-        clean_items = items or []
-        clean_bullets = [b for b in (bullets or []) if b]
-        if not summary and not clean_items and not clean_bullets:
-            return
-        stages.append(
-            {
-                "title": title,
-                "summary": summary,
-                "items": clean_items,
-                "bullets": clean_bullets,
-            }
-        )
-
-    def add_item(items: List[Dict[str, str]], label: str, value: Any) -> None:
-        text = _stringify_pipeline_value(value)
-        if text:
-            items.append({"label": label, "value": text})
-
-    intake_items: List[Dict[str, str]] = []
-    add_item(intake_items, "Gene symbol", goal.get("gene_symbol"))
-    add_item(intake_items, "Species", goal.get("species"))
-    add_item(intake_items, "Intent", goal.get("intent"))
-    add_item(intake_items, "Isoform scope source", goal.get("isoform_scope_source"))
-    add_item(intake_items, "Desired effect", goal.get("desired_effect"))
-    add_item(intake_items, "Target context", goal.get("target_context"))
-    add_item(intake_items, "Target region", goal.get("target_region"))
-    add_item(intake_items, "Target scope", goal.get("target_scope"))
-    add_item(intake_items, "Transcript policy", goal.get("transcript_policy"))
-    add_item(intake_items, "Transcript lock", (goal.get("transcript_lock") or {}).get("value") if isinstance(goal.get("transcript_lock"), dict) else None)
-    add_item(intake_items, "Requested exon", goal.get("exon_label"))
-    add_item(intake_items, "Requested flanks", goal.get("flanks"))
-    add_stage("Goal intake", "Parsed the user request into a structured goal.", intake_items)
-
-    isoform_objectives = goal.get("splice_isoform_objectives") or []
-    isoform_lines: List[str] = []
-    if isinstance(isoform_objectives, list):
-        for obj in isoform_objectives:
-            if not isinstance(obj, dict):
-                continue
-            label = _stringify_pipeline_value(obj.get("isoform_label"))
-            desired = _stringify_pipeline_value(obj.get("desired_abundance"))
-            role = _stringify_pipeline_value(obj.get("role"))
-            rationale = _stringify_pipeline_value(obj.get("rationale"), max_len=260)
-            if not label:
-                continue
-            line = label
-            if desired:
-                line += f": {desired}"
-            if role:
-                line += f" ({role})"
-            if rationale:
-                line += f" - {rationale}"
-            isoform_lines.append(line)
-    if isoform_lines:
-        add_stage("Isoform objectives", "LLM-derived isoform priorities from the request.", bullets=isoform_lines)
-
-    clarifications: List[str] = []
-    if isinstance(qa_history, list):
-        for idx, pair in enumerate(qa_history, start=1):
-            if not isinstance(pair, dict):
-                continue
-            q = _stringify_pipeline_value(pair.get("question"))
-            a = _stringify_pipeline_value(pair.get("answer"))
-            if q or a:
-                clarifications.append(f"Q{idx}: {q or ''} A: {a or ''}".strip())
-    if clarifications:
-        add_stage("Clarifications", "Follow-up questions used to complete the structured goal.", bullets=clarifications)
-
-    gene_resolution = goal.get("gene_id_resolution") if isinstance(goal, dict) else None
-    if not isinstance(gene_resolution, dict):
-        gene_resolution = payload.get("gene_id_resolution") if isinstance(payload, dict) else None
-    gene_items: List[Dict[str, str]] = []
-    if isinstance(gene_resolution, dict):
-        add_item(gene_items, "Gene ID", gene_resolution.get("gene_id") or goal.get("gene_id"))
-        add_item(gene_items, "Method", gene_resolution.get("method"))
-        add_item(gene_items, "Display name", gene_resolution.get("display_name"))
-        add_item(gene_items, "Description", gene_resolution.get("description"))
-        add_item(gene_items, "Symbol override", gene_resolution.get("symbol_override"))
-        add_item(gene_items, "Candidate gene ID", gene_resolution.get("candidate_gene_id"))
-        add_stage("Ensembl gene resolution", "Resolved the Ensembl gene ID.", gene_items)
-    else:
-        add_item(gene_items, "Gene ID", goal.get("gene_id") or payload.get("gene_id"))
-        if gene_items:
-            add_stage("Ensembl gene resolution", "Resolved the Ensembl gene ID.", gene_items)
-
-    isoform_transcripts = goal.get("isoform_transcripts") if isinstance(goal.get("isoform_transcripts"), dict) else {}
-    transcript_lines: List[str] = []
-    if isinstance(isoform_transcripts, dict):
-        for label in sorted(isoform_transcripts.keys()):
-            entry = isoform_transcripts.get(label) or {}
-            if not isinstance(entry, dict):
-                continue
-            tid = _stringify_pipeline_value(entry.get("transcript_id"))
-            match_info = entry.get("match_info") if isinstance(entry.get("match_info"), dict) else {}
-            method = _stringify_pipeline_value(match_info.get("method"))
-            confidence = _stringify_pipeline_value(match_info.get("confidence"))
-            rationale = _stringify_pipeline_value(match_info.get("rationale"), max_len=260)
-            note = _stringify_pipeline_value(match_info.get("note"), max_len=200)
-            if not tid:
-                continue
-            info_bits: List[str] = []
-            if method:
-                info_bits.append(f"method={method}")
-            if confidence:
-                info_bits.append(f"confidence={confidence}")
-            if note:
-                info_bits.append(note)
-            info = f" ({', '.join(info_bits)})" if info_bits else ""
-            line = f"{label}: {tid}{info}"
-            if rationale:
-                line += f" - {rationale}"
-            transcript_lines.append(line)
-    if transcript_lines:
-        add_stage("Transcript resolution", "Matched isoform labels to transcripts.", bullets=transcript_lines)
-
-    splice_analysis = goal.get("splice_strategy_analysis") if isinstance(goal, dict) else None
-    if isinstance(splice_analysis, dict):
-        splice_items: List[Dict[str, str]] = []
-        add_item(splice_items, "Unique splice sites", splice_analysis.get("unique_splice_site_count"))
-        add_item(splice_items, "Fallback sites", splice_analysis.get("additional_site_count"))
-        add_item(splice_items, "Model", splice_analysis.get("model"))
-        add_item(splice_items, "Analysis path", splice_analysis.get("analysis_path"))
-        if splice_items:
-            add_stage("Splice strategy", "Selected junctions and fallback targets.", splice_items)
-
-    chemistry = goal.get("chemistry") or payload.get("chemistry")
-    if isinstance(chemistry, dict):
-        chem_items: List[Dict[str, str]] = []
-        recommendation = chemistry.get("recommendation") if isinstance(chemistry.get("recommendation"), dict) else chemistry.get("recommendation")
-        if isinstance(recommendation, dict):
-            add_item(chem_items, "Chemistry", recommendation.get("CHEMISTRY") or recommendation.get("chemistry"))
-            add_item(chem_items, "Platform", recommendation.get("platform"))
-            add_item(chem_items, "Length", recommendation.get("length"))
-            add_item(chem_items, "Rationale", recommendation.get("rationale"))
-        else:
-            add_item(chem_items, "Chemistry", chemistry.get("CHEMISTRY") or chemistry.get("chemistry"))
-            add_item(chem_items, "Platform", chemistry.get("platform"))
-            add_item(chem_items, "Length", chemistry.get("length"))
-            add_item(chem_items, "Rationale", chemistry.get("rationale"))
-        if chem_items:
-            add_stage("Chemistry selection", "LLM-selected chemistry profile.", chem_items)
-
-    rbp_result = goal.get("rbp_binding_result") if isinstance(goal, dict) else None
-    if isinstance(rbp_result, dict):
-        rbp_items: List[Dict[str, str]] = []
-        add_item(rbp_items, "RBP", rbp_result.get("rbp"))
-        add_item(rbp_items, "Assay", rbp_result.get("assay"))
-        add_item(rbp_items, "Assembly", rbp_result.get("assembly"))
-        add_item(rbp_items, "Biosample hint", rbp_result.get("biosample_hint"))
-        add_item(rbp_items, "Peak count", rbp_result.get("peak_count"))
-        selected_dataset = rbp_result.get("selected_dataset") if isinstance(rbp_result.get("selected_dataset"), dict) else None
-        if isinstance(selected_dataset, dict):
-            add_item(rbp_items, "Dataset", selected_dataset.get("file_accession") or selected_dataset.get("dataset_id"))
-            add_item(rbp_items, "Dataset title", selected_dataset.get("dataset_title") or selected_dataset.get("assay_title"))
-            add_item(rbp_items, "Biosample", selected_dataset.get("biosample") or selected_dataset.get("biosample_name"))
-        add_item(rbp_items, "ENCODE notes", rbp_result.get("encode_notes"))
-        add_item(rbp_items, "Error", rbp_result.get("error"))
-        if rbp_items:
-            add_stage("RBP dataset selection", "ENCODE peak dataset used for RBP tiling.", rbp_items)
-
-    from aso_agents.expression_report import expression_records, expression_warning
-    for scope, off_target_summary in expression_records(goal, payload):
-        off_items: List[Dict[str, str]] = []
-        add_item(off_items, "Status", off_target_summary.get("status"))
-        add_item(off_items, "Rows processed", off_target_summary.get("rows_processed"))
-        add_item(off_items, "Rows with expression", off_target_summary.get("rows_with_expression"))
-        add_item(off_items, "Cells total", off_target_summary.get("cells_total"))
-        add_item(off_items, "Cells sampled", off_target_summary.get("cells_sampled"))
-        add_item(off_items, "Expression source", off_target_summary.get("expression_source"))
-        selected_dataset = off_target_summary.get("selected_dataset") if isinstance(off_target_summary.get("selected_dataset"), dict) else None
-        if isinstance(selected_dataset, dict):
-            add_item(off_items, "Dataset", selected_dataset.get("dataset_title") or selected_dataset.get("dataset_id"))
-            add_item(off_items, "Tissue", selected_dataset.get("tissue"))
-            add_item(off_items, "Cell types", selected_dataset.get("cell_types"))
-        warning = expression_warning(scope, off_target_summary)
-        if warning or off_items:
-            add_stage(f"{scope} off-target expression", warning or "Recorded expression annotation.", off_items)
-
-    routing = goal.get("strategy_routing") if isinstance(goal, dict) else None
-    if isinstance(routing, dict):
-        routing_items: List[Dict[str, str]] = []
-        add_item(routing_items, "Output dir", routing.get("output_dir"))
-        add_item(routing_items, "Goal count", len(routing.get("goals") or []))
-        add_item(routing_items, "Error", routing.get("error"))
-        add_stage("Strategy routing", "Tile routing summary for splice goals.", routing_items)
-
-    alerts = goal.get("pipeline_alerts") if isinstance(goal, dict) else None
-    if isinstance(alerts, list) and alerts:
-        alert_lines = [str(item) for item in alerts if item]
-        if alert_lines:
-            add_stage("Pipeline alerts", "Warnings emitted during the run.", bullets=alert_lines)
-
-    return stages
-
-
-def _generate_goal_intake_html_report(
-    run_dir: str,
-    structured_goal: Optional[Dict[str, Any]],
-    *,
-    saved_explainer: Optional[Dict[str, Any]] = None,
-    report_manifest: Optional[Dict[str, Any]] = None,
-) -> Optional[str]:
-    if not structured_goal:
-        structured_path = resolve_run_path(run_dir, "structured_goal.json")
-        if structured_path.exists():
-            structured_goal = _load_json_path(structured_path)
-    if not isinstance(structured_goal, dict):
-        print("[warn] HTML report skipped: structured_goal unavailable.")
-        return None
-
-    final_payload: Dict[str, Any] = {}
-    qa_history: List[Dict[str, Any]] = []
-    artifact: Dict[str, Any] = {}
-    artifact_path = resolve_run_path(run_dir, "goal_intake.json")
-    if artifact_path.exists():
-        artifact = _load_json_path(artifact_path) or {}
-        if isinstance(artifact.get("final_payload"), dict):
-            final_payload = artifact.get("final_payload") or {}
-        if isinstance(artifact.get("qa_history"), list):
-            qa_history = artifact.get("qa_history") or []
-        if not structured_goal and isinstance(final_payload.get("structured_goal"), dict):
-            structured_goal = final_payload.get("structured_goal")
-
-    route_data = _collect_route_data(run_dir)
-    ranked_asos = _collect_ranked_asos(structured_goal, run_dir)
-    gapmer_ranked_asos = _collect_ranked_asos(
-        structured_goal,
-        run_dir,
-        results_key="gapmer_tiling_results",
-        tiling_dir_name="gapmer_tiling",
-    )
-    total_ranked_asos = len(ranked_asos) + len(gapmer_ranked_asos)
-    request_text = ""
-    request_path = resolve_run_path(run_dir, "request.txt")
-    if request_path.exists():
-        raw_request = request_path.read_text(encoding="utf-8").strip()
-        request_text = _strip_request_preface(raw_request) or raw_request
-    splice_strategy = structured_goal.get("splice_strategy_analysis") or {}
-    if isinstance(splice_strategy, dict) and not splice_strategy.get("agent_trace"):
-        trace_path = splice_strategy.get("agent_trace_path")
-        if not trace_path:
-            trace_path = str(resolve_run_path(run_dir, "splice_strategy_agent_trace.json"))
-        if trace_path and os.path.exists(trace_path):
-            try:
-                with open(trace_path, "r", encoding="utf-8") as handle:
-                    trace_payload = json.load(handle)
-                if isinstance(trace_payload, list):
-                    splice_strategy["agent_trace"] = trace_payload
-            except Exception:
-                pass
-    pipeline_decisions = _build_pipeline_decisions(structured_goal, final_payload, qa_history)
-    report_payload = {
-        "meta": {
-            "gene_symbol": structured_goal.get("gene_symbol"),
-            "gene_id": structured_goal.get("gene_id"),
-            "user_request": request_text or None,
-            "run_dir": run_dir,
-            "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-            "ranked_aso_count": total_ranked_asos,
-            "pipeline_alerts": structured_goal.get("pipeline_alerts") or [],
-            "steric_merge_summary": structured_goal.get("steric_merge_summary"),
-        },
-        "gene": _build_gene_structure(structured_goal),
-        "targets": _build_targets(structured_goal, route_data, ranked_asos, gapmer_ranked_asos),
-        "strategy_routing": _compact_strategy_routing_for_html(
-            final_payload.get("strategy_routing") if isinstance(final_payload, dict) else None
-        ),
-        "llm_rationale": {
-            "strategy_analysis": splice_strategy.get("analysis") or "",
-            "agent_trace": splice_strategy.get("agent_trace") or [],
-        },
-        "pipeline_decisions": pipeline_decisions,
-    }
-
-    from aso_agents.report_rows import add_saved_metrics
-    add_saved_metrics(run_dir, report_payload.get("targets") or [])
-
-
-    if report_manifest is None:
-        report_manifest = final_payload.get("report_payload") if isinstance(final_payload.get("report_payload"), dict) else {}
-    report_md_text = ""
-    report_md_path = resolve_run_path(run_dir, "report.md")
-    if report_md_path.exists():
-        try:
-            report_md_text = report_md_path.read_text(encoding="utf-8").strip()
-        except OSError:
-            report_md_text = ""
-    report_explainer_path = resolve_run_path(run_dir, "report_explainer.json")
-    explanation_context = build_report_explainer_context(
-        run_dir=run_dir,
-        payload=artifact,
-        structured_goal=structured_goal,
-        final_payload=final_payload,
-        report_payload=report_manifest,
-    )
-    if saved_explainer is not None:
-        # Offline regeneration uses the same validated explanation for both formats.
-        report_explainer = saved_explainer
-    elif report_manifest.get("payload_kind") == "report_manifest":
-        from aso_agents.report_explainer import build_recorded_report_explainer
-        # Auxiliary exports now exist. Refresh navigation from their actual
-        # inventory instead of carrying pre-export prose into the final HTML.
-        report_explainer = build_recorded_report_explainer(explanation_context)
-        if report_explainer:
-            report_explainer_path.write_text(json.dumps(report_explainer, indent=2), encoding="utf-8")
-    else:
-        report_explainer_raw = _load_json_path(report_explainer_path) if report_explainer_path.exists() else {}
-        report_explainer = normalize_report_explainer(report_explainer_raw, explanation_context)
-    if not report_explainer_is_valid(report_explainer):
-        print("[warn] HTML report skipped: valid report_explainer.json unavailable.")
-        return None
-
-    html_payload = build_goal_intake_html_payload(
-        run_dir=run_dir,
-        core_payload=report_payload,
-        report_manifest=report_manifest,
-        structured_goal=structured_goal,
-        final_payload=final_payload,
-        qa_history=qa_history,
-        report_markdown=report_md_text,
-        report_explainer=report_explainer,
-    )
-    html = render_goal_intake_html(html_payload)
-
-    output_path = canonical_run_path(run_dir, "report.html")
-    from aso_agents.standalone_report import standalone_html
-    html, _ = standalone_html(html, source_path=output_path, source_root=Path(run_dir))
-    try:
-        output_path.write_text(html, encoding="utf-8")
-    except Exception as exc:
-        print(f"[warn] Failed to write HTML report: {exc}")
-        return None
-    print(f"[info] HTML report saved to {output_path}")
-    return str(output_path)
-
-
-def _normalize_label(text: str) -> str:
-    return re.sub(r"\s+", " ", (text or "").strip())
-
-
-def _match_score(isoform_label: str, transcript: Dict[str, Any]) -> Tuple[int, int]:
-    label_norm = _normalize_label(isoform_label).lower()
-    tokens = [tok for tok in re.split(r"[^a-z0-9]+", label_norm) if tok]
-    display = _normalize_label(transcript.get("display_name") or "").lower()
-    desc = _normalize_label(transcript.get("description") or "").lower()
-    corpus = f"{display} {desc}".strip()
-    score = 0
-    for tok in tokens:
-        if tok and tok in corpus:
-            score += 2
-    if tokens and tokens[0] and corpus.startswith(tokens[0]):
-        score += 1
-    if label_norm and label_norm in corpus:
-        score += 3
-    length = int(transcript.get("length") or 0)
-    return score, -length
-
-
 def _find_transcript_by_id(
     transcripts: List[Dict[str, Any]],
     candidate_id: str,
@@ -7543,7 +2421,7 @@ def _prompt_transcript_choice(
     isoform_label: str,
     transcripts: List[Dict[str, Any]],
 ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
-    ranked = sorted(transcripts, key=lambda t: _match_score(isoform_label, t), reverse=True)
+    ranked = sorted(transcripts, key=lambda t: html_report._match_score(isoform_label, t), reverse=True)
     top_candidates = ranked if ranked else []
 
     print("\n============================================================")
@@ -10426,7 +5304,7 @@ def _build_canonical_ptc_candidates(
             variants.append(f"chr{chrom_short}")
         return {(c, strand, int(start), int(end)) for c in variants}
 
-    def _normalize_strand(val: Any, default: str = "+") -> str:
+    def _exon_strand(val: Any, default: str = "+") -> str:
         try:
             if int(val) == -1:
                 return "-"
@@ -10515,7 +5393,7 @@ def _build_canonical_ptc_candidates(
             end = int(exon.get("end"))
         except Exception:
             continue
-        exon_strand_char = _normalize_strand(exon.get("strand") or gene_wide.get("strand_hint"), strand_char)
+        exon_strand_char = _exon_strand(exon.get("strand") or gene_wide.get("strand_hint"), strand_char)
         span_keys = _span_key_variants(exon.get("chrom") or chrom_hint, exon_strand_char, start, end)
         for key in span_keys:
             gene_wide_map[key] = exon
@@ -10542,7 +5420,7 @@ def _build_canonical_ptc_candidates(
         length = abs(end_bp - start_bp) + 1
         if length % 3 == 0:
             continue
-        exon_strand_char = _normalize_strand(exon.get("strand"), strand_char)
+        exon_strand_char = _exon_strand(exon.get("strand"), strand_char)
         chrom_val = exon.get("seq_region_name") or canonical_struct.get("seq_region_name") or chrom_hint
         span_keys = _span_key_variants(chrom_val, exon_strand_char, start_bp, end_bp)
         if not span_keys:
@@ -12018,7 +6896,7 @@ def _coerce_nonnegative_int(value: Any) -> Optional[int]:
 
 
 def _summarize_steric_program_modes(structured_goal: Dict[str, Any]) -> Dict[str, bool]:
-    programs = _iter_design_programs(structured_goal, "steric")
+    programs = program_rules._iter_design_programs(structured_goal, "steric")
     has_splice_objective = _has_splice_objective_signal(structured_goal)
     intent = str(structured_goal.get("intent") or "").strip().lower()
     target_region = _normalize_target_region(structured_goal.get("target_region"))
@@ -12037,11 +6915,11 @@ def _summarize_steric_program_modes(structured_goal: Dict[str, Any]) -> Dict[str
     return {
         "has_steric_programs": True,
         "run_splice_eval": any(
-            _design_program_requires_splice_eval(program)
+            program_rules._design_program_requires_splice_eval(program)
             or (has_splice_objective and _coerce_bool(program.get("run_splice_eval")) is None)
             for program in programs
         ),
-        "run_splice_router": has_splice_objective or any(_design_program_requires_splice_router(program) for program in programs),
+        "run_splice_router": has_splice_objective or any(program_rules._design_program_requires_splice_router(program) for program in programs),
     }
 
 
@@ -13407,689 +8285,6 @@ def _generate_splice_strategy_analysis(
     }
 
 
-def _extract_requested_binding_limit(structured_goal: Optional[Dict[str, Any]]) -> Optional[int]:
-    """Return user-requested max binding sites from the structured goal, if present."""
-    if not isinstance(structured_goal, dict):
-        return None
-
-    candidates: List[Any] = []
-    parameter_constraints = structured_goal.get("parameter_constraints")
-    if isinstance(parameter_constraints, dict):
-        candidates.append(parameter_constraints.get("max_binding_sites"))
-        binding_meta = parameter_constraints.get("binding_sites")
-        if isinstance(binding_meta, dict):
-            candidates.append(binding_meta.get("max"))
-    constraints = structured_goal.get("constraints")
-    if isinstance(constraints, dict):
-        candidates.append(constraints.get("max_binding_sites"))
-        binding_meta = constraints.get("binding_sites")
-        if isinstance(binding_meta, dict):
-            candidates.append(binding_meta.get("max"))
-
-    for candidate in candidates:
-        limit = _word_to_int(candidate)
-        if limit is not None:
-            return limit
-    return None
-
-
-def _extract_requested_gc_bounds(structured_goal: Optional[Dict[str, Any]]) -> Tuple[Optional[float], Optional[float]]:
-    """Return explicit user-requested GC fraction bounds from structured_goal if present."""
-    if not isinstance(structured_goal, dict):
-        return None, None
-
-    min_gc: Optional[float] = None
-    max_gc: Optional[float] = None
-
-    def _update_bounds(raw_min: Any, raw_max: Any) -> None:
-        nonlocal min_gc, max_gc
-        parsed_min = _coerce_fraction(raw_min)
-        parsed_max = _coerce_fraction(raw_max)
-        if parsed_min is not None:
-            min_gc = parsed_min if min_gc is None else max(min_gc, parsed_min)
-        if parsed_max is not None:
-            max_gc = parsed_max if max_gc is None else min(max_gc, parsed_max)
-
-    def _ingest(container: Any) -> None:
-        if not isinstance(container, dict):
-            return
-        _update_bounds(container.get("gc_min"), container.get("gc_max"))
-        gc_content = container.get("gc_content")
-        if isinstance(gc_content, dict):
-            _update_bounds(
-                gc_content.get("min"),
-                gc_content.get("max"),
-            )
-
-    _ingest(structured_goal.get("parameter_constraints"))
-    _ingest(structured_goal.get("constraints"))
-
-    if min_gc is not None and max_gc is not None and min_gc > max_gc:
-        min_gc, max_gc = max_gc, min_gc
-
-    return min_gc, max_gc
-
-
-def _run_splice_strategy_routing(
-    structured_goal: Optional[Dict[str, Any]],
-    run_dir: str,
-    *,
-    max_steps: int = 12,
-    log_tool_calls: bool = False,
-    debug_dir: Optional[str] = None,
-) -> Optional[Dict[str, Any]]:
-    if not isinstance(structured_goal, dict):
-        return None
-
-    strategy = structured_goal.get("splice_strategy_analysis")
-    if not (isinstance(strategy, dict) and strategy.get("analysis")):
-        return None
-
-    tiling_results = structured_goal.get("tiling_results")
-    scored_path = None
-    if isinstance(tiling_results, dict):
-        scored_path = tiling_results.get("scored_tiles_path") or tiling_results.get("scored_tiles")
-    if not scored_path:
-        return None
-    if not os.path.exists(scored_path):
-        return {
-            "error": "scored_tiles_missing",
-            "scored_tiles_path": scored_path,
-        }
-
-    output_dir = str(canonical_run_path(run_dir, "strategy_routes"))
-    try:
-        os.makedirs(output_dir, exist_ok=True)
-    except Exception as exc:
-        return {
-            "error": f"output_dir_creation_failed: {exc}",
-            "output_dir": output_dir,
-            "scored_tiles_path": scored_path,
-        }
-
-    _ = (max_steps, log_tool_calls)
-
-    min_count = max(
-        1,
-        (
-            _coerce_positive_int(structured_goal.get("routing_min_count"))
-            or _coerce_positive_int(structured_goal.get("min_asos_per_site"))
-            or _coerce_positive_int(structured_goal.get("min_asos_per_route"))
-            or 5
-        ),
-    )
-
-    splice_plan = structured_goal.get("splice_site_plan")
-    if not isinstance(splice_plan, list) or not splice_plan:
-        return None
-
-    from aso_agents.preservation import (partition_primary_routes, preservation_conflict_message,
-                                         required_routing_safeguards)
-    protected_sites, protected_labels = _routing_preservation_context(structured_goal, splice_plan)
-    targets, excluded_preservation_routes = partition_primary_routes(
-        splice_plan, protected_sites, label_for=_canonical_site_label,
-        direction_for=lambda site: str(site.get("delta_direction") or "").strip().lower(),
-    )
-    safeguard_candidates = structured_goal.get("safeguard_candidates")
-    from aso_agents.safeguard_coverage import MeasurementCoverage
-    coverage = MeasurementCoverage.from_table(scored_path)
-    safeguard_candidates_by_target = _build_safeguard_candidates_by_target(
-        splice_plan,
-        safeguard_candidates if isinstance(safeguard_candidates, list) else [],
-        structured_goal=structured_goal,
-        measured_site_labels=coverage.labels,
-        measurement_coverage=coverage,
-        review_primary_labels={_canonical_site_label(target) for target in targets},
-    )
-
-    requested_binding_limit = _extract_requested_binding_limit(structured_goal)
-    requested_gc_min, requested_gc_max = _extract_requested_gc_bounds(structured_goal)
-
-    debug_paths: Dict[str, str] = {}
-    if debug_dir:
-        try:
-            os.makedirs(debug_dir, exist_ok=True)
-        except Exception:
-            debug_dir = None
-
-    steps: List[Dict[str, Any]] = []
-    rank = 1
-    for target in targets:
-        primary_label = _canonical_site_label(target)
-        primary_direction = str(target.get("delta_direction") or "").strip().lower()
-
-        safeguards = _default_safeguards_from_candidates(
-            safeguard_candidates_by_target.get(primary_label, []),
-            default_max_abs_delta=DEFAULT_GUARD_TOLERANCE,
-        )
-        safeguards = required_routing_safeguards(safeguards, protected_labels)
-        safeguards_json = json.dumps(safeguards, ensure_ascii=False)
-        primary_targets_json = json.dumps(
-            [{"label": primary_label, "direction": primary_direction}],
-            ensure_ascii=False,
-        )
-
-        safe_label = re.sub(r"[^A-Za-z0-9_.-]+", "_", primary_label).strip("._") or f"target_{rank:02d}"
-        output_path = os.path.join(output_dir, f"rank{rank:02d}_{safe_label}.route.json")
-
-        args: Dict[str, Any] = {
-            "json_path": scored_path,
-            "primary_label": primary_label,
-            "primary_direction": primary_direction,
-            "primary_labels_json": primary_targets_json,
-            "safeguards_json": safeguards_json,
-            "start_threshold": 0.6,
-            "min_threshold": 0.01,
-            "step": 0.04,
-            "min_count": min_count,
-            "default_max_abs_delta": DEFAULT_GUARD_TOLERANCE,
-            "output_path": output_path,
-        }
-        if requested_binding_limit is not None:
-            args["max_binding_sites"] = int(requested_binding_limit)
-        if requested_gc_min is not None:
-            args["min_gc"] = float(requested_gc_min)
-        if requested_gc_max is not None:
-            args["max_gc"] = float(requested_gc_max)
-
-        safeguard_summaries: List[str] = []
-        for guard in safeguards:
-            if not isinstance(guard, dict):
-                continue
-            label = str(guard.get("label") or "").strip()
-            if not label:
-                continue
-            clause = "context safeguard"
-            max_abs = guard.get("max_abs_delta")
-            max_inc = guard.get("max_increase")
-            max_dec = guard.get("max_decrease")
-            if max_abs is not None:
-                clause = f"keep within +/-{float(max_abs):g}"
-            elif max_inc is not None:
-                clause = f"limit increase to {float(max_inc):g}"
-            elif max_dec is not None:
-                clause = f"limit decrease to {float(max_dec):g}"
-            note = str(guard.get("note") or "").strip()
-            summary_text = f"{label}: {clause}"
-            if note:
-                summary_text = f"{summary_text} ({note})"
-            safeguard_summaries.append(summary_text)
-
-        site_kind = str(target.get("site") or "").strip().lower()
-        primary_effect = f"{primary_direction} {site_kind} usage" if site_kind in {"acceptor", "donor"} else f"{primary_direction} splice usage"
-
-        goal_meta = {
-            "rank": rank,
-            "goal_label": f"{primary_direction} {primary_label}",
-            "primary_effect": primary_effect,
-            "primary_targets": [primary_label],
-            "off_target_safeguards": safeguard_summaries,
-            "notes": "deterministic routing target",
-        }
-
-        steps.append(
-            {
-                "tool": "auto_threshold_constrained_site_metrics",
-                "args": args,
-                "goal": goal_meta,
-            }
-        )
-        rank += 1
-
-    from aso_agents.route_audit import write_route_audit
-    route_audits = write_route_audit(scored_path, excluded_preservation_routes, output_dir)
-    if not steps:
-        return {
-            "error": "router_no_directional_targets",
-            "output_dir": output_dir,
-            "scored_tiles_path": scored_path,
-            **({"message": preservation_conflict_message(len(excluded_preservation_routes))}
-               if excluded_preservation_routes else {}),
-            "excluded_preservation_routes": excluded_preservation_routes,
-            "route_audits": route_audits,
-        }
-
-    planner_plan: Dict[str, Any] = {
-        "safeguard_selection_audit": structured_goal.get("safeguard_selection_audit"),
-        "excluded_preservation_routes": excluded_preservation_routes,
-        "route_audits": route_audits,
-        "plan_summary": "Deterministic routing plan generated from splice_site_plan.",
-        "steps": steps,
-        "notes": "LLM planner removed; deterministic auto-threshold routing only.",
-    }
-
-    if debug_dir:
-        deterministic_plan_path = os.path.join(debug_dir, "deterministic_plan.json")
-        with open(deterministic_plan_path, "w", encoding="utf-8") as handle:
-            json.dump(planner_plan, handle, ensure_ascii=False, indent=2)
-        debug_paths["deterministic_plan_path"] = deterministic_plan_path
-
-        executor_plan_path = os.path.join(debug_dir, "executor_plan.json")
-        with open(executor_plan_path, "w", encoding="utf-8") as handle:
-            json.dump(planner_plan.get("steps"), handle, ensure_ascii=False, indent=2)
-        debug_paths["executor_plan_path"] = executor_plan_path
-
-    label_aliases = _build_strategy_label_aliases(structured_goal)
-    executor_summary = execute_router_plan(
-        planner_plan,
-        scored_tiles_path=scored_path,
-        output_dir=output_dir,
-        label_aliases=label_aliases,
-        debug_dir=debug_dir,
-    )
-
-    if executor_summary.get("error"):
-        executor_summary.setdefault("output_dir", output_dir)
-        executor_summary.setdefault("scored_tiles_path", scored_path)
-        executor_summary.setdefault("planner_plan", planner_plan)
-        if debug_dir:
-            executor_summary.setdefault("debug_paths", debug_paths)
-        return executor_summary
-
-    summary = executor_summary
-    if debug_dir:
-        summary.setdefault("debug_paths", {})
-        summary["debug_paths"].update(debug_paths)
-
-    goals = summary.get("goals")
-    if isinstance(goals, list):
-        for goal in goals:
-            if not isinstance(goal, dict):
-                continue
-            output_path = goal.get("output_path")
-            if not output_path or not isinstance(output_path, str):
-                continue
-            csv_path, csv_error = _write_strategy_route_csv(output_path)
-            if csv_path:
-                goal["csv_path"] = csv_path
-                excel_path = os.path.splitext(csv_path)[0] + ".xlsx"
-                if os.path.exists(excel_path):
-                    goal["excel_path"] = excel_path
-            if csv_error:
-                goal["csv_error"] = csv_error
-
-    summary.setdefault("meta", {})
-    summary["meta"]["deterministic_router"] = True
-    summary["meta"]["safeguard_selection_audit"] = structured_goal.get("safeguard_selection_audit")
-    from aso_agents.safeguard_coverage import shared_review_summary
-    summary["meta"].update(shared_review_summary(structured_goal.get("safeguard_selection_audit")))
-    if requested_binding_limit is not None:
-        summary["meta"]["requested_binding_limit"] = requested_binding_limit
-    if requested_gc_min is not None or requested_gc_max is not None:
-        summary["meta"]["requested_gc_bounds"] = {
-            "min": requested_gc_min,
-            "max": requested_gc_max,
-        }
-
-    summary.setdefault("output_dir", output_dir)
-    summary.setdefault("scored_tiles_path", scored_path)
-    summary.setdefault("max_steps", max_steps)
-    summary.setdefault("planner_plan", planner_plan)
-    return summary
-
-
-def _write_aso_excel(
-    rows: List[Dict[str, Any]],
-    output_path: str,
-    sheet_groups: Optional[List[Tuple[str, List[str]]]] = None,
-) -> Tuple[Optional[str], Optional[str]]:
-    from aso_agents.excel_values import write_rows_excel
-    return write_rows_excel(rows, output_path, sheet_groups)
-
-
-def _write_tiles_excel_from_json(json_path: str) -> Tuple[Optional[str], Optional[str]]:
-    try:
-        with open(json_path, "r", encoding="utf-8") as handle:
-            payload = json.load(handle)
-    except FileNotFoundError:
-        return None, "tiles_json_not_found"
-    except json.JSONDecodeError as exc:
-        return None, f"tiles_json_invalid: {exc}"
-    except Exception as exc:
-        return None, f"tiles_json_read_failed: {exc}"
-
-    rows_raw = payload.get("rows") if isinstance(payload, dict) else None
-    if not isinstance(rows_raw, list) or not rows_raw:
-        return None, "tiles_json_no_rows"
-
-    rows: List[Dict[str, Any]] = []
-    if rows_raw and isinstance(rows_raw[0], dict):
-        rows = [row for row in rows_raw if isinstance(row, dict)]
-    else:
-        columns = []
-        schema_cols = (payload.get("schema") or {}).get("columns") if isinstance(payload, dict) else None
-        if isinstance(schema_cols, dict):
-            columns = list(schema_cols.keys())
-        if columns:
-            for row in rows_raw:
-                if isinstance(row, list):
-                    rows.append({col: row[idx] if idx < len(row) else "" for idx, col in enumerate(columns)})
-
-    if not rows:
-        return None, "tiles_json_unusable_rows"
-
-    output_path = os.path.splitext(json_path)[0] + ".xlsx"
-    return _write_aso_excel(rows, output_path, sheet_groups=ASO_EXCEL_SHEETS)
-
-
-def _write_excel_for_results(result_payload: Optional[Dict[str, Any]]) -> Dict[str, str]:
-    outputs: Dict[str, str] = {}
-    if not isinstance(result_payload, dict):
-        return outputs
-    path_candidates = [
-        result_payload.get("scored_tiles_path"),
-        result_payload.get("uniqueness_scored_path"),
-        result_payload.get("json_path"),
-    ]
-    for path in path_candidates:
-        if not isinstance(path, str) or not path:
-            continue
-        if not os.path.exists(path):
-            continue
-        excel_path, excel_error = _write_tiles_excel_from_json(path)
-        if excel_path:
-            outputs[os.path.basename(excel_path)] = excel_path
-        if excel_error:
-            outputs[f"{os.path.basename(path)}_excel_error"] = excel_error
-        if excel_path:
-            break
-    return outputs
-
-
-def _write_strategy_route_csv(json_path: str) -> Tuple[Optional[str], Optional[str]]:
-    try:
-        with open(json_path, "r", encoding="utf-8") as handle:
-            payload = json.load(handle)
-    except FileNotFoundError:
-        return None, "route_json_not_found"
-    except json.JSONDecodeError as exc:
-        return None, f"route_json_invalid: {exc}"
-    except Exception as exc:
-        return None, f"route_json_read_failed: {exc}"
-
-    rows_raw = payload.get("rows")
-    rows: List[Dict[str, Any]] = []
-    if isinstance(rows_raw, list):
-        rows = [row for row in rows_raw if isinstance(row, dict)]
-
-    if not rows:
-        return None, "route_rows_empty"
-
-    csv_path = os.path.splitext(json_path)[0] + ".csv"
-
-    from aso_agents.splice_recommendations import RECOMMENDATION_FIELDS, report_recommendation_fields
-    fieldnames = [*ROUTER_CSV_DEFAULT_FIELDS, *RECOMMENDATION_FIELDS, "sequence_role", "sequence_direction", "target_binding_sequence", "synthesized_antisense_sequence", "off_target_exact_count_unit"]
-
-    def _to_str(value: Any) -> str:
-        if value is None:
-            return ""
-        if isinstance(value, float):
-            return f"{value:.4f}".rstrip("0").rstrip(".")
-        return str(value)
-
-    def _parse_float_list(raw: Optional[str]) -> List[Optional[float]]:
-        if not raw or not isinstance(raw, str):
-            return []
-        values: List[Optional[float]] = []
-        for part in raw.split(","):
-            part = part.strip()
-            try:
-                value = float(part)
-                values.append(value if math.isfinite(value) else None)
-            except ValueError:
-                values.append(None)
-        return values
-
-    def _parse_list(raw: Optional[str]) -> List[str]:
-        if not raw or not isinstance(raw, str):
-            return []
-        return [part.strip() for part in raw.split(",") if part.strip()]
-
-    def _join_maybe_list(value: Any) -> str:
-        if isinstance(value, list):
-            return ";".join(str(item).strip() for item in value if str(item).strip())
-        if isinstance(value, dict):
-            parts: List[str] = []
-            for key, item in value.items():
-                key_text = str(key).strip()
-                if not key_text:
-                    continue
-                parts.append(f"{key_text}:{item}")
-            return ";".join(parts)
-        return _to_str(value)
-
-    records: List[Dict[str, Any]] = []
-
-    for row in rows:
-        record: Dict[str, Any] = {key: "" for key in fieldnames}
-        for key, value in report_recommendation_fields(row).items():
-            record[key] = json.dumps(value, ensure_ascii=False) if isinstance(value, (dict, list, bool)) else _to_str(value)
-
-        # Coordinates & sequence
-        record["chrom"] = _to_str(row.get("Chrom"))
-        record["start_bp"] = _to_str(row.get("Start"))
-        record["end_bp"] = _to_str(row.get("End"))
-        record["strand"] = _to_str(row.get("Strand"))
-        record["sequence"] = _to_str(row.get("Sequence"))
-        record.update(generated_sequence_fields(row))
-        record["off_target_exact_count_unit"] = exact_count_unit(row)
-        record["chemistry_idt"] = _to_str(row.get("IDT"))
-        record["chemistry_synthesis"] = _to_str(row.get("Synthesis"))
-        record["gc_fraction"] = _to_str(row.get("GC"))
-        record["no_homopolymer"] = _to_str(row.get("No_homopolymer"))
-        record["no_secondary_structure"] = _to_str(row.get("No_secondary_structure"))
-        record["times_mapped"] = _to_str(row.get("Times_mapped"))
-        record["repeat_risk_class"] = _to_str(row.get("repeat_risk_class"))
-        record["repeat_splice_eval_status"] = _to_str(row.get("repeat_splice_eval_status"))
-        record["repeat_max_abs_delta"] = _to_str(row.get("repeat_max_abs_delta"))
-        record["repeat_hit_count_exact"] = _to_str(row.get("repeat_hit_count_exact"))
-        record["repeat_hit_count_same_transcript"] = _to_str(row.get("repeat_hit_count_same_transcript"))
-        record["repeat_hit_count_same_gene"] = _to_str(row.get("repeat_hit_count_same_gene"))
-        record["repeat_hit_loci"] = _to_str(row.get("repeat_hit_loci"))
-        record["repeat_hit_transcripts"] = _to_str(row.get("repeat_hit_transcripts"))
-        record["repeat_hit_exons"] = _to_str(row.get("repeat_hit_exons"))
-        record["repeat_high_risk_sites"] = _to_str(row.get("repeat_high_risk_sites"))
-        record["repeat_risk_reason"] = _to_str(row.get("repeat_risk_reason"))
-        record["overlap_feature"] = _to_str(row.get("Overlap_feature") or row.get("overlap_feature"))
-        record["overlap_percent"] = _to_str(
-            row.get("Overlap_percent") if row.get("Overlap_percent") is not None else row.get("overlap_percent")
-        )
-
-        # Primary effect
-        primary_targets = row.get("primary_targets") or []
-        if isinstance(primary_targets, list):
-            bundle_labels = [str(item.get("label")).strip() for item in primary_targets if isinstance(item, dict) and item.get("label")]
-            passes = [
-                bool(item.get("passes_threshold"))
-                for item in primary_targets
-                if isinstance(item, dict) and "passes_threshold" in item
-            ]
-            record["bundle_labels"] = ";".join(bundle_labels)
-            if passes:
-                record["primary_threshold_pass"] = "true" if all(passes) else "false"
-        record["primary_label"] = _to_str(row.get("selected_label"))
-        record["primary_direction"] = _to_str(row.get("selected_direction"))
-        record["selected_site_kind"] = _to_str(row.get("selected_site_kind"))
-        record["selected_site_chrom"] = _to_str(row.get("selected_site_chrom"))
-        record["selected_site_position"] = _to_str(row.get("selected_site_position"))
-        record["selected_site_strand"] = _to_str(row.get("selected_site_strand"))
-        record["selected_present_in_transcripts"] = _join_maybe_list(row.get("selected_present_in_transcripts"))
-        record["selected_absent_in_transcripts"] = _join_maybe_list(row.get("selected_absent_in_transcripts"))
-        record["selected_exon_indices"] = _join_maybe_list(row.get("selected_exon_indices"))
-        record["selected_exon_index_pairs"] = _join_maybe_list(row.get("selected_exon_index_pairs"))
-        record["selected_transcript_exon_labels"] = _join_maybe_list(row.get("selected_transcript_exon_labels"))
-        record["primary_delta_deletion"] = _to_str(row.get("selected_delta_deletion"))
-        record["primary_delta_replacement"] = _to_str(row.get("selected_delta_replacement"))
-        if record["primary_threshold_pass"] == "":
-            threshold_flag = row.get("primary_targets")
-            if isinstance(threshold_flag, list) and threshold_flag:
-                all_pass = all(bool(item.get("passes_threshold")) for item in threshold_flag if isinstance(item, dict))
-                record["primary_threshold_pass"] = "true" if all_pass else "false"
-
-        # Safeguards
-        safeguard_report = row.get("safeguard_report") or []
-        failed_labels: List[str] = []
-        all_labels: List[str] = []
-        deletion_values: List[str] = []
-        replacement_values: List[str] = []
-        thresholds: List[str] = []
-        pass_count = 0
-        fail_count = 0
-        unknown_count = 0
-        observation_count = 0
-        if isinstance(safeguard_report, list):
-            for guard in safeguard_report:
-                if not isinstance(guard, dict):
-                    continue
-                label = guard.get("label", "")
-                if label:
-                    all_labels.append(str(label))
-                # Extract values (deletion, replacement)
-                values = guard.get("values") or []
-                if "delta_deletion" in guard or "delta_replacement" in guard:
-                    deletion_values.append(_to_str(guard.get("delta_deletion")))
-                    replacement_values.append(_to_str(guard.get("delta_replacement")))
-                elif isinstance(values, list) and len(values) >= 2:
-                    deletion_values.append(_to_str(values[0]))
-                    replacement_values.append(_to_str(values[1]))
-                elif isinstance(values, list) and len(values) == 1:
-                    deletion_values.append(_to_str(values[0]))
-                    replacement_values.append("")
-                else:
-                    deletion_values.append("")
-                    replacement_values.append("")
-                # Extract thresholds
-                max_abs = guard.get("max_abs_delta")
-                max_inc = guard.get("max_increase")
-                max_dec = guard.get("max_decrease")
-                threshold_parts = []
-                if max_abs is not None:
-                    threshold_parts.append(f"abs={max_abs}")
-                if max_inc is not None:
-                    threshold_parts.append(f"inc={max_inc}")
-                if max_dec is not None:
-                    threshold_parts.append(f"dec={max_dec}")
-                thresholds.append("observe" if guard.get("policy") == "observe" else ",".join(threshold_parts))
-                # Count pass/fail
-                if guard.get("policy") == "observe":
-                    observation_count += 1
-                elif guard.get("passes") is True:
-                    pass_count += 1
-                elif guard.get("passes") is False:
-                    fail_count += 1
-                    if label:
-                        failed_labels.append(str(label))
-                else:
-                    unknown_count += 1
-        safepass = row.get("safeguards_passed")
-        if not safeguard_report and not payload.get("safeguards"):
-            record["safeguards_status"] = "not_configured"
-        elif not safeguard_report:
-            record["safeguards_status"] = "not_evaluated"
-        elif observation_count == len(safeguard_report):
-            record["safeguards_status"] = "monitoring_only"
-        elif safepass is False or fail_count > 0:
-            record["safeguards_status"] = "fail"
-        elif unknown_count:
-            record["safeguards_status"] = "not_evaluated"
-        elif safepass is True and fail_count == 0:
-            record["safeguards_status"] = "pass"
-        elif safeguard_report:
-            record["safeguards_status"] = "pass" if fail_count == 0 else "fail"
-        else:
-            record["safeguards_status"] = ""
-        record["safeguards_labels"] = ";".join(all_labels)
-        record["safeguards_failed_labels"] = ";".join(failed_labels)
-        record["safeguards_pass_count"] = _to_str(pass_count if safeguard_report else row.get("safeguards_pass_count"))
-        record["safeguards_fail_count"] = _to_str(fail_count if safeguard_report else row.get("safeguards_fail_count"))
-        record["safeguards_deletion_values"] = ";".join(deletion_values)
-        record["safeguards_replacement_values"] = ";".join(replacement_values)
-        record["safeguards_thresholds"] = ";".join(thresholds)
-
-        # Delta snapshot
-        delta_labels = _parse_list(row.get("delta_names"))
-        delta_del_values = _parse_float_list(row.get("delta_deletion"))
-        delta_rep_values = _parse_float_list(row.get("delta_replacement"))
-        record["delta_labels"] = ";".join(delta_labels)
-        record["delta_deletion_values"] = ";".join(_to_str(val) for val in delta_del_values)
-        record["delta_replacement_values"] = ";".join(_to_str(val) for val in delta_rep_values)
-        observed_del = [value for value in delta_del_values if value is not None]
-        observed_rep = [value for value in delta_rep_values if value is not None]
-        if observed_del:
-            peak_del = max(observed_del, key=lambda val: abs(val))
-            record["delta_peak_deletion"] = _to_str(peak_del)
-        if observed_rep:
-            peak_rep = max(observed_rep, key=lambda val: abs(val))
-            record["delta_peak_replacement"] = _to_str(peak_rep)
-
-        # Off-target summary
-        record["off_target_genes"] = _to_str(row.get("Off_target_genes")).replace(",", ";")
-        record["off_target_gene_ids"] = _to_str(row.get("Off_target_gene_ids")).replace(",", ";")
-        record["off_target_exact_count"] = _to_str(row.get("Off_target_exact_count"))
-        record["off_target_1mm_count"] = _to_str(row.get("Off_target_1mm_count"))
-        record["off_target_2mm_count"] = _to_str(row.get("Off_target_2mm_count"))
-        record["off_target_3mm_count"] = _to_str(row.get("Off_target_3mm_count"))
-        record["off_target_total_upto_mismatch_count"] = _to_str(row.get("Off_target_total_upto_mismatch_count"))
-        record["off_target_mismatch_budget"] = _to_str(row.get("Off_target_mismatch_budget"))
-        record["off_target_weighted_risk_score"] = _to_str(row.get("Off_target_weighted_risk_score"))
-        record["off_target_genes_by_mismatch"] = _join_maybe_list(row.get("Off_target_genes_by_mismatch"))
-        record["off_target_gene_ids_by_mismatch"] = _join_maybe_list(row.get("Off_target_gene_ids_by_mismatch"))
-        record["off_target_expression_sum"] = _to_str(row.get("Off_target_expression_sum"))
-        record["off_target_expression_ratio"] = _to_str(row.get("Off_target_expression_ratio"))
-        record["off_target_expression_sum_0mm"] = _to_str(row.get("Off_target_expression_sum_0mm"))
-        record["off_target_expression_sum_1mm"] = _to_str(row.get("Off_target_expression_sum_1mm"))
-        record["off_target_expression_sum_2mm"] = _to_str(row.get("Off_target_expression_sum_2mm"))
-        record["off_target_expression_sum_3mm"] = _to_str(row.get("Off_target_expression_sum_3mm"))
-        record["off_target_expression_weighted_risk"] = _to_str(row.get("Off_target_expression_weighted_risk"))
-        top_tissue = ""
-        details = row.get("off_target_expression_details") or row.get("Off_target_expression_details")
-        if isinstance(details, list):
-            chosen = None
-            for item in details:
-                if not isinstance(item, dict):
-                    continue
-                if item.get("sum") is not None:
-                    chosen = item
-                    break
-            if not chosen and details:
-                chosen = next((item for item in details if isinstance(item, dict)), None)
-            if isinstance(chosen, dict):
-                dataset_id = chosen.get("dataset_id") or chosen.get("tissue_id")
-                dataset_title = chosen.get("dataset_title") or chosen.get("tissue_label")
-                if dataset_id and dataset_title:
-                    top_tissue = f"{dataset_id} ({dataset_title})"
-                elif dataset_id:
-                    top_tissue = str(dataset_id)
-                elif dataset_title:
-                    top_tissue = str(dataset_title)
-        record["off_target_expression_top_tissue"] = top_tissue
-
-        # Scoring / assays
-        record["tile_score"] = _to_str(row.get("Score"))
-        record["phastcons"] = _to_str(row.get("Phastcon"))
-        record["phylop"] = _to_str(row.get("PhyloP"))
-        record["target_gene_expression"] = _to_str(row.get("Target_gene_expression"))
-        record["secondary_hit"] = _to_str(row.get("Secondary_hit"))
-
-        records.append(record)
-
-    try:
-        with open(csv_path, "w", newline="", encoding="utf-8") as handle:
-            writer = csv.DictWriter(handle, fieldnames=fieldnames)
-            writer.writeheader()
-            writer.writerows(records)
-    except Exception as exc:
-        return None, f"route_csv_write_failed: {exc}"
-
-    excel_path, excel_error = _write_aso_excel(records, os.path.splitext(csv_path)[0] + ".xlsx")
-    if excel_error:
-        print(f"[warn] Route Excel export failed: {excel_error}")
-    elif excel_path:
-        print(f"[info] Route Excel saved to {excel_path}")
-
-    return csv_path, None
-
-
 def _slug_label(text: Optional[str], fallback: str = "isoform") -> str:
     if not text:
         return fallback
@@ -14583,8 +8778,6 @@ SNAPGENE_PATH_PATTERN = re.compile(
     r"([A-Za-z]:)?[^\s\"']+\.(?:dna|gbk|genbank|gb|snapgene)",
     re.IGNORECASE,
 )
-
-
 snapgene_isoform_mapper_agent = Agent(
     name="SnapGene Isoform Mapper",
     instructions=(
@@ -15274,7 +9467,7 @@ def _extract_rbp_binding_request(structured_goal: Dict[str, Any]) -> Optional[Di
             return None
         request = dict(raw)
         request["rbp"] = rbp_text
-        overlap_requirement = _normalize_aso_overlap_requirement(
+        overlap_requirement = overlap_rules._normalize_aso_overlap_requirement(
             raw.get("aso_overlap_requirement")
             or raw.get("overlap_requirement")
             or raw.get("tile_overlap_requirement")
@@ -15293,7 +9486,7 @@ def _extract_rbp_binding_request(structured_goal: Dict[str, Any]) -> Optional[Di
                 if rbp_text:
                     request = dict(entry)
                     request["rbp"] = rbp_text
-                    overlap_requirement = _normalize_aso_overlap_requirement(
+                    overlap_requirement = overlap_rules._normalize_aso_overlap_requirement(
                         entry.get("aso_overlap_requirement")
                         or entry.get("overlap_requirement")
                         or entry.get("tile_overlap_requirement")
@@ -15432,13 +9625,13 @@ def _normalize_mirna_binding_request(
         or request.get("annotation_source")
         or "TargetScan"
     ).strip() or "TargetScan"
-    target_level = _normalize_motif_target_level(
+    target_level = overlap_rules._normalize_motif_target_level(
         request.get("target_level")
         or request.get("target_space")
         or request.get("coordinate_space")
         or "mature_mrna"
     ) or "mature_mrna"
-    overlap_requirement = _normalize_aso_overlap_requirement(
+    overlap_requirement = overlap_rules._normalize_aso_overlap_requirement(
         request.get("aso_overlap_requirement")
         or request.get("overlap_requirement")
         or request.get("overlap_rule")
@@ -15555,7 +9748,7 @@ def _append_canonical_region_constraint(
         "source_type": source_type,
         "operator": operator or request.get("operator") or "union",
         "aso_overlap_requirement": overlap_requirement
-        or _normalize_aso_overlap_requirement(request.get("aso_overlap_requirement"))
+        or overlap_rules._normalize_aso_overlap_requirement(request.get("aso_overlap_requirement"))
         or "any_overlap",
         request_key: deepcopy(request),
     }
@@ -15644,7 +9837,7 @@ def _normalize_binding_site_schemas_in_goal(structured_goal: Optional[Dict[str, 
                     operator=feature.get("operator") or feature.get("region_operator") or "union",
                 )
 
-    for program in _iter_design_programs(structured_goal):
+    for program in program_rules._iter_design_programs(structured_goal):
         changed = False
         if not isinstance(program.get("flanks"), dict) and isinstance(program.get("target_region"), dict):
             from_region = _canonicalize_relative_flanks(program["target_region"])
@@ -15883,7 +10076,7 @@ def _extract_motif_tiling_request(structured_goal: Dict[str, Any]) -> Optional[D
 
     raw_constraints = structured_goal.get("constraints")
     constraints = raw_constraints if isinstance(raw_constraints, dict) else {}
-    raw_request = _raw_motif_tiling_request(structured_goal)
+    raw_request = overlap_rules._raw_motif_tiling_request(structured_goal)
     if not raw_request:
         return None
 
@@ -15892,11 +10085,11 @@ def _extract_motif_tiling_request(structured_goal: Dict[str, Any]) -> Optional[D
     operator: Optional[str] = None
     max_hits: Optional[int] = None
     strand_mode = "transcribed"
-    target_level = _normalize_motif_target_level(
+    target_level = overlap_rules._normalize_motif_target_level(
         structured_goal.get("motif_target_level")
         or constraints.get("motif_target_level")
     )
-    overlap_requirement = _normalize_aso_overlap_requirement(
+    overlap_requirement = overlap_rules._normalize_aso_overlap_requirement(
         structured_goal.get("aso_overlap_requirement")
         or constraints.get("aso_overlap_requirement")
         or constraints.get("overlap_requirement")
@@ -15929,13 +10122,13 @@ def _extract_motif_tiling_request(structured_goal: Dict[str, Any]) -> Optional[D
         strand_mode_raw = str(raw_request.get("strand_mode") or raw_request.get("search_strand") or "").strip().lower()
         if strand_mode_raw in {"both", "transcribed"}:
             strand_mode = strand_mode_raw
-        overlap_requirement = _normalize_aso_overlap_requirement(
+        overlap_requirement = overlap_rules._normalize_aso_overlap_requirement(
             raw_request.get("aso_overlap_requirement")
             or raw_request.get("overlap_requirement")
             or raw_request.get("tile_overlap_requirement")
             or overlap_requirement
         )
-        target_level = _normalize_motif_target_level(
+        target_level = overlap_rules._normalize_motif_target_level(
             raw_request.get("target_level")
             or raw_request.get("target_space")
             or raw_request.get("coordinate_space")
@@ -16011,7 +10204,7 @@ def _build_motif_bed_rows(
     request = _extract_motif_tiling_request(structured_goal)
     if not request:
         return [], None
-    target_level = _normalize_motif_target_level(request.get("target_level"))
+    target_level = overlap_rules._normalize_motif_target_level(request.get("target_level"))
     motifs_input = request.get("motifs_input") or request.get("motifs") or []
     motif_input_alphabet = request.get("motif_input_alphabet")
     if target_level != "pre_mrna":
@@ -16206,7 +10399,7 @@ def _build_motif_cdna_rows(
     request = _extract_motif_tiling_request(structured_goal)
     if not request:
         return [], None
-    target_level = _normalize_motif_target_level(request.get("target_level"))
+    target_level = overlap_rules._normalize_motif_target_level(request.get("target_level"))
     if target_level != "mature_mrna":
         return [], None
 
@@ -16738,7 +10931,7 @@ def _goal_region_constraints(structured_goal: Dict[str, Any]) -> List[Dict[str, 
     if not isinstance(structured_goal, dict):
         return []
     constraints = _normalize_region_constraints(structured_goal.get("region_constraints"), context=structured_goal)
-    default_overlap_requirement = _normalize_aso_overlap_requirement(
+    default_overlap_requirement = overlap_rules._normalize_aso_overlap_requirement(
         structured_goal.get("aso_overlap_requirement")
     )
     if default_overlap_requirement:
@@ -16747,7 +10940,7 @@ def _goal_region_constraints(structured_goal: Dict[str, Any]) -> List[Dict[str, 
             if not isinstance(entry, dict):
                 continue
             patched = dict(entry)
-            if not _normalize_aso_overlap_requirement(patched.get("aso_overlap_requirement")):
+            if not overlap_rules._normalize_aso_overlap_requirement(patched.get("aso_overlap_requirement")):
                 patched["aso_overlap_requirement"] = default_overlap_requirement
             patched_constraints.append(patched)
         constraints = patched_constraints
@@ -16773,7 +10966,7 @@ def _goal_region_constraints(structured_goal: Dict[str, Any]) -> List[Dict[str, 
             "label": f"RBP:{str(rbp_request.get('rbp') or '').strip()}",
             "source_type": "rbp_binding",
             "operator": _normalize_bed_operator(structured_goal.get("rbp_region_operator")) or "union",
-            "aso_overlap_requirement": _normalize_aso_overlap_requirement(rbp_request.get("aso_overlap_requirement")),
+            "aso_overlap_requirement": overlap_rules._normalize_aso_overlap_requirement(rbp_request.get("aso_overlap_requirement")),
             "rbp_binding": rbp_request,
         }
         fingerprint = _constraint_fingerprint(rbp_constraint)
@@ -16788,7 +10981,7 @@ def _goal_region_constraints(structured_goal: Dict[str, Any]) -> List[Dict[str, 
             "label": "motif_tiling",
             "source_type": "motif_tiling",
             "operator": _normalize_bed_operator(motif_request.get("operator")) or "intersect",
-            "aso_overlap_requirement": _normalize_aso_overlap_requirement(motif_request.get("aso_overlap_requirement")),
+            "aso_overlap_requirement": overlap_rules._normalize_aso_overlap_requirement(motif_request.get("aso_overlap_requirement")),
             "motif_tiling": motif_request,
         }
         fingerprint = _constraint_fingerprint(motif_constraint)
@@ -16810,7 +11003,7 @@ def _goal_region_constraints(structured_goal: Dict[str, Any]) -> List[Dict[str, 
             "label": f"miRNA:{mirna_label}" if mirna_label else "miRNA",
             "source_type": "mirna_binding",
             "operator": _normalize_bed_operator(mirna_request.get("operator")) or "union",
-            "aso_overlap_requirement": _normalize_aso_overlap_requirement(mirna_request.get("aso_overlap_requirement")) or "any_overlap",
+            "aso_overlap_requirement": overlap_rules._normalize_aso_overlap_requirement(mirna_request.get("aso_overlap_requirement")) or "any_overlap",
             "mirna_binding": mirna_request,
         }
         fingerprint = _constraint_fingerprint(mirna_constraint)
@@ -16824,7 +11017,7 @@ def _goal_region_constraints(structured_goal: Dict[str, Any]) -> List[Dict[str, 
 def _named_motif_splice_relative_constraints(structured_goal: Dict[str, Any]) -> List[Dict[str, Any]]:
     if not isinstance(structured_goal, dict):
         return []
-    raw_request = _raw_motif_tiling_request(structured_goal)
+    raw_request = overlap_rules._raw_motif_tiling_request(structured_goal)
     if not isinstance(raw_request, dict):
         return []
     raw_motifs = raw_request.get("motifs")
@@ -16834,7 +11027,7 @@ def _named_motif_splice_relative_constraints(structured_goal: Dict[str, Any]) ->
         raw_motifs = [raw_motifs] if isinstance(raw_motifs, dict) else []
     constraints: List[Dict[str, Any]] = []
     default_operator = _normalize_bed_operator(raw_request.get("operator")) or "union"
-    default_overlap = _normalize_aso_overlap_requirement(
+    default_overlap = overlap_rules._normalize_aso_overlap_requirement(
         raw_request.get("aso_overlap_requirement")
         or structured_goal.get("aso_overlap_requirement")
     )
@@ -16859,7 +11052,7 @@ def _named_motif_splice_relative_constraints(structured_goal: Dict[str, Any]) ->
             "label": feature_name,
             "source_type": "splice_relative_window",
             "operator": default_operator,
-            "aso_overlap_requirement": _normalize_aso_overlap_requirement(
+            "aso_overlap_requirement": overlap_rules._normalize_aso_overlap_requirement(
                 motif_entry.get("aso_overlap_requirement")
             )
             or default_overlap
@@ -16897,7 +11090,7 @@ def _materialize_rbp_binding_rows(
     rbp = str(rbp_request.get("rbp") or "").strip()
     if not rbp:
         return [], {"error": "rbp_name_missing"}
-    if _select_encode_rbp_dataset is None:
+    if services._select_encode_rbp_dataset is None:
         return [], {"rbp": rbp, "error": "encode_rbp_helper_unavailable"}
 
     species_key = normalize_species(structured_goal.get("species"))
@@ -16918,7 +11111,7 @@ def _materialize_rbp_binding_rows(
         "assembly_fallback": allow_assembly_fallback,
     }
     try:
-        result = _select_encode_rbp_dataset(
+        result = services._select_encode_rbp_dataset(
             rbp=rbp,
             assay_title=assay,
             organism=_encode_organism_name(species_key),
@@ -18095,7 +12288,7 @@ def _materialize_region_constraint_entry(
         program_exons = {
             (_constraint_transcript_id_key(program.get("transcript_id")),
              _coerce_standard_exon_constraint_label(program.get("exon_label")))
-            for program in _iter_design_programs(structured_goal)
+            for program in program_rules._iter_design_programs(structured_goal)
             if isinstance(program, dict)
             and str(program.get("target_type") or "").strip() == "exon"
             and _coerce_bool(program.get("focus_exons_only")) is True
@@ -18121,7 +12314,7 @@ def _materialize_region_constraint_entry(
                 materialized["source_type"] = "exon"
                 materialized["transcript_id"] = next(
                     str(program.get("transcript_id"))
-                    for program in _iter_design_programs(structured_goal)
+                    for program in program_rules._iter_design_programs(structured_goal)
                     if _constraint_transcript_id_key(program.get("transcript_id")) == transcript_key
                 )
                 materialized["exon_label"] = exon_label
@@ -18130,7 +12323,7 @@ def _materialize_region_constraint_entry(
 
     program_transcripts = {
         str(program.get("transcript_id") or "").strip()
-        for program in _iter_design_programs(structured_goal)
+        for program in program_rules._iter_design_programs(structured_goal)
         if isinstance(program, dict) and str(program.get("transcript_id") or "").strip()
     }
     default_transcript_id = next(iter(program_transcripts)) if len(program_transcripts) == 1 else None
@@ -18173,7 +12366,7 @@ def _materialize_region_constraint_entry(
             materialized["coordinate_space"] = "cdna"
             materialized["materialized_rows"] = valid_rows
             materialized["materialized_cdna_rows"] = deepcopy(valid_rows)
-            materialized["aso_overlap_requirement"] = _normalize_aso_overlap_requirement(
+            materialized["aso_overlap_requirement"] = overlap_rules._normalize_aso_overlap_requirement(
                 materialized.get("aso_overlap_requirement")
             ) or "any_overlap"
             materialized["materialization_summary"] = {
@@ -18202,7 +12395,7 @@ def _materialize_region_constraint_entry(
         materialized["coordinate_space"] = "genomic"
         materialized["materialized_rows"] = explicit_interval_rows
         materialized["materialized_cdna_rows"] = []
-        materialized["aso_overlap_requirement"] = _normalize_aso_overlap_requirement(overlap_requirement) or "any_overlap"
+        materialized["aso_overlap_requirement"] = overlap_rules._normalize_aso_overlap_requirement(overlap_requirement) or "any_overlap"
         materialized["materialization_summary"] = explicit_interval_summary
         materialized["row_count"] = len(explicit_interval_rows)
         return materialized
@@ -18212,7 +12405,7 @@ def _materialize_region_constraint_entry(
         rows, summary = _materialize_rbp_binding_rows(rbp_request, structured_goal, run_dir)
         materialized["coordinate_space"] = "genomic"
         materialized["materialized_rows"] = rows
-        materialized["aso_overlap_requirement"] = _normalize_aso_overlap_requirement(
+        materialized["aso_overlap_requirement"] = overlap_rules._normalize_aso_overlap_requirement(
             materialized.get("aso_overlap_requirement") or rbp_request.get("aso_overlap_requirement")
         )
         materialized["materialization_summary"] = summary
@@ -18225,7 +12418,7 @@ def _materialize_region_constraint_entry(
         materialized["coordinate_space"] = "genomic"
         materialized["materialized_rows"] = rows
         materialized["materialized_cdna_rows"] = cdna_rows
-        materialized["aso_overlap_requirement"] = _normalize_aso_overlap_requirement(
+        materialized["aso_overlap_requirement"] = overlap_rules._normalize_aso_overlap_requirement(
             materialized.get("aso_overlap_requirement") or mirna_request.get("aso_overlap_requirement")
         ) or "any_overlap"
         materialized["materialization_summary"] = summary
@@ -18246,7 +12439,7 @@ def _materialize_region_constraint_entry(
         materialized["coordinate_space"] = "cdna"
         materialized["materialized_rows"] = rows
         materialized["materialized_cdna_rows"] = cdna_rows
-        materialized["aso_overlap_requirement"] = _normalize_aso_overlap_requirement(
+        materialized["aso_overlap_requirement"] = overlap_rules._normalize_aso_overlap_requirement(
             materialized.get("aso_overlap_requirement")
         ) or "any_overlap"
         materialized["materialization_summary"] = summary
@@ -18271,7 +12464,7 @@ def _materialize_region_constraint_entry(
         materialized["coordinate_space"] = "genomic"
         materialized["materialized_rows"] = rows
         materialized["materialized_cdna_rows"] = []
-        materialized["aso_overlap_requirement"] = _normalize_aso_overlap_requirement(
+        materialized["aso_overlap_requirement"] = overlap_rules._normalize_aso_overlap_requirement(
             materialized.get("aso_overlap_requirement")
         ) or "full_containment"
         materialized["materialization_summary"] = summary
@@ -18280,14 +12473,14 @@ def _materialize_region_constraint_entry(
 
     if source_type == "motif_tiling":
         motif_request = materialized.get("motif_tiling") if isinstance(materialized.get("motif_tiling"), dict) else {}
-        target_level = _normalize_motif_target_level(motif_request.get("target_level"))
+        target_level = overlap_rules._normalize_motif_target_level(motif_request.get("target_level"))
         goal_for_motif = deepcopy(structured_goal)
         goal_for_motif["motif_tiling"] = deepcopy(motif_request)
         materialized["materialization_summary"] = {
             "motifs": motif_request.get("motifs") or [],
             "motifs_input": motif_request.get("motifs_input") or motif_request.get("motifs") or [],
             "motif_input_alphabet": motif_request.get("motif_input_alphabet"),
-            "aso_overlap_requirement": _normalize_aso_overlap_requirement(
+            "aso_overlap_requirement": overlap_rules._normalize_aso_overlap_requirement(
                 materialized.get("aso_overlap_requirement") or motif_request.get("aso_overlap_requirement")
             ),
             "target_level": target_level,
@@ -18303,7 +12496,7 @@ def _materialize_region_constraint_entry(
                 "motifs": motif_request.get("motifs") or [],
                 "motifs_input": motif_request.get("motifs_input") or motif_request.get("motifs") or [],
                 "motif_input_alphabet": motif_request.get("motif_input_alphabet"),
-                "aso_overlap_requirement": _normalize_aso_overlap_requirement(
+                "aso_overlap_requirement": overlap_rules._normalize_aso_overlap_requirement(
                     materialized.get("aso_overlap_requirement") or motif_request.get("aso_overlap_requirement")
                 ),
                 "target_level": target_level,
@@ -18388,15 +12581,15 @@ def _materialize_region_constraints(
         request_file = Path(run_dir) / "request.txt"
         source_text = request_file.read_text(encoding="utf-8", errors="replace") if request_file.is_file() else ""
         if source_text:
-            _remove_unattested_absolute_start_windows(structured_goal, source_text)
-            _remove_unattested_splice_windows_for_start(structured_goal, source_text)
+            goal_intake._remove_unattested_absolute_start_windows(structured_goal, source_text)
+            goal_intake._remove_unattested_splice_windows_for_start(structured_goal, source_text)
             for field in ("region_constraints", "design_programs"):
                 if field in structured_goal:
                     final_payload[field] = deepcopy(structured_goal[field])
                 else:
                     final_payload.pop(field, None)
     goal_constraints = _goal_region_constraints(structured_goal)
-    programs = _iter_design_programs(structured_goal)
+    programs = program_rules._iter_design_programs(structured_goal)
     program_constraints_present = any(_program_region_constraints(program) for program in programs)
     # A typed target identity needs verification even when there are no
     # additional region predicates (for example a whole-transcript gapmer).
@@ -18540,7 +12733,7 @@ def _constraint_entries_for_scope(
         )
         target_region = _normalize_target_region(program_value.get("target_region"))
         site_context = str(program_value.get("site_context") or "").strip().lower().replace("-", "_").replace(" ", "_")
-        text = _design_program_text(program_value).lower()
+        text = program_rules._design_program_text(program_value).lower()
         has_site_signal = site_kind in {"acceptor", "donor", "both"} or any(
             token in text
             for token in ("acceptor", "donor", "splice site", "splice-site", "junction", "route")
@@ -18665,7 +12858,7 @@ def _constraint_rows_in_output_space(
 
     if source_type == "motif_tiling":
         motif_request = constraint.get("motif_tiling") if isinstance(constraint.get("motif_tiling"), dict) else {}
-        target_level = _normalize_motif_target_level(motif_request.get("target_level"))
+        target_level = overlap_rules._normalize_motif_target_level(motif_request.get("target_level"))
         if target_level == "mature_mrna":
             if output_space_norm == "cdna":
                 return _normalize_region_rows(constraint.get("materialized_cdna_rows"))
@@ -18706,7 +12899,7 @@ def _constraint_scope_overlap_requirement(constraint_entries: List[Dict[str, Any
     for constraint in constraint_entries:
         if not isinstance(constraint, dict):
             continue
-        overlap_requirement = _normalize_aso_overlap_requirement(
+        overlap_requirement = overlap_rules._normalize_aso_overlap_requirement(
             constraint.get("aso_overlap_requirement")
         )
         if overlap_requirement:
@@ -19259,7 +13452,7 @@ def _apply_region_constraints_to_rows(
         if not isinstance(constraint, dict):
             continue
         operator = normalize_constraint_operator(constraint.get("operator")) or "union"
-        overlap_requirement = _normalize_aso_overlap_requirement(
+        overlap_requirement = overlap_rules._normalize_aso_overlap_requirement(
             constraint.get("aso_overlap_requirement")
         ) or scope_overlap_requirement
         source_rows = _constraint_rows_in_output_space(
@@ -20243,7 +14436,7 @@ def _annotate_gapmer_off_targets(
 
     min_len = min((len(seq) for seq in unique_seqs), default=0)
     seed_len = min_len if min_len > 0 else None
-    requested_limit = _extract_requested_binding_limit(structured_goal)
+    requested_limit = report_exports._extract_requested_binding_limit(structured_goal)
     if requested_limit is None and isinstance(parameter_constraints, dict):
         requested_limit = _word_to_int(
             parameter_constraints.get("max_binding_sites")
@@ -20563,7 +14756,7 @@ def _select_design_program_isoform_label(
     if explicit_label and explicit_label in isoform_transcripts:
         return explicit_label
 
-    text = _design_program_text(program)
+    text = program_rules._design_program_text(program)
     if not text:
         return default_label
 
@@ -20789,7 +14982,7 @@ def _build_program_target_region_rows(
         # that feature; merely touching its boundary is not sufficient.
         meta["tile_overlap_requirement"] = "full_containment"
     label = str(program.get("label") or program.get("objective") or program.get("program_id") or "program_target").strip()
-    genomic_rows = _relabel_region_rows(genomic_rows, label)
+    genomic_rows = program_rules._relabel_region_rows(genomic_rows, label)
     if output_level == "genomic":
         return genomic_rows, meta
 
@@ -20799,7 +14992,7 @@ def _build_program_target_region_rows(
     cdna_rows = _map_genomic_bed_rows_to_cdna(genomic_rows, isoform_transcripts[iso_label], iso_label)
     if cdna_rows:
         meta["isoform_label"] = iso_label
-        return _relabel_region_rows(cdna_rows, label), meta
+        return program_rules._relabel_region_rows(cdna_rows, label), meta
     return [], meta
 
 
@@ -21014,7 +15207,7 @@ def _build_steric_program_region_rows(
         explicit_rows = _make_steric_bed_rows(program_goal)
         if explicit_rows:
             meta["sources"] = ["explicit_splice_targets"]
-            return _relabel_region_rows(explicit_rows, meta["label"]), meta
+            return program_rules._relabel_region_rows(explicit_rows, meta["label"]), meta
 
     program_constraints = _program_region_constraints(program)
     if (
@@ -21030,7 +15223,7 @@ def _build_steric_program_region_rows(
     splice_rows, splice_meta = _build_steric_program_site_window_rows(structured_goal, program)
     if splice_rows:
         meta.update(splice_meta)
-        return _relabel_region_rows(splice_rows, meta["label"]), meta
+        return program_rules._relabel_region_rows(splice_rows, meta["label"]), meta
 
     return [], meta
 
@@ -21060,7 +15253,7 @@ def _build_gapmer_program_region_rows(
         meta.update({key: value for key, value in junction.items() if key != "rows"})
         return junction.get("rows") or [], meta
 
-    text = _design_program_text(program)
+    text = program_rules._design_program_text(program)
     exon_focus: Optional[int] = None
     for source in (
         program.get("exon_label"),
@@ -21095,7 +15288,7 @@ def _build_gapmer_program_region_rows(
             meta["tile_overlap_requirement"] = "full_containment"
             meta["exon_label"] = exon_focus
             meta["exon_materialization"] = exon_summary
-            return _relabel_region_rows(cdna_rows, label), meta
+            return program_rules._relabel_region_rows(cdna_rows, label), meta
 
     target_region_rows, target_region_meta = _build_program_target_region_rows(
         structured_goal,
@@ -21106,7 +15299,7 @@ def _build_gapmer_program_region_rows(
     )
     if target_region_rows:
         meta.update(target_region_meta)
-        return _relabel_region_rows(target_region_rows, label), meta
+        return program_rules._relabel_region_rows(target_region_rows, label), meta
 
     if "junction" in text and not outcome_context:
         if not iso_label or iso_label not in isoform_transcripts:
@@ -23272,7 +17465,7 @@ def _build_mature_motif_projected_rows(
     structured_goal: Dict[str, Any],
 ) -> Tuple[List[List[Any]], List[List[Any]], Optional[Dict[str, Any]]]:
     request = _extract_motif_tiling_request(structured_goal)
-    if not request or _normalize_motif_target_level(request.get("target_level")) != "mature_mrna":
+    if not request or overlap_rules._normalize_motif_target_level(request.get("target_level")) != "mature_mrna":
         return [], [], None
     motifs_input = request.get("motifs_input") or request.get("motifs") or []
     motif_input_alphabet = request.get("motif_input_alphabet")
@@ -23386,21 +17579,21 @@ def _build_mature_motif_projected_rows(
 def _goal_requests_explicit_site_localization(structured_goal: Dict[str, Any]) -> bool:
     if not isinstance(structured_goal, dict):
         return False
-    top_level_policy = _normalize_steric_targeting_policy(structured_goal.get("steric_targeting_policy"))
+    top_level_policy = program_rules._normalize_steric_targeting_policy(structured_goal.get("steric_targeting_policy"))
     top_level_intent = str(structured_goal.get("intent") or "").strip().lower()
     if top_level_policy == "explicit_user_region" and top_level_intent == "binding":
-        if _raw_motif_tiling_request(structured_goal) or structured_goal.get("mirna_binding") or structured_goal.get("region_constraints"):
+        if overlap_rules._raw_motif_tiling_request(structured_goal) or structured_goal.get("mirna_binding") or structured_goal.get("region_constraints"):
             return True
-    for program in _iter_design_programs(structured_goal):
+    for program in program_rules._iter_design_programs(structured_goal):
         if not isinstance(program, dict):
             continue
-        program_policy = _normalize_steric_targeting_policy(
+        program_policy = program_rules._normalize_steric_targeting_policy(
             program.get("targeting_policy") or program.get("steric_targeting_policy")
         )
         program_intent = str(program.get("intent") or "").strip().lower()
         if program_policy != "explicit_user_region" or program_intent != "binding":
             continue
-        if program.get("region_constraints") or program.get("mirna_binding") or _raw_motif_tiling_request(structured_goal):
+        if program.get("region_constraints") or program.get("mirna_binding") or overlap_rules._raw_motif_tiling_request(structured_goal):
             return True
     return False
 
@@ -23408,7 +17601,7 @@ def _goal_requests_explicit_site_localization(structured_goal: Dict[str, Any]) -
 def _site_constraint_coordinate_clarification_payload(structured_goal: Dict[str, Any]) -> Optional[Dict[str, str]]:
     if not isinstance(structured_goal, dict):
         return None
-    if _site_constraint_coordinates_required(structured_goal):
+    if overlap_rules._site_constraint_coordinates_required(structured_goal):
         label = str(
             structured_goal.get("goal_label")
             or structured_goal.get("objective")
@@ -23416,7 +17609,7 @@ def _site_constraint_coordinate_clarification_payload(structured_goal: Dict[str,
             or "requested site"
         ).strip()
         return {
-            "question": SITE_COORDINATES_REQUIRED_QUESTION,
+            "question": program_rules.SITE_COORDINATES_REQUIRED_QUESTION,
             "reason": "The requested site could not be represented as a supported motif or concrete region constraint.",
             "context": f"{label}: the site description is not localizable from the current structured request.",
         }
@@ -23471,7 +17664,7 @@ def _site_constraint_coordinate_clarification_payload(structured_goal: Dict[str,
     if not issue_summary:
         issue_summary = "no localizable site rows were produced"
     return {
-        "question": SITE_COORDINATES_REQUIRED_QUESTION,
+        "question": program_rules.SITE_COORDINATES_REQUIRED_QUESTION,
         "reason": "The requested site could not be localized from the current motif/annotation data.",
         "context": f"{label}: {issue_summary}.",
     }
@@ -24952,7 +19145,6 @@ def _harmonize_snapgene_transcript(structured_goal: Dict[str, Any]) -> None:
                 site["donor"] = start
 
 
-
 def _apply_initial_tiling_filters(tiles_json_path: str, constraints: Optional[Dict[str, Any]] = None,
                                  *, minimum_regions=None) -> Optional[Dict[str, Any]]:
     """Split tiling output into initial filter buckets and persist them alongside the source file."""
@@ -25707,7 +19899,7 @@ def _reconcile_inferred_mane_reference(
     evidence = str(user_evidence_text or "")
     if "mane select" not in evidence.casefold():
         return False
-    if _extract_explicit_transcript_accessions_from_text(evidence):
+    if program_rules._extract_explicit_transcript_accessions_from_text(evidence):
         return False
     gene = str(structured_goal.get("gene_symbol") or "").strip()
     gene_id = str(structured_goal.get("gene_id") or "").strip()
@@ -25866,7 +20058,7 @@ def _reconcile_inferred_splice_reference(
 
     user_accessions = {
         value.split(".", 1)[0].casefold()
-        for value in _extract_explicit_transcript_accessions_from_text(user_evidence_text)
+        for value in program_rules._extract_explicit_transcript_accessions_from_text(user_evidence_text)
     }
     if any(value.split(".", 1)[0].casefold() in user_accessions for value in inferred):
         raise RuntimeError(
@@ -27230,481 +21422,10 @@ def _resolve_isoform_transcripts(
     return result
 
 
-def main(*, argv=None, clarification_resolver=None, result_callback=None, event_callback=None) -> None:
-    """Run the public CLI, optionally using a host's human-input and result sinks.
-
-    Embedders use this same controller lifecycle rather than constructing a
-    separate planner loop. A resolver receives the displayed questions and their
-    context, and returns one explicit answer per question; it cannot change the
-    request or select a different sequence on the user's behalf.
-    """
-    # Importing saved-report helpers is an offline operation. Check the arguments
-    # for this invocation, including when another program calls main().
-    argv = list(sys.argv[1:] if argv is None else argv)
-    if not any(arg in {"-h", "--help"} for arg in argv) and not provider_credentials_available():
-        raise SystemExit(
-            f"{provider_credential_help()} Configure the selected provider before running goal intake."
-        )
-    parser = argparse.ArgumentParser(description="Run the MODAL-ASO pipeline controller.")
-    parser.add_argument(
-        "--mode",
-        dest="mode",
-        choices=["agentic"],
-        default="agentic",
-        help="Execution mode for the controller-agent runtime.",
-    )
-    parser.add_argument(
-        "--skip-router",
-        dest="skip_router",
-        action="store_true",
-        help="Skip running the splice strategy router stage.",
-    )
-    parser.add_argument(
-        "--skip-shortlist",
-        action="store_true",
-        help="Skip model-based shortlist review; retain candidate analysis, reports and an unreviewed provisional panel.",
-    )
-    parser.add_argument(
-        "--router-max-steps",
-        dest="router_max_steps",
-        type=int,
-        default=25,
-        help="Override the maximum tool-calling steps for the splice strategy router (default 25).",
-    )
-    parser.add_argument(
-        "--router-log-tool-calls",
-        dest="router_log_tool_calls",
-        action="store_true",
-        help=argparse.SUPPRESS,
-    )
-    parser.add_argument(
-        "--router-debug-dir",
-        dest="router_debug_dir",
-        default=None,
-        help=argparse.SUPPRESS,
-    )
-    parser.add_argument(
-        "--router-print-summary",
-        dest="router_print_summary",
-        action="store_true",
-        help=argparse.SUPPRESS,
-    )
-    parser.add_argument(
-        "--skip-ensembl-check",
-        dest="skip_ensembl_check",
-        action="store_true",
-        help="Skip Ensembl REST connectivity probe (faster startup; failures will surface later).",
-    )
-    parser.add_argument(
-        "--agentic-state-path",
-        dest="agentic_state_path",
-        default=None,
-        help="Resume an existing agentic run by state path (run_state.json).",
-    )
-    parser.add_argument(
-        "--agentic-answers-json",
-        dest="agentic_answers_json",
-        default=None,
-        help=argparse.SUPPRESS,
-    )
-    parser.add_argument(
-        "--agentic-answer-summary",
-        dest="agentic_answer_summary",
-        default="",
-        help=argparse.SUPPRESS,
-    )
-    parser.add_argument(
-        "--agentic-max-steps",
-        dest="agentic_max_steps",
-        type=int,
-        default=120,
-        help="Maximum controller tool-calling steps per agentic pass (default 120).",
-    )
-    parser.add_argument(
-        "--raw-cli",
-        dest="raw_cli",
-        action="store_true",
-        help=argparse.SUPPRESS,
-    )
-    parser.add_argument(
-        "--no-stream-ui",
-        dest="no_stream_ui",
-        action="store_true",
-        help=argparse.SUPPRESS,
-    )
-    parser.add_argument("request", nargs="*", help="Free-text ASO design request")
-    args = parser.parse_args(argv)
-
-    from aso_agents.runtime_binaries import ensure_run_runtime
-
-    runtime_status = ensure_run_runtime()
-    if str(runtime_status.get("status") or "").strip().lower() != "ok":
-        raise SystemExit(
-            str(
-                runtime_status.get("message")
-                or "Bowtie 1, Snakemake, and steric tiling CLI tools are required before a design run."
-            )
-        )
-
-    router_max_steps = args.router_max_steps or 25
-    if router_max_steps < 1:
-        router_max_steps = 1
-    router_log_tool_calls = bool(args.router_log_tool_calls)
-    router_debug_dir_arg = args.router_debug_dir.strip() if args.router_debug_dir else None
-    skip_router = bool(args.skip_router)
-    router_print_summary = bool(args.router_print_summary)
-    skip_ensembl_check = bool(args.skip_ensembl_check)
-    agentic_state_path = args.agentic_state_path.strip() if args.agentic_state_path else None
-    agentic_answers_json = args.agentic_answers_json
-    agentic_answer_summary = str(args.agentic_answer_summary or "").strip()
-    agentic_max_steps = args.agentic_max_steps or 120
-    raw_cli = bool(args.raw_cli)
-    no_stream_ui = bool(args.no_stream_ui)
-    if agentic_max_steps < 1:
-        agentic_max_steps = 1
-    mode = str(args.mode or "agentic").strip().lower()
-
-    if mode == "agentic":
-        if agentic_answers_json and not agentic_state_path:
-            raise SystemExit("--agentic-answers-json requires --agentic-state-path.")
-
-        clarification_answers: Optional[List[Dict[str, Any]]] = None
-        if agentic_answers_json:
-            try:
-                parsed_answers = json.loads(agentic_answers_json)
-            except Exception as exc:
-                raise SystemExit(f"Invalid --agentic-answers-json payload: {exc}")
-            normalized_answers: List[Dict[str, Any]] = []
-            if isinstance(parsed_answers, list):
-                iterable = parsed_answers
-            elif isinstance(parsed_answers, dict):
-                if isinstance(parsed_answers.get("answers"), list):
-                    iterable = parsed_answers.get("answers") or []
-                else:
-                    iterable = [{"question": str(k), "answer": str(v)} for k, v in parsed_answers.items()]
-            else:
-                raise SystemExit("Invalid --agentic-answers-json payload: expected list or object.")
-            for item in iterable:
-                if not isinstance(item, dict):
-                    continue
-                question = str(item.get("question") or "").strip()
-                answer = str(item.get("answer") or "").strip()
-                if not question and not answer:
-                    continue
-                normalized_answers.append({"question": question, "answer": answer})
-            if not normalized_answers:
-                raise SystemExit("Invalid --agentic-answers-json payload: no usable answers found.")
-            clarification_answers = normalized_answers
-
-        existing_state_path_resolved: Optional[str] = None
-        if agentic_state_path:
-            state_path_obj = Path(agentic_state_path).expanduser()
-            if not state_path_obj.is_absolute():
-                state_path_obj = (Path.cwd() / state_path_obj).resolve()
-            if not state_path_obj.exists():
-                raise SystemExit(f"Agentic state path not found: {state_path_obj}")
-            existing_state_path_resolved = str(state_path_obj)
-
-        user_request = " ".join(args.request).strip()
-        if not user_request and not existing_state_path_resolved:
-            user_request = input("Enter your ASO design request: ").strip()
-            if not user_request:
-                raise SystemExit("No request provided.")
-        if not user_request and existing_state_path_resolved:
-            try:
-                payload = json.loads(Path(existing_state_path_resolved).read_text(encoding="utf-8"))
-            except Exception as exc:
-                raise SystemExit(f"Failed to read existing agentic state: {exc}")
-            user_request = str(payload.get("request") or "").strip()
-            if not user_request:
-                raise SystemExit("Existing agentic state is missing request text.")
-
-        from aso_agents.agentic_runner import run_agentic_pipeline
-        from aso_agents.review_limits import pipeline_window, run_allowance
-        from aso_agents.runtime_warnings import warning_handler
-
-        allowance = run_allowance()
-        current_state_path = existing_state_path_resolved
-        pending_answers = clarification_answers
-        pending_summary = agentic_answer_summary
-        agentic_result: Dict[str, Any] = {}
-        pretty_cli = bool(sys.stdout.isatty()) and not raw_cli
-        narrator = _CliNarrator(
-            stream=sys.stdout,
-            enable_stream=(pretty_cli or event_callback is not None) and not raw_cli and not no_stream_ui,
-            enable_spinner=pretty_cli,
-            allow_model_install=not raw_cli,
-        )
-        def on_event(event):
-            if event_callback is not None:
-                response = event_callback(event)
-                if event.get('type') == 'model_installation':
-                    return response is True
-            return narrator.on_runner_event(event)
-        if pretty_cli:
-            narrator.intro(resuming=bool(existing_state_path_resolved))
-        controller_pass_limit = max(64, int(agentic_max_steps) * 4)
-        controller_passes = 0
-        controller_stall_limit = 3
-        controller_stalled_passes = 0
-        last_progress_signature = _agentic_progress_signature(current_state_path)
-        captured_cli_logs: List[str] = []
-        from aso_agents.clarification_identity import clarification_round_key
-
-        answered_rounds = set()
-        while controller_passes < controller_pass_limit:
-            if pending_answers and agentic_result.get("status") == "needs_user_input":
-                signature = clarification_round_key(agentic_result, pending_answers)
-                if signature in answered_rounds:
-                    agentic_result = dict(agentic_result, stop_reason="repeated_clarification_answer",
-                                          progress="The same answer left this choice unresolved. "
-                                                   "Resume with a different answer or a specific reference.")
-                    if pretty_cli:
-                        print(agentic_result["progress"])
-                    break
-                answered_rounds.add(signature)
-            controller_passes += 1
-            if pretty_cli:
-                stdout_buffer = io.StringIO()
-                stderr_buffer = io.StringIO()
-                with (
-                    contextlib.redirect_stdout(stdout_buffer),
-                    contextlib.redirect_stderr(stderr_buffer),
-                    pipeline_window(allowance),
-                    warning_handler(on_event),
-                    narrator._progress.running("Preparing the next step"),
-                ):
-                    agentic_result = run_agentic_pipeline(
-                        user_request=user_request,
-                        skip_router=skip_router,
-                        skip_shortlist=args.skip_shortlist,
-                        skip_ensembl_check=skip_ensembl_check,
-                        router_max_steps=router_max_steps,
-                        router_log_tool_calls=router_log_tool_calls,
-                        router_debug_dir=router_debug_dir_arg,
-                        router_print_summary=router_print_summary,
-                        existing_state_path=current_state_path,
-                        clarification_answers=pending_answers,
-                        clarification_answer_summary=pending_summary,
-                        max_steps=agentic_max_steps,
-                        event_callback=on_event,
-                    )
-                captured_text = stdout_buffer.getvalue() + stderr_buffer.getvalue()
-                if captured_text.strip():
-                    captured_cli_logs.append(captured_text)
-            else:
-                with (
-                    pipeline_window(allowance),
-                    warning_handler(on_event),
-                    narrator._progress.running("Preparing the next step"),
-                ):
-                    agentic_result = run_agentic_pipeline(
-                        user_request=user_request,
-                        skip_router=skip_router,
-                        skip_shortlist=args.skip_shortlist,
-                        skip_ensembl_check=skip_ensembl_check,
-                        router_max_steps=router_max_steps,
-                        router_log_tool_calls=router_log_tool_calls,
-                        router_debug_dir=router_debug_dir_arg,
-                        router_print_summary=router_print_summary,
-                        existing_state_path=current_state_path,
-                        clarification_answers=pending_answers,
-                        clarification_answer_summary=pending_summary,
-                        max_steps=agentic_max_steps,
-                        event_callback=on_event,
-                    )
-            status = str(agentic_result.get("status") or "").strip().lower()
-            if status == "in_progress":
-                state_path_for_resume = agentic_result.get("state_path")
-                if isinstance(state_path_for_resume, str) and state_path_for_resume.strip():
-                    current_state_path = state_path_for_resume.strip()
-                    progress_signature = _agentic_progress_signature(current_state_path)
-                    if progress_signature is not None and progress_signature == last_progress_signature:
-                        controller_stalled_passes += 1
-                    else:
-                        controller_stalled_passes = 0
-                        last_progress_signature = progress_signature
-                    if controller_stalled_passes >= controller_stall_limit:
-                        break
-                    pending_answers = None
-                    pending_summary = ""
-                    continue
-                break
-            if status != "needs_user_input":
-                break
-
-            state_path_for_resume = agentic_result.get("state_path")
-            if not isinstance(state_path_for_resume, str) or not state_path_for_resume.strip():
-                break
-
-            raw_questions = agentic_result.get("pending_questions")
-            if not isinstance(raw_questions, list):
-                raw_questions = []
-            questions = [str(q).strip() for q in raw_questions if str(q).strip()]
-            if not questions:
-                break
-
-            planning = agentic_result.get("planning") if isinstance(agentic_result.get("planning"), dict) else {}
-            clarification_request = (
-                planning.get("clarification_request")
-                if isinstance(planning, dict) and isinstance(planning.get("clarification_request"), dict)
-                else {}
-            )
-            reason = str(clarification_request.get("reason") or "").strip()
-            context = str(clarification_request.get("context") or "").strip()
-            why_this_matters = str(clarification_request.get("why_this_matters") or "").strip()
-            recommendation = str(clarification_request.get("recommendation") or "").strip()
-            suggested_answers = _normalize_prompt_items(clarification_request.get("suggested_answers"))
-            if clarification_resolver is not None:
-                resolved_answers = clarification_resolver(
-                    questions=list(questions),
-                    context=dict(clarification_request),
-                )
-                if resolved_answers is None:
-                    current_state_path = state_path_for_resume.strip()
-                    break
-                if not isinstance(resolved_answers, list) or len(resolved_answers) != len(questions):
-                    raise ValueError("The clarification resolver must answer every displayed question explicitly.")
-                normalized_answers = []
-                for index, (question, item) in enumerate(zip(questions, resolved_answers)):
-                    if not isinstance(item, dict) or item.get("question") != question or not isinstance(item.get("answer"), str):
-                        raise ValueError("Clarification answers must preserve the displayed question and contain answer text.")
-                    suggested = suggested_answers[index] if index < len(suggested_answers) else ""
-                    normalized_answers.append({"question": question, "answer": item["answer"].strip() or suggested})
-                current_state_path = state_path_for_resume.strip()
-                pending_answers = normalized_answers
-                pending_summary = "Interactive clarification answers captured from the user."
-                continue
-            if pretty_cli:
-                narrator.show_clarification(
-                    questions=questions,
-                    reason=reason,
-                    context=context,
-                    why_this_matters=why_this_matters,
-                    recommendation=recommendation,
-                    active_question_index=1,
-                    show_intro=True,
-                )
-            else:
-                print("\n[agent] Clarification needed to continue:")
-                if reason:
-                    print(f"Reason: {reason}")
-                if context:
-                    print(f"Context: {context}")
-                if why_this_matters:
-                    print(f"Why this matters: {why_this_matters}")
-                if recommendation:
-                    print(f"Recommendation: {recommendation}")
-            interactive_answers: List[Dict[str, str]] = []
-            input_unavailable = False
-            for idx, question in enumerate(questions, start=1):
-                suggested = suggested_answers[idx - 1] if idx - 1 < len(suggested_answers) else ""
-                try:
-                    if pretty_cli:
-                        if idx > 1:
-                            narrator.show_clarification(
-                                questions=questions,
-                                active_question_index=idx,
-                                show_intro=False,
-                            )
-                        if suggested:
-                            answer = input(f"Answer {idx}/{len(questions)} (press Enter to accept: {suggested}): ").strip()
-                        else:
-                            answer = input(f"Answer {idx}/{len(questions)}: ").strip()
-                    else:
-                        prompt_lines = [f"\nClarification question {idx}/{len(questions)}:", question]
-                        if suggested:
-                            prompt_lines.append(f"Suggested answer: {suggested}")
-                            prompt_lines.append("Your answer (press Enter to accept suggested)")
-                        else:
-                            prompt_lines.append("Your answer")
-                        answer = input("\n".join(prompt_lines) + ": ").strip()
-                except EOFError:
-                    input_unavailable = True
-                    if pretty_cli:
-                        narrator._write("No clarification answer was available on stdin; pausing the run.\n")
-                    else:
-                        print("\n[agent] No clarification answer was available on stdin; pausing the run.")
-                    break
-                if not answer and suggested:
-                    answer = suggested
-                interactive_answers.append({"question": question, "answer": answer})
-
-            if input_unavailable:
-                current_state_path = state_path_for_resume.strip()
-                break
-            current_state_path = state_path_for_resume.strip()
-            pending_answers = interactive_answers
-            pending_summary = "Interactive clarification answers captured from the user."
-            continue
-
-        if str(agentic_result.get("status") or "").strip().lower() == "in_progress":
-            agentic_result = dict(agentic_result)
-            agentic_result["status"] = "fatal"
-            if controller_stalled_passes >= controller_stall_limit:
-                agentic_result["error"] = {
-                    "kind": "controller_stalled_no_progress",
-                    "message": f"Controller remained in_progress without state progress for {controller_stall_limit} consecutive passes.",
-                    "controller_stall_limit": controller_stall_limit,
-                }
-            else:
-                agentic_result["error"] = {
-                    "kind": "controller_pass_limit_exceeded",
-                    "message": f"Controller remained in_progress after {controller_pass_limit} passes.",
-                    "controller_pass_limit": controller_pass_limit,
-                }
-        final_captured_text = "\n".join(captured_cli_logs)
-        if pretty_cli:
-            final_status = str(agentic_result.get("status") or "").strip().lower()
-            if final_status == "run_complete":
-                narrator.show_completion(agentic_result)
-            elif final_status == "needs_user_input":
-                pending_questions = agentic_result.get("pending_questions")
-                if not isinstance(pending_questions, list):
-                    pending_questions = []
-                planning = agentic_result.get("planning") if isinstance(agentic_result.get("planning"), dict) else {}
-                clarification_request = (
-                    planning.get("clarification_request")
-                    if isinstance(planning, dict) and isinstance(planning.get("clarification_request"), dict)
-                    else {}
-                )
-                narrator.show_clarification(
-                    questions=[str(q).strip() for q in pending_questions if str(q).strip()],
-                    reason=str(clarification_request.get("reason") or "").strip(),
-                    context=str(clarification_request.get("context") or "").strip(),
-                    why_this_matters=str(clarification_request.get("why_this_matters") or "").strip(),
-                    recommendation=str(clarification_request.get("recommendation") or "").strip(),
-                )
-            elif final_status == "out_of_scope":
-                narrator.show_out_of_scope(agentic_result)
-            elif final_status == "interrupted":
-                detail = agentic_result["interruption"]
-                prefix = "" if detail.get("kind") == "review_pause" else "Model request interrupted. "
-                print(prefix + detail["message"])
-                print("Resume with --agentic-state-path " + json.dumps(agentic_result["state_path"]))
-            elif final_status in {"fatal", "failed", "error"}:
-                narrator.show_failure(agentic_result, captured_text=final_captured_text)
-        else:
-            print(f"AGENTIC_RUN_RESULT: {json.dumps(agentic_result, ensure_ascii=False)}")
-            run_dir = agentic_result.get("run_dir")
-            if isinstance(run_dir, str) and run_dir.strip():
-                print(f"GOAL_INTAKE_RUN_DIR: {run_dir}")
-            if str(agentic_result.get("status") or "").strip().lower() == "out_of_scope":
-                print("[agent] This request is outside ASO intake; closed instead of asking again.")
-        status = str(agentic_result.get("status") or "").strip().lower()
-        if result_callback is not None:
-            result_callback(dict(agentic_result))
-        if status == "interrupted":
-            raise SystemExit(75)
-        if status in {"fatal", "failed", "error"}:
-            raise SystemExit(1)
-        return
-
-
 if __name__ == "__main__":
     exit_code = 0
     try:
-        main()
+        session.main()
     except SystemExit as exc:
         code = exc.code
         if code is None:

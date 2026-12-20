@@ -6,6 +6,8 @@ import pytest
 
 from aso_agents.run_layout import canonical_run_path
 
+from aso_agents.intake import html as intake_html
+
 
 def stub_target(kind, entries):
     return {"output_types": [kind], "recommended_asos": entries}
@@ -20,13 +22,13 @@ def render(tmp_path, monkeypatch, targets, rows, *, invalid_tail=False):
     other = canonical_run_path(tmp_path, "gapmer_tiling", "gapmer_scored_uniqueness.json")
     other.parent.mkdir(parents=True, exist_ok=True)
     other.write_text(json.dumps({"rows": [{"Start": 1, "End": 2, "Sequence": "label", "PhyloP": 3}]}))
-    monkeypatch.setattr(runtime, "_build_targets", lambda *args: targets)
-    monkeypatch.setattr(runtime, "_collect_route_data", lambda *args: {})
-    monkeypatch.setattr(runtime, "_collect_ranked_asos", lambda *args, **kwargs: [])
-    monkeypatch.setattr(runtime, "build_report_explainer_context", lambda **kwargs: {})
-    monkeypatch.setattr(runtime, "report_explainer_is_valid", lambda x: True)
-    monkeypatch.setattr(runtime, "build_goal_intake_html_payload", lambda **kw: kw["core_payload"])
-    monkeypatch.setattr(runtime, "render_goal_intake_html", lambda raw: "<html>Saved</html>")
+    monkeypatch.setattr(intake_html, "_build_targets", lambda *args: targets)
+    monkeypatch.setattr(intake_html, "_collect_route_data", lambda *args: {})
+    monkeypatch.setattr(intake_html, "_collect_ranked_asos", lambda *args, **kwargs: [])
+    monkeypatch.setattr(intake_html, "build_report_explainer_context", lambda **kwargs: {})
+    monkeypatch.setattr(intake_html, "report_explainer_is_valid", lambda x: True)
+    monkeypatch.setattr(intake_html, "build_goal_intake_html_payload", lambda **kw: kw["core_payload"])
+    monkeypatch.setattr(intake_html, "render_goal_intake_html", lambda raw: "<html>Saved</html>")
     opened = []
     original = Path.open
 

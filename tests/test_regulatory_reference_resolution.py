@@ -5,6 +5,8 @@ import pytest
 
 import run_goal_intake as native
 
+from aso_agents.intake import services as intake_services
+
 
 def structure(transcript_id='ENST00000999901', strand=1):
     exons = [dict(index=1, start=101, end=160, contains_coding=True,
@@ -26,7 +28,7 @@ def test_native_rbp_source_path_resolves_missing_default_before_utr_projection(t
     monkeypatch.setattr(native, '_pick_canonical_transcript_id', choose)
     monkeypatch.setattr(native, '_fetch_transcript_structure', lambda tid: deepcopy(tx))
     monkeypatch.setattr(native, '_compute_gene_span', lambda goal: {'chrom': 'chr8', 'start0': 100, 'end': 160})
-    monkeypatch.setattr(native, '_select_encode_rbp_dataset', lambda **kwargs: {'selected': {
+    monkeypatch.setattr(intake_services, '_select_encode_rbp_dataset', lambda **kwargs: {'selected': {
         'file_format': 'bed', 'download_url': 'https://neutral.invalid/sites.bed',
         'file_accession': 'neutral_peak', 'assembly': 'GRCh38'}})
     monkeypatch.setattr(native, '_download_encode_peak_file', lambda url, dest: Path(dest).write_text(
