@@ -13,6 +13,7 @@ from requests import HTTPError
 from urllib.parse import urlparse
 
 from agents import Agent, function_tool, Runner, ModelSettings
+from . import annotation_index
 from .clarification_identity import authorizes_transcript_choice, declared_product_ids
 from .llm_provider import (
     build_hosted_web_search_tool,
@@ -45,8 +46,8 @@ _ENSEMBL_GENE_LOOKUP_CACHE: Dict[Tuple[str, str, int], Optional[Dict[str, Any]]]
 _ENSEMBL_ID_LOOKUP_CACHE: Dict[Tuple[str, int], Optional[Dict[str, Any]]] = {}
 _LOCAL_GTF_GENE_SYMBOL_CACHE: Dict[str, Dict[str, List[Dict[str, str]]]] = {}
 _LOCAL_GTF_STABLE_ID_GENE_CACHE: Dict[str, Dict[str, Dict[str, str]]] = {}
-_LOCAL_GTF_GENE_PAYLOAD_CACHE: Dict[Tuple[str, float, str], Dict[str, Any]] = {}
-_LOCAL_GTF_ID_PAYLOAD_CACHE: Dict[Tuple[str, float, str], Dict[str, Any]] = {}
+_LOCAL_GTF_GENE_PAYLOAD_CACHE: Dict[Tuple[str, annotation_index.Stamp, str], Dict[str, Any]] = {}
+_LOCAL_GTF_ID_PAYLOAD_CACHE: Dict[Tuple[str, annotation_index.Stamp, str], Dict[str, Any]] = {}
 _LOCAL_REFSEQ_TRANSCRIPT_CACHE: Dict[str, Dict[str, Tuple[str, ...]]] = {}
 
 
@@ -456,14 +457,15 @@ def _parse_gtf_attribute_values(attr_text: str) -> Dict[str, List[str]]:
     return dict(attrs)
 
 
-def _local_gtf_cache_identity(species_key: str) -> Optional[Tuple[str, float]]:
+def _local_gtf_cache_identity(species_key: str) -> Optional[Tuple[str, annotation_index.Stamp]]:
     gtf_path = get_species_config(species_key).gtf_path
     compressed_path = gtf_path.with_suffix(f"{gtf_path.suffix}.gz")
     if compressed_path.exists():
         gtf_path = compressed_path
     if not gtf_path.exists():
         return None
-    return str(gtf_path.resolve()), float(gtf_path.stat().st_mtime)
+    path = gtf_path.resolve()
+    return str(path), annotation_index.stamp(path)
 
 
 def _open_gtf_text(gtf_path: str):
@@ -487,11 +489,32 @@ def _load_local_gtf_gene_symbol_index(species_key: str) -> Dict[str, List[Dict[s
     ):
         return _LOCAL_GTF_GENE_SYMBOL_CACHE[cache_key]
 
+    path = Path(identity[0])
+    tables = annotation_index.load(path, normalized_species, identity[1])
+    if tables is None:
+        tables = _parse_local_gtf_index(str(path))
+        annotation_index.save(path, normalized_species, identity[1], tables)
+    rows, transcript_gene_ids = tables
     index: Dict[str, List[Dict[str, str]]] = defaultdict(list)
     genes_by_id: Dict[str, Dict[str, str]] = {}
+    for match in rows:
+        genes_by_id[match["gene_id"]] = match
+        index[match["gene_name"].lower()].append(match)
+    cached = dict(index)
+    stable_index = dict(genes_by_id)
+    for transcript_id, gene_id in transcript_gene_ids.items():
+        match = genes_by_id.get(gene_id)
+        if match is not None:
+            stable_index[transcript_id] = match
+    _LOCAL_GTF_GENE_SYMBOL_CACHE[cache_key] = cached
+    _LOCAL_GTF_STABLE_ID_GENE_CACHE[cache_key] = stable_index
+    return cached
+
+
+def _parse_local_gtf_index(gtf_path: str) -> annotation_index.Tables:
+    rows: List[Dict[str, str]] = []
     transcript_gene_ids: Dict[str, str] = {}
-    gtf_path = identity[0]
-    with _open_gtf_text(str(gtf_path)) as handle:
+    with _open_gtf_text(gtf_path) as handle:
         for line in handle:
             if not line or line.startswith("#"):
                 continue
@@ -513,21 +536,12 @@ def _load_local_gtf_gene_symbol_index(species_key: str) -> Dict[str, List[Dict[s
                     "end": parts[4],
                     "strand": parts[6],
                 }
-                genes_by_id[gene_id] = match
-                index[gene_name.lower()].append(match)
+                rows.append(match)
             transcript_id = str(attrs.get("transcript_id") or "").split(".", 1)[0].strip()
             if transcript_id:
                 transcript_gene_ids[transcript_id] = gene_id
 
-    cached = dict(index)
-    stable_index = dict(genes_by_id)
-    for transcript_id, gene_id in transcript_gene_ids.items():
-        match = genes_by_id.get(gene_id)
-        if match is not None:
-            stable_index[transcript_id] = match
-    _LOCAL_GTF_GENE_SYMBOL_CACHE[cache_key] = cached
-    _LOCAL_GTF_STABLE_ID_GENE_CACHE[cache_key] = stable_index
-    return cached
+    return rows, transcript_gene_ids
 
 
 def _load_local_gtf_stable_id_index(
@@ -594,8 +608,8 @@ def _local_gtf_gene_payload(
     gene_id = str(match.get("gene_id") or "").split(".", 1)[0].strip()
     if identity is None or not gene_id:
         return None
-    gtf_path, gtf_mtime = identity
-    cache_key = (gtf_path, gtf_mtime, gene_id)
+    gtf_path, gtf_stamp = identity
+    cache_key = (gtf_path, gtf_stamp, gene_id)
     cached = _LOCAL_GTF_GENE_PAYLOAD_CACHE.get(cache_key)
     if cached:
         return deepcopy(cached)
@@ -732,7 +746,7 @@ def _local_gtf_gene_payload(
                 "length": coding_bp // 3,
             }
         transcript["Exon"].sort(key=lambda exon: (int(exon["start"]), int(exon["end"])))
-        _LOCAL_GTF_ID_PAYLOAD_CACHE[(gtf_path, gtf_mtime, transcript["id"])] = transcript
+        _LOCAL_GTF_ID_PAYLOAD_CACHE[(gtf_path, gtf_stamp, transcript["id"])] = transcript
         _ENSEMBL_ID_LOOKUP_CACHE[(transcript["id"], 0)] = deepcopy(transcript)
         _ENSEMBL_ID_LOOKUP_CACHE[(transcript["id"], 1)] = deepcopy(transcript)
 

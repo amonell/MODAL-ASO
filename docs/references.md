@@ -105,6 +105,18 @@ Key the JSON object by transcript ID. Each record needs `chrom`, `strand` and `e
 
 For each verified entry, `metadata.annotation_catalog` stores the file path, SHA-256 digest, transcript ID and number of checked exons. An agreement verifies record identity and structure. Tissue relevance and expression require separate evidence. Supply any custom sequence or edits explicitly.
 
+## Reusing the local annotation index
+
+The first lookup of a gene name or transcript ID reads the installed GTF and
+saves its lookup tables under `annotation-index` in the MODAL-ASO cache.
+Set `MODAL_ASO_CACHE_DIR` to choose a different cache directory. Each new
+worker checks the annotation and index contents before reusing those tables.
+It reads transcript details from the original annotation.
+
+Removing the index is safe. The next lookup rebuilds it. A damaged index or
+a read-only cache can make startup slower. If the annotation changes while
+the index is being built, let the reference update finish and retry the lookup.
+
 ## Check stored files
 
 ```bash
