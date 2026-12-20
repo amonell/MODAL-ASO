@@ -9,6 +9,7 @@ import inspect
 import posixpath
 import subprocess
 from threading import Lock
+from time import monotonic
 
 from .provider_recovery import ProviderInterruption, interruptible_turn, propagate_worker_interruptions
 from .review_limits import local_seconds
@@ -191,6 +192,65 @@ def repeated_launch(code):
     return False
 
 
+def sequential_inputs(code):
+    """Fingerprints of literal FASTA inputs consumed sequentially by a Python request.
+
+    Do not touch the host filesystem. Only the analysis tool can resolve the
+    paths in its sandbox. Skip ambiguous assignments and short-circuit reads.
+    """
+    if not isinstance(code, str) or "SeqIO" not in code or "fasta" not in code.lower():
+        return set()
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError, RecursionError):
+        return set()
+    aliases, assignments = {}, {}
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            for item in node.names:
+                if item.name in ("Bio", "Bio.SeqIO"):
+                    aliases[item.asname or "Bio"] = item.name if item.asname else "Bio"
+        elif isinstance(node, ast.ImportFrom) and node.module in ("Bio", "Bio.SeqIO") and not node.level:
+            for item in node.names:
+                aliases[item.asname or item.name] = node.module + "." + item.name
+        elif isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            assignments[node.targets[0].id] = node.value
+    seen, reassigned = set(), set()
+    reads = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)):
+            if node.id in seen:
+                reassigned.add(node.id)
+            seen.add(node.id)
+        elif isinstance(node, ast.For) and not any(isinstance(x, (ast.Break, ast.Return)) for x in ast.walk(node)):
+            reads.append(node.iter)
+        elif isinstance(node, ast.comprehension):
+            reads.append(node.iter)
+        elif isinstance(node, ast.Call) and getattr(node.func, "id", None) in ("list", "tuple", "set", "sorted"):
+            reads.extend(node.args[:1])
+    sources = set()
+    for call in reads:
+        if not isinstance(call, ast.Call):
+            continue
+        head = call.func
+        parts = []
+        while isinstance(head, ast.Attribute):
+            parts.insert(0, head.attr)
+            head = head.value
+        if not isinstance(head, ast.Name) or head.id in seen:
+            continue
+        if ".".join([aliases.get(head.id, ""), *parts]) != "Bio.SeqIO.parse":
+            continue
+        fmt = call.args[1] if len(call.args) > 1 else next((k.value for k in call.keywords if k.arg == "format"), None)
+        source = _arg(call, "handle")
+        if isinstance(source, ast.Name) and source.id not in reassigned:
+            source = assignments.get(source.id)
+        path = _literal(source)
+        if path and _literal(fmt).lower() == "fasta":
+            sources.add(sha256(path.encode("utf-8", errors="surrogatepass")).digest())
+    return sources
+
+
 def scoped_analysis(tool):
     """Preserve the tool schema. Give a costly loop one chance to be batched."""
     if not callable(tool) or not getattr(tool, "_is_tool", False):
@@ -200,6 +260,7 @@ def scoped_analysis(tool):
         return tool
     warned = set()
     timed_out = set()
+    slow_inputs = {}
     lock = Lock()
 
     @wraps(tool)
@@ -217,6 +278,17 @@ def scoped_analysis(tool):
                     "details": "This calculation did not run. Use the tool guide, installed paths "
                                "or environment variables to locate the resource. Search only the "
                                "relevant subdirectory. Avoid recursive searches from /."}
+        sources = sequential_inputs(code)
+        if sources:
+            with lock:
+                delay = max(slow_inputs.get(src, 0) for src in sources)
+                if delay and digest not in warned:
+                    warned.add(digest)
+                    return {"error": "repeated_file_scan",
+                            "details": f"An earlier calculation reading this FASTA sequentially took {delay:.0f} seconds. "
+                                       "This calculation did not run. Use the supplied index for a local lookup or "
+                                       "combine the reads and save the needed results. If a full pass is necessary, "
+                                       "resubmit the same code once."}
         if repeated_launch(code):
             with lock:
                 if digest not in warned:
@@ -227,6 +299,7 @@ def scoped_analysis(tool):
                                        "batch the inputs into one call and retain a result for each input. "
                                        "If separate calls are necessary and bounded, resubmit the same code once."}
         local_seconds()
+        started = monotonic()
         try:
             with interruptible_turn():
                 value = tool(*args, **kwargs)
@@ -239,6 +312,11 @@ def scoped_analysis(tool):
             if not isinstance(value, dict) or value.get("error") != "analysis_timeout":
                 local_seconds()
                 return value
+        finally:
+            elapsed = monotonic() - started
+            if sources and elapsed >= 30:
+                with lock:
+                    slow_inputs.update(dict.fromkeys(sources, elapsed))
         local_seconds()
         with lock:
             if digest is not None:

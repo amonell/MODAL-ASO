@@ -200,6 +200,16 @@ literal recursive searches from the filesystem root. A rejected search
 returns a request to use a narrower path. This catches common expensive
 mistakes. Continue to isolate tools and enforce a time limit in the host.
 
+If an analysis takes 30 seconds or longer and reads a FASTA sequentially
+with Biopython, a later script that scans the same file can trigger
+`repeated_file_scan`. The controller checks the submitted Python syntax
+and the previous call's elapsed time. It never opens a path named by the
+script. The warning asks the agent to use an index or combine related reads.
+If a full pass is necessary, the agent can submit the same script once more.
+Each registered tool keeps its own history. A timeout still blocks the
+identical calculation. Dynamic paths and other file readers can escape
+this check.
+
 Starting a program that loads an index for every input can take much
 longer than submitting the inputs together. Research mode looks for
 common subprocess calls inside loops. It warns before the first attempt

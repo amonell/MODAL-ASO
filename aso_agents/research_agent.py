@@ -55,6 +55,8 @@ nor a prediction shows how much of that RNA the cells produce.
 Locate resources using the supplied guide, registered tools and environment.
 Never search the entire filesystem. Group related calculations into a few
 reproducible tool calls. Batch inputs to programs that load a large index.
+Use an existing file index for local lookups. Avoid repeatedly streaming an
+entire reference for separate questions. Save the needed observations once.
 Retain input identifiers and verify that every expected result was returned.
 Treat a timeout or interrupted calculation as missing evidence. Print only
 the evidence you need. Reuse results. Check the lead's mechanism
@@ -231,7 +233,8 @@ def _investigate(request, reference, sources, tools, directory, guide, model, ca
             calls.append({"tool": event["tool"], "arguments_sha256": json_sha256(event["arguments"]),
                           "result_sha256": json_sha256(str(value)), "returned": returned})
             if isinstance(value, dict) and value.get("error") in (
-                    "analysis_timeout", "previous_timeout", "repeated_process_launch", "unbounded_directory_search"):
+                    "analysis_timeout", "previous_timeout", "repeated_process_launch", "repeated_file_scan",
+                    "unbounded_directory_search"):
                 calls[-1]["reason"] = value["error"]
                 if value["error"] == "analysis_timeout" and any(
                         item.get("reason") == "analysis_timeout" for item in calls[:-1]):
