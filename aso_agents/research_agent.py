@@ -12,7 +12,7 @@ from .artifact_io import file_sha256, json_sha256, write_json
 from .model_defaults import DEFAULT_MODEL
 from .provider_recovery import ProviderInterruption, interrupt, interruptible_turn
 from .research_context import binding_context, product_context
-from .research_evidence import capture_predictions, lead_review, trace_intervals
+from .research_evidence import boundary_claim_issues, capture_predictions, lead_review, trace_intervals
 from .research_panel import PANEL_SCHEMA, check_panel, publish
 from .research_reference import installed_locus, open_reference
 from .research_tools import scoped_analysis
@@ -40,6 +40,9 @@ When discussing a prediction, use the specific site record and its actual
 window. A row summary can describe a different site. A missing site score
 leaves that site unresolved. Distinguish a window centered outside an exon
 from the exon edge itself. Avoid restating numeric coordinates and offsets.
+Check each window's channel against the transcript annotation. A prediction
+for an acceptor at an annotated donor does not measure that donor. The same
+applies in reverse. Do not use a combined pair score to fill either gap.
 
 Locate resources using the supplied guide, registered tools and environment.
 Never search the entire filesystem. Group related calculations into a few
@@ -161,14 +164,17 @@ def _investigate(request, reference, sources, tools, directory, guide, model, ca
         record = {"proposal": proposal, "sha256": digest, "errors": errors, "checks": checks}
         # Review once, leaving at least one submission for the final decision.
         # An honest negative or incomplete analysis can be delivered unchanged.
-        if observations and not errors and not reviewed and proposal_id < 4:
-            lead = entries[0]
-            evidence = trace_intervals([lead], observations, reference=reference)
-            record["lead_review"] = lead_review(binding_context(lead, reference, context), evidence)
-            reviewed = True
+        if observations and not errors:
+            coverage = [binding_context(entry, reference, context) for entry in entries]
+            evidence = trace_intervals(entries, observations, reference=reference)
+            errors.extend(boundary_claim_issues(entries, coverage, evidence))
+            if not reviewed and proposal_id < 4:
+                record["lead_review"] = lead_review(coverage[0], evidence)
+                reviewed = True
         write_json(directory / f"proposal-{proposal_id:03d}.json", record)
         if errors:
-            return {"status": "needs_revision", "issues": errors[:12], "error_count": len(errors)}
+            return {"status": "needs_revision", "issues": errors[:12], "error_count": len(errors),
+                    **({"lead_review": record["lead_review"]} if "lead_review" in record else {})}
         if "lead_review" in record:
             return {"status": "check_evidence", "lead_review": record["lead_review"],
                     "details": "The physical checks passed. Review the first choice before final submission. "

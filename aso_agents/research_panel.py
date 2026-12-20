@@ -8,7 +8,8 @@ from jsonschema import Draft7Validator
 
 from .artifact_io import atomic_text, file_sha256, write_json
 from .research_context import binding_context, intron_location, junction_report, product_report
-from .research_evidence import coverage_report, lead_junction_report, prediction_report, trace_intervals
+from .research_evidence import (boundary_note, boundary_role_check, coverage_report, lead_junction_report,
+                                prediction_report, trace_intervals)
 
 
 def _object(**fields):
@@ -193,16 +194,24 @@ def publish(directory, draft, reference, proofs, *, context=None, observations=(
                           "binding_blocks": coverage, "splice_predictions": predictions})
     rows = [_table_row(row, reference, draft["chemistry"], proof, item)
             for row, proof, item in zip(draft["entries"], proofs, coverage, strict=True)]
+    for row, item, trace in zip(rows, coverage, predictions["ranked"], strict=True):
+        row["boundary_check"] = boundary_note(boundary_role_check(item, trace["observations"]))
     with atomic_text(table) as handle:
         writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
         writer.writeheader()
         for row in rows:
             writer.writerow({k: _csv_cell(v) for k, v in row.items()})
     with atomic_text(report) as handle:
+        warning = ""
+        if rows[0]["boundary_check"]:
+            warning = ("**Boundary check for the first choice.** A calculation used the opposite "
+                       "splice-site label at an annotated boundary. See the calls and rows below. "
+                       "Those values cannot establish preservation of that boundary.\n\n")
         handle.write(f"# {reference.gene} research shortlist\n\n"
                      f"All {len(rows)} ranked sequences match their stated binding blocks on "
                      f"{reference.assembly} ({reference.annotation}). {coverage_report(predictions)} "
                      "Activity and selectivity remain unconfirmed.\n\n"
+                     f"{warning}"
                      f"## Preferred site and alternative\n\n{draft['decision']}\n\n")
         handle.write(f"## Evidence and open questions\n\n{draft['limitations']}\n\n")
         handle.write(f"## Ranked hypotheses\n\n{draft['chemistry']}\n\n")
@@ -210,6 +219,8 @@ def publish(directory, draft, reference, proofs, *, context=None, observations=(
             handle.write(f"### Rank {row['rank']} · {row['transcript_id']}\n\n"
                          f"{_location(entry, item)}\n\n"
                          f"{row['site']}\n\n{row['rationale']}\n\n{row['preservation']}\n\n")
+            if row["rank"] != 1 and row["boundary_check"]:
+                handle.write(f"**Boundary check.** {row['boundary_check']}\n\n")
         handle.write(product_report(context))
         handle.write("## Where the submitted blocks occur\n\n"
                      "These counts refer to the exact genomic blocks in mature transcripts. "

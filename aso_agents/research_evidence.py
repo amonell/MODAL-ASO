@@ -7,7 +7,9 @@ prediction or relying on the model to reproduce any values.
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import deepcopy
+from decimal import Decimal
 import os
+import re
 
 from .artifact_io import json_sha256
 from .research_context import boundary_context
@@ -240,6 +242,107 @@ def _lead_edges(lead):
                 yield transcript, kind, {**edge, "distance_bp": edge.get("distance_bp", side["distance_bp"])}
 
 
+def _opposite_channels(coverage, observations):
+    """Find measurements centered exactly on the wrong kind of annotated edge.
+
+    A run may deliberately inspect a hypothetical site at that position.
+    Retain the results in their original channels, never exchange them.
+    """
+    edges = {(name, kind, edge["base1"]): edge["exon"]
+             for name, kind, edge in _lead_edges(coverage)}
+    for item in observations:
+        for index, site in enumerate(item["sites"], 1):
+            annotations = site.get("annotation", {})
+            for channel, other in (("acceptor", "donor"), ("donor", "acceptor")):
+                annotation = annotations.get(channel) or {}
+                if annotation.get("match") != "other":
+                    continue
+                tx = annotation["transcript_id"]
+                position = site[channel]["position"]
+                exon = edges.get((tx, other, position))
+                if exon is None:
+                    continue
+                # A shared center can explicitly request one channel. The
+                # existing boundary check already takes only that channel.
+                if (site.get(other) or {}).get("position") == position:
+                    continue
+                fields = (f"delta_{channel}_deletion", f"delta_{channel}_replacement")
+                values = [site["scores"][field] for field in fields if field in site["scores"]]
+                if values:
+                    yield {"call": item["call"], "row": item["row"], "site": index,
+                           "transcript": tx, "position": position, "exon": exon,
+                           "recorded_as": channel, "annotated_as": other}, values
+
+
+def boundary_role_check(coverage, observations):
+    """Keep the count and a few pointers, regardless of how many sites were scored."""
+    examples = []
+    count = 0
+    for issue, _ in _opposite_channels(coverage, observations):
+        count += 1
+        if len(examples) < 4:
+            examples.append(issue)
+    if count:
+        return {"count": count, "examples": examples,
+                "guidance": "These values describe the opposite channel. They cannot show a change "
+                            "at the annotated boundary. Keep unmeasured outcomes explicit."}
+
+
+def boundary_note(check):
+    if not check:
+        return ""
+    lines = []
+    for item in check["examples"]:
+        channel = "an acceptor" if item["recorded_as"] == "acceptor" else "a donor"
+        lines.append(f"Call {item['call']}, row {item['row']}, site {item['site']}. "
+                     f"Base {item['position']} was recorded as {channel} at the annotated "
+                     f"exon {item['exon']} {item['annotated_as']} of {item['transcript']}.")
+    remaining = check["count"] - len(lines)
+    if remaining:
+        lines.append(f"The prediction table has {remaining} more observations with this discrepancy.")
+    return " ".join([*lines, check["guidance"]])
+
+
+_DECIMAL = re.compile(r"(?<![\w.+-])[+-]?(?:(?:\d{1,5}\.\d{1,18}|\.\d{1,18})(?:e[+-]?\d{1,3})?"
+                      r"|\d{1,5}e[+-]?\d{1,3})(?!\w|\.\d)(?!\s*(?:%|[km]?bp?\b|nt\b|fold\b))", re.I)
+_SITE_LANGUAGE = re.compile(r"\b(?:acceptors?|donors?|junctions?|splice[- ]sites?|"
+                            r"site[- ]windows?|deltas?)\b|[Δδ]|[35]['’′]\s*(?:ss|splice)", re.I)
+
+
+def boundary_claim_issues(entries, coverage, evidence):
+    """Keep a rounded wrong-channel value out of a preservation claim.
+
+    Compare at the stated precision. Do not infer what a number means if
+    a recorded change on an appropriate edge could also account for it.
+    """
+    errors = []
+    for entry, row, predictions in zip(entries, coverage, evidence["ranked"], strict=True):
+        observations = predictions["observations"]
+        wrong = {Decimal(str(v)) for _, values in _opposite_channels(row, observations) for v in values}
+        if not wrong:
+            continue
+        recorded = {Decimal(str(value)) for tx, kind, edge in _lead_edges(row)
+                    for _, site, _ in _edge_values(observations, tx, kind, edge)
+                    for field, value in site["scores"].items() if field.startswith(f"delta_{kind}_")}
+        text = entry["preservation"].replace("−", "-")
+        for match in _DECIMAL.finditer(text):
+            if not _SITE_LANGUAGE.search(text[max(0, match.start()-120):match.end()+120]):
+                continue
+            number = match.group()
+            stated = Decimal(number)
+            if not stated:
+                continue
+            half = Decimal(5).scaleb(stated.as_tuple().exponent - 1)
+            if (any(abs(v - stated) <= half for v in wrong)
+                    and not any(abs(v - stated) <= half for v in recorded)):
+                errors.append(f"Rank {row['rank']}. The preservation value {number} matches a score "
+                              "for the opposite splice-site type at a checked boundary. No recorded "
+                              "boundary change of the expected type matches that number. Check the "
+                              "source, report any gap and omit unsupported numerical claims.")
+                break
+    return errors
+
+
 def lead_review(lead, evidence):
     """Return a bounded pre-submission audit, without additional evaluations."""
     entry = evidence["ranked"][0]
@@ -259,7 +362,9 @@ def lead_review(lead, evidence):
                             "simulations": run["method"]["labels"], "changes": _change(site, kind)})
         edges.append({"transcript": transcript, "boundary": kind, **edge,
                       "recorded": recorded, "examples": samples})
-    return {"boundaries": edges[:16], "additional_boundaries": max(0, len(edges) - 16),
+    role_check = boundary_role_check(lead, items)
+    return {**({"boundary_role_check": role_check} if role_check else {}),
+            "boundaries": edges[:16], "additional_boundaries": max(0, len(edges) - 16),
             "calls_with_site_values": sorted({item["call"] for item in items
                                              if any(site["scores"] for site in item["sites"])})[:16],
             "unmatched": entry.get("reason")}
@@ -272,6 +377,9 @@ def lead_junction_report(coverage, evidence):
         return ""
     items = next((x["observations"] for x in evidence["ranked"] if x["rank"] == 1), [])
     lines = ["## What did we check for the first choice?", ""]
+    warning = boundary_note(boundary_role_check(lead, items))
+    if warning:
+        lines.extend([warning, ""])
     runs = {r["call"]: r for r in evidence["runs"]}
     by_transcript = {name: [] for name in lead["junction_edges"]}
     for transcript, kind, edge in _lead_edges(lead):

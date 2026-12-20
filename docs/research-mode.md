@@ -205,6 +205,22 @@ perform a focused check or submit the same answer again. The check never
 changes a rank or assigns a value to an unmeasured site. The proposal
 file records the check. The final report retains all matching site data.
 
+The software checks each rank for a specific source of misleading claims.
+A calculation can record an acceptor score at an annotated donor or a
+donor score at an annotated acceptor. The report and the table's
+`boundary_check` column flag such observations at the checked edges
+and give up to four references to the original calls and rows. A shared
+window center can be used to inspect one site. Only the score for the
+annotated type counts at that site. The software never exchanges labels.
+
+Before accepting a panel, the controller checks each preservation
+explanation for decimal or scientific notation near splice-site language.
+It requests a correction if a nonzero number matches the opposite score
+at the printed precision and no correctly labeled change at a checked edge
+could account for it. A number alone cannot identify its source. This check
+can miss paraphrases, ambiguous numbers and predictions made outside the
+registered tools. Read the original record before interpreting the claim.
+
 ## Check a splice prediction
 
 When a registered tool calls `evaluate_splice_shifts_on_tiles` in the same
