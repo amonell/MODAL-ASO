@@ -11,11 +11,14 @@ from aso_agents.analysis_runtime import describe
 from scripts import encode_rbp_peaks as encode
 
 from aso_agents.pipeline import clarifications as pipeline_clarifications
+from aso_agents.pipeline import comparisons as pipeline_comparisons
 from aso_agents.pipeline import controller as pipeline_controller
+from aso_agents.pipeline import recommendations as pipeline_recommendations
 from aso_agents.pipeline import stage as pipeline_stage
 from aso_agents.pipeline import state as pipeline_state
 from aso_agents.pipeline import target_questions as pipeline_target_questions
 from aso_agents.pipeline import tasks as pipeline_tasks
+from aso_agents.pipeline import tiling as pipeline_tiling
 
 
 def goal():
@@ -190,7 +193,7 @@ def test_downstream_evaluation_loads_only_declared_molecules_in_synthesis_orient
     used = []
     def source(state, task):
         used.append(task); return path
-    monkeypatch.setattr(pipeline, '_generated_aso_set_path_for_task', source)
+    monkeypatch.setattr(pipeline_comparisons, '_generated_aso_set_path_for_task', source)
     result = pipeline._generated_evaluation_inputs({}, 'evaluate')
     assert used == ['design']
     assert result['rows'][0]['sequence'] == 'CCGGTT'
@@ -337,8 +340,8 @@ def test_empty_executed_search_exports_inventory_and_visible_provenance(tmp_path
              'steric_design_jobs': [{'job_id': 'p', 'region_rows': []}],
              'materialized_region_constraints': {'by_program': {'p': [{'source_type': 'rbp_binding', 'materialization_summary': summary}]}}}
     (tmp_path / 'goal_intake.json').write_text(json.dumps({'final_payload': final}))
-    monkeypatch.setattr(pipeline, '_collect_generated_stage_sets', lambda _: {'stage_sets': {}})
-    monkeypatch.setattr(pipeline, '_collect_generated_candidate_rows', lambda _run_dir, **_kwargs: [])
+    monkeypatch.setattr(pipeline_comparisons, '_collect_generated_stage_sets', lambda _: {'stage_sets': {}})
+    monkeypatch.setattr(pipeline_comparisons, '_collect_generated_candidate_rows', lambda _run_dir, **_kwargs: [])
     artifacts = pipeline._emit_v2_generated_design_artifacts(str(tmp_path))
     candidate_set = json.loads(Path(artifacts['generated_aso_set_json']).read_text())
     assert candidate_set['rows'] == []
@@ -355,7 +358,7 @@ def test_report_stage_cannot_skip_unexecuted_design(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline_clarifications, '_reject_disallowed_tool_call', lambda **_: None)
     monkeypatch.setattr(pipeline_state, '_mark_last_tool', lambda *_: None)
     monkeypatch.setattr(pipeline_controller, '_relocate_agentic_state_into_run_dir', lambda state, path, run: path)
-    monkeypatch.setattr(pipeline, '_load_goal_context_from_run_dir', lambda _: {
+    monkeypatch.setattr(pipeline_tiling, '_load_goal_context_from_run_dir', lambda _: {
         'structured_goal': {'intent': 'binding'}, 'final_payload': {}})
     result = pipeline._prepare_execution_stage(state_path=str(tmp_path / 'state.json'),
         tool_name='tool_build_report_payload', stage_name='report', force_rerun=False, issue_summary='',
@@ -400,7 +403,7 @@ def test_composite_recovery_cannot_accept_child_reports_after_failed_delivery(tm
     (tmp_path / 'report.md').write_text('Partial report')
     (tmp_path / 'report.html').write_text('<html>Partial report</html>')
     (tmp_path / 'goal_intake.json').write_text(json.dumps({'final_payload': {'structured_goal': {'intent': 'binding'}}}))
-    monkeypatch.setattr(pipeline, '_emit_v2_generated_design_artifacts', lambda _: pytest.fail('Incomplete child accepted'))
+    monkeypatch.setattr(pipeline_recommendations, '_emit_v2_generated_design_artifacts', lambda _: pytest.fail('Incomplete child accepted'))
     result = pipeline._fallback_design_task_payload({'task_id': 'design', 'context': {}}, {'child_run_dir': str(tmp_path)})
     assert result == {}
 

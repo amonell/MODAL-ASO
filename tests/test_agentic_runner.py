@@ -10,8 +10,11 @@ from aso_agents import agentic_runner
 from aso_agents import pipeline_tools
 
 from aso_agents.pipeline import controller as pipeline_controller
+from aso_agents.pipeline import regions as pipeline_regions
 from aso_agents.pipeline import request_intake as pipeline_request_intake
+from aso_agents.pipeline import resolution as pipeline_resolution
 from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import scoring as pipeline_scoring
 
 
 def test_unsupported_chemistry_pauses_for_a_user_decision(tmp_path, monkeypatch):
@@ -25,7 +28,7 @@ def test_unsupported_chemistry_pauses_for_a_user_decision(tmp_path, monkeypatch)
         "allowed_next_tools": ["tool_build_gapmer_regions"]})
     def unsupported(**kwargs):
         raise UnsupportedChemistryError("The requested mechanism requires a DNA gap.")
-    monkeypatch.setattr(pipeline_tools, "tool_build_gapmer_regions", unsupported)
+    monkeypatch.setattr(pipeline_regions, "tool_build_gapmer_regions", unsupported)
     result = agentic_runner._run_planned_next_action_once(path)
     saved = json.loads(path.read_text())
     assert result["status"] == "needs_user_input"
@@ -101,7 +104,7 @@ def test_existing_state_runs_planned_action_without_model_controller(tmp_path: P
         raise AssertionError("model controller should not be called for planned deterministic action")
 
     monkeypatch.setattr(agentic_runner, "_derive_next_actions", fake_derive)
-    monkeypatch.setattr(pipeline_tools, "tool_resolve_isoforms_and_sites", fake_resolve)
+    monkeypatch.setattr(pipeline_resolution, "tool_resolve_isoforms_and_sites", fake_resolve)
     monkeypatch.setattr(agentic_runner.Runner, "_run_sync", fail_controller)
 
     result = agentic_runner.run_agentic_pipeline(
@@ -148,7 +151,7 @@ def test_interrupted_planned_action_marks_recoverable_state(tmp_path: Path, monk
         raise KeyboardInterrupt()
 
     monkeypatch.setattr(agentic_runner, "_derive_next_actions", fake_derive)
-    monkeypatch.setattr(pipeline_tools, "tool_run_splice_eval", fake_splice_eval)
+    monkeypatch.setattr(pipeline_scoring, "tool_run_splice_eval", fake_splice_eval)
 
     with pytest.raises(KeyboardInterrupt):
         agentic_runner._run_planned_next_action_once(state_path, event_callback=events.append)

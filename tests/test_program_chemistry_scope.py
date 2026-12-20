@@ -6,6 +6,8 @@ import pytest
 import run_goal_intake as runtime
 from aso_agents import pipeline_tools as pipeline
 
+from aso_agents.pipeline import chemistry as pipeline_chemistry
+
 
 @pytest.mark.parametrize("order", [("steric", "gapmer"), ("gapmer", "steric")])
 def test_branch_selection_does_not_replace_sibling_chemistry_input(monkeypatch, order):
@@ -29,7 +31,7 @@ def test_branch_selection_does_not_replace_sibling_chemistry_input(monkeypatch, 
         label = "5-10-5" if scoped_goal["modality"] == "gapmer" else "steric-hindrance"
         return pipeline._chemistry_payload_from_label(label, source="chemistry_agent")
 
-    monkeypatch.setattr(pipeline, "_run_chemistry_agent_for_goal", select)
+    monkeypatch.setattr(pipeline_chemistry, "_run_chemistry_agent_for_goal", select)
     for _ in range(2):
         for modality in order:
             profiles = pipeline._ensure_program_chemistry_profiles(
@@ -57,7 +59,7 @@ def test_new_program_of_same_modality_does_not_inherit_generated_choice(monkeypa
         return pipeline._chemistry_payload_from_label(
             "4-10-4" if scoped_goal["length"] == 18 else "5-10-5", source="chemistry_agent")
 
-    monkeypatch.setattr(pipeline, "_run_chemistry_agent_for_goal", select)
+    monkeypatch.setattr(pipeline_chemistry, "_run_chemistry_agent_for_goal", select)
     pipeline._ensure_program_chemistry_profiles(structured_goal=goal, final_payload=final)
     goal["design_programs"].append({"program_id": "second", "modality": "gapmer", "length": 20})
     profiles = pipeline._ensure_program_chemistry_profiles(structured_goal=goal, final_payload=final)
@@ -68,7 +70,7 @@ def test_new_program_of_same_modality_does_not_inherit_generated_choice(monkeypa
 
 
 def test_explicit_global_and_local_inputs_remain_authoritative(monkeypatch):
-    monkeypatch.setattr(pipeline, "_run_chemistry_agent_for_goal",
+    monkeypatch.setattr(pipeline_chemistry, "_run_chemistry_agent_for_goal",
                         lambda *_: pytest.fail("Configured chemistry should not be regenerated"))
     goal = {"chemistry": "4-10-4", "design_programs": [
         {"program_id": "inherited", "modality": "gapmer", "length": 18},

@@ -10,6 +10,7 @@ from aso_agents.pipeline import checkpoints as pipeline_checkpoints
 from aso_agents.pipeline import runtime as pipeline_runtime
 from aso_agents.pipeline import stage as pipeline_stage
 from aso_agents.pipeline import state as pipeline_state
+from aso_agents.pipeline import tiling as pipeline_tiling
 
 
 RULE = "canonical protein-coding transcript"
@@ -215,7 +216,7 @@ def test_public_resolution_binds_rule_before_resolving_features(monkeypatch, tmp
     rt._resolve_isoform_transcripts = resolve
     monkeypatch.setattr(pipeline_stage, "_prepare_execution_stage", lambda **kwargs: {
         "status": "ok", "state": state, "run_dir": str(tmp_path)})
-    monkeypatch.setattr(pipeline, "_load_goal_context_from_run_dir", lambda path: {
+    monkeypatch.setattr(pipeline_tiling, "_load_goal_context_from_run_dir", lambda path: {
         "payload": payload, "final_payload": final, "structured_goal": source})
     monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: rt)
     monkeypatch.setattr(pipeline_state, "_save_state", lambda *_a, **_k: None)

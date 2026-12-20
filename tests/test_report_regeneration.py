@@ -8,6 +8,7 @@ from aso_agents import pipeline_tools as p
 from aso_agents import report_recovery as recovery
 from aso_agents import evaluation_evidence
 
+from aso_agents.pipeline import comparisons as pipeline_comparisons
 from aso_agents.pipeline import exports as pipeline_exports
 from aso_agents.pipeline import workbench as pipeline_workbench
 
@@ -78,7 +79,7 @@ def test_current_report_writer_round_trips_through_recovery(tmp_path, monkeypatc
     computed = source['evaluation_summary']
     args['response_input_path'].write_text(json.dumps(source))
     args['computed_evaluation_path'].write_text(json.dumps(computed))
-    monkeypatch.setattr(p, '_compact_existing_aso_evaluation_for_response', lambda data: data)
+    monkeypatch.setattr(pipeline_comparisons, '_compact_existing_aso_evaluation_for_response', lambda data: data)
     monkeypatch.setattr(pipeline_exports, '_write_v2_response_outputs', lambda **kw: {'captured': kw['response_payload']})
     config = llm_provider.ProviderConfig(name=provider, api_key='secret-sentinel',
         default_headers={}, base_url='https://example.invalid', continuation_mode='stateless',

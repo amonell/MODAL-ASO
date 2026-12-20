@@ -15,7 +15,10 @@ from aso_agents.workbench_response_agent import (workbench_response_agent,
     evaluation_evidence_audit_agent, panel_comparison_audit_agent)
 from test_evaluation_response_audit import source_and_response, finding
 
+from aso_agents.pipeline import evaluation as pipeline_evaluation
 from aso_agents.pipeline import provided_inputs as pipeline_provided_inputs
+from aso_agents.pipeline import request_tools as pipeline_request_tools
+from aso_agents.pipeline import screening as pipeline_screening
 from aso_agents.pipeline import state as pipeline_state
 from aso_agents.pipeline import tasks as pipeline_tasks
 
@@ -212,14 +215,14 @@ def test_supplied_report_propagates_provider_pause_before_fallback(monkeypatch, 
     monkeypatch.setattr(pipeline_tasks, '_prepare_v2_task_execution', lambda **kwargs: prepared)
     monkeypatch.setattr(pipeline_state, '_save_state', lambda *args, **kwargs: None)
     monkeypatch.setattr(pipeline_tasks, '_task_scoped_response_metadata', lambda **kwargs: {'request_envelope': {}})
-    monkeypatch.setattr(p, '_evaluate_existing_asos_payload', lambda **kwargs: {'provided_asos': []})
+    monkeypatch.setattr(pipeline_evaluation, '_evaluate_existing_asos_payload', lambda **kwargs: {'provided_asos': []})
     monkeypatch.setattr(pipeline_tasks, '_should_finalize_current_task', lambda *args: True)
     monkeypatch.setattr(pipeline_provided_inputs, '_normalize_provided_asos', lambda _: [])
 
     def pause(*args, **kwargs):
         interrupt('spending_limit', 'Provider stopped.')
 
-    monkeypatch.setattr(p, '_run_workbench_response_sync', pause)
+    monkeypatch.setattr(pipeline_request_tools, '_run_workbench_response_sync', pause)
     with pytest.raises(ProviderInterruption) as caught, (interruptible_turn() if in_turn else nullcontext()):
         if action == 'evaluate':
             p.tool_evaluate_existing_aso_set(str(tmp_path / 'state.json'))
@@ -248,11 +251,11 @@ def test_failed_report_records_terminal_state_and_cannot_reenter_analysis(monkey
     monkeypatch.setattr(pipeline_tasks, '_task_scoped_response_metadata', lambda **kwargs: {'request_envelope': {}})
     analysis = []
     payload = {'provided_asos': []}
-    monkeypatch.setattr(p, '_evaluate_existing_asos_payload', lambda **kwargs: analysis.append(True) or payload)
+    monkeypatch.setattr(pipeline_evaluation, '_evaluate_existing_asos_payload', lambda **kwargs: analysis.append(True) or payload)
     monkeypatch.setattr(pipeline_tasks, '_should_finalize_current_task', lambda *args: True)
     def fail(*args, **kwargs):
         raise RuntimeError('workbench_response_contract_failed: neutral evidence conflict')
-    monkeypatch.setattr(p, '_run_workbench_response_sync', fail)
+    monkeypatch.setattr(pipeline_request_tools, '_run_workbench_response_sync', fail)
     snapshots = []
     monkeypatch.setattr(pipeline_state, '_save_state', lambda path, value, **kwargs: snapshots.append(deepcopy(value)))
     result = p.tool_evaluate_existing_aso_set(state_path)
@@ -275,7 +278,7 @@ def test_exact_mapping_producer_normalizes_native_strand_and_establishes_identit
     sign = '-' if str(strand) in ('-', '-1') else '+'
     transcript = {'transcript_id': 'TX_NEUTRAL.2', 'strand': strand, 'chrom': 'chr7',
                   'exons_tx': [{'index': 1, 'start': 101, 'end': 108, 'cdna_start': 1, 'cdna_end': 8}]}
-    monkeypatch.setattr(p, '_mapping_conservation_summary', lambda **kwargs: {})
+    monkeypatch.setattr(pipeline_screening, '_mapping_conservation_summary', lambda **kwargs: {})
     hits = p._build_sequence_mapping_hits(entry={'sequence': 'ACGT'}, isoform_transcripts={'test': transcript},
         cdna_map={'test': 'ACGTAAAA'}, runtime=runtime, species='human', preferred_transcript_id='TX_NEUTRAL.2', genome=None)
     assert len(hits) == 1 and hits[0]['strand'] == sign

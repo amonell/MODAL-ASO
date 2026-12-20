@@ -11,8 +11,12 @@ from test_preservation_measurement_scope import fixture
 
 from aso_agents.pipeline import checkpoints as pipeline_checkpoints
 from aso_agents.pipeline import jobs as pipeline_jobs
+from aso_agents.pipeline import route_planning as pipeline_route_planning
+from aso_agents.pipeline import route_sites as pipeline_route_sites
+from aso_agents.pipeline import routing as pipeline_routing
 from aso_agents.pipeline import stage as pipeline_stage
 from aso_agents.pipeline import state as pipeline_state
+from aso_agents.pipeline import tiling as pipeline_tiling
 
 
 def setup_plan(monkeypatch, tmp_path, modes):
@@ -43,8 +47,8 @@ def setup_plan(monkeypatch, tmp_path, modes):
                               increase_role='uncertain', decrease_role='uncertain',
                               rationale='Keep both directions bounded.') for c in cases]}
 
-    monkeypatch.setattr(pipeline, '_routing_target_entries', lambda *args, **kw: entries)
-    monkeypatch.setattr(pipeline, '_rank_routing_entries_with_llm', rank)
+    monkeypatch.setattr(pipeline_route_planning, '_routing_target_entries', lambda *args, **kw: entries)
+    monkeypatch.setattr(pipeline_route_planning, '_rank_routing_entries_with_llm', rank)
     monkeypatch.setattr(review, '_review_batch', decide)
     return goal, scores, batches, rankings
 
@@ -109,7 +113,7 @@ def test_review_is_scoped_to_planned_primaries_without_dropping_checks(monkeypat
             ranked.append(first)
         return {"ranked_entries": ranked}
 
-    monkeypatch.setattr(pipeline, "_rank_routing_entries_with_llm", rank)
+    monkeypatch.setattr(pipeline_route_planning, "_rank_routing_entries_with_llm", rank)
     result = pipeline._build_atomic_routing_plan(
         structured_goal=goal, scored_path=str(scores), run_dir=str(tmp_path),
         flags={"router_max_steps": 2 if cause == "limit" else 10})
@@ -167,11 +171,11 @@ def test_controller_and_user_see_the_exclusion_with_other_work_intact(monkeypatc
     monkeypatch.setattr(pipeline_stage, '_prepare_execution_stage', lambda **kw: {
         'status': 'ok', 'state': {}, 'run_dir': str(tmp_path), 'force_stage': True})
     monkeypatch.setattr(pipeline_stage, '_resolve_run_splice_router', lambda _: True)
-    monkeypatch.setattr(pipeline, '_load_goal_context_from_run_dir', lambda _: context)
-    monkeypatch.setattr(pipeline, '_ensure_design_results_map', lambda **kw: results)
+    monkeypatch.setattr(pipeline_tiling, '_load_goal_context_from_run_dir', lambda _: context)
+    monkeypatch.setattr(pipeline_jobs, '_ensure_design_results_map', lambda **kw: results)
     monkeypatch.setattr(pipeline_jobs, '_steric_jobs_requiring_splice_router', lambda *args: jobs)
-    monkeypatch.setattr(pipeline, '_goal_for_routing_job', lambda **kw: {})
-    monkeypatch.setattr(pipeline, '_build_atomic_routing_plan', planning)
+    monkeypatch.setattr(pipeline_route_sites, '_goal_for_routing_job', lambda **kw: {})
+    monkeypatch.setattr(pipeline_routing, '_build_atomic_routing_plan', planning)
     monkeypatch.setattr(pipeline_stage, '_artifact_markers_for_run', lambda *args, **kwargs: {})
     monkeypatch.setattr(pipeline_state, '_discover_core_artifacts', lambda *args, **kwargs: {})
     monkeypatch.setattr(pipeline_checkpoints, '_save_goal_payload', lambda *args, **kwargs: {})

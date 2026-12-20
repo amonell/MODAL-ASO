@@ -6,8 +6,9 @@ from typing import Any, Dict, List, Optional
 
 from . import (
     checkpoints as checkpoint_store, clarifications as clarification_rules, goal_audit, model_calls,
-    planning as action_plan, planning_agents, references as reference_checks, runtime as runtime_services,
-    state as run_state, target_questions, task_graph as task_dependencies, tasks as task_results,
+    orthologs as ortholog_selection, planning as action_plan, planning_agents,
+    references as reference_checks, runtime as runtime_services, state as run_state, target_questions,
+    task_graph as task_dependencies, tasks as task_results, tiling as tiling_tools,
 )
 from .review_agents import provided_sequence_role_agent
 from agents import function_tool
@@ -297,7 +298,6 @@ def apply_clarification_to_goal(
     issue_summary: str = "",
 ) -> Dict[str, Any]:
     """Apply accepted clarification answers into run state so a restart can deterministically recompute outputs."""
-    from aso_agents import pipeline_tools as pipeline_api
     try:
         state = run_state._load_state(state_path)
     except Exception as exc:
@@ -386,7 +386,7 @@ def apply_clarification_to_goal(
             return {"status":"ok", "state_path":state_path, "run_dir":run_dir,
                     "restart_stage":"", "scientific_recomputation":selection_kind != "shortlist_size",
                     "applied_answers":len(normalized_answers), "resumed_child_task_ids":[task_id]}
-        context = pipeline_api._load_goal_context_from_run_dir(run_dir)
+        context = tiling_tools._load_goal_context_from_run_dir(run_dir)
         goal, final = context["structured_goal"], context["final_payload"]
         if selection_kind == "supplied_reference_background":
             from ..supplied_reference_role import apply_role_answers
@@ -553,7 +553,7 @@ def apply_clarification_to_goal(
     if str(clarification.get("kind") or "").strip().lower() == "isoform_transcript_scope":
         restart_stage = "intake"
 
-    applied_cross_species_ortholog_confirmations = pipeline_api._apply_cross_species_ortholog_clarification_to_goal(
+    applied_cross_species_ortholog_confirmations = ortholog_selection._apply_cross_species_ortholog_clarification_to_goal(
         state,
         normalized_answers,
     )
@@ -565,18 +565,18 @@ def apply_clarification_to_goal(
         structured_goal_for_retry: Dict[str, Any] = {}
         if isinstance(run_dir, str) and run_dir.strip():
             try:
-                context = pipeline_api._load_goal_context_from_run_dir(run_dir.strip())
+                context = tiling_tools._load_goal_context_from_run_dir(run_dir.strip())
                 structured_goal_for_retry = (
                     context.get("structured_goal") if isinstance(context.get("structured_goal"), dict) else {}
                 )
-                pending_cross_species_ortholog_confirmations = pipeline_api._cross_species_pending_items_from_goal(
+                pending_cross_species_ortholog_confirmations = ortholog_selection._cross_species_pending_items_from_goal(
                     structured_goal_for_retry,
                     context.get("final_payload") if isinstance(context.get("final_payload"), dict) else {},
                 )
             except Exception:
                 pending_cross_species_ortholog_confirmations = []
         if pending_cross_species_ortholog_confirmations:
-            retry_payload = pipeline_api._cross_species_ortholog_clarification_payload(
+            retry_payload = ortholog_selection._cross_species_ortholog_clarification_payload(
                 structured_goal_for_retry,
                 pending_cross_species_ortholog_confirmations,
             )
@@ -618,8 +618,8 @@ def apply_clarification_to_goal(
         remaining_cross_species_ortholog_confirmations: List[Dict[str, Any]] = []
         if isinstance(run_dir, str) and run_dir.strip():
             try:
-                context = pipeline_api._load_goal_context_from_run_dir(run_dir.strip())
-                remaining_cross_species_ortholog_confirmations = pipeline_api._cross_species_pending_items_from_goal(
+                context = tiling_tools._load_goal_context_from_run_dir(run_dir.strip())
+                remaining_cross_species_ortholog_confirmations = ortholog_selection._cross_species_pending_items_from_goal(
                     context.get("structured_goal") if isinstance(context.get("structured_goal"), dict) else {},
                     context.get("final_payload") if isinstance(context.get("final_payload"), dict) else {},
                 )
@@ -747,7 +747,7 @@ def apply_clarification_to_goal(
     ):
         run_dir_text = run_dir.strip()
         try:
-            context = pipeline_api._load_goal_context_from_run_dir(run_dir_text)
+            context = tiling_tools._load_goal_context_from_run_dir(run_dir_text)
             payload = context["payload"] if isinstance(context.get("payload"), dict) else {}
             final_payload = context["final_payload"] if isinstance(context.get("final_payload"), dict) else {}
             structured_goal = context["structured_goal"] if isinstance(context.get("structured_goal"), dict) else {}

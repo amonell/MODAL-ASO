@@ -6,8 +6,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import (
-    artifacts as file_inventory, stage as stage_control, state as run_state,
-    task_graph as task_dependencies,
+    artifacts as file_inventory, comparisons as set_comparison, exploratory, stage as stage_control,
+    state as run_state, task_graph as task_dependencies,
 )
 from .runtime import _coerce_bool, _coerce_exon_label_int, _coerce_standard_exon_constraint_label
 from aso_agents.objective_roles import explicit_biological_role
@@ -1312,14 +1312,13 @@ def _explicit_target_transcript_identities(target: Any) -> Set[str]:
 def _explicit_targets_share_structural_identity(left: Any, right: Any) -> bool:
     """Match source and parsed targets by typed identity, never display text."""
 
-    from aso_agents import pipeline_tools as pipeline_api
     left_interval = _explicit_target_interval_identity(left)
     right_interval = _explicit_target_interval_identity(right)
     if left_interval is None or left_interval != right_interval:
         return False
 
-    left_chromosomes = {alias.casefold() for alias in pipeline_api._chrom_aliases(left.get("chrom"))}
-    right_chromosomes = {alias.casefold() for alias in pipeline_api._chrom_aliases(right.get("chrom"))}
+    left_chromosomes = {alias.casefold() for alias in exploratory._chrom_aliases(left.get("chrom"))}
+    right_chromosomes = {alias.casefold() for alias in exploratory._chrom_aliases(right.get("chrom"))}
     if left_chromosomes and right_chromosomes and not left_chromosomes.intersection(right_chromosomes):
         return False
 
@@ -1493,10 +1492,9 @@ def _reference_goal_context_for_request(candidate_run_dirs: List[str]) -> Dict[s
 
 def _generated_trace_contexts(candidate_run_dirs):
     """Keep every actual dependency's trace under its recorded run identity."""
-    from aso_agents import pipeline_tools as pipeline_api
     contexts = []
     for candidate in dict.fromkeys(candidate_run_dirs):
-        collected = pipeline_api._collect_generated_stage_sets(candidate)
+        collected = set_comparison._collect_generated_stage_sets(candidate)
         if not any(collected.get('sources', {}).values()):
             continue
         reference = _reference_goal_context_for_request([candidate])

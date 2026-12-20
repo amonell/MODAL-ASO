@@ -10,6 +10,7 @@ from aso_agents import oligoai
 from aso_agents.report_explorer_data import project_run
 from test_oligoai import predictor, reference, row, model_input
 
+from aso_agents.pipeline import comparisons as pipeline_comparisons
 from aso_agents.pipeline import stage as pipeline_stage
 
 
@@ -28,8 +29,8 @@ def test_final_panel_limit_keeps_full_pool_predictions(tmp_path, monkeypatch):
                                   'unmodeled_conditions': ['HEK293 cells', '48 hours']},
             'design_programs': [{'program_id': 'gapmers', 'modality': 'gapmer'}],
             'gapmer_design_jobs': [{'program_id': 'gapmers', 'job_id': 'job'}]}
-    monkeypatch.setattr(pipeline, '_collect_generated_candidate_rows', lambda *a, **k: deepcopy(rows))
-    monkeypatch.setattr(pipeline, '_collect_generated_stage_sets', lambda *a: {})
+    monkeypatch.setattr(pipeline_comparisons, '_collect_generated_candidate_rows', lambda *a, **k: deepcopy(rows))
+    monkeypatch.setattr(pipeline_comparisons, '_collect_generated_stage_sets', lambda *a: {})
     monkeypatch.setattr(pipeline_stage, '_goal_payload_context', lambda *a: {'structured_goal': goal})
     ref = reference()
     ref['sequence'] = 'G' * 50 + ''.join(oligoai.reverse_complement(r['synthesized_antisense_sequence']) + 'C' * 100 for r in rows)

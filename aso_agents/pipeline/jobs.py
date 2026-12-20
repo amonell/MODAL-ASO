@@ -1,16 +1,25 @@
 """Prepare per-program regions, job metadata and execution requirements."""
 
 import hashlib
+import json
+import os
+import shutil
 from copy import deepcopy
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from . import programs as program_rules, stage as stage_control, state as run_state
+from . import (
+    comparisons as set_comparison, exploratory, programs as program_rules, provided_inputs,
+    runtime as runtime_services, stage as stage_control, state as run_state,
+)
 from .runtime import _coerce_bool, _coerce_positive_int
 from aso_agents.goal_values import (
     has_splice_objective_signal as _has_splice_objective_signal,
     normalize_design_program_site_context as _normalize_design_program_site_context,
 )
+from aso_agents.report_inventories import EXPRESSION_FIELDS
+from aso_agents.table_merge import DistinctRows
+from aso_agents.tile_table import write_tile_table
 
 
 def _normalize_region_rows(rows: Any) -> List[List[Any]]:
@@ -41,13 +50,12 @@ def _sanitize_region_rows_for_tiling(
     prefix: str,
     label_override: str = "",
 ) -> List[List[Any]]:
-    from aso_agents import pipeline_tools as pipeline_api
     sanitized: List[List[Any]] = []
     normalized_rows = _normalize_region_rows(rows)
     for idx, row in enumerate(normalized_rows, start=1):
         row_copy = list(row[:6])
         raw_label = label_override or str(row_copy[3] or f"{prefix}_{idx}")
-        row_copy[3] = pipeline_api._slugify_job_id(raw_label, prefix)
+        row_copy[3] = exploratory._slugify_job_id(raw_label, prefix)
         sanitized.append(row_copy)
     return sanitized
 
@@ -472,7 +480,6 @@ def _derive_design_jobs(
     allow_empty: bool = False,
     empty_label: str = "all_targets",
 ) -> List[Dict[str, Any]]:
-    from aso_agents import pipeline_tools as pipeline_api
     normalized_rows = _normalize_region_rows(rows)
     grouped: Dict[str, List[List[Any]]] = {}
     label_order: List[str] = []
@@ -485,7 +492,7 @@ def _derive_design_jobs(
 
     jobs: List[Dict[str, Any]] = []
     for idx, label in enumerate(label_order, start=1):
-        job_id = pipeline_api._slugify_job_id(f"{modality}_{idx:02d}_{label}", f"{modality}_job")
+        job_id = exploratory._slugify_job_id(f"{modality}_{idx:02d}_{label}", f"{modality}_job")
         jobs.append(
             {
                 "job_id": job_id,
@@ -497,7 +504,7 @@ def _derive_design_jobs(
             }
         )
     if not jobs and allow_empty:
-        job_id = pipeline_api._slugify_job_id(f"{modality}_{empty_label}", f"{modality}_job")
+        job_id = exploratory._slugify_job_id(f"{modality}_{empty_label}", f"{modality}_job")
         jobs.append(
             {
                 "job_id": job_id,
@@ -518,14 +525,13 @@ def _normalize_design_job_override(
     run_dir: str,
     ordinal: int,
 ) -> Optional[Dict[str, Any]]:
-    from aso_agents import pipeline_tools as pipeline_api
     if not isinstance(job, dict):
         return None
     label = str(job.get("label") or job.get("objective") or job.get("program_id") or f"{modality}_target_{ordinal}").strip()
     if not label:
         label = f"{modality}_target_{ordinal}"
     job_id_seed = job.get("job_id") or job.get("program_id") or label
-    job_id = pipeline_api._slugify_job_id(job_id_seed, f"{modality}_job")
+    job_id = exploratory._slugify_job_id(job_id_seed, f"{modality}_job")
     output_dir = str(job.get("output_dir") or "").strip() or str(run_state._write_run_path(run_dir, f"{modality}_jobs", job_id))
     region_rows = _normalize_region_rows(job.get("region_rows"))
     tile_filter_rows = _normalize_region_rows(job.get("tile_filter_rows"))
@@ -923,6 +929,637 @@ def _steric_jobs_requiring_splice_router(
     ]
 
 
+def _ensure_design_results_map(
+    *,
+    structured_goal: Dict[str, Any],
+    final_payload: Dict[str, Any],
+    modality: str,
+) -> Dict[str, Dict[str, Any]]:
+    results_key = program_rules._design_results_key(modality)
+    results = final_payload.get(results_key)
+    if not isinstance(results, dict):
+        results = {}
+        final_payload[results_key] = results
+    if isinstance(structured_goal, dict):
+        structured_goal[results_key] = results
+    for key, value in list(results.items()):
+        if not isinstance(value, dict):
+            results[key] = {"raw": value}
+    return results
+
+
+def _tile_row_intervals(row: Dict[str, Any]) -> List[Tuple[str, int, int]]:
+    intervals: List[Tuple[str, int, int]] = []
+
+    def _append_interval(chrom_value: Any, start_value: Any, end_value: Any, *, one_based: bool = True) -> None:
+        if chrom_value in (None, "") or start_value is None or end_value is None:
+            return
+        try:
+            start_bp = int(start_value)
+            end_bp = int(end_value)
+        except Exception:
+            return
+        chrom_text = str(chrom_value)
+        start0 = max(0, start_bp - int(one_based))
+        if end_bp <= start0:
+            return
+        intervals.append((chrom_text, start0, end_bp))
+        if chrom_text.startswith("chr"):
+            alt = chrom_text[3:]
+        else:
+            alt = f"chr{chrom_text}"
+        intervals.append((alt, start0, end_bp))
+
+    _append_interval(
+        row.get("Chrom") if row.get("Chrom") is not None else row.get("chrom"),
+        row.get("Start") if row.get("Start") is not None else row.get("start"),
+        row.get("End") if row.get("End") is not None else row.get("end"),
+        one_based=(row.get("coordinate_system") == "1based_inclusive" or row.get("source") in {"gapmer_cdna", "junction_gapmer"}),
+    )
+    _append_interval(row.get("Genomic_chrom"), row.get("Genomic_start"), row.get("Genomic_end"))
+    _append_interval(row.get("Genomic_chrom_2"), row.get("Genomic_start_2"), row.get("Genomic_end_2"))
+
+    segments_raw = row.get("Genomic_segments")
+    if isinstance(segments_raw, str) and segments_raw.strip():
+        try:
+            segments = json.loads(segments_raw)
+        except Exception:
+            segments = []
+        if isinstance(segments, list):
+            for segment in segments:
+                if not isinstance(segment, dict):
+                    continue
+                _append_interval(segment.get("chrom"), segment.get("start"), segment.get("end"))
+    return intervals
+
+
+def _tile_row_dedupe_key(row: Dict[str, Any]) -> str:
+    sequence = str(
+        row.get("Sequence")
+        or row.get("sequence")
+        or row.get("ASO_sequence")
+        or row.get("Seq")
+        or ""
+    ).strip().upper()
+    strand = str(row.get("Strand") or row.get("strand") or "").strip()
+    intervals = sorted({(chrom, start0, end0) for chrom, start0, end0 in _tile_row_intervals(row)})
+    if sequence or intervals:
+        return json.dumps(
+            {
+                "sequence": sequence,
+                "strand": strand,
+                "intervals": intervals,
+            },
+            sort_keys=True,
+            ensure_ascii=False,
+        )
+    try:
+        return json.dumps(row, sort_keys=True, default=str, ensure_ascii=False)
+    except Exception:
+        return str(row)
+
+
+def _filter_tiles_json_to_output(
+    *,
+    source_json_path: str,
+    region_rows: List[List[Any]],
+    output_path: str,
+    allow_full_copy: bool = False,
+    tile_overlap_requirement: str = "any_overlap",
+    chemistry_group_id: str = "",
+    allow_empty_subset: bool = False,
+    constraint_filters: Optional[List[Dict[str, Any]]] = None,
+    mature_binding_scope: Optional[Dict[str, Any]] = None,
+    structured_goal: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    from ..region_overlap import candidate_matches_regions, matches_constraint_filters
+    source_path = Path(source_json_path).expanduser()
+    output_obj = Path(output_path).expanduser()
+    if not source_path.exists():
+        return {"error": f"source_tiles_missing: {source_path}"}
+    output_obj.parent.mkdir(parents=True, exist_ok=True)
+    binding = None
+    if mature_binding_scope:
+        from ..mature_binding import BindingContext
+        binding = BindingContext(runtime_services._goal_runtime_module(), structured_goal or {}, mature_binding_scope)
+    if not region_rows and binding:
+        return {"error": "mature_binding_search_rows_missing"}
+    if not region_rows and not allow_full_copy:
+        return {"error": "region_rows_missing"}
+
+    from ..tile_table import write_job_view
+    from ..tile_stream import TileReadError
+    chemistry_group_id = str(chemistry_group_id or "").strip()
+    requirement = tile_overlap_requirement if tile_overlap_requirement != "mixed" else "any_overlap"
+    seen: Set[str] = set()
+
+    def select(row):
+        if region_rows:
+            row_group_id = str(row.get("chemistry_group_id") or "").strip()
+            if chemistry_group_id and row_group_id and row_group_id != chemistry_group_id:
+                return None
+            if binding:
+                evidence = binding.verify_row(row)
+                if not evidence:
+                    return None
+                row = {**row, "mature_rna_binding": evidence}
+            intervals = _tile_row_intervals(row)
+            if not (candidate_matches_regions(intervals, region_rows, requirement)
+                    and matches_constraint_filters(intervals, constraint_filters or [])):
+                return None
+        key = _tile_row_dedupe_key(row)
+        if key in seen:
+            return None
+        seen.add(key)
+        return row
+
+    try:
+        read, count = write_job_view(
+            source_path, output_obj, select, write_empty=allow_empty_subset or not region_rows)
+    except TileReadError as exc:
+        return {"error": f"tiles_json_read_failed: {exc}"}
+    result = {"path": str(output_obj), "row_count": count}
+    if not region_rows:
+        return {**result, "copied": True}
+    if not count:
+        if allow_empty_subset:
+            return {**result, "empty_subset" if read else "empty_source": True}
+        return {"error": "tile_subset_empty" if read else "tiles_json_empty"}
+    return result
+
+
+def _tiles_json_row_count(json_path: str) -> int:
+    from ..tile_stream import TileReadError, read_rows
+    path_obj = Path(str(json_path or "")).expanduser()
+    try:
+        return sum(1 for _ in read_rows(path_obj, {}))
+    except TileReadError:
+        return 0
+
+
+def _write_empty_tiles_json(
+    *,
+    output_path: str,
+    source_json_path: Optional[str] = None,
+    note: str = "",
+    table: str = "tiles",
+) -> Dict[str, Any]:
+    output_obj = Path(output_path).expanduser()
+    output_obj.parent.mkdir(parents=True, exist_ok=True)
+
+    schema: Dict[str, Any] = {}
+    if source_json_path:
+        source_obj = Path(str(source_json_path)).expanduser()
+        if source_obj.exists():
+            from ..tile_stream import TileReadError, read_rows
+            source_payload = {}
+            try:
+                for _ in read_rows(source_obj, source_payload):
+                    pass
+            except TileReadError:
+                source_payload = {}
+            if isinstance(source_payload.get("schema"), dict):
+                schema = source_payload["schema"]
+
+    if not isinstance(schema, dict) or not schema:
+        schema = {
+            "table": table,
+            "primary_key": "id",
+            "columns": [],
+            "notes": [],
+        }
+    else:
+        schema = deepcopy(schema)
+        schema.setdefault("table", table)
+        schema.setdefault("primary_key", "id")
+        schema.setdefault("columns", [])
+        existing_notes = schema.get("notes")
+        schema["notes"] = list(existing_notes) if isinstance(existing_notes, list) else []
+
+    if note:
+        notes = schema.setdefault("notes", [])
+        if note not in notes:
+            notes.append(note)
+
+    payload = {"schema": schema, "rows": []}
+    write_tile_table(output_obj, payload)
+    return {"path": str(output_obj), "row_count": 0}
+
+
+def _widen_schema_type(existing: str, incoming: str) -> str:
+    order = {"boolean": 0, "integer": 1, "number": 2, "string": 3}
+    if existing not in order:
+        return incoming
+    if incoming not in order:
+        return existing
+    return existing if order[existing] >= order[incoming] else incoming
+
+
+def _merge_tiles_json_outputs(
+    *,
+    source_paths: List[str],
+    output_path: str,
+    notes: str,
+    source_annotations: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    unique_paths = [str(Path(path).expanduser()) for path in source_paths if isinstance(path, str) and path.strip()]
+    if not unique_paths:
+        return {"error": "no_source_paths"}
+    if source_annotations is not None and len(source_annotations) != len(unique_paths):
+        return {"error": "merge_source_annotation_count_mismatch"}
+
+    merged_rows: List[Dict[str, Any]] = []
+    merged_columns: Dict[str, str] = {}
+    primary_key = "id"
+    table_name = "aso_tiles"
+    seen_rows = DistinctRows()
+
+    for idx, path in enumerate(unique_paths, start=1):
+        path_obj = Path(path)
+        if not path_obj.exists():
+            return {"error": f"missing_merge_source: {path_obj}"}
+        try:
+            payload = json.loads(path_obj.read_text(encoding="utf-8"))
+        except Exception as exc:
+            return {"error": f"merge_source_read_failed: {exc}"}
+        if not isinstance(payload, dict):
+            continue
+        schema = payload.get("schema") if isinstance(payload.get("schema"), dict) else {}
+        if idx == 1:
+            table_name = str(schema.get("table") or table_name)
+            primary_key = str(schema.get("primary_key") or primary_key)
+        columns = schema.get("columns") if isinstance(schema.get("columns"), dict) else {}
+        for key, value in columns.items():
+            incoming_type = str(value or "string")
+            if key in merged_columns:
+                merged_columns[key] = _widen_schema_type(merged_columns[key], incoming_type)
+            else:
+                merged_columns[key] = incoming_type
+        rows = payload.get("rows") if isinstance(payload.get("rows"), list) else []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            if source_annotations is not None:
+                # Attach the recorded producing job before merging. Never infer
+                # ownership from a sequence name or overwrite existing lineage.
+                row = dict(row)
+                for field, value in source_annotations[idx - 1].items():
+                    if row.get(field) in (None, ""):
+                        row[field] = value
+                    merged_columns.setdefault(field, "string")
+            if seen_rows.add(row):
+                merged_rows.append(row)
+
+    if not merged_rows:
+        empty_result = _write_empty_tiles_json(
+            output_path=output_path,
+            source_json_path=unique_paths[0],
+            note=notes,
+            table=table_name,
+        )
+        empty_result["merged_empty"] = True
+        return empty_result
+    merged_payload = {
+        "schema": {
+            "table": table_name,
+            "primary_key": primary_key,
+            "columns": merged_columns,
+            "notes": notes,
+        },
+        "rows": merged_rows,
+    }
+    output_obj = Path(output_path).expanduser()
+    output_obj.parent.mkdir(parents=True, exist_ok=True)
+    write_tile_table(output_obj, merged_payload)
+    return {"path": str(output_obj), "row_count": len(merged_rows)}
+
+
+def _clone_splice_eval_result_for_job(job_eval: Dict[str, Any], job_output_dir: str) -> Dict[str, Any]:
+    cloned = dict(job_eval) if isinstance(job_eval, dict) else {}
+    output_dir = Path(str(job_output_dir or "")).expanduser()
+    output_dir.mkdir(parents=True, exist_ok=True)
+    rewritten_paths: Dict[str, str] = {}
+    for key in ("scored_tiles_path", "scored_tiles_path_unfiltered"):
+        src_path = str(cloned.get(key) or "").strip()
+        if not src_path:
+            continue
+        src = Path(src_path).expanduser()
+        if not src.exists():
+            continue
+        dest = output_dir / src.name
+        if src.resolve() != dest.resolve():
+            shutil.copyfile(src, dest)
+        cloned[key] = str(dest)
+        rewritten_paths[str(src)] = str(dest)
+    splice_transformer = cloned.get("splice_transformer")
+    if isinstance(splice_transformer, dict):
+        transform_path = str(splice_transformer.get("path") or "").strip()
+        if transform_path in rewritten_paths:
+            cloned["splice_transformer"] = {
+                **splice_transformer,
+                "path": rewritten_paths[transform_path],
+            }
+    constraint_filtering = cloned.get("constraint_filtering")
+    if isinstance(constraint_filtering, dict):
+        output_path = str(constraint_filtering.get("output_path") or "").strip()
+        if output_path in rewritten_paths:
+            cloned["constraint_filtering"] = {
+                **constraint_filtering,
+                "output_path": rewritten_paths[output_path],
+            }
+    return cloned
+
+
+def _export_job_tile_views(
+    *,
+    run_dir: str,
+    structured_goal: Dict[str, Any],
+    final_payload: Dict[str, Any],
+    modality: str,
+    source_json_path: str,
+    result_key: str,
+    output_name: str,
+    allow_full_copy_for_empty: bool = False,
+    allow_empty_subset: bool = False,
+) -> Dict[str, Dict[str, Any]]:
+    jobs = _get_design_jobs(final_payload, modality)
+    results_by_job = _ensure_design_results_map(
+        structured_goal=structured_goal,
+        final_payload=final_payload,
+        modality=modality,
+    )
+    for job in jobs:
+        job_id = str(job.get("job_id") or "").strip()
+        if not job_id:
+            continue
+        output_dir = str(job.get("output_dir") or str(run_state._write_run_path(run_dir, f"{modality}_jobs", job_id))).strip()
+        region_rows = job.get("region_rows") if isinstance(job.get("region_rows"), list) else []
+        tile_filter_rows = job.get("tile_filter_rows") if isinstance(job.get("tile_filter_rows"), list) else region_rows
+        tile_filter_rows = _normalize_region_rows(tile_filter_rows) or _normalize_region_rows(region_rows)
+        tile_overlap_requirement = str(job.get("tile_overlap_requirement") or "any_overlap").strip().lower() or "any_overlap"
+        allow_full_copy = bool(job.get("allow_full_copy")) or (allow_full_copy_for_empty and not region_rows)
+        entry = results_by_job.setdefault(job_id, {})
+        entry["job_id"] = job_id
+        entry["label"] = str(job.get("label") or job_id)
+        entry["output_dir"] = output_dir
+        entry["modality"] = modality
+        entry.pop(result_key, None)
+        entry.pop(f"{result_key}_row_count", None)
+        skip_reason = _design_job_skip_reason(job)
+        if skip_reason:
+            entry["status"] = "skipped"
+            entry["reason"] = skip_reason
+            entry["skipped"] = True
+            continue
+        entry.pop("skipped", None)
+        if str(entry.get("status") or "").strip().lower() == "skipped":
+            entry.pop("status", None)
+            entry.pop("reason", None)
+        subset_result = _filter_tiles_json_to_output(
+            source_json_path=source_json_path,
+            region_rows=tile_filter_rows,
+            output_path=os.path.join(output_dir, output_name),
+            allow_full_copy=allow_full_copy,
+            tile_overlap_requirement=tile_overlap_requirement,
+            chemistry_group_id=str(job.get("chemistry_group_id") or "").strip(),
+            allow_empty_subset=allow_empty_subset,
+            constraint_filters=((job.get("selection_meta") or {}).get("region_constraints") or {}).get("tile_constraint_filters"),
+            mature_binding_scope=(((job.get("selection_meta") or {}).get("region_constraints") or {}).get("mature_rna") or {}).get("shared_binding"),
+            structured_goal=structured_goal,
+        )
+        if subset_result.get("path"):
+            entry[result_key] = subset_result["path"]
+            entry[f"{result_key}_row_count"] = int(subset_result.get("row_count") or 0)
+    return results_by_job
+
+
+def _export_job_filter_bucket_views(
+    *,
+    run_dir: str,
+    structured_goal: Dict[str, Any],
+    final_payload: Dict[str, Any],
+    modality: str,
+    filter_summary: Dict[str, Any],
+    bucket_specs: List[Tuple[str, str, str]],
+) -> Dict[str, Dict[str, Any]]:
+    results_by_job = _ensure_design_results_map(
+        structured_goal=structured_goal,
+        final_payload=final_payload,
+        modality=modality,
+    )
+    if not isinstance(filter_summary, dict):
+        return results_by_job
+    for summary_key, result_key, output_name in bucket_specs:
+        for entry in results_by_job.values():
+            if isinstance(entry, dict):
+                entry.pop(result_key, None)
+                entry.pop(f"{result_key}_row_count", None)
+        bucket = filter_summary.get(summary_key)
+        if not isinstance(bucket, dict):
+            continue
+        source_json_path = str(bucket.get("path") or "").strip()
+        if not source_json_path or not Path(source_json_path).exists():
+            continue
+        _export_job_tile_views(
+            run_dir=run_dir,
+            structured_goal=structured_goal,
+            final_payload=final_payload,
+            modality=modality,
+            source_json_path=source_json_path,
+            result_key=result_key,
+            output_name=output_name,
+            allow_full_copy_for_empty=False,
+            allow_empty_subset=True,
+        )
+    return results_by_job
+
+
+def _candidate_row_identity_key(row: Dict[str, Any]) -> Tuple[str, str, str, str]:
+    sequence = str(provided_inputs._normalize_aso_sequence(row.get("Sequence") or row.get("sequence") or row.get("seq") or "").get("sequence") or "").strip().upper()
+    chrom = str(set_comparison._candidate_row_chrom(row) or "").strip()
+    start = str(set_comparison._candidate_row_start(row) or "").strip()
+    end = str(set_comparison._candidate_row_end(row) or "").strip()
+    return (sequence, chrom, start, end)
+
+
+def _copy_offtarget_expression_annotations(
+    *,
+    source_json_path: str,
+    target_json_path: str,
+) -> Dict[str, Any]:
+    source_path = Path(str(source_json_path or "")).expanduser()
+    target_path = Path(str(target_json_path or "")).expanduser()
+    if not source_path.exists() or not source_path.is_file():
+        return {"status": "skipped", "reason": "source_missing", "source_json_path": str(source_path)}
+    if not target_path.exists() or not target_path.is_file():
+        return {"status": "skipped", "reason": "target_missing", "target_json_path": str(target_path)}
+    try:
+        source_payload = json.loads(source_path.read_text(encoding="utf-8"))
+        target_payload = json.loads(target_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        return {"status": "error", "error": f"json_read_failed: {exc}", "target_json_path": str(target_path)}
+    source_rows = source_payload.get("rows") if isinstance(source_payload, dict) and isinstance(source_payload.get("rows"), list) else []
+    target_rows = target_payload.get("rows") if isinstance(target_payload, dict) and isinstance(target_payload.get("rows"), list) else []
+    if not source_rows or not target_rows:
+        return {"status": "skipped", "reason": "rows_missing", "target_json_path": str(target_path)}
+
+    source_schema = source_payload.get("schema") if isinstance(source_payload.get("schema"), dict) else {}
+    source_columns = source_schema.get("columns") if isinstance(source_schema.get("columns"), dict) else {}
+    expression_fields = tuple(EXPRESSION_FIELDS)
+    by_identity: Dict[Tuple[str, str, str, str], Dict[str, Any]] = {}
+    by_sequence: Dict[str, List[Dict[str, Any]]] = {}
+    for row in source_rows:
+        if not isinstance(row, dict):
+            continue
+        expression_values = {
+            field: deepcopy(row[field])
+            for field in expression_fields
+            if field in row and row.get(field) not in (None, "")
+        }
+        if not expression_values:
+            continue
+        identity = _candidate_row_identity_key(row)
+        if all(identity):
+            by_identity[identity] = expression_values
+        sequence = identity[0]
+        if sequence:
+            by_sequence.setdefault(sequence, []).append(expression_values)
+
+    changed = False
+    updated_rows = 0
+    for row in target_rows:
+        if not isinstance(row, dict):
+            continue
+        identity = _candidate_row_identity_key(row)
+        expression_values = by_identity.get(identity)
+        if expression_values is None and identity[0]:
+            sequence_matches = by_sequence.get(identity[0]) or []
+            if len(sequence_matches) == 1:
+                expression_values = sequence_matches[0]
+        if not expression_values:
+            continue
+        row_changed = False
+        for field, value in expression_values.items():
+            if row.get(field) == value:
+                continue
+            row[field] = deepcopy(value)
+            row_changed = True
+        if row_changed:
+            changed = True
+            updated_rows += 1
+
+    if not changed:
+        return {"status": "unchanged", "target_json_path": str(target_path), "updated_rows": 0}
+
+    target_schema = target_payload.get("schema") if isinstance(target_payload.get("schema"), dict) else {}
+    target_columns = target_schema.get("columns") if isinstance(target_schema.get("columns"), dict) else {}
+    for field in expression_fields:
+        if field in source_columns:
+            target_columns[field] = source_columns[field]
+        elif field not in target_columns:
+            if field in {
+                "off_target_by_species",
+                "off_target_search_provenance_by_species",
+                "off_target_expression_by_species",
+                "off_target_expression_risk_by_species",
+            } or field.lower().endswith("details"):
+                target_columns[field] = "object"
+            elif field == "worst_species_off_target_expression_incomplete":
+                target_columns[field] = "boolean"
+            else:
+                target_columns[field] = "number"
+    target_schema["columns"] = target_columns
+    target_payload["schema"] = target_schema
+    target_payload["rows"] = target_rows
+    try:
+        write_tile_table(target_path, target_payload)
+    except Exception as exc:
+        return {"status": "error", "error": f"json_write_failed: {exc}", "target_json_path": str(target_path)}
+    return {"status": "updated", "target_json_path": str(target_path), "updated_rows": updated_rows}
+
+
+def _sync_offtarget_expression_to_design_result_tiles(
+    *,
+    source_json_path: str,
+    structured_goal: Dict[str, Any],
+    final_payload: Dict[str, Any],
+    modality: str,
+    result_key: str,
+) -> Dict[str, Any]:
+    results_by_job = _ensure_design_results_map(
+        structured_goal=structured_goal,
+        final_payload=final_payload,
+        modality=modality,
+    )
+    sync_results: Dict[str, Any] = {}
+    updated_count = 0
+    for job_id, job_result in results_by_job.items():
+        if not isinstance(job_result, dict):
+            continue
+        target_json_path = str(job_result.get(result_key) or "").strip()
+        if not target_json_path:
+            continue
+        result = _copy_offtarget_expression_annotations(
+            source_json_path=source_json_path,
+            target_json_path=target_json_path,
+        )
+        sync_results[str(job_id)] = result
+        if isinstance(result, dict) and result.get("status") == "updated":
+            updated_count += 1
+    return {
+        "status": "updated" if updated_count else "unchanged",
+        "updated_job_count": updated_count,
+        "jobs": sync_results,
+    }
+
+
+def _design_results_cover(final_payload: Dict[str, Any], modality: str, result_key: str) -> bool:
+    jobs = _get_design_jobs(final_payload, modality)
+    active_jobs = [job for job in jobs if not _design_job_is_skipped(job)]
+    if not active_jobs:
+        return True
+    results = final_payload.get(program_rules._design_results_key(modality))
+    if not isinstance(results, dict):
+        return False
+    for job in active_jobs:
+        job_id = str(job.get("job_id") or "").strip()
+        if not job_id:
+            continue
+        job_result = results.get(job_id)
+        if not isinstance(job_result, dict):
+            return False
+        result_path = str(job_result.get(result_key) or "").strip()
+        if not result_path or not Path(result_path).exists():
+            return False
+    return True
+
+
+def _design_results_cover_for_jobs(
+    final_payload: Dict[str, Any],
+    modality: str,
+    result_key: str,
+    jobs: List[Dict[str, Any]],
+) -> bool:
+    scoped_jobs = [job for job in jobs if isinstance(job, dict) and str(job.get("job_id") or "").strip()]
+    active_jobs = [job for job in scoped_jobs if not _design_job_is_skipped(job)]
+    if not active_jobs:
+        return True
+    results = final_payload.get(program_rules._design_results_key(modality))
+    if not isinstance(results, dict):
+        return False
+    for job in active_jobs:
+        job_id = str(job.get("job_id") or "").strip()
+        job_result = results.get(job_id)
+        if not isinstance(job_result, dict):
+            return False
+        if _design_job_is_skipped(job, job_result):
+            continue
+        result_path = str(job_result.get(result_key) or "").strip()
+        if not result_path or not Path(result_path).exists():
+            return False
+    return True
+
+
 def _design_program_for_job(
     structured_goal: Dict[str, Any],
     modality: str,
@@ -1009,7 +1646,6 @@ def _merge_design_job_jsons(
     output_path: str,
     notes: str,
 ) -> Dict[str, Any]:
-    from aso_agents import pipeline_tools as pipeline_api
     results = final_payload.get(program_rules._design_results_key(modality))
     results_by_job = results if isinstance(results, dict) else {}
     source_paths: List[str] = []
@@ -1033,7 +1669,7 @@ def _merge_design_job_jsons(
             }.items() if value not in (None, "")})
     if not source_paths:
         return {"error": f"no_{modality}_job_paths_for_{result_key}"}
-    return pipeline_api._merge_tiles_json_outputs(
+    return _merge_tiles_json_outputs(
         source_paths=source_paths,
         output_path=output_path,
         notes=notes,

@@ -6,6 +6,8 @@ import pytest
 import run_goal_intake as runtime
 from aso_agents import pipeline_tools as pipeline
 
+from aso_agents.pipeline import orthologs as pipeline_orthologs
+from aso_agents.pipeline import recommendations as pipeline_recommendations
 from aso_agents.pipeline import stage as pipeline_stage
 
 
@@ -80,8 +82,8 @@ def test_completion_requires_only_requested_prediction_evidence(monkeypatch, eva
     current = context(evaluate)
     monkeypatch.setattr(pipeline_stage, "_goal_payload_context", lambda _: current)
     monkeypatch.setattr(pipeline_stage, "_artifact_markers_for_run", lambda _: {})
-    monkeypatch.setattr(pipeline, "_load_generated_set_payload", lambda _: {"rows": [{"sequence": "ACGT"}]})
-    monkeypatch.setattr(pipeline, "_route_candidate_count", lambda *args: 0)
+    monkeypatch.setattr(pipeline_recommendations, "_load_generated_set_payload", lambda _: {"rows": [{"sequence": "ACGT"}]})
+    monkeypatch.setattr(pipeline_orthologs, "_route_candidate_count", lambda *args: 0)
     result = pipeline._classify_design_outcome(child_run_dir="unused", task_context={},
         child_status="run_complete", generated_artifacts={})
     if evaluate:

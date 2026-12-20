@@ -12,6 +12,7 @@ from aso_agents.report_presentation import append_requested_downloads
 from aso_agents import standalone_report
 
 from aso_agents.pipeline import exports as pipeline_exports
+from aso_agents.pipeline import request_tools as pipeline_request_tools
 
 
 def packet(path):
@@ -124,7 +125,7 @@ def test_final_delivery_refreshes_stale_warnings_and_receipt_hashes(tmp_path, mo
     csv = run/'panel.csv'; csv.write_bytes(b'id,value\r\na,0\r\n')
     catalog = {'report_html':str(html), 'report_md':str(md), 'design_panel_csv':str(csv)}
     monkeypatch.setattr(pipeline_exports, '_native_export_catalog', lambda *args:catalog)
-    monkeypatch.setattr(pipeline, '_run_sandbox_analysis_sync', lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('No model needed')))
+    monkeypatch.setattr(pipeline_request_tools, '_run_sandbox_analysis_sync', lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('No model needed')))
     outputs = [{'path':str(run/f'export.{extension}'), 'kind':'file', 'source_artifact':key} for extension,key in [('html','report_html'),('md','report_md'),('csv','design_panel_csv')]]
     receipt = pipeline._materialize_requested_final_outputs({'request_envelope':{'final_outputs':outputs}},str(run))
     assert receipt['ok'] and not receipt['execution_attempts']

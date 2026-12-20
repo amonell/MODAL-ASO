@@ -10,8 +10,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from . import (
     contracts as request_contracts, exports as report_exports, model_calls,
-    report_payload as report_builder, route_exports as route_files, runtime as runtime_services,
-    stage as stage_control, state as run_state, task_graph as task_dependencies,
+    recommendations as panel_review, report_payload as report_builder, route_exports as route_files,
+    runtime as runtime_services, stage as stage_control, state as run_state,
+    task_graph as task_dependencies, tiling as tiling_tools,
 )
 from .runtime import _coerce_bool
 from aso_agents.artifact_io import write_intake_records
@@ -782,7 +783,6 @@ def _extract_pipeline_integrity(
     *,
     skip_router: bool,
 ) -> Dict[str, Any]:
-    from aso_agents import pipeline_tools as pipeline_api
     exists = artifacts.get("exists") if isinstance(artifacts, dict) else {}
     markers = artifacts.get("markers") if isinstance(artifacts, dict) else {}
     report_md_exists = bool(isinstance(exists, dict) and exists.get("report_md"))
@@ -810,7 +810,7 @@ def _extract_pipeline_integrity(
     if not isinstance(structured_goal, dict) or not structured_goal:
         structured_goal = goal_payload.get("structured_goal")
     if not isinstance(structured_goal, dict) or not structured_goal:
-        structured_goal = pipeline_api._load_goal_context_from_run_dir(run_dir)["structured_goal"]
+        structured_goal = tiling_tools._load_goal_context_from_run_dir(run_dir)["structured_goal"]
     request_envelope = (
         goal_payload.get("request_envelope")
         if isinstance(goal_payload.get("request_envelope"), dict)
@@ -1003,7 +1003,7 @@ def _extract_pipeline_integrity(
     if any(branch.get("requested") for branch in branches.values()):
         binding_path = Path(run_dir) / "requested_binding_site_sets.json"
         binding_sets = json.loads(binding_path.read_text()) if binding_path.is_file() else {}
-        candidate_set = pipeline_api._load_generated_set_payload(str(run_state._run_path(run_dir, "generated_aso_set.json")))
+        candidate_set = panel_review._load_generated_set_payload(str(run_state._run_path(run_dir, "generated_aso_set.json")))
         delivery = design_delivery(structured_goal,
             candidate_set, branches,
             binding_sets=binding_sets,
@@ -1012,7 +1012,7 @@ def _extract_pipeline_integrity(
         summary["blocking_errors"].extend(delivery["errors"])
         from ..screening_delivery import screening_delivery
         from ..tiling_agent import _resolve_num_mismatches
-        required_species = pipeline_api._requested_species_from_contexts(None, structured_goal)
+        required_species = panel_review._requested_species_from_contexts(None, structured_goal)
         if not required_species:
             required_species = [normalize_species(structured_goal.get("species"))]
         required_species = list(dict.fromkeys(required_species +

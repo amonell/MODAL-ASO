@@ -9,6 +9,7 @@ from aso_agents.design_delivery import unexecuted_design_branches
 from aso_agents.pipeline import clarifications as pipeline_clarifications
 from aso_agents.pipeline import controller as pipeline_controller
 from aso_agents.pipeline import state as pipeline_state
+from aso_agents.pipeline import tiling as pipeline_tiling
 
 
 def gapmer_context():
@@ -81,7 +82,7 @@ def test_report_admission_agrees_with_explicit_program_scope(monkeypatch, tmp_pa
     monkeypatch.setattr(pipeline_clarifications, "_reject_disallowed_tool_call", lambda **_: None)
     monkeypatch.setattr(pipeline_state, "_mark_last_tool", lambda *_: None)
     monkeypatch.setattr(pipeline_controller, "_relocate_agentic_state_into_run_dir", lambda state, path, run: path)
-    monkeypatch.setattr(pipeline, "_load_goal_context_from_run_dir", lambda _: {
+    monkeypatch.setattr(pipeline_tiling, "_load_goal_context_from_run_dir", lambda _: {
         "structured_goal": goal, "final_payload": final,
     })
     result = pipeline._prepare_execution_stage(

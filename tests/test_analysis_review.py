@@ -6,6 +6,7 @@ import pytest
 from aso_agents.analysis_execution import execute_analysis_program
 from aso_agents.analysis_review import assess_review, program_digest
 
+from aso_agents.pipeline import request_tools as pipeline_request_tools
 from aso_agents.pipeline import workbench as pipeline_workbench
 
 
@@ -247,8 +248,8 @@ def test_requested_delivery_uses_late_review_repair_without_bypassing_review(tmp
         return {"program_sha256": payload["program_sha256"],
                 "checks": [satisfied()] if total == 5 else [finding()]}
 
-    monkeypatch.setattr(pipeline, "_run_sandbox_analysis_sync", generate)
-    monkeypatch.setattr(pipeline, "_run_analysis_contract_review_sync", review)
+    monkeypatch.setattr(pipeline_request_tools, "_run_sandbox_analysis_sync", generate)
+    monkeypatch.setattr(pipeline_request_tools, "_run_analysis_contract_review_sync", review)
     state = {"request": REQUEST, "request_envelope": {
         "schema_version": "v3", "tasks": [{"task_id": "sum", "task_type": "sandbox_analysis"}],
         "final_outputs": [{"path": str(output), "kind": "custom", "task_id": "sum"}]}}

@@ -8,6 +8,7 @@ from aso_agents import pipeline_tools as pipeline
 from aso_agents.candidate_minimums import belongs_to_region, region_minimum_delivery
 from aso_chemistry import encode_idt_oligo
 
+from aso_agents.pipeline import comparisons as pipeline_comparisons
 from aso_agents.pipeline import stage as pipeline_stage
 
 
@@ -63,8 +64,8 @@ def test_native_panel_export_combines_region_minimums_with_real_interval_callbac
     else:
         goal["candidate_panel_objectives"] = [{"metric": "gc_fraction", "absolute_distance_from": .5,
                                               "aggregate": "sum", "direction": "minimize"}]
-    monkeypatch.setattr(pipeline, "_collect_generated_candidate_rows", lambda *a, **k: rows)
-    monkeypatch.setattr(pipeline, "_collect_generated_stage_sets", lambda *a: {})
+    monkeypatch.setattr(pipeline_comparisons, "_collect_generated_candidate_rows", lambda *a, **k: rows)
+    monkeypatch.setattr(pipeline_comparisons, "_collect_generated_stage_sets", lambda *a: {})
     monkeypatch.setattr(pipeline_stage, "_goal_payload_context", lambda *a: {"structured_goal": goal})
     artifacts = pipeline._emit_v2_generated_design_artifacts(str(tmp_path))
     panel = json.loads(Path(artifacts["generated_aso_set_json"]).read_text())

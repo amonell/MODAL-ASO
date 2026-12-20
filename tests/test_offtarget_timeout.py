@@ -7,6 +7,8 @@ from typing import Any
 
 from aso_agents import pipeline_tools
 
+from aso_agents.pipeline import expression as pipeline_expression
+
 off_target_expression_agent = importlib.import_module("aso_agents.off_target_expression_agent")
 
 
@@ -35,7 +37,7 @@ def _crashing_worker(_path, _goal, _queue):
 
 def test_no_deadline_drains_large_result_without_join_deadlock(monkeypatch):
     monkeypatch.setenv("ASO_OFFTARGET_TIMEOUT_SEC", "none")
-    monkeypatch.setattr(pipeline_tools, "_offtarget_expression_worker", _large_result_worker)
+    monkeypatch.setattr(pipeline_expression, "_offtarget_expression_worker", _large_result_worker)
     assert pipeline_tools._offtarget_timeout_seconds({"off_target_expression": {"timeout_sec": 1}}) is None
     result = pipeline_tools._run_offtarget_expression_with_timeout(initial_filter_json_path="unused", structured_goal={})
     assert len(result["large"]) == 2_000_000
@@ -43,7 +45,7 @@ def test_no_deadline_drains_large_result_without_join_deadlock(monkeypatch):
 
 def test_no_deadline_detects_worker_crash(monkeypatch):
     monkeypatch.setenv("ASO_OFFTARGET_TIMEOUT_SEC", "none")
-    monkeypatch.setattr(pipeline_tools, "_offtarget_expression_worker", _crashing_worker)
+    monkeypatch.setattr(pipeline_expression, "_offtarget_expression_worker", _crashing_worker)
     result = pipeline_tools._run_offtarget_expression_with_timeout(initial_filter_json_path="unused", structured_goal={})
     assert "worker_exited_nonzero" in result["error"]
 
@@ -52,7 +54,7 @@ def test_offtarget_expression_timeout_returns_recoverable_error(monkeypatch, tmp
     input_json = tmp_path / "tiles.json"
     input_json.write_text('{"rows": []}', encoding="utf-8")
     monkeypatch.setenv("ASO_OFFTARGET_TIMEOUT_SEC", "1")
-    monkeypatch.setattr(pipeline_tools, "_offtarget_expression_worker", _sleeping_offtarget_worker)
+    monkeypatch.setattr(pipeline_expression, "_offtarget_expression_worker", _sleeping_offtarget_worker)
 
     started = time.monotonic()
     result = pipeline_tools._run_offtarget_expression_with_timeout(
@@ -70,7 +72,7 @@ def test_offtarget_expression_direct_call_does_not_skip_general_baseline(monkeyp
     input_json = tmp_path / "tiles.json"
     input_json.write_text('{"rows": []}', encoding="utf-8")
     monkeypatch.setenv("ASO_OFFTARGET_TIMEOUT_SEC", "1")
-    monkeypatch.setattr(pipeline_tools, "_offtarget_expression_worker", _sleeping_offtarget_worker)
+    monkeypatch.setattr(pipeline_expression, "_offtarget_expression_worker", _sleeping_offtarget_worker)
 
     result = pipeline_tools._run_offtarget_expression_with_timeout(
         initial_filter_json_path=str(input_json),
@@ -90,7 +92,7 @@ def test_offtarget_expression_specific_context_still_uses_worker(monkeypatch, tm
     input_json = tmp_path / "tiles.json"
     input_json.write_text('{"rows": []}', encoding="utf-8")
     monkeypatch.setenv("ASO_OFFTARGET_TIMEOUT_SEC", "1")
-    monkeypatch.setattr(pipeline_tools, "_offtarget_expression_worker", _sleeping_offtarget_worker)
+    monkeypatch.setattr(pipeline_expression, "_offtarget_expression_worker", _sleeping_offtarget_worker)
 
     result = pipeline_tools._run_offtarget_expression_with_timeout(
         initial_filter_json_path=str(input_json),

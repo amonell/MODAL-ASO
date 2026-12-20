@@ -150,8 +150,7 @@ async def recover_existing_aso_report(*, response_input_path, computed_evaluatio
                                       previous_history, output_run_dir, assembly_only=False,
                                       retain_drafts=True):
     """Native report continuation; previous artifacts remain untouched."""
-    from .pipeline import exports, provided_inputs, workbench
-    from . import pipeline_tools as p
+    from .pipeline import comparisons, exports, provided_inputs, workbench
     from .evaluation_evidence import bind_assessment_measurements
     if assembly_only and not retain_drafts:
         raise ValueError('Assembly-only recovery requires retained accepted components.')
@@ -159,7 +158,7 @@ async def recover_existing_aso_report(*, response_input_path, computed_evaluatio
     computed = json.loads(Path(computed_evaluation_path).read_text())
     if source.get('task_type') != 'evaluate_existing_aso_set':
         raise ValueError('This report recovery entrypoint requires a supplied-ASO evaluation.')
-    compact = p._compact_existing_aso_evaluation_for_response(deepcopy(computed))
+    compact = comparisons._compact_existing_aso_evaluation_for_response(deepcopy(computed))
     if digest(compact) != digest(source.get('evaluation_summary')):
         raise ValueError('Computed evaluation does not reproduce the saved response evidence.')
     output = Path(output_run_dir)

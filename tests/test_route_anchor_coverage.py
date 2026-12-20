@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 from aso_agents import pipeline_tools as pipeline
 
+from aso_agents.pipeline import route_planning as pipeline_route_planning
 from aso_agents.pipeline import runtime as pipeline_runtime
 
 
@@ -59,7 +60,7 @@ def test_route_metadata_records_resolved_provider_model(monkeypatch):
     runtime(monkeypatch)
     monkeypatch.setattr(pipeline_runtime, 'get_provider_config', lambda: SimpleNamespace(
         resolve_model=lambda _: 'provider/actual-model'))
-    monkeypatch.setattr(pipeline, 'rank_route_candidates_with_llm', lambda _: {
+    monkeypatch.setattr(pipeline_route_planning, 'rank_route_candidates_with_llm', lambda _: {
         'ranked_routes':[{'label':'acceptor@100','direction':'decrease',
                           'rank':1,'rationale':'Observed decrease matches the objective.'}]})
     result = pipeline._rank_routing_entries_with_llm(

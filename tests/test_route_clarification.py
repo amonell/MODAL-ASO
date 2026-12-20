@@ -5,6 +5,8 @@ import pytest
 
 from aso_agents import pipeline_tools as pipeline
 
+from aso_agents.pipeline import exploratory as pipeline_exploratory
+
 
 @pytest.mark.parametrize(("scope", "directions", "issue"), [
     ([], {"increase"}, "no_matching_entry"),
@@ -13,10 +15,10 @@ from aso_agents import pipeline_tools as pipeline
 ])
 def test_failed_mapping_keeps_the_block_and_records_where_the_match_was_lost(monkeypatch, scope, directions, issue):
     plan = {"program_id": "plan-one", "label": "First proposal", "site_kind": "acceptor"}
-    monkeypatch.setattr(pipeline, "_collect_exploratory_splice_site_entries", lambda g: ([{}, {}], "provided"))
-    monkeypatch.setattr(pipeline, "_scope_exploratory_sites_to_program", lambda **kw: deepcopy(scope))
-    monkeypatch.setattr(pipeline, "_program_isoform_identity_aliases", lambda g, p: {"one"})
-    monkeypatch.setattr(pipeline, "_program_isoform_abundance_directions", lambda g, p: directions)
+    monkeypatch.setattr(pipeline_exploratory, "_collect_exploratory_splice_site_entries", lambda g: ([{}, {}], "provided"))
+    monkeypatch.setattr(pipeline_exploratory, "_scope_exploratory_sites_to_program", lambda **kw: deepcopy(scope))
+    monkeypatch.setattr(pipeline_exploratory, "_program_isoform_identity_aliases", lambda g, p: {"one"})
+    monkeypatch.setattr(pipeline_exploratory, "_program_isoform_abundance_directions", lambda g, p: directions)
     entries, record = pipeline._derive_exploratory_steric_programs(structured_goal={}, base_program=plan)
     assert entries == []
     assert record["status"] == "unresolved_named_route_scope"
@@ -78,9 +80,9 @@ def test_context_only_is_explained_without_authorizing_the_proposal(monkeypatch,
     sites = [{"delta_per_isoform": {"Ref.2": "context", "unrelated": "increase"}},
              {"delta_per_isoform": {"ref.2": " Context "}}]
     original = deepcopy(sites)
-    monkeypatch.setattr(pipeline, "_collect_exploratory_splice_site_entries", lambda g: (sites, "provided"))
-    monkeypatch.setattr(pipeline, "_program_isoform_identity_aliases", lambda g, p: {"ref.2"})
-    monkeypatch.setattr(pipeline, "_program_isoform_abundance_directions", lambda g, p: {direction})
+    monkeypatch.setattr(pipeline_exploratory, "_collect_exploratory_splice_site_entries", lambda g: (sites, "provided"))
+    monkeypatch.setattr(pipeline_exploratory, "_program_isoform_identity_aliases", lambda g, p: {"ref.2"})
+    monkeypatch.setattr(pipeline_exploratory, "_program_isoform_abundance_directions", lambda g, p: {direction})
     entries, record = pipeline._derive_exploratory_steric_programs(structured_goal={}, base_program=program)
     assert not entries and record["status"] == "unresolved_named_route_scope"
     assert record["matches_before_site_type"] == 0 and record["context_only_sites"] == 2

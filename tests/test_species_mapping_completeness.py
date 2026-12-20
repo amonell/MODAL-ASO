@@ -6,6 +6,8 @@ import pytest
 from aso_agents import pipeline_tools as tools
 from aso_agents.parameter_constraints import get_binding_count_from_row, evaluate_row_against_constraints
 
+from aso_agents.pipeline import expression as pipeline_expression
+
 
 @pytest.mark.parametrize("capped_species", ["human", "mouse"])
 def test_mapper_cap_and_unknown_counts_survive_species_aggregation(tmp_path, monkeypatch, capped_species):
@@ -25,7 +27,7 @@ def test_mapper_cap_and_unknown_counts_survive_species_aggregation(tmp_path, mon
         Path(filename).write_text(json.dumps(payload))
         return {"junction_mapping": {"junctions_scanned": 1}}
 
-    monkeypatch.setattr(tools, "_run_offtarget_expression_with_timeout", lambda **kwargs: {"status": "complete"})
+    monkeypatch.setattr(pipeline_expression, "_run_offtarget_expression_with_timeout", lambda **kwargs: {"status": "complete"})
     result = tools._annotate_gapmer_offtargets_by_species(
         initial_tiles_path=str(path), structured_goal=goal, parameter_constraints={}, annotate_offtargets=mapper)
     row = json.loads(path.read_text())["rows"][0]

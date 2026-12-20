@@ -9,6 +9,7 @@ import pytest
 from aso_agents.pooled_report import ReportContractError, rank_saved_observations
 from aso_agents import pipeline_tools as pipeline
 
+from aso_agents.pipeline import comparisons as pipeline_comparisons
 from aso_agents.pipeline import tasks as pipeline_tasks
 
 
@@ -117,7 +118,7 @@ def test_native_comparison_uses_one_calculation_for_csv_and_report(tmp_path, mon
         captured_dependencies.append(task_ids)
         return {"provided_asos": [1]}
     monkeypatch.setattr(pipeline_tasks, "_load_task_payload_by_type", load_evaluation)
-    monkeypatch.setattr(pipeline, "_collect_aso_compare_sets", lambda **_: sets)
+    monkeypatch.setattr(pipeline_comparisons, "_collect_aso_compare_sets", lambda **_: sets)
     monkeypatch.setattr(pipeline_tasks, "_complete_v2_task", lambda **kwargs: kwargs)
     result = pipeline.tool_compare_aso_sets(str(tmp_path / "state.json"))
     assert captured_dependencies == [{"design", "evaluate"}]

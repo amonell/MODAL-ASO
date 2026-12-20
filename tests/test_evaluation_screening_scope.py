@@ -8,6 +8,9 @@ import pytest
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.goal_contract import canonical_task_context_schema
 
+from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import screening as pipeline_screening
+
 
 @pytest.mark.parametrize("policy", ["enabled", "disabled"])
 def test_screening_policy_survives_task_handoff(policy):
@@ -58,10 +61,10 @@ def test_scoring_honors_scope_without_losing_reference_evidence(tmp_path, monkey
         calls.append("count_bins")
         return {"status": "complete"}
 
-    monkeypatch.setattr(pipeline, "_enrich_exact_off_target_bins_for_tiles", enrich)
-    monkeypatch.setattr(pipeline, "_maybe_resolve_eval_gene_id", lambda *_: calls.append("gene") or {})
-    monkeypatch.setattr(pipeline, "exact_gene_count_scope", lambda *_: {"searched": True})
-    monkeypatch.setattr(pipeline, "annotate_off_target_expression", lambda **_: calls.append("expression"))
+    monkeypatch.setattr(pipeline_screening, "_enrich_exact_off_target_bins_for_tiles", enrich)
+    monkeypatch.setattr(pipeline_screening, "_maybe_resolve_eval_gene_id", lambda *_: calls.append("gene") or {})
+    monkeypatch.setattr(pipeline_runtime, "exact_gene_count_scope", lambda *_: {"searched": True})
+    monkeypatch.setattr(pipeline_runtime, "annotate_off_target_expression", lambda **_: calls.append("expression"))
     binding = {"target_sequence": "TACCGGTT", "mismatches": 0, "start": 3, "end": 10}
     rows = [{"name": "repeat", "sequence": "AACCGGTA", "mapping_status": "mapped",
              "alignments": [deepcopy(binding)], "Off_target_exact_count": 7,

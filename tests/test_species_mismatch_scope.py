@@ -8,6 +8,7 @@ import pytest
 
 from aso_agents.mismatch_screening import annotate_mismatch_bins
 
+from aso_agents.pipeline import expression as pipeline_expression
 from aso_agents.pipeline import runtime as pipeline_runtime
 
 
@@ -33,7 +34,7 @@ def _run(tmp_path, monkeypatch, budget, primary="human", fault=None, stale=False
         genome_fasta=tmp_path / species / "genome.fa", ensembl_assembly=species + "-assembly")
         for species in ("human", "mouse")}
     monkeypatch.setattr(pipeline_runtime, "get_species_config", configs.__getitem__)
-    monkeypatch.setattr(pipeline, "_run_offtarget_expression_with_timeout", lambda **kwargs: {})
+    monkeypatch.setattr(pipeline_expression, "_run_offtarget_expression_with_timeout", lambda **kwargs: {})
     expected = {}
 
     def mapping(filename, goal, constraints):

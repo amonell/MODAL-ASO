@@ -4,7 +4,10 @@ import re
 from copy import deepcopy
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from . import jobs as design_jobs, runtime as runtime_services, stage as stage_control
+from . import (
+    chemistry as chemistry_profiles, gapmer_evidence, jobs as design_jobs, runtime as runtime_services,
+    stage as stage_control,
+)
 from .runtime import _coerce_bool
 from aso_agents.goal_values import (
     has_splice_objective_signal as _has_splice_objective_signal,
@@ -711,7 +714,6 @@ def _synthesize_splice_switch_gapmer_programs(
     structured_goal: Optional[Dict[str, Any]],
     raw_programs: Optional[List[Dict[str, Any]]] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-    from aso_agents import pipeline_tools as pipeline_api
     plan = {
         "enabled": False,
         "synthesized_program_count": 0,
@@ -793,7 +795,7 @@ def _synthesize_splice_switch_gapmer_programs(
             existing_targets.add(identity)
         # An explicitly requested cohort already provides knockdown support
         # for each verified member. Do not synthesize duplicate member jobs.
-        if pipeline_api._gapmer_program_declares_cohort(program):
+        if gapmer_evidence._gapmer_program_declares_cohort(program):
             for reference in program.get("transcript_ids") or []:
                 member = target_identity(reference)
                 if member is not None:
@@ -820,7 +822,7 @@ def _synthesize_splice_switch_gapmer_programs(
         chemistry_policy = structured_goal.get("chemistry_policy")
         if chemistry_policy == "leave_unspecified":
             derived_chemistry = "unspecified"
-        elif not inherited_chemistry or pipeline_api._chemistry_platform(pipeline_api._canonicalize_chemistry_payload(inherited_chemistry)) == "steric_blocker":
+        elif not inherited_chemistry or chemistry_profiles._chemistry_platform(chemistry_profiles._canonicalize_chemistry_payload(inherited_chemistry)) == "steric_blocker":
             derived_chemistry = "gapmer"
         else:
             # Preserve an explicit compatible architecture or unresolved input

@@ -12,6 +12,7 @@ from aso_agents.pipeline import design_goals as pipeline_design_goals
 from aso_agents.pipeline import runtime as pipeline_runtime
 from aso_agents.pipeline import stage as pipeline_stage
 from aso_agents.pipeline import state as pipeline_state
+from aso_agents.pipeline import tiling as pipeline_tiling
 
 
 @pytest.fixture
@@ -93,7 +94,7 @@ def test_warning_precedes_lookup_is_saved_and_is_not_repeated(local_files, monke
             raise EnsemblServiceError("Temporary outage", retryable=True, status_code=503)
 
     monkeypatch.setattr(pipeline_stage, "_prepare_execution_stage", lambda **kw: {"status": "ok", "state": state, "run_dir": str(tmp_path)})
-    monkeypatch.setattr(pipeline_tools, "_load_goal_context_from_run_dir", lambda _: {
+    monkeypatch.setattr(pipeline_tiling, "_load_goal_context_from_run_dir", lambda _: {
         "payload": {}, "final_payload": {"structured_goal": goal}, "structured_goal": goal,
     })
     monkeypatch.setattr(pipeline_design_goals, "_restore_design_objective_preseed_to_payload", lambda *a, **k: False)

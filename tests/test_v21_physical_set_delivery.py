@@ -8,6 +8,7 @@ from aso_agents.evaluation_response_audit import (panel_comparison_audit_packet,
     panel_comparison_finding_errors)
 from aso_agents.response_delivery import normalize_panel_ranking_rationales
 
+from aso_agents.pipeline import comparisons as pipeline_comparisons
 from aso_agents.pipeline import tasks as pipeline_tasks
 
 
@@ -85,8 +86,8 @@ def test_mixed_origin_comparison_preserves_duplicate_observations_without_invent
                 "task_context": {}}
     monkeypatch.setattr(pipeline_tasks, "_prepare_v2_task_execution", lambda **_: prepared)
     monkeypatch.setattr(pipeline_tasks, "_load_task_payload_by_type", lambda *_, **__: {})
-    monkeypatch.setattr(pipeline, "_collect_aso_compare_sets", lambda **_: sets)
-    monkeypatch.setattr(pipeline, "_build_compare_aso_sets_response",
+    monkeypatch.setattr(pipeline_comparisons, "_collect_aso_compare_sets", lambda **_: sets)
+    monkeypatch.setattr(pipeline_comparisons, "_build_compare_aso_sets_response",
                         lambda **_: {"markdown": "Two distinct observations share a sequence."})
     monkeypatch.setattr(pipeline_tasks, "_complete_v2_task", lambda **kwargs: kwargs)
     result = pipeline.tool_compare_aso_sets(str(tmp_path / "state.json"))

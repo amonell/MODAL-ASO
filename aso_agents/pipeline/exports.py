@@ -9,7 +9,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import (
-    artifacts as file_inventory, runtime as runtime_services, state as run_state, tasks as task_results,
+    artifacts as file_inventory, request_tools as task_tools, runtime as runtime_services,
+    state as run_state, tasks as task_results,
 )
 from aso_agents.excel_values import (
     excel_cell_value as _v2_excel_cell_value, ordered_columns as _v2_excel_columns,
@@ -394,7 +395,6 @@ def _bounded_completed_evaluation_evidence(
 
 def _materialize_requested_final_outputs(state: Dict[str, Any], run_dir: str) -> Dict[str, Any]:
     """Render explicit files from native results without replacing those results."""
-    from aso_agents import pipeline_tools as pipeline_api
     from ..analysis_execution import execute_analysis_program
     from ..requested_artifacts import (
         requested_artifact_errors, requested_artifact_sha256,
@@ -627,8 +627,8 @@ def _materialize_requested_final_outputs(state: Dict[str, Any], run_dir: str) ->
                  "native_export_sources": native_sources,
                  "resource_limits": {"timeout_seconds": execution_timeout}, "require_tabular_report_views": True},
         timeout_seconds=execution_timeout,
-        generate=pipeline_api._run_sandbox_analysis_sync, required_outputs=pending,
-        review_program=pipeline_api._run_analysis_contract_review_sync,
+        generate=task_tools._run_sandbox_analysis_sync, required_outputs=pending,
+        review_program=task_tools._run_analysis_contract_review_sync,
         first_review_repair=True,
         readonly_outputs=list(dict.fromkeys(
             [path for path in requested if path not in pending]

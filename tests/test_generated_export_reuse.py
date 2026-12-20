@@ -9,6 +9,7 @@ from aso_agents import pipeline_tools as pipeline
 from aso_agents.artifact_io import write_json
 from aso_chemistry import encode_idt_oligo
 
+from aso_agents.pipeline import recommendations as pipeline_recommendations
 from aso_agents.pipeline import stage as pipeline_stage
 
 
@@ -31,7 +32,7 @@ def run(tmp_path, monkeypatch):
     def build(root, **kwargs):
         builds.append(root)
         return original(root, **kwargs)
-    monkeypatch.setattr(pipeline, '_build_v2_generated_design_artifacts', build)
+    monkeypatch.setattr(pipeline_recommendations, '_build_v2_generated_design_artifacts', build)
     return tmp_path, context, path, rows, builds
 
 

@@ -9,6 +9,7 @@ from . import (
     checkpoints as checkpoint_store, clarifications as clarification_rules, controller as run_controller,
     jobs as design_jobs, programs as program_rules, report_payload as report_builder,
     runtime as runtime_services, state as run_state, task_graph as task_dependencies,
+    tiling as tiling_tools,
 )
 from .controller_policy import _DEFAULT_ALLOWED_NEXT_TOOLS
 from .runtime import _coerce_bool
@@ -289,7 +290,6 @@ def _clear_steric_uniqueness_outputs(
     jobs: Optional[List[Dict[str, Any]]] = None,
     clear_aggregate: bool = False,
 ) -> None:
-    from aso_agents import pipeline_tools as pipeline_api
     run_root = Path(run_dir).expanduser().resolve()
 
     def _safe_remove(raw_path: Any) -> None:
@@ -337,7 +337,7 @@ def _clear_steric_uniqueness_outputs(
             ):
                 _safe_remove(str(run_state._write_run_path(run_dir, "tiling", name)))
 
-    steric_results_by_job = pipeline_api._ensure_design_results_map(
+    steric_results_by_job = design_jobs._ensure_design_results_map(
         structured_goal=structured_goal,
         final_payload=final_payload,
         modality="steric",
@@ -462,7 +462,6 @@ def _prepare_execution_stage(
     invalidation_default_summary: str,
     invalidate_on_force: bool = True,
 ) -> Dict[str, Any]:
-    from aso_agents import pipeline_tools as pipeline_api
     try:
         state = run_state._load_state(state_path)
     except Exception as exc:
@@ -484,7 +483,7 @@ def _prepare_execution_stage(
     run_dir = run_dir.strip()
     state_path = run_controller._relocate_agentic_state_into_run_dir(state, state_path, run_dir)
     if tool_name in {"tool_build_report_payload", "tool_write_markdown_report"}:
-        context = pipeline_api._load_goal_context_from_run_dir(run_dir)
+        context = tiling_tools._load_goal_context_from_run_dir(run_dir)
         from ..design_delivery import unexecuted_design_branches
         pending = unexecuted_design_branches(context["structured_goal"],
             report_builder._build_branch_outcomes_for_report(context["structured_goal"], context["final_payload"]))

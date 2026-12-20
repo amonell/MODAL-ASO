@@ -8,6 +8,8 @@ from aso_agents.alignment_reporting import alignment_geometry
 from aso_agents.comparison_evidence import comparison_binding_evidence
 from aso_agents.mapping_evidence import cdna_near_matches, mismatch_annotations
 
+from aso_agents.pipeline import screening as pipeline_screening
+
 
 @pytest.mark.parametrize('orientation, supplied_positions', [
     ('reverse_complement', [1, 6]), ('input_sequence', [2, 7]),
@@ -69,7 +71,7 @@ def test_mature_alignment_and_report_keep_target_and_oligo_positions(strand):
 
 @pytest.mark.parametrize('strand', ['+', '-'])
 def test_locus_alignment_uses_the_same_orientation_contract(monkeypatch, strand):
-    monkeypatch.setattr(pipeline, '_fetch_transcript_locus_sequence', lambda **kwargs: {
+    monkeypatch.setattr(pipeline_screening, '_fetch_transcript_locus_sequence', lambda **kwargs: {
         'transcript_oriented_sequence': 'GGTTACGT', 'transcript_id': 'TX.2',
         'strand': strand, 'chrom': '7', 'locus_start': 101, 'locus_end': 108,
     })

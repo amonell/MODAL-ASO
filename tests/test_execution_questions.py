@@ -13,6 +13,7 @@ from aso_agents.pipeline import planning as pipeline_planning
 from aso_agents.pipeline import references as pipeline_references
 from aso_agents.pipeline import runtime as pipeline_runtime
 from aso_agents.pipeline import stage as pipeline_stage
+from aso_agents.pipeline import tiling as pipeline_tiling
 
 
 RESOLVE = "tool_resolve_isoforms_and_sites"
@@ -32,7 +33,7 @@ def unresolved(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline_stage, "_prepare_execution_stage", lambda **kw: {
         "status": "ok", "run_dir": str(tmp_path), "state": json.loads(path.read_text())})
     goal = {"species": "human", "gene_symbol": "UNRESOLVED"}
-    monkeypatch.setattr(pipeline, "_load_goal_context_from_run_dir", lambda _: {
+    monkeypatch.setattr(pipeline_tiling, "_load_goal_context_from_run_dir", lambda _: {
         "payload": {}, "final_payload": {"structured_goal": goal}, "structured_goal": goal})
     runtime = SimpleNamespace(
         _resolve_gene_id=lambda *args, **kwargs: None,

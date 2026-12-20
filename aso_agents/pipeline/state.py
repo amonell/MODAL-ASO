@@ -559,7 +559,6 @@ def _core_artifact_files(run_dir: str) -> Dict[str, Any]:
 
 
 def _discover_core_artifacts(run_dir: str) -> Dict[str, Any]:
-    from aso_agents import pipeline_tools as pipeline_api
     run_path = Path(run_dir).expanduser()
     files = _core_artifact_files(run_dir)
     exists = files["exists"]
@@ -585,7 +584,7 @@ def _discover_core_artifacts(run_dir: str) -> Dict[str, Any]:
     steric_router_jobs = design_jobs._steric_jobs_requiring_splice_router(final_payload, structured_goal)
     per_job_routing_present = bool(
         steric_router_jobs
-        and pipeline_api._design_results_cover_for_jobs(
+        and design_jobs._design_results_cover_for_jobs(
             final_payload,
             "steric",
             "strategy_router_summary_json",
@@ -626,7 +625,7 @@ def _discover_core_artifacts(run_dir: str) -> Dict[str, Any]:
             )
             or (
                 bool(steric_uniqueness_jobs)
-                and pipeline_api._design_results_cover_for_jobs(
+                and design_jobs._design_results_cover_for_jobs(
                     final_payload,
                     "steric",
                     "uniqueness_scored_path",

@@ -21,6 +21,7 @@ from test_splice_priority_scope import same_record
 from aso_agents.pipeline import checkpoints as pipeline_checkpoints
 from aso_agents.pipeline import runtime as pipeline_runtime
 from aso_agents.pipeline import stage as pipeline_stage
+from aso_agents.pipeline import tiling as pipeline_tiling
 
 
 def shared(strand='+'):
@@ -186,7 +187,7 @@ def test_resolution_returns_limit_before_any_design_or_review(tmp_path, monkeypa
     monkeypatch.setattr(pipeline_stage, '_prepare_execution_stage',
                         lambda **_: {'status': 'ok', 'state': state, 'run_dir': str(tmp_path)})
     monkeypatch.setattr(pipeline_runtime, 'provider_credentials_available', lambda: False)
-    monkeypatch.setattr(pipeline, '_load_goal_context_from_run_dir', lambda _: context)
+    monkeypatch.setattr(pipeline_tiling, '_load_goal_context_from_run_dir', lambda _: context)
     monkeypatch.setattr(pipeline_checkpoints, '_save_goal_payload', lambda *_: None)
     monkeypatch.setattr(pipeline_checkpoints, '_maybe_rename_run_dir_with_gene', lambda **_: (
         str(tmp_path), context['payload'], goal, context['final_payload'], False, str(path)))

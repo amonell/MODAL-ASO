@@ -11,7 +11,9 @@ import pytest
 from aso_agents import gpu_resources, local_work, review_limits as limits, splice_recovery
 from aso_agents.provider_recovery import ProviderInterruption, interruptible_turn
 
+from aso_agents.pipeline import regions as pipeline_regions
 from aso_agents.pipeline import stage as pipeline_stage
+from aso_agents.pipeline import tiling as pipeline_tiling
 
 
 AUTO = {"design_programs": [{"targeting_policy": "exploratory_derived"}]}
@@ -50,11 +52,11 @@ def test_preflight_blocks_all_groups_before_snakemake(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline_stage, "_prepare_execution_stage",
                         lambda **kw: {"status": "ok", "run_dir": str(tmp_path), "state": state})
     monkeypatch.setattr(pipeline_stage, "_artifact_markers_for_run", lambda root: {})
-    monkeypatch.setattr(pipeline, "_load_goal_context_from_run_dir",
+    monkeypatch.setattr(pipeline_tiling, "_load_goal_context_from_run_dir",
                         lambda root: {"structured_goal": goal, "payload": {}, "final_payload": {}})
-    monkeypatch.setattr(pipeline, "_materialize_atomic_homopolymer_constraints", lambda **kw: None)
+    monkeypatch.setattr(pipeline_tiling, "_materialize_atomic_homopolymer_constraints", lambda **kw: None)
     monkeypatch.setattr(preservation_window, "plan_conflicts", lambda *a, **kw: [])
-    monkeypatch.setattr(pipeline, "_emit_steric_group_tiling_configs", lambda **kw: {"configs": configs})
+    monkeypatch.setattr(pipeline_regions, "_emit_steric_group_tiling_configs", lambda **kw: {"configs": configs})
     monkeypatch.setattr(local_work, "run_local", lambda *a, **kw: pytest.fail("unexpected work"))
     with limits.pipeline_window(limits.run_allowance({})), pytest.raises(ProviderInterruption) as exc:
         with interruptible_turn():

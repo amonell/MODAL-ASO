@@ -16,8 +16,10 @@ from aso_agents.goal_contract import canonical_structured_goal_schema
 from test_curated_exon_nomenclature import fixture, mock_sources
 from test_exon_nomenclature_lifecycle import goal_for
 
+from aso_agents.pipeline import recommendations as pipeline_recommendations
 from aso_agents.pipeline import runtime as pipeline_runtime
 from aso_agents.pipeline import stage as pipeline_stage
+from aso_agents.pipeline import tiling as pipeline_tiling
 
 
 def unavailable(monkeypatch):
@@ -290,7 +292,7 @@ def test_resolution_tool_converts_identity_blocker_into_a_user_question(monkeypa
     context = {'payload': {}, 'structured_goal': goal, 'final_payload': {'structured_goal': goal}, 'request_envelope': {}}
     monkeypatch.setattr(pipeline_runtime, 'provider_credentials_available', lambda: False)
     monkeypatch.setattr(pipeline_stage, '_prepare_execution_stage', lambda **_: {'status': 'ok', 'state': state, 'run_dir': str(run_dir)})
-    monkeypatch.setattr(pipeline, '_load_goal_context_from_run_dir', lambda _: context)
+    monkeypatch.setattr(pipeline_tiling, '_load_goal_context_from_run_dir', lambda _: context)
     def resolve(*_, **__): require_resolved_exon_identities(goal)
     monkeypatch.setattr(pipeline_runtime, '_goal_runtime_module', lambda: SimpleNamespace(_resolve_isoform_transcripts=resolve))
     result = pipeline.tool_resolve_isoforms_and_sites(str(state_path))
@@ -381,7 +383,7 @@ def test_resumed_report_asks_before_shortlist_and_answer_restarts_intake(monkeyp
     state_path.write_text(json.dumps(state))
     pipeline._save_goal_payload(str(run_dir), {}, goal, {'structured_goal': goal})
     monkeypatch.setattr(pipeline_stage, '_prepare_execution_stage', lambda **_: {'status': 'ok', 'state': state, 'run_dir': str(run_dir)})
-    monkeypatch.setattr(pipeline, '_emit_v2_generated_design_artifacts', lambda *_, **__: pytest.fail('Shortlist ran'))
+    monkeypatch.setattr(pipeline_recommendations, '_emit_v2_generated_design_artifacts', lambda *_, **__: pytest.fail('Shortlist ran'))
     result = pipeline.tool_build_report_payload(str(state_path))
     assert result['needs_user_input'] and len(result['questions']) == 1
     assert not (run_dir/'report.html').exists()

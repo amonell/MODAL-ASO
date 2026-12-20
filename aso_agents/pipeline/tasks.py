@@ -10,9 +10,10 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from . import (
     artifact_paths as input_paths, artifacts as file_inventory, checkpoints as checkpoint_store,
     clarifications as clarification_rules, contracts as request_contracts, controller as run_controller,
-    exports as report_exports, goal_validation as goal_checks, provided_inputs,
+    evaluation as set_evaluation, exports as report_exports, goal_validation as goal_checks,
+    outcomes as workflow_outcomes, provided_inputs, recommendations as panel_review,
     references as reference_checks, runtime as runtime_services, stage as stage_control,
-    state as run_state, task_graph as task_dependencies,
+    state as run_state, task_graph as task_dependencies, tiling as tiling_tools,
 )
 from aso_agents.file_clarification import INPUT_REASON
 from aso_agents.run_layout import ARTIFACTS_DIRNAME, CONTROLLER_DIRNAME, iter_run_path_candidates
@@ -399,7 +400,6 @@ def _ensure_v2_request_metadata(state: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _clear_intake_request_metadata_cache(state: Dict[str, Any], run_dir: str = "") -> None:
-    from aso_agents import pipeline_tools as pipeline_api
     for key in (
         "request_envelope",
         "task_graph",
@@ -417,7 +417,7 @@ def _clear_intake_request_metadata_cache(state: Dict[str, Any], run_dir: str = "
         return
     run_path = Path(run_dir_text)
     try:
-        context = pipeline_api._load_goal_context_from_run_dir(run_dir_text)
+        context = tiling_tools._load_goal_context_from_run_dir(run_dir_text)
         payload = context["payload"] if isinstance(context.get("payload"), dict) else {}
         final_payload = context["final_payload"] if isinstance(context.get("final_payload"), dict) else {}
         structured_goal = context["structured_goal"] if isinstance(context.get("structured_goal"), dict) else {}
@@ -1427,7 +1427,6 @@ def _child_design_task_completed(artifact_entry: Dict[str, Any]) -> bool:
 
 
 def _fallback_design_task_payload(task: Dict[str, Any], artifact_entry: Dict[str, Any]) -> Dict[str, Any]:
-    from aso_agents import pipeline_tools as pipeline_api
     if not _child_design_task_completed(artifact_entry):
         return {}
     child_run_dir = str(artifact_entry.get("child_run_dir") or "").strip()
@@ -1466,8 +1465,8 @@ def _fallback_design_task_payload(task: Dict[str, Any], artifact_entry: Dict[str
             child_state = {}
         if isinstance(child_state, dict):
             child_status = str(child_state.get("status") or child_status).strip()
-    generated_artifacts = pipeline_api._emit_v2_generated_design_artifacts(child_run_dir)
-    design_outcome = pipeline_api._classify_design_outcome(
+    generated_artifacts = panel_review._emit_v2_generated_design_artifacts(child_run_dir)
+    design_outcome = workflow_outcomes._classify_design_outcome(
         child_run_dir=child_run_dir,
         task_context=task_context,
         child_status=child_status,
@@ -1495,7 +1494,6 @@ def _fallback_evaluate_existing_task_payload(
     state: Dict[str, Any],
     task: Dict[str, Any],
 ) -> Dict[str, Any]:
-    from aso_agents import pipeline_tools as pipeline_api
     task_id = str(task.get("task_id") or "").strip()
     task_type = str(task.get("task_type") or "").strip().lower()
     if task_type != "evaluate_existing_aso_set" or not task_id:
@@ -1510,7 +1508,7 @@ def _fallback_evaluate_existing_task_payload(
         return {}
     task_request_envelope = _task_scoped_request_envelope(request_envelope, task)
     try:
-        payload = pipeline_api._evaluate_existing_asos_payload(
+        payload = set_evaluation._evaluate_existing_asos_payload(
             state=state,
             request_envelope=task_request_envelope,
             run_dir=run_dir,

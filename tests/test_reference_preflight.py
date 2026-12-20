@@ -463,7 +463,7 @@ def test_reference_download_refuses_without_bowtie(monkeypatch, tmp_path: Path) 
         lambda **_kwargs: {"status": "ok", "state": state, "run_dir": str(run_dir)},
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_references,
         "ensure_bowtie_1",
         lambda **_kwargs: {
             "status": "missing",
@@ -655,7 +655,7 @@ def test_reference_preflight_installs_splice_assets_instead_of_reasking(monkeypa
         return {"status": "ok", "steps": [{"status": "ok", "action": "downloaded"}], "missing_files": []}
 
     monkeypatch.setattr(pipeline_references, "_required_human_splice_eval_files", _required_files)
-    monkeypatch.setattr(pipeline_tools, "ensure_splicetransformer_assets", _install)
+    monkeypatch.setattr(pipeline_references, "ensure_splicetransformer_assets", _install)
 
     result = pipeline_tools.tool_reference_preflight(str(state_path))
 

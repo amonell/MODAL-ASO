@@ -11,12 +11,13 @@ from aso_agents.dependency_references import sequence_inventory_available
 from aso_agents.delimited_tables import open_table
 from aso_agents.requested_artifacts import copy_native_export
 
+from aso_agents.pipeline import comparisons as pipeline_comparisons
 from aso_agents.pipeline import provided_inputs as pipeline_provided_inputs
 
 
 def collect(monkeypatch, root, paths):
     stages = {"scored": [*paths, *paths], "expression_annotation": list(reversed(paths))}
-    monkeypatch.setattr(pipeline, "_generated_stage_source_paths", lambda _: stages)
+    monkeypatch.setattr(pipeline_comparisons, "_generated_stage_source_paths", lambda _: stages)
     return pipeline._collect_generated_stage_sets(str(root))
 
 

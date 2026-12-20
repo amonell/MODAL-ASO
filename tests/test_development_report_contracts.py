@@ -8,6 +8,7 @@ from aso_agents.evaluation_evidence import attach_measurement_references, bind_a
 from aso_agents.reference_provenance import evaluation_catalog_provenance
 from aso_agents import pipeline_tools
 
+from aso_agents.pipeline import comparisons as pipeline_comparisons
 from aso_agents.pipeline import exports as pipeline_exports
 from aso_agents.pipeline import tasks as pipeline_tasks
 
@@ -124,7 +125,7 @@ def test_multi_set_comparison_composes_evidence_and_survives_into_parent_report(
         'task_request_envelope':{'request_text':'Compare strengths.'},'task_context':{}}
     monkeypatch.setattr(pipeline_tasks,'_prepare_v2_task_execution',lambda **_: prepared)
     monkeypatch.setattr(pipeline_tasks,'_load_task_payload_by_type',lambda *_, **__: {})
-    monkeypatch.setattr(pipeline_tools,'_collect_aso_compare_sets',lambda **_: sets)
+    monkeypatch.setattr(pipeline_comparisons,'_collect_aso_compare_sets',lambda **_: sets)
     calls, written = [], {}
     write_native = pipeline_tools._write_v2_task_result_files
     def compose(**kw):
@@ -133,7 +134,7 @@ def test_multi_set_comparison_composes_evidence_and_survives_into_parent_report(
     def write(**kw):
         written.update(kw)
         return write_native(**kw)
-    monkeypatch.setattr(pipeline_tools,'_build_compare_aso_sets_response',compose)
+    monkeypatch.setattr(pipeline_comparisons,'_build_compare_aso_sets_response',compose)
     monkeypatch.setattr(pipeline_exports,'_write_v2_task_result_files',write)
     monkeypatch.setattr(pipeline_tasks,'_complete_v2_task',lambda **kw: kw)
     pipeline_tools.tool_compare_aso_sets(str(tmp_path/'state.json'))

@@ -6,7 +6,10 @@ import os
 from copy import deepcopy
 from typing import Any, Dict, List, Optional
 
-from . import jobs as design_jobs, programs as program_rules, runtime as runtime_services
+from . import (
+    chemistry as chemistry_profiles, jobs as design_jobs, programs as program_rules,
+    runtime as runtime_services, tiling as tiling_tools,
+)
 from .runtime import _coerce_bool, _coerce_positive_int
 from agents import Runner
 from aso_agents.async_utils import run_async_from_sync
@@ -61,7 +64,6 @@ def _preview_site_labels(entries: Any, max_items: int = 8) -> List[str]:
 
 
 def _compact_structured_goal_for_report(structured_goal: Dict[str, Any]) -> Dict[str, Any]:
-    from aso_agents import pipeline_tools as pipeline_api
     if not isinstance(structured_goal, dict):
         return {}
     compact: Dict[str, Any] = {}
@@ -110,9 +112,9 @@ def _compact_structured_goal_for_report(structured_goal: Dict[str, Any]) -> Dict
                 "objective": program.get("objective"),
                 "desired_delta": program.get("desired_delta"),
                 "length": _coerce_positive_int(program.get("length")),
-                "chemistry": pipeline_api._normalized_chemistry_label(program.get("chemistry")),
-                "chemistry_platform": pipeline_api._chemistry_platform(program.get("chemistry")),
-                "chemistry_length": pipeline_api._chemistry_length(program.get("chemistry")),
+                "chemistry": chemistry_profiles._normalized_chemistry_label(program.get("chemistry")),
+                "chemistry_platform": chemistry_profiles._chemistry_platform(program.get("chemistry")),
+                "chemistry_length": chemistry_profiles._chemistry_length(program.get("chemistry")),
                 "target_region": program.get("target_region"),
                 "exon_label": program.get("exon_label"),
                 "exon_labels": program.get("exon_labels"),
@@ -607,7 +609,6 @@ def _compact_job_results_for_report(job_result: Any) -> Dict[str, Any]:
 
 
 def _compact_design_job_bundles_for_report(final_payload: Dict[str, Any], modality: str) -> List[Dict[str, Any]]:
-    from aso_agents import pipeline_tools as pipeline_api
     jobs = design_jobs._get_design_jobs(final_payload, modality)
     results = final_payload.get(program_rules._design_results_key(modality))
     results_by_job = results if isinstance(results, dict) else {}
@@ -630,9 +631,9 @@ def _compact_design_job_bundles_for_report(final_payload: Dict[str, Any], modali
             "objective": job.get("objective"),
             "intent": job.get("intent"),
             "desired_effect": job.get("desired_effect"),
-            "chemistry": job.get("chemistry_label") or pipeline_api._normalized_chemistry_label(job.get("chemistry")),
-            "chemistry_platform": job.get("chemistry_platform") or pipeline_api._chemistry_platform(job.get("chemistry")),
-            "chemistry_length": job.get("chemistry_length") or pipeline_api._chemistry_length(job.get("chemistry")),
+            "chemistry": job.get("chemistry_label") or chemistry_profiles._normalized_chemistry_label(job.get("chemistry")),
+            "chemistry_platform": job.get("chemistry_platform") or chemistry_profiles._chemistry_platform(job.get("chemistry")),
+            "chemistry_length": job.get("chemistry_length") or chemistry_profiles._chemistry_length(job.get("chemistry")),
             "target_region": job.get("target_region"),
             "exon_label": job.get("exon_label"),
             "focus_exons_only": job.get("focus_exons_only"),
@@ -663,9 +664,8 @@ def _build_report_payload_manifest(
     final_payload: Dict[str, Any],
     run_dir: Optional[str] = None,
 ) -> Dict[str, Any]:
-    from aso_agents import pipeline_tools as pipeline_api
     compact_goal = _compact_structured_goal_for_report(structured_goal)
-    effective_parameter_constraints = pipeline_api._merge_parameter_constraints(deepcopy(structured_goal))
+    effective_parameter_constraints = tiling_tools._merge_parameter_constraints(deepcopy(structured_goal))
     if not effective_parameter_constraints and isinstance(final_payload, dict):
         effective_parameter_constraints = (
             deepcopy(final_payload.get("parameter_constraints"))

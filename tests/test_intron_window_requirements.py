@@ -9,6 +9,7 @@ from aso_agents.intron_window_requirements import bind_missing_intron_windows
 from aso_agents.pipeline import checkpoints as pipeline_checkpoints
 from aso_agents.pipeline import runtime as pipeline_runtime
 from aso_agents.pipeline import stage as pipeline_stage
+from aso_agents.pipeline import tiling as pipeline_tiling
 
 
 def goal():
@@ -81,7 +82,7 @@ def test_resolution_stops_for_missing_window_before_other_execution(tmp_path, mo
     context = {'payload': {}, 'structured_goal': g, 'final_payload': {'structured_goal': g}}
     monkeypatch.setattr(pipeline_runtime, 'provider_credentials_available', lambda: False)
     monkeypatch.setattr(pipeline_stage, '_prepare_execution_stage', lambda **kw: {'status': 'ok', 'state': pipeline._load_state(str(state_path)), 'run_dir': str(tmp_path)})
-    monkeypatch.setattr(pipeline, '_load_goal_context_from_run_dir', lambda _: context)
+    monkeypatch.setattr(pipeline_tiling, '_load_goal_context_from_run_dir', lambda _: context)
     monkeypatch.setattr(pipeline_checkpoints, '_save_goal_payload', lambda *args: None)
     monkeypatch.setattr(pipeline_runtime, '_goal_runtime_module', lambda: SimpleNamespace())
     result = pipeline.tool_resolve_isoforms_and_sites(str(state_path))

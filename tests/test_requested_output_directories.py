@@ -5,6 +5,8 @@ import pytest
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.requested_artifacts import requested_artifact_errors
 
+from aso_agents.pipeline import request_tools as pipeline_request_tools
+
 
 def test_directory_exports_keep_formats_and_producers_separate(tmp_path):
     specs = [{"kind": "file", "task_id": task, "path": str(tmp_path), "format": fmt}
@@ -46,7 +48,7 @@ def test_directory_native_report_is_copied_without_regenerating_science(tmp_path
     spec = {"kind": "report_md", "task_id": "analysis", "path": str(dest)}
     state = {"request_envelope": {"schema_version": "v3", "tasks": [
         {"task_id": "analysis", "task_type": "sandbox_analysis"}], "final_outputs": [spec]}}
-    monkeypatch.setattr(pipeline, "_run_sandbox_analysis_sync", lambda *_: pytest.fail("No scientific regeneration needed"))
+    monkeypatch.setattr(pipeline_request_tools, "_run_sandbox_analysis_sync", lambda *_: pytest.fail("No scientific regeneration needed"))
     result = pipeline._materialize_requested_final_outputs(state, str(run))
     exported = pipeline._requested_output_paths(str(run), [spec])[0]
     assert result["ok"] and result["execution_attempts"] == []

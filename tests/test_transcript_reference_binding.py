@@ -10,6 +10,7 @@ from aso_agents.reference_provenance import evaluation_catalog_provenance
 
 from aso_agents.pipeline import design_goals as pipeline_design_goals
 from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import screening as pipeline_screening
 from aso_agents.pipeline import tasks as pipeline_tasks
 
 
@@ -95,7 +96,7 @@ def test_exact_and_near_locus_searches_do_not_reuse_primary_genome(references, m
     _, catalog = references
     sequences = runtime._build_isoform_cdna_sequences(catalog, 'human')
     genomes = binding.catalog_genomes(catalog, 'human', runtime)
-    monkeypatch.setattr(pipeline, '_mapping_conservation_summary', lambda **_: {})
+    monkeypatch.setattr(pipeline_screening, '_mapping_conservation_summary', lambda **_: {})
     molecule = {'sequence': 'GGTT', 'reverse_complement_sequence': 'AACC'}
     hits = pipeline._build_sequence_mapping_hits(entry=molecule, isoform_transcripts=catalog,
         cdna_map=sequences, runtime=runtime, species='human', preferred_transcript_id='TX_ALPHA',
@@ -129,10 +130,10 @@ def test_evaluation_payload_keeps_per_reference_search_and_primary_context(refer
     monkeypatch.setattr(pipeline_runtime, '_goal_runtime_module', lambda: runtime)
     monkeypatch.setattr(pipeline_tasks, '_candidate_run_dirs_for_task', lambda *_: [])
     monkeypatch.setattr(pipeline_design_goals, '_reference_goal_context_for_request', lambda *_: {})
-    monkeypatch.setattr(pipeline, '_ensure_eval_transcript_catalog', lambda *_: (catalog, catalog, []))
-    monkeypatch.setattr(pipeline, '_choose_eval_transcript', lambda *_: ('TX_BETA', 'TX_BETA', deepcopy(catalog['TX_BETA'])))
-    monkeypatch.setattr(pipeline, '_score_provided_asos_with_existing_pipeline', lambda **_: {})
-    monkeypatch.setattr(pipeline, '_mapping_conservation_summary', lambda **_: {})
+    monkeypatch.setattr(pipeline_screening, '_ensure_eval_transcript_catalog', lambda *_: (catalog, catalog, []))
+    monkeypatch.setattr(pipeline_screening, '_choose_eval_transcript', lambda *_: ('TX_BETA', 'TX_BETA', deepcopy(catalog['TX_BETA'])))
+    monkeypatch.setattr(pipeline_screening, '_score_provided_asos_with_existing_pipeline', lambda **_: {})
+    monkeypatch.setattr(pipeline_screening, '_mapping_conservation_summary', lambda **_: {})
     result = pipeline._evaluate_existing_asos_payload(state={'request':'Evaluate the supplied antisense molecule.'},
         request_envelope={'provided_asos':[{'name':'probe','sequence':'GGTTGGTT','sequence_role':'aso'}]},
         run_dir=str(tmp_path / 'output'),task_id='neutral')
@@ -157,11 +158,11 @@ def test_plural_dependency_evaluation_loads_each_requested_catalog(references, t
         contexts[species] = str(directory)
     monkeypatch.setattr(pipeline_runtime, '_goal_runtime_module', lambda: runtime)
     monkeypatch.setattr(pipeline_tasks, '_candidate_run_dirs_for_task', lambda *_: list(contexts.values()))
-    monkeypatch.setattr(pipeline, '_choose_eval_transcript', lambda *_: ('TX_ALPHA', 'TX_ALPHA', deepcopy(catalog['TX_ALPHA'])))
+    monkeypatch.setattr(pipeline_screening, '_choose_eval_transcript', lambda *_: ('TX_ALPHA', 'TX_ALPHA', deepcopy(catalog['TX_ALPHA'])))
     scored_catalogs = []
-    monkeypatch.setattr(pipeline, '_score_provided_asos_with_existing_pipeline',
+    monkeypatch.setattr(pipeline_screening, '_score_provided_asos_with_existing_pipeline',
                         lambda **kwargs: scored_catalogs.append(list(kwargs['cdna_map'])) or {})
-    monkeypatch.setattr(pipeline, '_mapping_conservation_summary', lambda **_: {})
+    monkeypatch.setattr(pipeline_screening, '_mapping_conservation_summary', lambda **_: {})
     result = pipeline._evaluate_existing_asos_payload(state={'request': 'Evaluate the supplied molecule against both reference sets.'},
         request_envelope={'provided_asos': [{'name': 'probe', 'sequence': 'GGTTGGTT', 'sequence_role': 'aso'}],
                           'task_context': {'species_targets': [{'species': 'human', 'gene_symbol': 'GENE_A'},

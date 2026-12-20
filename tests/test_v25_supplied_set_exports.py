@@ -3,6 +3,8 @@ import csv
 
 from aso_agents import pipeline_tools as pipeline
 
+from aso_agents.pipeline import request_tools as pipeline_request_tools
+
 
 def test_composite_evaluation_owns_complete_physical_set_table(tmp_path, monkeypatch):
     run = tmp_path / "run"
@@ -31,7 +33,7 @@ def test_composite_evaluation_owns_complete_physical_set_table(tmp_path, monkeyp
     assert pipeline._native_export_catalog(
         {"request_envelope": envelope}, str(run), "evaluation"
     )["comparison_table_csv"] == artifacts["comparison_table_csv"]
-    monkeypatch.setattr(pipeline, "_run_sandbox_analysis_sync",
+    monkeypatch.setattr(pipeline_request_tools, "_run_sandbox_analysis_sync",
                         lambda *_: (_ for _ in ()).throw(AssertionError("native table must be copied")))
     receipt = pipeline._materialize_requested_final_outputs({"request_envelope": envelope}, str(run))
     assert receipt["ok"] and not receipt["execution_attempts"]

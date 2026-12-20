@@ -9,8 +9,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from . import (
     checkpoints as checkpoint_store, clarifications as clarification_rules,
     design_goals as goal_preparation, exports as report_exports, planning as action_plan,
-    runtime as runtime_services, stage as stage_control, state as run_state,
-    task_graph as task_dependencies, tasks as task_results,
+    recommendations as panel_review, runtime as runtime_services, stage as stage_control,
+    state as run_state, task_graph as task_dependencies, tasks as task_results,
 )
 from .controller_policy import _is_execution_tool_name
 from agents import function_tool
@@ -610,7 +610,6 @@ def evaluate_step_output(
 @function_tool
 def finalize_run_state(state_path: str) -> Dict[str, Any]:
     """Finalize terminal run status from artifacts + integrity checks."""
-    from aso_agents import pipeline_tools as pipeline_api
     try:
         state = run_state._load_state(state_path)
     except Exception as exc:
@@ -641,7 +640,7 @@ def finalize_run_state(state_path: str) -> Dict[str, Any]:
             "state_path": str(run_state._state_path_to_obj(state_path)),
             "run_dir": run_dir,
         }
-    pipeline_api._emit_v2_generated_design_artifacts(run_dir)
+    panel_review._emit_v2_generated_design_artifacts(run_dir)
     flags = state.get("flags") if isinstance(state.get("flags"), dict) else {}
     skip_router = bool(flags.get("skip_router", False))
     artifacts = run_state._discover_core_artifacts(run_dir)

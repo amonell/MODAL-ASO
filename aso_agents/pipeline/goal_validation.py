@@ -7,9 +7,11 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import (
-    artifact_paths as input_paths, artifacts as file_inventory, clarifications as clarification_rules,
-    contracts as request_contracts, model_calls, provided_inputs, task_graph as task_dependencies,
+    artifact_paths as input_paths, artifacts as file_inventory, chemistry as chemistry_profiles,
+    clarifications as clarification_rules, contracts as request_contracts, model_calls, provided_inputs,
+    task_graph as task_dependencies,
 )
+from .expression import _target_context_clarification_question, _target_context_validation_issue
 from .runtime import _coerce_positive_int
 from aso_agents.goal_contract import evaluation_target_direction_issues
 
@@ -429,7 +431,6 @@ def _canonical_design_goal_contract_issues(
     structured_goal: Dict[str, Any],
 ) -> List[str]:
     """Return schema paths that require an evidence-backed model repair."""
-    from aso_agents import pipeline_tools as pipeline_api
     from ..goal_contract import CANONICAL_TARGET_TYPES
     if not isinstance(structured_goal, dict):
         return ["context.structured_goal"]
@@ -443,7 +444,7 @@ def _canonical_design_goal_contract_issues(
     issues.extend(f"context.structured_goal.{field}"
                   for field in knockdown_preservation_conflicts(structured_goal))
     issues.extend(f"context.structured_goal.{field}"
-                  for field in pipeline_api._chemistry_policy_conflicts(structured_goal))
+                  for field in chemistry_profiles._chemistry_policy_conflicts(structured_goal))
     from ..role_selection import selection_scope_conflicts
     issues.extend(f"context.structured_goal.{field}"
                   for field in selection_scope_conflicts(structured_goal))
@@ -931,7 +932,6 @@ def _design_goal_execution_contract_issues(
 def _request_validation_summary(
     request_envelope: Dict[str, Any], *, completed_task_ids: Optional[Set[str]] = None,
 ) -> Dict[str, Any]:
-    from aso_agents import pipeline_tools as pipeline_api
     tasks = [task for task in (request_envelope.get("tasks") or []) if isinstance(task, dict)]
     design_task_count = sum(1 for task in tasks if task_dependencies._normalize_task_type_value(task.get("task_type")) == "design_new_asos")
     task_ids = {str(task.get("task_id") or "").strip() for task in tasks if str(task.get("task_id") or "").strip()}
@@ -1026,10 +1026,10 @@ def _request_validation_summary(
                     value = context.get(field)
                     if value not in (None, "", [], {}) and context_goal.get(field) in (None, "", [], {}):
                         context_goal[field] = deepcopy(value)
-                context_issue = pipeline_api._target_context_validation_issue(context_goal)
+                context_issue = _target_context_validation_issue(context_goal)
                 if context_issue:
                     issues.append(context_issue)
-                    questions.append(pipeline_api._target_context_clarification_question(context_goal))
+                    questions.append(_target_context_clarification_question(context_goal))
                     if not reason:
                         reason = "Design execution requires a concrete biological target context."
                     status = "blocked"

@@ -30,12 +30,17 @@ from aso_agents.run_layout import resolve_run_path
 from aso_agents.pipeline import answers as pipeline_answers
 from aso_agents.pipeline import clarifications as pipeline_clarifications
 from aso_agents.pipeline import contracts as pipeline_contracts
+from aso_agents.pipeline import exploratory as pipeline_exploratory
+from aso_agents.pipeline import gapmer_evidence as pipeline_gapmer_evidence
 from aso_agents.pipeline import goal_audit as pipeline_goal_audit
 from aso_agents.pipeline import goal_validation as pipeline_goal_validation
 from aso_agents.pipeline import planning_agents as pipeline_planning_agents
 from aso_agents.pipeline import programs as pipeline_programs
 from aso_agents.pipeline import repair as pipeline_repair
+from aso_agents.pipeline import request_tools as pipeline_request_tools
+from aso_agents.pipeline import route_planning as pipeline_route_planning
 from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import scoring as pipeline_scoring
 from aso_agents.pipeline import stage as pipeline_stage
 
 splicing_agent_module = importlib.import_module("aso_agents.splicing_agent")
@@ -9283,7 +9288,7 @@ def test_route_ranker_accepts_ranked_subset(monkeypatch, tmp_path: Path) -> None
 
     monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_route_planning,
         "rank_route_candidates_with_llm",
         lambda payload: {
             "ranking_summary": "Kept the objective-specific donor only.",
@@ -9328,7 +9333,7 @@ def test_route_ranker_appends_omitted_objective_aligned_routes(monkeypatch, tmp_
 
     monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_route_planning,
         "rank_route_candidates_with_llm",
         lambda payload: {
             "ranking_summary": "Ranked only the unique pathogenic donor.",
@@ -9406,7 +9411,7 @@ def test_route_ranker_treats_all_excluded_routes_as_skippable(monkeypatch, tmp_p
 
     monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_route_planning,
         "rank_route_candidates_with_llm",
         lambda payload: {
             "ranking_summary": "The only candidate is a shared off-objective acceptor.",
@@ -9441,7 +9446,7 @@ def test_route_ranker_rescues_explicit_user_window_when_llm_excludes_all(monkeyp
 
     monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_route_planning,
         "rank_route_candidates_with_llm",
         lambda payload: {
             "ranking_summary": "The requested site has weak opposite-direction evidence.",
@@ -9497,7 +9502,7 @@ def test_route_ranker_explicit_window_rescue_keeps_requested_site_kind(monkeypat
 
     monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_route_planning,
         "rank_route_candidates_with_llm",
         lambda payload: {
             "ranking_summary": "The requested acceptor evidence is weak.",
@@ -9577,7 +9582,7 @@ def test_route_ranker_rescues_aligned_contextual_routes(monkeypatch, tmp_path: P
         }
 
     monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
-    monkeypatch.setattr(pipeline_tools, "rank_route_candidates_with_llm", fake_ranker)
+    monkeypatch.setattr(pipeline_route_planning, "rank_route_candidates_with_llm", fake_ranker)
 
     result = pipeline_tools._rank_routing_entries_with_llm(
         structured_goal={
@@ -9626,7 +9631,7 @@ def test_route_ranker_rejects_contextual_route_opposite_exon_inclusion_direction
 
     monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_route_planning,
         "rank_route_candidates_with_llm",
         lambda payload: {
             "ranking_summary": "No valid candidates.",
@@ -9901,7 +9906,7 @@ def test_route_ranker_applies_persisted_strategy_order(monkeypatch, tmp_path: Pa
 
     monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_route_planning,
         "rank_route_candidates_with_llm",
         lambda payload: {
             "ranking_summary": "Sorted by raw observed effect.",
@@ -9957,7 +9962,7 @@ def test_route_ranker_keeps_metric_backed_llm_order_over_stale_strategy_order(mo
 
     monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_route_planning,
         "rank_route_candidates_with_llm",
         lambda payload: {
             "ranking_summary": "Ranked by observed directional leverage.",
@@ -12556,7 +12561,7 @@ def test_isoform_conversion_keeps_explicit_site_windows_without_exploration(
     monkeypatch.setattr(pipeline_stage, "_resolve_intent_steric", lambda _run_dir: True)
     monkeypatch.setattr(pipeline_stage, "_resolve_run_splice_eval", lambda _run_dir: True)
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_exploratory,
         "_collect_exploratory_splice_site_entries",
         lambda _goal: ([{"site": "donor", "position": 100}], "unit"),
     )
@@ -12565,7 +12570,7 @@ def test_isoform_conversion_keeps_explicit_site_windows_without_exploration(
         "_splice_modulation_isoform_conversion_policy",
         lambda *_args, **_kwargs: {"enabled": True, "priority": "primary"},
     )
-    monkeypatch.setattr(pipeline_tools, "_derive_exploratory_steric_programs", fail_derivation)
+    monkeypatch.setattr(pipeline_exploratory, "_derive_exploratory_steric_programs", fail_derivation)
 
     result = pipeline_tools.tool_derive_exploratory_steric_regions(str(state_path))
 
@@ -13575,7 +13580,7 @@ def test_snapgene_genbank_artifact_analysis_is_deterministic(tmp_path: Path, mon
     def _fail_workbench(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
         raise AssertionError("workbench response should not be called for parseable GenBank artifacts")
 
-    monkeypatch.setattr(pipeline_tools, "_run_workbench_response_sync", _fail_workbench)
+    monkeypatch.setattr(pipeline_request_tools, "_run_workbench_response_sync", _fail_workbench)
 
     result = pipeline_tools.tool_analyze_artifact(str(state_path))
 
@@ -15487,12 +15492,12 @@ def test_gapmer_scoring_uses_projected_mutant_cdna_for_uniqueness(
         _annotate_gapmer_uniqueness=lambda path, index, label, **kwargs: path,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_gapmer_evidence,
         "_annotate_gapmer_offtargets_by_species",
         lambda **kwargs: {"complete": True},
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_scoring,
         "_annotate_repeat_risk_json",
         lambda **kwargs: {"status": "complete"},
     )

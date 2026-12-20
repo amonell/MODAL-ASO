@@ -12,6 +12,7 @@ from aso_agents.report_exon_names import project_exon_names
 from aso_agents.shortlist_evidence import evidence_catalog, review_context
 from test_curated_exon_nomenclature import fixture, mock_sources
 
+from aso_agents.pipeline import recommendations as pipeline_recommendations
 from aso_agents.pipeline import report_payload as pipeline_report_payload
 from aso_agents.pipeline import runtime as pipeline_runtime
 from aso_agents.pipeline import stage as pipeline_stage
@@ -288,7 +289,7 @@ def test_resumed_report_resolves_before_shortlist_and_persists_before_render(mon
         stored = pipeline._goal_payload_context(run_dir)['structured_goal']
         observed.extend(identity.resolved_exon_requests(stored))
         return {}
-    monkeypatch.setattr(pipeline, '_emit_v2_generated_design_artifacts', review)
+    monkeypatch.setattr(pipeline_recommendations, '_emit_v2_generated_design_artifacts', review)
     monkeypatch.setattr(pipeline_report_payload, '_build_report_payload_manifest', lambda **kw: {'ready': True})
     pipeline.tool_build_report_payload(str(tmp_path/'state.json'))
     assert len(calls) == 2 and observed[0]['resolved_transcript_ordinal'] == 3
@@ -334,7 +335,7 @@ def test_final_artifact_publication_preserves_native_nomenclature(monkeypatch, t
     monkeypatch.setattr(pipeline_stage, '_prepare_execution_stage', lambda **_: {
         'status': 'ok', 'state': {'request': 'Design ASOs'}, 'run_dir': str(tmp_path)})
     monkeypatch.setattr(pipeline_runtime, '_goal_runtime_module', lambda: SimpleNamespace(_persist_outputs=native._persist_outputs))
-    monkeypatch.setattr(pipeline, '_emit_v2_generated_design_artifacts', lambda *_: {'generated_aso_set_json': str(tmp_path/'generated.json')})
+    monkeypatch.setattr(pipeline_recommendations, '_emit_v2_generated_design_artifacts', lambda *_: {'generated_aso_set_json': str(tmp_path/'generated.json')})
     monkeypatch.setattr(pipeline_stage, '_promote_atomic_status', lambda **kw: kw)
     pipeline.tool_persist_run_outputs(str(tmp_path/'state.json'))
     saved = pipeline._goal_payload_context(str(tmp_path))['structured_goal']

@@ -13,6 +13,7 @@ from aso_agents.evaluation_identity import (
 
 from aso_agents.pipeline import design_goals as pipeline_design_goals
 from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import screening as pipeline_screening
 from aso_agents.pipeline import tasks as pipeline_tasks
 
 
@@ -156,17 +157,17 @@ def test_evaluator_uses_reference_for_screening_and_preserves_foreign_mapping(
     monkeypatch.setattr(pipeline_runtime, '_goal_runtime_module', lambda: runtime)
     monkeypatch.setattr(pipeline_tasks, '_candidate_run_dirs_for_task', lambda *_: [])
     monkeypatch.setattr(pipeline_design_goals, '_reference_goal_context_for_request', lambda *_: {'structured_goal': earlier})
-    monkeypatch.setattr(pipeline, '_ensure_eval_transcript_catalog', lambda *_: (catalog, catalog, []))
-    monkeypatch.setattr(pipeline, '_choose_eval_transcript',
+    monkeypatch.setattr(pipeline_screening, '_ensure_eval_transcript_catalog', lambda *_: (catalog, catalog, []))
+    monkeypatch.setattr(pipeline_screening, '_choose_eval_transcript',
                         lambda *_: ('TX_BETA', 'TX_BETA', deepcopy(catalog['TX_BETA'])))
-    monkeypatch.setattr(pipeline, '_mapping_conservation_summary', lambda **_: {})
+    monkeypatch.setattr(pipeline_screening, '_mapping_conservation_summary', lambda **_: {})
     refreshed = []
     def refresh(goal):
         refreshed.append(deepcopy(goal))
         return {'TX_SIBLING': entry('mouse', 'GENE_BETA', 'TX_SIBLING')}
     monkeypatch.setattr(runtime, '_load_all_transcripts_for_gene', refresh)
     scores = []
-    monkeypatch.setattr(pipeline, '_score_provided_asos_with_existing_pipeline',
+    monkeypatch.setattr(pipeline_screening, '_score_provided_asos_with_existing_pipeline',
                         lambda **kwargs: scores.append({key: deepcopy(kwargs[key])
                                                        for key in ('eval_goal', 'cdna_map')}) or {})
     context = {'transcript_id': 'TX_BETA.2', 'gene_symbol': 'CurrentGene'}

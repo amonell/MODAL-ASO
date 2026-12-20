@@ -8,6 +8,7 @@ from aso_agents import pipeline_tools as pipeline
 from aso_agents.analysis_review import assess_review
 
 from aso_agents.pipeline import checkpoints as pipeline_checkpoints
+from aso_agents.pipeline import request_tools as pipeline_request_tools
 from aso_agents.pipeline import tasks as pipeline_tasks
 
 
@@ -110,8 +111,8 @@ def test_original_requirement_reaches_review_and_repairs_actual_export(tmp_path,
             'implementation_evidence': 'The actual exported keys are ' + repr(list(output)),
             'problem': 'The required observation count is missing.' if missing else None,
             'suggested_fix': 'Include the observed input count in the JSON export.' if missing else None}]}
-    monkeypatch.setattr(pipeline, '_run_sandbox_analysis_sync', generate)
-    monkeypatch.setattr(pipeline, '_run_analysis_contract_review_sync', review)
+    monkeypatch.setattr(pipeline_request_tools, '_run_sandbox_analysis_sync', generate)
+    monkeypatch.setattr(pipeline_request_tools, '_run_analysis_contract_review_sync', review)
     result = pipeline._execute_sandbox_analysis(prepared, tool_name='analysis')
     assert result['status'] == 'sandbox_analysis_ready'
     assert len(generated) == len(reviewed) == 2

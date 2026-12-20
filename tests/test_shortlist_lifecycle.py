@@ -6,9 +6,12 @@ import pytest
 from aso_agents import pipeline_tools as pipeline
 
 from aso_agents.pipeline import checkpoints as pipeline_checkpoints
+from aso_agents.pipeline import comparisons as pipeline_comparisons
 from aso_agents.pipeline import goal_audit as pipeline_goal_audit
+from aso_agents.pipeline import recommendations as pipeline_recommendations
 from aso_agents.pipeline import report_payload as pipeline_report_payload
 from aso_agents.pipeline import stage as pipeline_stage
+from aso_agents.pipeline import tiling as pipeline_tiling
 
 
 def test_late_answer_preserves_science_history_and_resumes_only_report(tmp_path,monkeypatch):
@@ -25,8 +28,8 @@ def test_late_answer_preserves_science_history_and_resumes_only_report(tmp_path,
     goal = {"gene_symbol":"TEST", "species":"human", "intent":"knockdown"}
     context = {"payload":{},"structured_goal":goal,"final_payload":{"structured_goal":goal}}
     monkeypatch.setattr(pipeline_stage,"_prepare_execution_stage",lambda **kwargs:{"status":"ok","state":pipeline._load_state(str(state_path)),"run_dir":str(run)})
-    monkeypatch.setattr(pipeline,"_load_goal_context_from_run_dir",lambda _:context)
-    monkeypatch.setattr(pipeline,"_collect_generated_candidate_rows",lambda *args:[{"Sequence":"ACGT"}])
+    monkeypatch.setattr(pipeline_tiling,"_load_goal_context_from_run_dir",lambda _:context)
+    monkeypatch.setattr(pipeline_comparisons,"_collect_generated_candidate_rows",lambda *args:[{"Sequence":"ACGT"}])
     monkeypatch.setattr(pipeline_checkpoints,"_save_goal_payload",lambda *args:None)
     monkeypatch.setattr(pipeline_goal_audit,"_run_clarification_request_scope_sync",lambda *args:pytest.fail("Size answer must not launch a new model/intake pass"))
     # Resume an older run that already asked this question. New runs choose a
@@ -64,8 +67,8 @@ def test_new_report_reviews_candidates_without_a_size_question(tmp_path, monkeyp
     seen = []
     monkeypatch.setattr(pipeline_stage, '_prepare_execution_stage', lambda **kw: {
         'status': 'ok', 'state': state, 'run_dir': str(tmp_path)})
-    monkeypatch.setattr(pipeline, '_load_goal_context_from_run_dir', lambda _: context)
-    monkeypatch.setattr(pipeline, '_emit_v2_generated_design_artifacts', lambda *a, **kw: seen.append(kw) or {})
+    monkeypatch.setattr(pipeline_tiling, '_load_goal_context_from_run_dir', lambda _: context)
+    monkeypatch.setattr(pipeline_recommendations, '_emit_v2_generated_design_artifacts', lambda *a, **kw: seen.append(kw) or {})
     monkeypatch.setattr(pipeline_report_payload, '_build_report_payload_manifest', lambda **kw: {'report': True})
     monkeypatch.setattr(pipeline_checkpoints, '_save_goal_payload', lambda *a: None)
     monkeypatch.setattr(pipeline_stage, '_promote_atomic_status', lambda **kw: kw)
@@ -126,7 +129,7 @@ def test_parent_routes_selection_answer_to_only_the_question_owning_child(tmp_pa
         parent["task_statuses"][task] = {"status":"blocked"}
     state_path = tmp_path/"parent.json"
     state_path.write_text(json.dumps(parent))
-    monkeypatch.setattr(pipeline,"_load_goal_context_from_run_dir",lambda *args:pytest.fail("Child count cannot alter parent/global goal"))
+    monkeypatch.setattr(pipeline_tiling,"_load_goal_context_from_run_dir",lambda *args:pytest.fail("Child count cannot alter parent/global goal"))
     result = pipeline.apply_clarification_to_goal(str(state_path))
     assert result["resumed_child_task_ids"] == ["one"]
     saved = pipeline._load_state(str(state_path))

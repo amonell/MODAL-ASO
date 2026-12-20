@@ -6,11 +6,13 @@ import pytest
 from aso_agents import pipeline_tools
 from aso_agents.candidate_presentation import bind_candidate_program_groups
 
+from aso_agents.pipeline import comparisons as pipeline_comparisons
+
 
 @pytest.mark.parametrize('job_count', [1, 3])
 def test_per_site_selection_uses_recorded_scored_job_provenance(tmp_path, monkeypatch, job_count):
-    monkeypatch.setattr(pipeline_tools, "_canonical_gapmer_candidate_path", lambda _: None)
-    monkeypatch.setattr(pipeline_tools, "_strategy_route_candidate_paths", lambda _: [])
+    monkeypatch.setattr(pipeline_comparisons, "_canonical_gapmer_candidate_path", lambda _: None)
+    monkeypatch.setattr(pipeline_comparisons, "_strategy_route_candidate_paths", lambda _: [])
     jobs = []
     by_job = {}
     for number in range(job_count):

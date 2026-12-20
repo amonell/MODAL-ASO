@@ -11,6 +11,7 @@ import run_goal_intake
 from aso_agents import pipeline_tools
 from aso_agents.run_layout import resolve_run_path
 
+from aso_agents.pipeline import orthologs as pipeline_orthologs
 from aso_agents.pipeline import runtime as pipeline_runtime
 
 chooser = importlib.import_module("aso_agents.transcript_chooser_agent")
@@ -445,7 +446,7 @@ def test_apply_cross_species_ortholog_clarification_reprompts_wrong_species_id(
     state_path = tmp_path / "state.json"
     _write_blocked_ortholog_state(state_path, run_dir, request_envelope, question)
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_orthologs,
         "lookup_gene_by_id",
         lambda _gene_id: {"species": "homo_sapiens", "display_name": "ZNF439"},
     )

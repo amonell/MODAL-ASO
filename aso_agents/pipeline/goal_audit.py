@@ -6,9 +6,9 @@ from copy import deepcopy
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import (
-    artifact_paths as input_paths, artifacts as file_inventory, clarifications as clarification_rules,
-    goal_validation as goal_checks, planning_agents, repair as goal_repair, target_review,
-    task_graph as task_dependencies, workbench as workbench_agents,
+    artifact_paths as input_paths, artifacts as file_inventory, chemistry as chemistry_profiles,
+    clarifications as clarification_rules, goal_validation as goal_checks, planning_agents,
+    repair as goal_repair, target_review, task_graph as task_dependencies, workbench as workbench_agents,
 )
 from aso_agents.goal_contract import (
     canonical_goal_destination_catalog, canonical_goal_field_registry, CANONICAL_GOAL_FIELD_SCHEMAS,
@@ -63,7 +63,6 @@ def _goal_contract_issue_records(
     request_envelope: Dict[str, Any],
     validation: Dict[str, Any],
 ) -> List[Dict[str, Any]]:
-    from aso_agents import pipeline_tools as pipeline_api
     task_validation = (
         validation.get("tasks")
         if isinstance(validation.get("tasks"), dict)
@@ -82,7 +81,7 @@ def _goal_contract_issue_records(
             continue
         context = task.get("context") or {}
         role_conflicts = knockdown_preservation_conflicts(context.get("structured_goal"))
-        chemistry_conflicts = pipeline_api._chemistry_policy_conflicts(context.get("structured_goal"))
+        chemistry_conflicts = chemistry_profiles._chemistry_policy_conflicts(context.get("structured_goal"))
         selection_conflicts = selection_scope_conflicts(context.get("structured_goal"))
         if "unsupported_task_type" in {
             str(issue or "").strip() for issue in entry.get("issues") or []

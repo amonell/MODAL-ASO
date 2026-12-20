@@ -9,6 +9,7 @@ from aso_agents import pipeline_tools as pt
 from aso_agents.pipeline import clarifications as pipeline_clarifications
 from aso_agents.pipeline import goal_audit as pipeline_goal_audit
 from aso_agents.pipeline import model_calls as pipeline_model_calls
+from aso_agents.pipeline import request_tools as pipeline_request_tools
 from aso_agents.pipeline import runtime as pipeline_runtime
 
 QUESTION = "What does Note-27 say about Wednesday? Use only the pasted records."
@@ -149,10 +150,10 @@ def test_full_pasted_text_reaches_answer_tool_without_a_lookup(tmp_path, monkeyp
         assert not payload["task_context"].get("artifact_refs")
         return {"answer_summary": "Closed (Note-27).", "markdown": "Closed (Note-27)."}
 
-    monkeypatch.setattr(pt, "_run_workbench_response_sync", answer)
+    monkeypatch.setattr(pipeline_request_tools, "_run_workbench_response_sync", answer)
     monkeypatch.setattr(pipeline_model_calls, '_run_answer_web_retrieval', unexpected)
-    monkeypatch.setattr(pt, '_execute_sandbox_analysis', unexpected)
-    monkeypatch.setattr(pt, 'tool_analyze_artifact', unexpected)
+    monkeypatch.setattr(pipeline_request_tools, '_execute_sandbox_analysis', unexpected)
+    monkeypatch.setattr(pipeline_request_tools, 'tool_analyze_artifact', unexpected)
     assert pt.tool_answer_question(str(path))["status"] == "ok"
     # The response builder appends the task label to a single-task request.
     assert seen == [text + "\nRead the note"]

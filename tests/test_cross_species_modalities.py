@@ -9,6 +9,8 @@ import run_goal_intake
 from aso_agents import pipeline_tools
 from aso_agents.species_config import normalize_requested_species, normalize_species
 
+from aso_agents.pipeline import expression as pipeline_expression
+
 
 def _cross_species_goal(*, splice: bool = False) -> dict[str, Any]:
     goal: dict[str, Any] = {
@@ -305,7 +307,7 @@ def test_multispecies_offtarget_annotation_is_modality_independent(
         Path(initial_filter_json_path).write_text(json.dumps(payload), encoding="utf-8")
         return {"status": "complete"}
 
-    monkeypatch.setattr(pipeline_tools, "_run_offtarget_expression_with_timeout", fake_expression)
+    monkeypatch.setattr(pipeline_expression, "_run_offtarget_expression_with_timeout", fake_expression)
     summary = pipeline_tools._annotate_gapmer_offtargets_by_species(
         initial_tiles_path=str(tiles_path),
         structured_goal=goal,

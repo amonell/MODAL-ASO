@@ -6,6 +6,8 @@ import pytest
 
 from aso_agents import pipeline_tools as pipeline
 
+from aso_agents.pipeline import route_planning as pipeline_route_planning
+
 
 def entry(i):
     return dict(site="donor", position=i, decision_direction="increase",
@@ -32,8 +34,8 @@ def plan(monkeypatch, tmp_path, *, limit=4, fallback=False):
     if fallback:
         answer["ranked_routes"] = []
     before = deepcopy((options, answer))
-    monkeypatch.setattr(pipeline, "_routing_target_entries", lambda *a, **k: options)
-    monkeypatch.setattr(pipeline, "rank_route_candidates_with_llm", lambda payload: answer)
+    monkeypatch.setattr(pipeline_route_planning, "_routing_target_entries", lambda *a, **k: options)
+    monkeypatch.setattr(pipeline_route_planning, "rank_route_candidates_with_llm", lambda payload: answer)
     source = tmp_path / "scores.json"
     source.write_text('{"rows":[]}')
     result = pipeline._build_atomic_routing_plan(
@@ -46,7 +48,7 @@ def plan(monkeypatch, tmp_path, *, limit=4, fallback=False):
 
 def test_only_entries_in_the_returned_ranking_receive_a_model_rank(monkeypatch, tmp_path):
     context, options, answer = example()
-    monkeypatch.setattr(pipeline, "rank_route_candidates_with_llm", lambda payload: answer)
+    monkeypatch.setattr(pipeline_route_planning, "rank_route_candidates_with_llm", lambda payload: answer)
     ranked = pipeline._rank_routing_entries_with_llm(
         structured_goal=context, routing_entries=options, debug_dir=str(tmp_path))
     rows = ranked["ranked_entries"]
@@ -145,7 +147,7 @@ def test_show_only_positive_model_ranks(raw, expected):
 def test_rule_metadata_replaces_an_old_model_rank_in_a_reused_entry(monkeypatch, tmp_path):
     context, options, answer = example()
     options[0].update(llm_route_rank=7, ranking_source="model", ranking_model="older", model_exclusion_reason="Old")
-    monkeypatch.setattr(pipeline, "rank_route_candidates_with_llm", lambda payload: answer)
+    monkeypatch.setattr(pipeline_route_planning, "rank_route_candidates_with_llm", lambda payload: answer)
     ranked = pipeline._rank_routing_entries_with_llm(
         structured_goal=context, routing_entries=options, debug_dir=str(tmp_path))
     row = ranked["ranked_entries"][1]

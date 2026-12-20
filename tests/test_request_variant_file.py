@@ -13,8 +13,11 @@ from aso_agents.report_variant import overlap_display
 
 from aso_agents.pipeline import checkpoints as pipeline_checkpoints
 from aso_agents.pipeline import jobs as pipeline_jobs
+from aso_agents.pipeline import route_sites as pipeline_route_sites
 from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import scoring as pipeline_scoring
 from aso_agents.pipeline import stage as pipeline_stage
+from aso_agents.pipeline import tiling as pipeline_tiling
 
 
 HEADER = ("##fileformat=VCFv4.2\n##reference=GRCh38\n"
@@ -153,8 +156,8 @@ def test_named_file_never_changes_the_sequence_reference(tmp_path, monkeypatch):
         seen.append(kwargs)
         return {"results": [{"splice_site_deltas": [], "delta_inclusion_deletion": None,
                              "delta_inclusion_replacement": None}]}
-    monkeypatch.setattr(tools, "evaluate_splice_shifts_on_tiles", fake)
-    monkeypatch.setattr(tools, "_annotate_repeat_risk_json", lambda **k: {})
+    monkeypatch.setattr(pipeline_scoring, "evaluate_splice_shifts_on_tiles", fake)
+    monkeypatch.setattr(pipeline_scoring, "_annotate_repeat_risk_json", lambda **k: {})
     result = tools._run_splice_eval_on_tiles_json(
         initial_tiles_path=str(tiles), structured_goal=goal(), transcript_id="TX_NEUTRAL.2",
         patient_reference_fasta=None, splice_sites_json=None, request_calls=calls,
@@ -190,17 +193,17 @@ def test_design_stage_uses_original_request_and_keys_evidence_to_content(tmp_pat
 
     monkeypatch.setattr(pipeline_stage, '_prepare_execution_stage', lambda **kw: {"status": "ok", "state": state, "run_dir": str(tmp_path)})
     monkeypatch.setattr(pipeline_stage, '_resolve_run_splice_eval', lambda *_: True)
-    monkeypatch.setattr(tools, '_load_goal_context_from_run_dir', context)
+    monkeypatch.setattr(pipeline_tiling, '_load_goal_context_from_run_dir', context)
     monkeypatch.setattr(pipeline_jobs, '_get_design_jobs', lambda *_: jobs)
     monkeypatch.setattr(pipeline_jobs, '_steric_jobs_requiring_splice_eval', lambda *_: jobs)
     monkeypatch.setattr(pipeline_stage, '_clear_steric_uniqueness_outputs', lambda **kw: None)
     monkeypatch.setattr(pipeline_runtime, '_goal_runtime_module', lambda: runtime)
-    monkeypatch.setattr(tools, '_ensure_design_results_map', lambda **kw: results)
-    monkeypatch.setattr(tools, '_design_results_cover_for_jobs', lambda *_: True)
-    monkeypatch.setattr(tools, '_sync_offtarget_expression_to_design_result_tiles', lambda **kw: {})
-    monkeypatch.setattr(tools, '_repair_splice_site_plan_from_resolved_isoforms', lambda *_: None)
-    monkeypatch.setattr(tools, '_goal_for_splice_eval_job', lambda **kw: kw["structured_goal"])
-    monkeypatch.setattr(tools, '_run_splice_eval_on_tiles_json', observe)
+    monkeypatch.setattr(pipeline_jobs, '_ensure_design_results_map', lambda **kw: results)
+    monkeypatch.setattr(pipeline_jobs, '_design_results_cover_for_jobs', lambda *_: True)
+    monkeypatch.setattr(pipeline_jobs, '_sync_offtarget_expression_to_design_result_tiles', lambda **kw: {})
+    monkeypatch.setattr(pipeline_route_sites, '_repair_splice_site_plan_from_resolved_isoforms', lambda *_: None)
+    monkeypatch.setattr(pipeline_scoring, '_goal_for_splice_eval_job', lambda **kw: kw["structured_goal"])
+    monkeypatch.setattr(pipeline_scoring, '_run_splice_eval_on_tiles_json', observe)
     monkeypatch.setattr(pipeline_checkpoints, '_tool_failure', lambda **kw: kw)
     monkeypatch.setattr(identities, "evaluation_assets", lambda *_: (None, "fixture", {}))
     monkeypatch.setattr(identities.InvocationIdentity, "key", lambda *a, **kw: "same-prediction")

@@ -7,6 +7,9 @@ import run_goal_intake as runtime
 from aso_agents import pipeline_tools as p
 from aso_agents.preservation import include_preserved_exon_boundaries
 
+from aso_agents.pipeline import route_planning as pipeline_route_planning
+from aso_agents.pipeline import scoring as pipeline_scoring
+
 
 def fixture(strand='+'):
     def entry(name, altered):
@@ -57,8 +60,8 @@ def test_missing_alternative_boundary_is_a_required_guard_not_a_new_route(tmp_pa
     goal=fixture();entry={'label':'donor@250','site':'donor','position':250,'decision_direction':'decrease'}
     (tmp_path/'scores.json').write_text(json.dumps({'rows':[{
         'delta_names':'donor@250','delta_deletion':'-.8','delta_replacement':'-.8'}]}))
-    monkeypatch.setattr(p,'_routing_target_entries',lambda *a,**k:[entry])
-    monkeypatch.setattr(p,'_rank_routing_entries_with_llm',lambda **k:{'ranked_entries':[entry]})
+    monkeypatch.setattr(pipeline_route_planning,'_routing_target_entries',lambda *a,**k:[entry])
+    monkeypatch.setattr(pipeline_route_planning,'_rank_routing_entries_with_llm',lambda **k:{'ranked_entries':[entry]})
     result=p._build_atomic_routing_plan(structured_goal=goal,scored_path=str(tmp_path/'scores.json'),run_dir=str(tmp_path),flags={})
     steps=result['planner_plan']['steps'];assert len(steps)==1 and steps[0]['args']['primary_label']=='donor@250'
     guards=json.loads(steps[0]['args']['safeguards_json'])
@@ -70,8 +73,8 @@ def test_unmeasured_legacy_zero_cannot_pass_a_required_guard(tmp_path,monkeypatc
     pair=site((0,0),canonical_label='acceptor@201',site_kind='acceptor',
         evaluation_status='outside_evaluated_window',delta_acceptor_deletion=0,delta_acceptor_replacement=0)
     raw={'results':[{'splice_site_deltas':[pair],'delta_inclusion_deletion':None,'delta_inclusion_replacement':None}]}
-    monkeypatch.setattr(p,'evaluate_splice_shifts_on_tiles',lambda **k:deepcopy(raw))
-    monkeypatch.setattr(p,'_annotate_repeat_risk_json',lambda **k:{})
+    monkeypatch.setattr(pipeline_scoring,'evaluate_splice_shifts_on_tiles',lambda **k:deepcopy(raw))
+    monkeypatch.setattr(pipeline_scoring,'_annotate_repeat_risk_json',lambda **k:{})
     path=tmp_path/'tiles.json';path.write_text(json.dumps({'rows':[{'Sequence':'AACGT','Chrom':'chr8','Start':180,'End':185,'Strand':'+'}]}))
     result=p._run_splice_eval_on_tiles_json(initial_tiles_path=str(path),structured_goal=goal(),transcript_id='TX_NEUTRAL.2',patient_reference_fasta=None,splice_sites_json=None,runtime=SimpleNamespace(filter_tiles_json=runtime.filter_tiles_json))
     assert 'error' not in result

@@ -8,10 +8,12 @@ from aso_agents import html_report
 from run_goal_intake import _build_pipeline_decisions
 
 from aso_agents.pipeline import checkpoints as pipeline_checkpoints
+from aso_agents.pipeline import recommendations as pipeline_recommendations
 from aso_agents.pipeline import report_payload as pipeline_report_payload
 from aso_agents.pipeline import report_tools as pipeline_report_tools
 from aso_agents.pipeline import stage as pipeline_stage
 from aso_agents.pipeline import state as pipeline_state
+from aso_agents.pipeline import tiling as pipeline_tiling
 
 
 def record(expression, branch="tiling_results"):
@@ -134,9 +136,9 @@ def test_markdown_writer_includes_the_same_limit_without_changing_calls_or_exist
     monkeypatch.setattr(pipeline_stage, "_prepare_execution_stage", lambda **kw: {
         "status": "ok", "state": {}, "run_dir": str(tmp_path)})
     monkeypatch.setattr(pipeline_state, "_run_path", lambda root, name: tmp_path / name)
-    monkeypatch.setattr(tools, "_load_goal_context_from_run_dir", lambda root: {
+    monkeypatch.setattr(pipeline_tiling, "_load_goal_context_from_run_dir", lambda root: {
         "payload": {}, "final_payload": data, "structured_goal": {}})
-    monkeypatch.setattr(tools, "_emit_v2_generated_design_artifacts", lambda *a, **kw: {})
+    monkeypatch.setattr(pipeline_recommendations, "_emit_v2_generated_design_artifacts", lambda *a, **kw: {})
     monkeypatch.setattr(pipeline_report_payload, "_build_report_payload_manifest", lambda **kw: {"payload_kind": "report_manifest"})
     monkeypatch.setattr(pipeline_checkpoints, "_save_goal_payload", lambda *a: None)
     monkeypatch.setattr(pipeline_stage, "_promote_atomic_status", lambda **kw: kw)

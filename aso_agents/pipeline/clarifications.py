@@ -9,9 +9,10 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 from . import (
     artifact_paths as input_paths, checkpoints as checkpoint_store, contracts as request_contracts,
     planning as action_plan, stage as stage_control, state as run_state, target_questions,
-    task_graph as task_dependencies, tasks as task_results,
+    task_graph as task_dependencies, tasks as task_results, tiling as tiling_tools,
 )
 from .controller_policy import _is_execution_tool_name
+from .expression import _target_context_text_validation_issue, _target_context_to_text
 from .runtime import _coerce_positive_int
 from aso_agents.clarification_identity import request_replies
 from aso_agents.goal_values import (
@@ -151,9 +152,8 @@ def _clarification_question_mentions_target_context(question: Any) -> bool:
 
 
 def _answer_looks_like_biological_target_context(answer: Any) -> bool:
-    from aso_agents import pipeline_tools as pipeline_api
-    text = pipeline_api._target_context_to_text(answer)
-    if not text or pipeline_api._target_context_text_validation_issue(text):
+    text = _target_context_to_text(answer)
+    if not text or _target_context_text_validation_issue(text):
         return False
     normalized = re.sub(r"[^a-z0-9]+", " ", text.lower()).strip()
     if normalized in {"download to default", "download default", "skip", "stop", "continue"}:
@@ -195,9 +195,8 @@ def _answer_looks_like_biological_target_context(answer: Any) -> bool:
 
 
 def _baseline_target_context_from_clarification_answer(question: Any, answer: Any) -> str:
-    from aso_agents import pipeline_tools as pipeline_api
     question_text = str(question or "").strip()
-    answer_text = pipeline_api._target_context_to_text(answer)
+    answer_text = _target_context_to_text(answer)
     if not question_text or not answer_text:
         return ""
     question_normalized = re.sub(r"[^a-z0-9]+", " ", question_text.lower()).strip()
@@ -255,14 +254,13 @@ def _baseline_target_context_from_clarification_answer(question: Any, answer: An
 
 
 def _target_context_from_clarification_answers(answers: Any) -> str:
-    from aso_agents import pipeline_tools as pipeline_api
     if not isinstance(answers, list):
         return ""
     for item in reversed(answers):
         if not isinstance(item, dict):
             continue
         question = str(item.get("question") or "").strip()
-        answer = pipeline_api._target_context_to_text(item.get("answer"))
+        answer = _target_context_to_text(item.get("answer"))
         if not answer:
             continue
         if not _clarification_question_mentions_target_context(question):
@@ -711,7 +709,6 @@ def _apply_target_context_clarification_to_request_envelope(
 
 
 def _apply_target_context_clarification_to_state(state: Dict[str, Any], target_context: str) -> bool:
-    from aso_agents import pipeline_tools as pipeline_api
     if not isinstance(state, dict) or not target_context:
         return False
     changed = False
@@ -776,7 +773,7 @@ def _apply_target_context_clarification_to_state(state: Dict[str, Any], target_c
     run_dir = str(state.get("run_dir") or "").strip()
     if run_dir:
         try:
-            context = pipeline_api._load_goal_context_from_run_dir(run_dir)
+            context = tiling_tools._load_goal_context_from_run_dir(run_dir)
             payload = context["payload"] if isinstance(context.get("payload"), dict) else {}
             final_payload = context["final_payload"] if isinstance(context.get("final_payload"), dict) else {}
             structured_goal = context["structured_goal"] if isinstance(context.get("structured_goal"), dict) else {}

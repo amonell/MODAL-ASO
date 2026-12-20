@@ -5,6 +5,8 @@ import pytest
 
 from aso_agents import pipeline_tools as pipeline
 
+from aso_agents.pipeline import references as pipeline_references
+
 
 def audit(goal, sources, scope=None):
     envelope = {"tasks": [{"task_id": "one", "task_type": "design_new_asos",
@@ -63,7 +65,7 @@ def test_review_records_use_only_the_callers_words(monkeypatch):
                {"record_index": 1, "requested_target": {"feature_name": "Label B"}},
                {"record_index": 2, "requested_target": {"feature_name": "Label C"}},
                {"record_index": 3, "requested_target": {}}]
-    monkeypatch.setattr(pipeline, "_compact_resolved_target_materialization_records", lambda g: records)
+    monkeypatch.setattr(pipeline_references, "_compact_resolved_target_materialization_records", lambda g: records)
     state = {"request": "Keep Label A.", "clarification_qa_history": [
         {"question": "Which label?", "answer": "Label B", "answer_source": "external_user"},
         {"question": "Use Label C?", "answer": "Label C", "answer_source": "controller"}]}

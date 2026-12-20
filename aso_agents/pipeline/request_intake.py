@@ -27,6 +27,7 @@ from .goal_validation import (
     _single_design_structured_goal_from_request_envelope, _validation_has_blocked_design_tasks,
 )
 from .model_calls import _request_parse_contract_errors
+from .orthologs import _preflight_request_design_genes
 from .repair import _goal_audit_repair_feedback
 from .state import _state_path_to_obj
 from .task_graph import (
@@ -36,6 +37,7 @@ from .tasks import (
     _obligation_audit_source, _request_envelope_has_complete_design_goals,
     _sync_request_metadata_from_envelope,
 )
+from .tiling import _request_text_from_payload
 from agents import function_tool
 from aso_agents.async_utils import run_async_from_sync
 from aso_agents.structured_outputs import _synthesized_design_goal_schema
@@ -48,7 +50,6 @@ def tool_parse_goal_request(
     issue_summary: str = "",
 ) -> Dict[str, Any]:
     """Atomic goal tool: parse free-text request into initial structured goal artifacts."""
-    from aso_agents import pipeline_tools as pipeline_api
     try:
         state = run_state._load_state(state_path)
     except Exception as exc:
@@ -127,7 +128,7 @@ def tool_parse_goal_request(
                 if isinstance(cached_final_payload.get("structured_goal"), dict)
                 else {}
             )
-            cached_request_text = pipeline_api._request_text_from_payload(cached_payload, run_dir.strip()) or str(state.get("request") or "").strip()
+            cached_request_text = _request_text_from_payload(cached_payload, run_dir.strip()) or str(state.get("request") or "").strip()
             cached_without_envelope = (
                 cached_status == "need_clarification"
                 and not cached_structured_goal
@@ -787,7 +788,7 @@ def tool_parse_goal_request(
             for task in (request_envelope.get("tasks") or [])
         )
     ):
-        gene_preflight = pipeline_api._preflight_request_design_genes(request_envelope)
+        gene_preflight = _preflight_request_design_genes(request_envelope)
         request_envelope = (
             gene_preflight.get("request_envelope")
             if isinstance(gene_preflight.get("request_envelope"), dict)

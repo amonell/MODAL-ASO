@@ -5,7 +5,7 @@ from typing import Any, Dict, List, Optional
 from . import (
     checkpoints as checkpoint_store, clarifications as clarification_rules, controller_policy,
     goal_validation as goal_checks, jobs as design_jobs, stage as stage_control, state as run_state,
-    task_graph as task_dependencies, tasks as task_results,
+    task_graph as task_dependencies, tasks as task_results, tiling as tiling_tools,
 )
 from .controller_policy import _is_execution_tool_name
 from aso_agents.planning_inputs import planning_inputs
@@ -52,7 +52,6 @@ def _derive_next_actions(state: Dict[str, Any]) -> Dict[str, Any]:
 
 def _actions_for_current_request(state: Dict[str, Any]) -> Dict[str, Any]:
     """Propose actions from the request that the caller just refreshed."""
-    from aso_agents import pipeline_tools as pipeline_api
     status = str(state.get("status") or "").strip().lower()
     phase = str(state.get("phase") or "").strip().lower()
     run_dir_raw = state.get("run_dir")
@@ -165,7 +164,7 @@ def _actions_for_current_request(state: Dict[str, Any]) -> Dict[str, Any]:
         )
         steric_splice_jobs = design_jobs._steric_jobs_requiring_splice_eval(final_payload_ctx, structured_goal_ctx)
         steric_uniqueness_jobs = design_jobs._steric_jobs_requiring_uniqueness(final_payload_ctx, structured_goal_ctx)
-        steric_uniqueness_pending = bool(steric_uniqueness_jobs) and not pipeline_api._design_results_cover_for_jobs(
+        steric_uniqueness_pending = bool(steric_uniqueness_jobs) and not design_jobs._design_results_cover_for_jobs(
             final_payload_ctx,
             "steric",
             "uniqueness_scored_path",
@@ -828,7 +827,7 @@ def _actions_for_current_request(state: Dict[str, Any]) -> Dict[str, Any]:
                         )
                         if not (gapmer_results.get("scored_tiles_path") or gapmer_results.get("uniqueness_csv")):
                             _add_action("tool_score_gapmer_uniqueness", "Resume from run_dir: score gapmer uniqueness.")
-                        elif pipeline_api._merge_parameter_constraints(structured_goal) and not gapmer_results.get("constraint_filtering"):
+                        elif tiling_tools._merge_parameter_constraints(structured_goal) and not gapmer_results.get("constraint_filtering"):
                             _add_action("tool_apply_gapmer_constraints", "Resume from run_dir: apply gapmer constraints.")
                         elif not markers.get("has_report_payload"):
                             _add_action("tool_build_report_payload", "Resume from run_dir: build report payload.")

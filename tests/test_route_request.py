@@ -8,8 +8,12 @@ from aso_agents import pipeline_tools as pipeline
 from aso_agents.route_request import ranker_context, response_evidence, saved_request
 from aso_agents.report_explainer import _build_design_output_summary_markdown
 
+from aso_agents.pipeline import route_planning as pipeline_route_planning
+from aso_agents.pipeline import route_sites as pipeline_route_sites
+from aso_agents.pipeline import routing as pipeline_routing
 from aso_agents.pipeline import runtime as pipeline_runtime
 from aso_agents.pipeline import stage as pipeline_stage
+from aso_agents.pipeline import tiling as pipeline_tiling
 
 
 @pytest.mark.parametrize("source", ["saved_request", "child_task", "unavailable"])
@@ -127,7 +131,7 @@ def test_pipeline_reads_saved_request_into_job_without_rewriting_the_goal(tmp_pa
     monkeypatch.setattr(pipeline_stage, "_resolve_run_splice_router", lambda path: True)
     monkeypatch.setattr(pipeline_stage, "_artifact_markers_for_run", lambda path: {})
     monkeypatch.setattr(
-        pipeline,
+        pipeline_tiling,
         "_load_goal_context_from_run_dir",
         lambda path: {
             "payload": {"request": text},
@@ -137,7 +141,7 @@ def test_pipeline_reads_saved_request_into_job_without_rewriting_the_goal(tmp_pa
         },
     )
     monkeypatch.setattr(
-        pipeline,
+        pipeline_route_sites,
         "_goal_for_routing_job",
         lambda structured_goal, job: deepcopy({**structured_goal, "routing_job": job}),
     )
@@ -153,7 +157,7 @@ def test_pipeline_reads_saved_request_into_job_without_rewriting_the_goal(tmp_pa
         assert "_ranking_request" not in goal
         raise AtRanking()
 
-    monkeypatch.setattr(pipeline, "_build_atomic_routing_plan", plan)
+    monkeypatch.setattr(pipeline_routing, "_build_atomic_routing_plan", plan)
     with pytest.raises(AtRanking):
         pipeline.tool_build_routing_plan(state_path="state.json")
 
@@ -213,7 +217,7 @@ def test_route_evidence_and_heading_keep_recorded_order_and_raw_result(tmp_path,
             ],
         }
 
-    monkeypatch.setattr(pipeline, "rank_route_candidates_with_llm", rank)
+    monkeypatch.setattr(pipeline_route_planning, "rank_route_candidates_with_llm", rank)
     goal = {"request_text": "Please select an intervention site."}
     result = pipeline._rank_routing_entries_with_llm(
         structured_goal=goal, routing_entries=entries, debug_dir=str(tmp_path)

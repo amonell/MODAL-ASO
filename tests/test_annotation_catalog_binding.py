@@ -10,6 +10,7 @@ import run_goal_intake as intake
 
 from aso_agents.pipeline import runtime as pipeline_runtime
 from aso_agents.pipeline import stage as pipeline_stage
+from aso_agents.pipeline import tiling as pipeline_tiling
 
 
 def fixture(tmp_path, monkeypatch):
@@ -187,7 +188,7 @@ def test_wrong_input_is_explained_instead_of_repeating_the_id_question(tmp_path,
     monkeypatch.setattr(transcript_rules, 'resolve_transcript_rule', lambda *args: {'status': 'not_applicable'})
     monkeypatch.setattr(pipeline_runtime, 'provider_credentials_available', lambda: False)
     monkeypatch.setattr(pipeline_stage, '_prepare_execution_stage', lambda **_: {'status': 'ok', 'state': state, 'run_dir': str(run)})
-    monkeypatch.setattr(pipeline, '_load_goal_context_from_run_dir', lambda _: context)
+    monkeypatch.setattr(pipeline_tiling, '_load_goal_context_from_run_dir', lambda _: context)
 
     def mismatch(*_, **__):
         raise AnnotationCatalogError('contains duplicate keys.')

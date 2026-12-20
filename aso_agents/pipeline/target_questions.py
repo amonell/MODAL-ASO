@@ -7,8 +7,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import (
-    clarifications as clarification_rules, design_goals as goal_preparation, programs as program_rules,
-    state as run_state,
+    clarifications as clarification_rules, design_goals as goal_preparation, exploratory,
+    programs as program_rules, recommendations as panel_review, state as run_state,
+    tiling as tiling_tools,
 )
 from .runtime import _coerce_exon_label_int, _coerce_positive_int
 from aso_agents.goal_contract import canonical_gapmer_programs_exclude_splicing
@@ -83,11 +84,10 @@ def _first_splice_objective_from_context(context: Any) -> Dict[str, Any]:
 
 
 def _load_structured_goal_for_clarification_preseed(state: Dict[str, Any]) -> Dict[str, Any]:
-    from aso_agents import pipeline_tools as pipeline_api
     run_dir = str(state.get("run_dir") or "").strip()
     if run_dir:
         try:
-            context = pipeline_api._load_goal_context_from_run_dir(run_dir)
+            context = tiling_tools._load_goal_context_from_run_dir(run_dir)
         except Exception:
             context = {}
         structured_goal = context.get("structured_goal") if isinstance(context.get("structured_goal"), dict) else {}
@@ -636,7 +636,6 @@ def _apply_candidate_count_from_request_text_to_goal(
     structured_goal: Dict[str, Any],
     final_payload: Dict[str, Any],
 ) -> bool:
-    from aso_agents import pipeline_tools as pipeline_api
     if not isinstance(structured_goal, dict):
         return False
     audit = final_payload.get("request_obligation_audit")
@@ -656,7 +655,7 @@ def _apply_candidate_count_from_request_text_to_goal(
         user_authored_only=True,
         include_questions=False,
     )
-    count, scope, kind = pipeline_api._candidate_count_bound_from_text(request_text)
+    count, scope, kind = panel_review._candidate_count_bound_from_text(request_text)
     if not count or not scope:
         return False
 
@@ -792,8 +791,7 @@ def _splice_relative_program_spec(
     overlap_requirement: str = "full_containment",
     feature_name: str = "",
 ) -> Dict[str, Any]:
-    from aso_agents import pipeline_tools as pipeline_api
-    safe = pipeline_api._slugify_job_id(label, "steric_site").replace("steric_site_", "", 1)
+    safe = exploratory._slugify_job_id(label, "steric_site").replace("steric_site_", "", 1)
     window: Dict[str, Any] = {
         "exon_label": int(exon_label),
         "anchor_site": site,
@@ -834,7 +832,6 @@ def _request_splice_relative_window_programs_from_text(
     text: Any,
     structured_goal: Dict[str, Any],
 ) -> List[Dict[str, Any]]:
-    from aso_agents import pipeline_tools as pipeline_api
     request_text = str(text or "")
     if not request_text.strip() or not isinstance(structured_goal, dict):
         return []
@@ -1016,7 +1013,7 @@ def _request_splice_relative_window_programs_from_text(
                 site="donor",
                 rel_start=min(start, end),
                 rel_end=max(start, end),
-                label=f"exon{exon_label}_{pipeline_api._slugify_job_id(named_feature, 'feature').replace('feature_', '', 1)}_window",
+                label=f"exon{exon_label}_{exploratory._slugify_job_id(named_feature, 'feature').replace('feature_', '', 1)}_window",
                 candidate_limit=candidate_limit,
                 target_context=target_context,
                 overlap_requirement="any_overlap",

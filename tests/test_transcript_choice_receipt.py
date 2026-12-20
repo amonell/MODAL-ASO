@@ -11,6 +11,7 @@ from aso_agents import report_explainer, pipeline_tools, transcript_rules
 from aso_agents.pipeline import checkpoints as pipeline_checkpoints
 from aso_agents.pipeline import runtime as pipeline_runtime
 from aso_agents.pipeline import stage as pipeline_stage
+from aso_agents.pipeline import tiling as pipeline_tiling
 
 
 A = "ENST00000000112"
@@ -608,7 +609,7 @@ def test_missing_id_requests_a_correction_instead_of_silently_selecting_alternat
         "_prepare_execution_stage",
         lambda **kw: {"status": "ok", "state": state, "run_dir": str(tmp_path)},
     )
-    monkeypatch.setattr(pipeline_tools, "_load_goal_context_from_run_dir", lambda _: context)
+    monkeypatch.setattr(pipeline_tiling, "_load_goal_context_from_run_dir", lambda _: context)
     monkeypatch.setattr(pipeline_checkpoints, "_save_goal_payload", lambda *a: None)
     monkeypatch.setattr(
         pipeline_checkpoints,

@@ -2,15 +2,18 @@
 
 import json
 
+from aso_agents.pipeline import expression as pipeline_expression
+from aso_agents.pipeline import screening as pipeline_screening
+
 
 def test_species_offtarget_reference_provenance_reaches_candidate_rows(tmp_path, monkeypatch):
     from aso_agents import pipeline_tools
 
     input_path = tmp_path / "tiles.json"
     input_path.write_text(json.dumps({"rows": [{"Sequence": "ACGTACGTACGT"}]}))
-    monkeypatch.setattr(pipeline_tools, "_enrich_exact_off_target_bins_for_tiles",
+    monkeypatch.setattr(pipeline_screening, "_enrich_exact_off_target_bins_for_tiles",
                         lambda *args, **kwargs: {})
-    monkeypatch.setattr(pipeline_tools, "_run_offtarget_expression_with_timeout",
+    monkeypatch.setattr(pipeline_expression, "_run_offtarget_expression_with_timeout",
                         lambda **kwargs: {})
 
     def fake_mapping(path, goal, constraints):
@@ -60,9 +63,9 @@ def test_missing_junction_search_cannot_be_reported_complete(tmp_path, monkeypat
 
     input_path = tmp_path / "tiles.json"
     input_path.write_text(json.dumps({"rows": [{"Sequence": "ACGTACGTACGT"}]}))
-    monkeypatch.setattr(pipeline_tools, "_enrich_exact_off_target_bins_for_tiles",
+    monkeypatch.setattr(pipeline_screening, "_enrich_exact_off_target_bins_for_tiles",
                         lambda *args, **kwargs: {})
-    monkeypatch.setattr(pipeline_tools, "_run_offtarget_expression_with_timeout",
+    monkeypatch.setattr(pipeline_expression, "_run_offtarget_expression_with_timeout",
                         lambda **kwargs: {})
 
     def partial_mapping(path, goal, constraints):
