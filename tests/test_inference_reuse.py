@@ -1,5 +1,5 @@
 """Only exact input repeats in one deterministic evaluation may skip work."""
-from types import SimpleNamespace
+from types import MethodType, SimpleNamespace
 from weakref import ref
 
 import numpy as np
@@ -53,6 +53,26 @@ def test_independent_calls_for_distinct_inputs_and_driver_instances():
         weak = ref(driver)
         del driver
         assert weak() is None
+
+
+def test_instance_method_survives_replacement_and_does_not_retain_the_driver():
+    driver = Driver()
+
+    def instrument(instance):
+        def count(self, seq, encode=False):
+            return Driver.calc_single_sequence(self, seq, encode=encode)
+        instance.calc_single_sequence = MethodType(count, instance)
+
+    instrument(driver)
+    reuse_identical_inputs(driver)
+    evaluate = driver.calc_single_sequence
+    np.testing.assert_array_equal(evaluate(block()), evaluate(block()))
+    assert driver.calls == 1
+    weak = ref(driver)
+    del driver
+    assert weak() is None
+    with pytest.raises(ReferenceError):
+        evaluate(block())
 
 
 @pytest.mark.parametrize("array", [

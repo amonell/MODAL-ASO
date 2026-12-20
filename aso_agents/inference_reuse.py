@@ -2,7 +2,7 @@
 
 from collections import OrderedDict
 from types import MethodType
-from weakref import WeakMethod
+from weakref import ref
 
 import numpy as np
 
@@ -21,16 +21,23 @@ def reuse_identical_inputs(driver) -> None:
     if not isinstance(compute, MethodType) or compute.__self__ is not driver:
         return
     try:
-        original = WeakMethod(compute)
+        owner = ref(driver)
     except TypeError:
         return
+    # Some drivers install an instrumented method on the instance. Replacing
+    # it can drop the only strong reference to its function. Keep the function
+    # alive without retaining the bound instance.
+    original = compute.__func__
     recent = OrderedDict()
     previous = ()
 
     def evaluate(seq, encode=False):
         nonlocal previous
-        call = original()
-        models = getattr(call.__self__, "models", None)
+        instance = owner()
+        if instance is None:
+            raise ReferenceError("The prediction driver has been released.")
+        call = MethodType(original, instance)
+        models = getattr(instance, "models", None)
         if not isinstance(models, (tuple, list)) or not models or any(
             getattr(model, "training", None) is not False for model in models
         ):
