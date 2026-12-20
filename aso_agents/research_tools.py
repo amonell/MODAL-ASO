@@ -100,19 +100,36 @@ def _indexed_command(call, assignments):
     def resolve(expr):
         return assignments.get(expr.id, expr) if isinstance(expr, ast.Name) else expr
 
+    def indexed(program, flags):
+        return (posixpath.basename(program) in {"bowtie", "bowtie2", "bwa", "minimap2", "blastn"}
+                or any(flag.partition("=")[0] in {"-x", "--index", "-db", "--db", "--database"} for flag in flags))
+
     command = resolve(_arg(call, "args"))
     if isinstance(command, (ast.List, ast.Tuple)) and command.elts:
         program = _literal(resolve(command.elts[0]))
         flags = [_literal(x) for x in command.elts[1:]]
-    else:
-        if isinstance(command, ast.JoinedStr):
-            command = command.values[0] if command.values else None
-        words = _literal(command).split()
-        if not words:
-            return False
-        program, *flags = words
-    return (posixpath.basename(program) in {"bowtie", "bowtie2", "bwa", "minimap2", "blastn"}
-            or any(flag.partition("=")[0] in {"-x", "--index", "-db", "--db", "--database"} for flag in flags))
+        if (posixpath.basename(program) not in {"sh", "bash", "dash", "zsh"}
+                or len(flags) < 2 or flags[0] not in {"-c", "-lc"}):
+            return indexed(program, flags)
+        # Inspect just the literal start of the script. Never expand
+        # expressions or treat names in later arguments as programs.
+        command = resolve(command.elts[2])
+    if isinstance(command, ast.JoinedStr):
+        command = command.values[0] if command.values else None
+    words = _literal(command).split()
+    return bool(words) and indexed(words[0], words[1:])
+
+
+def _scans_data(expr):
+    """An input-dependent range can start one process per position."""
+    return (isinstance(expr, ast.Call) and getattr(expr.func, "id", None) == "range"
+            and any(isinstance(n, ast.Call) and getattr(n.func, "id", None) == "len"
+                    for n in ast.walk(expr)))
+
+
+def _variable_input(process):
+    return any(isinstance(node, ast.Name) for kw in process.keywords if kw.arg == "input"
+               for node in ast.walk(kw.value))
 
 
 def repeated_launch(code):
@@ -149,21 +166,24 @@ def repeated_launch(code):
                for n in tree.body if isinstance(n, ast.FunctionDef)}
     for loop in ast.walk(tree):
         if isinstance(loop, (ast.For, ast.AsyncFor)):
-            sizes = [_loop_size(loop.iter)]
+            iterables = [loop.iter]
             body = ast.Module(body=loop.body, type_ignores=[])
         elif isinstance(loop, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
-            sizes = [_loop_size(g.iter) for g in loop.generators]
+            iterables = [g.iter for g in loop.generators]
             body = loop.value if isinstance(loop, ast.DictComp) else loop.elt
         else:
             continue
+        sizes = [_loop_size(expr) for expr in iterables]
         if all(n is not None and n <= 4 for n in sizes):
             continue
         many = any(n is not None and n >= 32 for n in sizes)
+        scans_data = any(_scans_data(expr) for expr in iterables)
         for call in ast.walk(body):
             if not isinstance(call, ast.Call):
                 continue
             processes = [call] if launches(call) else helpers.get(getattr(call.func, "id", None), [])
-            if not processes or not (many or any(_indexed_command(c, assignments) for c in processes)):
+            if not processes or not (many or any(_indexed_command(c, assignments)
+                                                  or (scans_data and _variable_input(c)) for c in processes)):
                 continue
             args = [*call.args, *(k.value for k in call.keywords if k.arg in ("args", "input"))]
             if any(isinstance(x, ast.Name) for expr in args for x in ast.walk(expr)):

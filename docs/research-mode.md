@@ -196,8 +196,11 @@ mistakes. Continue to isolate tools and enforce a time limit in the host.
 Starting a program that loads an index for every input can take much
 longer than submitting the inputs together. Research mode looks for
 common subprocess calls inside loops. It warns before the first attempt
-when it recognizes an indexed command or a literal loop of at least 32
-items. The check does not execute or rewrite the code. Small explicit
+when it recognizes an indexed command, including one at the start of a
+literal shell command, or a literal loop of at least 32 items. It also
+warns about sending variable input to a new process for each position in
+a loop over the length of a collection. The check only reads Python syntax.
+It cannot detect every expensive loop. Small explicit
 loops of up to four items pass. If separate invocations are necessary,
 the tool can accept the same bounded calculation on a second submission.
 

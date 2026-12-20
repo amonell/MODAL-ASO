@@ -64,6 +64,12 @@ def test_unrelated_tools_are_not_wrapped():
     "import subprocess\nfor n in range(100):\n subprocess.run(['search', 'file'], input=str(n))",
     "import subprocess\nfor x in items:\n subprocess.run(['/opt/bin/bowtie2', x])",
     "import subprocess\nprogram='bowtie'\nfor x in batch:\n subprocess.run([program, x])",
+    "import subprocess as sp\nfor part in records.values():\n sp.run(['bash', '-lc', f'bowtie --quiet {part}'])",
+    "import subprocess\nfor row in sections:\n subprocess.call(['/bin/sh', '-c', f'/opt/bin/lookup -x index {row}'])",
+    "from subprocess import run\nfor item in files:\n run(['bash', '-c', f'search --index=store {item}'])",
+    "import subprocess\nfor i in range(1, len(items) - size + 1):\n subprocess.run(['filter'], input=items[i])",
+    "from subprocess import run as start\ndef compute(x):\n return start(['filter'], input=x, text=True)\n"
+    "def process(data):\n return [compute(data[j]) for j in range(len(data))]",
 ])
 def test_warn_before_restarting_an_external_command_per_item(source):
     called = []
@@ -94,6 +100,14 @@ def test_warn_before_restarting_an_external_command_per_item(source):
     "import subprocess\nfor x in queries:\n subprocess.run(['echo', x])\nsubprocess.run(['bowtie', 'data'])",
     "import subprocess\nfor x in queries:\n subprocess.run(['echo', 'bowtie', x])",
     "import subprocess\nfor x in queries:\n subprocess.run(['echo', '--indexing', x])",
+    "import subprocess\nfor x in queries:\n subprocess.run(['sh', '-c', f'echo bowtie {x}'])",
+    "import subprocess\nfor x in queries:\n subprocess.run(['bash', '-l', f'bowtie {x}'])",
+    "import subprocess\nfor x in queries:\n subprocess.run(['other', '-c', f'bowtie {x}'])",
+    "import subprocess\nfor x in ('a', 'b'):\n subprocess.run(['sh', '-c', f'bowtie {x}'])",
+    "import subprocess\nfor x in queries:\n subprocess.run(['bash', '-c', f'lookup --indexing {x}'])",
+    "import subprocess\nfor i in range(len(items)):\n subprocess.run(['echo', str(i)])",
+    "import subprocess\nfor i in range(len(items)):\n subprocess.run(['grep'], input='fixed')",
+    "import subprocess\nfor n in range(3):\n subprocess.run(['grep'], input=str(n))",
     "import subprocess\ndef run(x): return subprocess.run(['test', x])\nfor x in queries: tmp.append(x)",
     "import subprocess\nprint('subprocess.run()')",
     "from tasks import run\nfor x in data:\n run(['search', x])",
