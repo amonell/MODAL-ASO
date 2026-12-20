@@ -18,7 +18,7 @@ import time
 
 from .artifact_io import write_json
 from .provider_recovery import ProviderInterruption, guard_provider_workers
-from .review_limits import check_wave, review_window
+from .review_limits import calls_remaining, check_wave, review_window
 from .shortlist_workers import REVIEW_WORKERS as MAX_WORKERS, review_entries
 from .shortlist_paging import MAX_PACKET_CHARACTERS
 from .shortlist_timing import ReviewTiming, timed_component
@@ -1078,13 +1078,23 @@ def _request_draft(kind, request, schema):
     return submitted, metadata, {}
 
 
-@timed_component
-def _call(kind, payload, schema, check, directory, configuration):
-    """Repair boundedly; only verified successful components are reused."""
+def _component(kind, payload, schema, directory, configuration):
     key = digest({'version': VERSION, 'kind': kind, 'payload': payload,
                   'configuration': configuration, 'schema': schema,
                   'instructions': _request_instructions(kind, payload)})
     path = Path(directory) / 'recommendation_review' / 'components' / (key + '.json')
+    return key, path
+
+
+def _accepted(previous, key):
+    return (previous.get('key') == key and previous.get('status') == 'accepted'
+            and previous.get('response_sha256') == digest(previous.get('response')))
+
+
+@timed_component
+def _call(kind, payload, schema, check, directory, configuration):
+    """Repair boundedly; only verified successful components are reused."""
+    key, path = _component(kind, payload, schema, directory, configuration)
     previous = _read(path)
     previous_errors = []
     attempts = list(previous.get('attempts') or [])
@@ -1105,8 +1115,7 @@ def _call(kind, payload, schema, check, directory, configuration):
         # Large finalist comparisons can use the existing maximum on their
         # first reading, avoiding a full repeat after a truncated generation.
         budget = MAX_OUTPUT_TOKENS
-    if (previous.get('key') == key and previous.get('status') == 'accepted'
-            and previous.get('response_sha256') == digest(previous.get('response'))):
+    if _accepted(previous, key):
         previous_errors = prior_errors(previous['response'])
         if not previous_errors:
             return previous['response']
@@ -1289,6 +1298,41 @@ def _check_wave(directory, count):
     check_wave(count, cached=sum(1 for _ in folder.glob('*.json')))
 
 
+def _check_source_pages(entries, context, directory, configuration):
+    """A library can exceed the allowance even when each member fits on its own."""
+    from .shortlist_paging import pending_source_pages
+    from .review_limits import check_wait
+    remaining = calls_remaining()
+    if remaining is None:
+        return
+
+    def reusable(payload, schema, check):
+        key, path = _component('evidence', payload, schema, directory, configuration)
+        saved = _read(path)
+        return _accepted(saved, key) and not _validate(saved.get('response'), schema, check)
+
+    # Count one molecule at a time. Stop at the first proven excess. Check
+    # cached replies in detail only when reuse could make the work fit.
+    folder = Path(directory) / 'recommendation_review' / 'components'
+    cached = sum(1 for _ in folder.glob('*.json'))
+    check_wave(len(entries), cached=cached)
+    needed = 0
+    for index, entry in enumerate(entries):
+        check_wait()
+        needed += pending_source_pages(entry, context)
+        minimum = needed + len(entries) - index - 1
+        if minimum > remaining:
+            check_wave(minimum, cached=cached)
+            break
+    else:
+        check_wave(needed)
+        return
+    needed = 0
+    for entry in entries:
+        needed += pending_source_pages(entry, context, reusable)
+        check_wave(needed)
+
+
 def _page_large_evidence(catalog, context, directory, configuration, *, minimum_size=None):
     """Keep ordinary reviews unchanged; page large records before comparison."""
     from .shortlist_paging import EvidencePagingError, needs_paging, entry_review_rounds
@@ -1297,7 +1341,10 @@ def _page_large_evidence(catalog, context, directory, configuration, *, minimum_
     if not entries:
         return catalog
     total = len(entries)
-    _check_wave(directory, total)
+    try:
+        _check_source_pages(entries, context, directory, configuration)
+    except EvidencePagingError as exc:
+        raise ReviewUnavailable(str(exc)) from exc
     noun = 'ASO' if total == 1 else 'ASOs'
     _progress(directory, f'Reviewing detailed evidence for {total:,} {noun}.',
               phase='evidence_review', total=total, reviewed=0)

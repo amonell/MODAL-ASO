@@ -85,8 +85,13 @@ explanation must pass the full audit, including the original source pages.
 By default each automatic shortlist review can start up to 64 model requests
 in 20 minutes, measured from the first request. Before a batch or source
 audit, the controller checks the minimum number of calls, allowing for
-possible reuse of saved replies. It pauses if even that estimate cannot
-fit. Each request is checked again after validating the saved replies.
+possible reuse of saved replies. Before opening a detailed source review,
+it also counts pages across the complete set of candidates in that review.
+When the count would exceed the remaining allowance, only matching replies
+that pass the current integrity, format and evidence checks reduce the count.
+The review pauses before it sends a page if even this minimum cannot fit.
+Subsequent reductions, repairs and audits depend on the answers. They can
+still cause a pause. The program checks each new request at dispatch.
 Calls already in progress may finish and save their work.
 The pause leaves the review pending. It never turns the draft into a recommendation.
 Inspect the size of the search, the latest saved step and the reason for the

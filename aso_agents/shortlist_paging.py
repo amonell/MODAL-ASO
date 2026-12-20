@@ -467,19 +467,13 @@ def review_large_entry(entry, context, directory, configuration, call, *, page_l
         answers = [job() for job in jobs]
 
 
-def entry_review_rounds(entry, context, directory, configuration, call, *, page_limit=PAGE_CHARACTERS,
-                        comparison_limit=COMPARISON_CHARACTERS):
-    """Yield independent page calls and receive their results in source order.
-
-    No model-authored measurements or explanations are introduced. The original
-    facts remain authoritative for citation export and numeric validation.
-    """
+def _page_plan(entry, context, page_limit, comparison_limit):
+    """Share the exact request, schema and checks between preflight and dispatch."""
     fragments = review_fragments(entry['facts'])
     pages, tail_limit = _source_pages(fragments, entry['facts'], page_limit, comparison_limit)
     original_count = len(pages) + int(tail_limit is not None)
-    receipts = []
 
-    def select(records, phase, page_number, page_count):
+    def request(records, phase, page_number, page_count):
         if phase == 'source' and page_number == page_count and tail_limit is not None:
             limit = tail_limit
         else:
@@ -503,7 +497,32 @@ def entry_review_rounds(entry, context, directory, configuration, call, *, page_
             errors.extend(record_id_error(key, ids) for key in selected if key not in ids)
             return errors
 
-        schema = page_schema('evidence', records)
+        return payload, page_schema('evidence', records), check
+
+    return pages, original_count, request
+
+
+def pending_source_pages(entry, context, reusable=None):
+    """Count known source jobs without retaining the expanded library or choosing facts."""
+    pages, _, request = _page_plan(entry, context, PAGE_CHARACTERS, COMPARISON_CHARACTERS)
+    if not reusable:
+        return len(pages)
+    return sum(not reusable(*request(group, 'source', number, len(pages)))
+               for number, group in enumerate(pages, 1))
+
+
+def entry_review_rounds(entry, context, directory, configuration, call, *, page_limit=PAGE_CHARACTERS,
+                        comparison_limit=COMPARISON_CHARACTERS):
+    """Yield independent page calls and receive their results in source order.
+
+    No model-authored measurements or explanations are introduced. The original
+    facts remain authoritative for citation export and numeric validation.
+    """
+    pages, original_count, request = _page_plan(entry, context, page_limit, comparison_limit)
+    receipts = []
+
+    def select(records, phase, page_number, page_count):
+        payload, schema, check = request(records, phase, page_number, page_count)
         response = call('evidence', payload, schema, check, directory, configuration)
         selected = set(response['selected_ids'])
         receipt = {'phase': phase, 'input_sha256': digest(payload),
@@ -533,9 +552,9 @@ def entry_review_rounds(entry, context, directory, configuration, call, *, page_
     result['review_facts'] = projected_facts(nominated, entry['facts'])
     result['evidence_review'] = {'method': 'paged_source_evidence_selection',
         'source_sha256': digest(entry['facts']), 'source_fact_count': len(entry['facts']),
-        'source_fragment_count': len(fragments), 'source_pages_reviewed': len(pages),
+        'source_fragment_count': sum(map(len, pages)), 'source_pages_reviewed': len(pages),
         'selected_fragment_count': len(nominated), 'passes': receipts}
-    if tail_limit is not None:
+    if original_count > len(pages):
         result['evidence_review']['source_pages_before_join'] = original_count
     if page_limit != PAGE_CHARACTERS or comparison_limit != COMPARISON_CHARACTERS:
         result['evidence_review']['page_limit'] = page_limit

@@ -130,6 +130,16 @@ def check_wave(count, *, cached=0):
         _admit(count - cached)
 
 
+def calls_remaining():
+    """Smallest active allowance, for planning only. Dispatch still checks both."""
+    remaining = []
+    for window in _windows():
+        with window.lock:
+            window.check_locked(0, monotonic())
+            remaining.append(window.max_calls - window.calls)
+    return min(remaining, default=None)
+
+
 def before_model_request():
     _admit(1, dispatch=True)
 
