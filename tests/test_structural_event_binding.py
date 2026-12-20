@@ -74,6 +74,115 @@ def test_single_reference_keeps_requested_ordinal():
     assert {s['position'] for s in runtime._collect_program_splice_plan_entries(goal, program)} == {4000}
 
 
+def cache_execution_exon(goal):
+    from aso_agents.exon_identity_clarification import execution_exon_identity, require_resolved_exon_identities
+    require_resolved_exon_identities(goal)
+    entry = goal['isoform_transcripts']['included']
+    return execution_exon_identity(entry, goal['exon_label'])
+
+
+@pytest.mark.parametrize('strand', ['+', '-'])
+@pytest.mark.parametrize('naming', ['structural', 'verified', 'explicit'])
+def test_cached_identity_registers_the_same_current_conversion(strand, naming):
+    from aso_agents.design_event_consistency import requested_response_minimums
+    goal, program = conversion_fixture(strand)
+    goal['min_asos_per_site'] = 2
+    if naming == 'verified':
+        goal['isoform_transcripts']['included']['metadata']['exon_nomenclature_resolutions'] = {
+            '5': {'status': 'verified_alternate_mapping', 'resolved_transcript_ordinal': 3}}
+    if naming == 'explicit':
+        goal['exon_index'] = program['exon_index'] = 3
+    cached = deepcopy(goal)
+    assert cache_execution_exon(cached)['resolved_transcript_ordinal'] == 3
+    for current in (goal, cached, cached):
+        current['splice_site_plan'], _ = runtime._compute_splice_site_plan(
+            current['splice_isoform_objectives'], current['isoform_transcripts'], current)
+        assert current['exon_conversion_bindings'] == goal['exon_conversion_bindings']
+        binding, = current['exon_conversion_bindings']
+        assert binding['resolved_transcript_ordinal'] == 3
+        assert binding['request_scopes']
+        minimums = requested_response_minimums(current)
+        assert len(minimums) == 2 and all(g['reference_verified'] for g in minimums)
+        assert minimums == requested_response_minimums(goal)
+
+
+@pytest.mark.parametrize('conflict', ['structure', 'ordinal', 'naming', 'root_mapping'])
+def test_cached_identity_cannot_hide_conflicting_evidence(conflict):
+    goal, program = conversion_fixture()
+    assert cache_execution_exon(goal)['resolved_transcript_ordinal'] == 3
+    included = goal['isoform_transcripts']['included']
+    if conflict == 'structure':
+        # The reference sequence has not changed. Its counterpart now skips a different exon.
+        other = goal['isoform_transcripts']['excluded']
+        other['exons_tx'][1].update(start=2000, end=2030)
+        other['sites'][1].update(acceptor=2000, donor=2030)
+    elif conflict == 'ordinal':
+        program['exon_ordinal'] = 4
+    else:
+        source = included if conflict == 'root_mapping' else included['metadata']
+        source['exon_nomenclature_resolutions'] = {
+            '5': {'status': 'verified_alternate_mapping', 'resolved_transcript_ordinal': 4}}
+    with pytest.raises(ValueError, match='exon_conversion_reference_conflict'):
+        runtime._compute_splice_site_plan(goal['splice_isoform_objectives'], goal['isoform_transcripts'], goal)
+    assert not goal.get('exon_conversion_bindings')
+
+
+def test_replanning_cached_conversion_keeps_real_shortfall():
+    from aso_agents.candidate_minimums import region_minimum_delivery
+    goal, rows, _ = response_fixture()
+    assert cache_execution_exon(goal)['resolved_transcript_ordinal'] == 3
+    goal['splice_site_plan'], _ = runtime._compute_splice_site_plan(
+        goal['splice_isoform_objectives'], goal['isoform_transcripts'], goal)
+    complete = region_minimum_delivery(goal, {'rows': rows}, {}, lambda *a, **k: [])
+    assert complete['status'] == 'fulfilled'
+    missing = region_minimum_delivery(goal, {'rows': rows[:3]}, {}, lambda *a, **k: [])
+    assert missing['status'] == 'unfulfilled'
+    assert 'requested_exon_event_reference_unresolved' not in missing['errors']
+    assert 'requested_per_site_candidate_count_not_delivered' in missing['errors']
+    assert sorted(g['shortfall'] for g in missing['groups']) == [0, 1]
+
+
+def test_cached_identity_without_conversion_does_not_invent_a_binding(monkeypatch):
+    goal, _ = conversion_fixture()
+    entry = goal['isoform_transcripts']['included']
+    assert cache_execution_exon(goal)['resolved_transcript_ordinal'] == 3
+    goal['splice_isoform_objectives'].pop()
+    monkeypatch.setattr(runtime, '_cached_authoritative_exon_nomenclature_mapping',
+                        lambda *_: pytest.fail('A current execution identity needs no public lookup'))
+    assert runtime._resolve_authoritative_transcript_exon_ordinal(entry, 5, goal) == 3
+    assert not goal.get('exon_conversion_bindings')
+
+
+def test_changed_reference_invalidates_cached_identity():
+    goal, _ = conversion_fixture()
+    assert cache_execution_exon(goal)['resolved_transcript_ordinal'] == 3
+    entry = goal['isoform_transcripts']['included']
+    entry['metadata']['versioned_id'] = 'TXIN.5'
+    goal['splice_isoform_objectives'].pop()
+    assert runtime._resolve_authoritative_transcript_exon_ordinal(entry, 5, goal) == 5
+
+
+@pytest.mark.parametrize('mode', ['no_mapping', 'agree', 'disagree', 'stale'])
+def test_cached_identity_cannot_independently_choose_between_two_events(mode):
+    goal, _ = conversion_fixture()
+    assert cache_execution_exon(goal)['resolved_transcript_ordinal'] == 3
+    entry = goal['isoform_transcripts']['included']
+    add_second_event(goal)
+    if mode != 'no_mapping':
+        entry['metadata']['exon_nomenclature_resolutions'] = {'5': {
+            'status': 'verified_curated_mapping' if mode == 'stale' else 'verified_alternate_mapping',
+            'reference_fingerprint': 'stale', 'resolved_transcript_ordinal': 2 if mode == 'disagree' else 3}}
+    if mode == 'agree':
+        assert runtime._resolve_authoritative_transcript_exon_ordinal(entry, 5, goal) == 3
+        binding, = goal['exon_conversion_bindings']
+        assert binding['status'] == 'verified_nomenclature_disambiguated_event'
+        assert binding['resolved_transcript_ordinal'] == 3
+    else:
+        with pytest.raises(ValueError, match='exon_conversion_reference_conflict'):
+            runtime._resolve_authoritative_transcript_exon_ordinal(entry, 5, goal)
+        assert not goal.get('exon_conversion_bindings')
+
+
 @pytest.mark.parametrize('strand', ['+', '-'])
 def test_site_record_cannot_disagree_with_its_transcript_exon(strand):
     goal, _ = conversion_fixture(strand)
@@ -105,8 +214,7 @@ def test_explicit_conflicting_evidence_requires_resolution(conflict):
         runtime._resolve_authoritative_transcript_exon_ordinal(goal['isoform_transcripts']['included'], 5, goal)
 
 
-def test_two_different_cassette_events_are_not_guessed():
-    goal, _ = conversion_fixture()
+def add_second_event(goal):
     alternate = deepcopy(goal['isoform_transcripts']['included'])
     alternate['transcript_id'] = 'OTHER'
     alternate['metadata'] = {'id': 'OTHER', 'versioned_id': 'OTHER.4'}
@@ -115,6 +223,11 @@ def test_two_different_cassette_events_are_not_guessed():
         exon['index'] = index
     goal['isoform_transcripts']['other'] = alternate
     goal['splice_isoform_objectives'].append({'transcript_id': 'OTHER.4', 'desired_abundance': 'increase'})
+
+
+def test_two_different_cassette_events_are_not_guessed():
+    goal, _ = conversion_fixture()
+    add_second_event(goal)
     with pytest.raises(ValueError, match='more than one internal cassette event'):
         runtime._resolve_authoritative_transcript_exon_ordinal(goal['isoform_transcripts']['included'], 5, goal)
 

@@ -35,6 +35,14 @@ feature, so these requests continue without another naming question. Execution
 identities are bound to the reference structure and carried into tiling and
 selection independently of public naming evidence.
 
+When a request describes a conversion between transcripts, the planner
+checks the exon against both transcript structures on every plan. A saved
+identity can establish the exon on one transcript. The planner still needs
+the corresponding junction on the other transcript. If the records disagree,
+planning stops before candidate generation. Only a completed plan supplies
+the evidence used to check per-site counts. A genuine shortfall still fails
+the count check.
+
 Ordinary browsing and offline export can display transcript structure using
 wording such as “ninth annotated exon.” A gene-wide request has no exon identity
 question unless an exon-specific choice affects its execution. The source
