@@ -3,9 +3,11 @@ from types import SimpleNamespace
 
 from aso_agents import pipeline_tools as tools
 
+from aso_agents.pipeline import runtime as pipeline_runtime
+
 
 def test_global_panel_reserves_annotated_exon_and_both_splice_boundaries(monkeypatch):
-    monkeypatch.setattr(tools, "_goal_runtime_module", lambda: SimpleNamespace(
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: SimpleNamespace(
         _tile_row_overlap_intervals=lambda row, output_space: [
             (row["chrom"], int(row["start"]), int(row["end"]))
         ]))

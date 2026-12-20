@@ -6,6 +6,8 @@ import run_goal_intake as native
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.intron_window_requirements import bind_missing_intron_windows
 
+from aso_agents.pipeline import runtime as pipeline_runtime
+
 
 def goal():
     return {'species': 'human', 'gene_symbol': 'NEUTRAL', 'design_programs': [{
@@ -79,7 +81,7 @@ def test_resolution_stops_for_missing_window_before_other_execution(tmp_path, mo
     monkeypatch.setattr(pipeline, '_prepare_execution_stage', lambda **kw: {'status': 'ok', 'state': pipeline._load_state(str(state_path)), 'run_dir': str(tmp_path)})
     monkeypatch.setattr(pipeline, '_load_goal_context_from_run_dir', lambda _: context)
     monkeypatch.setattr(pipeline, '_save_goal_payload', lambda *args: None)
-    monkeypatch.setattr(pipeline, '_goal_runtime_module', lambda: SimpleNamespace())
+    monkeypatch.setattr(pipeline_runtime, '_goal_runtime_module', lambda: SimpleNamespace())
     result = pipeline.tool_resolve_isoforms_and_sites(str(state_path))
     assert result.get('needs_user_input'), result
     planning = pipeline._derive_next_actions(pipeline._load_state(str(state_path)))

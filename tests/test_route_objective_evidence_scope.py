@@ -4,6 +4,8 @@ from types import SimpleNamespace
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.splice_reference_scope import scoped_splice_evidence
 
+from aso_agents.pipeline import runtime as pipeline_runtime
+
 
 def goal():
     tx={'chrom':'chr8','strand':'+','exons_tx':[
@@ -30,7 +32,7 @@ def test_missing_reference_does_not_become_false_shared_risk():
 
 
 def test_declared_objectives_are_not_serialized_as_predicted_isoform_effects(monkeypatch):
-    monkeypatch.setattr(pipeline,'_goal_runtime_module',lambda:SimpleNamespace(
+    monkeypatch.setattr(pipeline_runtime,'_goal_runtime_module',lambda:SimpleNamespace(
         _canonical_site_label=lambda s:f"{s['site']}@{s['position']}"))
     site={'site':'acceptor','position':100,'chrom':'chr8','strand':'+',
           'delta_direction':'context','decision_direction':'decrease',
@@ -44,7 +46,7 @@ def test_declared_objectives_are_not_serialized_as_predicted_isoform_effects(mon
 
 
 def test_candidate_projection_retains_site_plan_objective_scope(monkeypatch):
-    monkeypatch.setattr(pipeline,'_goal_runtime_module',lambda:SimpleNamespace(
+    monkeypatch.setattr(pipeline_runtime,'_goal_runtime_module',lambda:SimpleNamespace(
         _canonical_site_label=lambda s:f"{s['site']}@{s['position']}"))
     candidate={'site':'acceptor','position':100,'delta_direction':'context'}
     plan={**candidate,'delta_per_isoform':{'raised':'increase','reduced':'decrease'},

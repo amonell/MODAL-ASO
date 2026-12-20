@@ -6,6 +6,8 @@ import pytest
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.design_delivery import unexecuted_design_branches
 
+from aso_agents.pipeline import state as pipeline_state
+
 
 def gapmer_context():
     goal = {
@@ -73,9 +75,9 @@ def test_report_admission_agrees_with_explicit_program_scope(monkeypatch, tmp_pa
     goal, final = gapmer_context()
     if mixed_request:
         goal["design_programs"].append({"program_id": "regulatory_block", "modality": "steric"})
-    monkeypatch.setattr(pipeline, "_load_state", lambda _: {"run_dir": str(tmp_path)})
+    monkeypatch.setattr(pipeline_state, "_load_state", lambda _: {"run_dir": str(tmp_path)})
     monkeypatch.setattr(pipeline, "_reject_disallowed_tool_call", lambda **_: None)
-    monkeypatch.setattr(pipeline, "_mark_last_tool", lambda *_: None)
+    monkeypatch.setattr(pipeline_state, "_mark_last_tool", lambda *_: None)
     monkeypatch.setattr(pipeline, "_relocate_agentic_state_into_run_dir", lambda state, path, run: path)
     monkeypatch.setattr(pipeline, "_load_goal_context_from_run_dir", lambda _: {
         "structured_goal": goal, "final_payload": final,

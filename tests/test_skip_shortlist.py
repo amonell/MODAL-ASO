@@ -9,6 +9,8 @@ from aso_agents import agentic_runner, pipeline_tools as pipeline, shortlist_rev
 from test_generated_export_reuse import run  # Native export fixture.
 from test_shortlist_review import pool, selector
 
+from aso_agents.pipeline import report_tools as pipeline_report_tools
+
 
 def forbid_review(monkeypatch):
     def unexpected(*args, **kwargs):
@@ -84,7 +86,7 @@ def test_report_stages_persist_policy_before_export(tmp_path, monkeypatch, tool,
     monkeypatch.setattr(pipeline, '_prepare_execution_stage', lambda **kw: {
         'status': 'ok', 'state': state, 'run_dir': str(tmp_path)})
     monkeypatch.setattr(pipeline, '_load_goal_context_from_run_dir', lambda _: context)
-    monkeypatch.setattr(pipeline, '_prepare_exon_identity_for_execution', lambda *a: None)
+    monkeypatch.setattr(pipeline_report_tools, '_prepare_exon_identity_for_execution', lambda *a: None)
     monkeypatch.setattr(pipeline, '_save_goal_payload', lambda *a: saved.append(deepcopy(a[-1])))
     class ReachedExport(Exception):
         pass

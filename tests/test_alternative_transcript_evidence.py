@@ -5,6 +5,8 @@ import run_goal_intake as runtime
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.evaluation_evidence import attach_measurement_references, row_evidence_inventory
 
+from aso_agents.pipeline import runtime as pipeline_runtime
+
 
 def test_exact_binding_in_one_isoform_does_not_skip_alternative_binding_search(tmp_path, monkeypatch):
     catalog = {label: {'transcript_id': tid, 'chrom': 'chr8', 'strand': '+',
@@ -14,7 +16,7 @@ def test_exact_binding_in_one_isoform_does_not_skip_alternative_binding_search(t
     native = SimpleNamespace(_build_isoform_cdna_sequences=lambda *_a, **_k: sequences,
              _map_cdna_range_to_genomic_segments=runtime._map_cdna_range_to_genomic_segments,
              _continuous_genomic_span_from_segments=runtime._continuous_genomic_span_from_segments)
-    monkeypatch.setattr(pipeline, '_goal_runtime_module', lambda: native)
+    monkeypatch.setattr(pipeline_runtime, '_goal_runtime_module', lambda: native)
     monkeypatch.setattr(pipeline, '_candidate_run_dirs_for_task', lambda *_: [])
     monkeypatch.setattr(pipeline, '_reference_goal_context_for_request', lambda *_: {})
     monkeypatch.setattr(pipeline, '_ensure_eval_transcript_catalog', lambda *_: (catalog, catalog, []))

@@ -11,6 +11,8 @@ from aso_agents.report_exports import export_native_report
 from aso_agents.report_presentation import append_requested_downloads
 from aso_agents import standalone_report
 
+from aso_agents.pipeline import exports as pipeline_exports
+
 
 def packet(path):
     return json.loads(re.search(r'<script id="modal-portable-assets" type="application/json">(.*?)</script>', path.read_text(), re.S)[1])
@@ -121,7 +123,7 @@ def test_final_delivery_refreshes_stale_warnings_and_receipt_hashes(tmp_path, mo
     html = run/'report.html'; html.write_text(render_goal_intake_html({'meta':{'gene_symbol':'GENE'}, 'overview':{'report_markdown':md.read_text()}, 'oligoai_report_dir':str(run)}))
     csv = run/'panel.csv'; csv.write_bytes(b'id,value\r\na,0\r\n')
     catalog = {'report_html':str(html), 'report_md':str(md), 'design_panel_csv':str(csv)}
-    monkeypatch.setattr(pipeline, '_native_export_catalog', lambda *args:catalog)
+    monkeypatch.setattr(pipeline_exports, '_native_export_catalog', lambda *args:catalog)
     monkeypatch.setattr(pipeline, '_run_sandbox_analysis_sync', lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError('No model needed')))
     outputs = [{'path':str(run/f'export.{extension}'), 'kind':'file', 'source_artifact':key} for extension,key in [('html','report_html'),('md','report_md'),('csv','design_panel_csv')]]
     receipt = pipeline._materialize_requested_final_outputs({'request_envelope':{'final_outputs':outputs}},str(run))

@@ -8,6 +8,8 @@ import pytest
 from aso_agents.isoform_outcome_contract import complete_isoform_outcomes
 import run_goal_intake as intake
 
+from aso_agents.pipeline import runtime as pipeline_runtime
+
 
 def fixture(tmp_path, monkeypatch):
     first, second = 'ENST00000000841', 'ENST00000000842'
@@ -189,7 +191,7 @@ def test_wrong_input_is_explained_instead_of_repeating_the_id_question(tmp_path,
     def mismatch(*_, **__):
         raise AnnotationCatalogError('contains duplicate keys.')
 
-    monkeypatch.setattr(pipeline, '_goal_runtime_module', lambda: SimpleNamespace(_resolve_isoform_transcripts=mismatch))
+    monkeypatch.setattr(pipeline_runtime, '_goal_runtime_module', lambda: SimpleNamespace(_resolve_isoform_transcripts=mismatch))
     result = pipeline.tool_resolve_isoforms_and_sites(str(state_path))
     assert result.get('needs_user_input') and 'contains duplicate keys' in result['questions'][0], result
     assert result['clarification_kind'] == 'goal_intake'

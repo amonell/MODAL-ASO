@@ -7,6 +7,8 @@ import run_goal_intake as native
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.supplied_reference_role import role_question, resolved_roles, apply_role_answers
 
+from aso_agents.pipeline import runtime as pipeline_runtime
+
 
 def annotation(path, variants=True):
     return {"snapgene_path": str(path), "sequence_sha256": "sequence-identity",
@@ -158,7 +160,7 @@ def test_native_resolution_guard_and_answer_restart(tmp_path, monkeypatch):
     monkeypatch.setattr(pipeline, "_prepare_execution_stage", lambda **kw: {"status": "ok", "state": pipeline._load_state(str(state_path)), "run_dir": str(tmp_path)})
     monkeypatch.setattr(pipeline, "_load_goal_context_from_run_dir", lambda _: context)
     monkeypatch.setattr(pipeline, "_save_goal_payload", lambda *args: None)
-    monkeypatch.setattr(pipeline, "_goal_runtime_module", lambda: SimpleNamespace(_prepare_snapgene_objectives=native._prepare_snapgene_objectives))
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: SimpleNamespace(_prepare_snapgene_objectives=native._prepare_snapgene_objectives))
     result = pipeline.tool_resolve_isoforms_and_sites(str(state_path))
     assert result["needs_user_input"] and not builds
     assert pipeline._derive_next_actions(pipeline._load_state(str(state_path)))["clarification_request"]["kind"] == "supplied_reference_background"

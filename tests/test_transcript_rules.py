@@ -6,6 +6,9 @@ import pytest
 
 from aso_agents import transcript_rules as rules
 
+from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import state as pipeline_state
+
 
 RULE = "canonical protein-coding transcript"
 PLAN = {"filters": {"is_canonical": True, "biotype": "protein_coding"},
@@ -212,8 +215,8 @@ def test_public_resolution_binds_rule_before_resolving_features(monkeypatch, tmp
         "status": "ok", "state": state, "run_dir": str(tmp_path)})
     monkeypatch.setattr(pipeline, "_load_goal_context_from_run_dir", lambda path: {
         "payload": payload, "final_payload": final, "structured_goal": source})
-    monkeypatch.setattr(pipeline, "_goal_runtime_module", lambda: rt)
-    monkeypatch.setattr(pipeline, "_save_state", lambda *_a, **_k: None)
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: rt)
+    monkeypatch.setattr(pipeline_state, "_save_state", lambda *_a, **_k: None)
     monkeypatch.setattr(pipeline, "_save_goal_payload", lambda *_a, **_k: None)
     monkeypatch.setattr(pipeline, "_maybe_rename_run_dir_with_gene", lambda **kwargs: (
         str(tmp_path), payload, source, final, False, kwargs["state_path"]))
@@ -435,7 +438,7 @@ def test_stale_job_is_reconciled_on_a_copy(monkeypatch):
     job = {"exon_label": 1, "exon_index": 1, "desired_effect": "inclusion"}
     source["design_programs"][0]["exon_index"] = 1
     original = deepcopy(source)
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: SimpleNamespace())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: SimpleNamespace())
     scoped = pipeline_tools._goal_for_routing_job(structured_goal=source, job=job)
     assert scoped["routing_job"]["exon_index"] == 2
     assert scoped["design_programs"][0]["exon_index"] == 2

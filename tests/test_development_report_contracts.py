@@ -8,6 +8,8 @@ from aso_agents.evaluation_evidence import attach_measurement_references, bind_a
 from aso_agents.reference_provenance import evaluation_catalog_provenance
 from aso_agents import pipeline_tools
 
+from aso_agents.pipeline import exports as pipeline_exports
+
 
 @pytest.mark.parametrize('modality', ['steric', 'gapmer'])
 def test_single_modality_export_is_not_counted_as_both(modality, tmp_path, monkeypatch):
@@ -131,7 +133,7 @@ def test_multi_set_comparison_composes_evidence_and_survives_into_parent_report(
         written.update(kw)
         return write_native(**kw)
     monkeypatch.setattr(pipeline_tools,'_build_compare_aso_sets_response',compose)
-    monkeypatch.setattr(pipeline_tools,'_write_v2_task_result_files',write)
+    monkeypatch.setattr(pipeline_exports,'_write_v2_task_result_files',write)
     monkeypatch.setattr(pipeline_tools,'_complete_v2_task',lambda **kw: kw)
     pipeline_tools.tool_compare_aso_sets(str(tmp_path/'state.json'))
     assert len(calls) == 1

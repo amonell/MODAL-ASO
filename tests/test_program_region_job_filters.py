@@ -7,6 +7,8 @@ import run_goal_intake as native
 from aso_agents import pipeline_tools as pipeline
 from test_program_feature_boundaries import candidate, filter_pool, reference_goal, region_rule
 
+from aso_agents.pipeline import runtime as pipeline_runtime
+
 
 @pytest.mark.parametrize("modality", ["steric", "gapmer"])
 def test_region_tool_preserves_base_predicate_in_job_artifact(tmp_path, monkeypatch, modality):
@@ -31,7 +33,7 @@ def test_region_tool_preserves_base_predicate_in_job_artifact(tmp_path, monkeypa
         _collect_gapmer_region_rows=lambda *_: ([], {}),
         _select_primary_transcript=lambda *_: ("TXA.3", "primary"),
     )
-    monkeypatch.setattr(pipeline, "_goal_runtime_module", lambda: runtime)
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: runtime)
     monkeypatch.setattr(pipeline, "_prepare_execution_stage", lambda **_: {
         "status": "ok", "state": {}, "run_dir": str(tmp_path)})
     monkeypatch.setattr(pipeline, "_load_goal_context_from_run_dir", lambda *_: context)

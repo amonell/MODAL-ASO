@@ -11,6 +11,8 @@ import run_goal_intake
 from aso_agents import pipeline_tools
 from aso_agents.run_layout import resolve_run_path
 
+from aso_agents.pipeline import runtime as pipeline_runtime
+
 chooser = importlib.import_module("aso_agents.transcript_chooser_agent")
 
 
@@ -379,7 +381,7 @@ def test_tool_build_gapmer_regions_blocks_for_ambiguous_ortholog(
         _cross_species_requested_species=lambda _goal: ["human", "mouse"],
         _resolve_cross_species_gene_targets=lambda _goal, _species: _ambiguous_targets(),
     )
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: fake_runtime)
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: fake_runtime)
 
     result = pipeline_tools.tool_build_gapmer_regions(str(state_path))
 

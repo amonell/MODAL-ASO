@@ -27,6 +27,8 @@ from aso_agents.parameter_constraints import (
 from aso_agents import pipeline_tools
 from aso_agents.run_layout import resolve_run_path
 
+from aso_agents.pipeline import runtime as pipeline_runtime
+
 splicing_agent_module = importlib.import_module("aso_agents.splicing_agent")
 splice_strategy_router_module = importlib.import_module(
     "aso_agents.splice_strategy_router_agent"
@@ -1105,7 +1107,7 @@ def test_repairs_empty_splice_site_plan_from_resolved_isoforms(monkeypatch) -> N
                 [{"chrom": "1", "position": 100, "site": "donor"}],
             )
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     goal = {
         "splice_site_plan": [],
         "splice_isoform_objectives": [
@@ -8494,7 +8496,7 @@ def test_exploratory_windows_use_repaired_route_signal_plan(monkeypatch) -> None
                 [],
             )
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     goal = {
         "gene_symbol": "TEST",
         "intent": "splice_modulation",
@@ -8745,7 +8747,7 @@ def test_routing_job_does_not_repair_empty_splice_site_plan(monkeypatch) -> None
         def _compute_splice_site_plan(objectives, isoform_transcripts, structured_goal):
             raise AssertionError("routing should not repair broad splice plans")
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     goal = {
         "splice_site_plan": [],
         "splice_isoform_objectives": [
@@ -8915,7 +8917,7 @@ def test_routing_job_materializes_scoped_decision_direction(monkeypatch) -> None
         def _canonical_site_label(entry):
             return f"{entry.get('site')}@{entry.get('position')}"
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     goal = {
         "splice_site_plan": [
             {
@@ -8949,7 +8951,7 @@ def test_job_local_routing_direction_precedes_global_candidate_with_same_site(mo
         def _canonical_site_label(entry):
             return f"{entry.get('site')}@{entry.get('position')}"
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     goal = {
         "routing_local_splice_site_plan": [
             {
@@ -8980,7 +8982,7 @@ def test_isoform_aware_local_plan_precedes_local_candidate_projection(monkeypatc
         def _canonical_site_label(entry):
             return f"{entry.get('site')}@{entry.get('position')}"
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     goal = {
         "routing_local_splice_site_plan": [
             {
@@ -9012,7 +9014,7 @@ def test_routing_job_scopes_existing_splice_site_plan_to_candidate_labels(monkey
         def _canonical_site_label(entry):
             return f"{entry.get('site')}@{entry.get('position')}"
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     goal = {
         "splice_site_plan": [
             {
@@ -9049,7 +9051,7 @@ def test_routing_job_infers_site_kind_from_route_label_and_prefers_direct_target
         def _canonical_site_label(entry):
             return f"{entry.get('site')}@{entry.get('position')}"
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     goal = {
         "splice_site_plan": [
             {
@@ -9104,7 +9106,7 @@ def test_objective_relevant_entries_do_not_promote_shared_context_over_requested
         def _canonical_site_label(entry):
             return f"{entry.get('site')}@{entry.get('position')}"
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     direct_acceptor = {
         "chrom": "17",
         "position": 100,
@@ -9270,7 +9272,7 @@ def test_route_ranker_accepts_ranked_subset(monkeypatch, tmp_path: Path) -> None
         def _canonical_site_label(entry):
             return f"{entry.get('site')}@{entry.get('position')}"
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     monkeypatch.setattr(
         pipeline_tools,
         "rank_route_candidates_with_llm",
@@ -9315,7 +9317,7 @@ def test_route_ranker_appends_omitted_objective_aligned_routes(monkeypatch, tmp_
         def _canonical_site_label(entry):
             return f"{entry.get('site')}@{entry.get('position')}"
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     monkeypatch.setattr(
         pipeline_tools,
         "rank_route_candidates_with_llm",
@@ -9393,7 +9395,7 @@ def test_route_ranker_treats_all_excluded_routes_as_skippable(monkeypatch, tmp_p
         def _canonical_site_label(entry):
             return f"{entry.get('site')}@{entry.get('position')}"
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     monkeypatch.setattr(
         pipeline_tools,
         "rank_route_candidates_with_llm",
@@ -9428,7 +9430,7 @@ def test_route_ranker_rescues_explicit_user_window_when_llm_excludes_all(monkeyp
         def _canonical_site_label(entry):
             return f"{entry.get('site')}@{entry.get('position')}"
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     monkeypatch.setattr(
         pipeline_tools,
         "rank_route_candidates_with_llm",
@@ -9484,7 +9486,7 @@ def test_route_ranker_explicit_window_rescue_keeps_requested_site_kind(monkeypat
         def _canonical_site_label(entry):
             return f"{entry.get('site')}@{entry.get('position')}"
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     monkeypatch.setattr(
         pipeline_tools,
         "rank_route_candidates_with_llm",
@@ -9565,7 +9567,7 @@ def test_route_ranker_rescues_aligned_contextual_routes(monkeypatch, tmp_path: P
             ],
         }
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     monkeypatch.setattr(pipeline_tools, "rank_route_candidates_with_llm", fake_ranker)
 
     result = pipeline_tools._rank_routing_entries_with_llm(
@@ -9613,7 +9615,7 @@ def test_route_ranker_rejects_contextual_route_opposite_exon_inclusion_direction
         def _canonical_site_label(entry):
             return f"{entry.get('site')}@{entry.get('position')}"
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     monkeypatch.setattr(
         pipeline_tools,
         "rank_route_candidates_with_llm",
@@ -9663,7 +9665,7 @@ def test_observed_routes_do_not_flip_contextual_exon_inclusion_site_to_decrease(
         def _canonical_site_label(entry):
             return f"{entry.get('site')}@{entry.get('position')}"
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     scored_path = tmp_path / "scored_tiles.json"
     scored_path.write_text(
         json.dumps(
@@ -9888,7 +9890,7 @@ def test_route_ranker_applies_persisted_strategy_order(monkeypatch, tmp_path: Pa
         def _canonical_site_label(entry):
             return f"{entry.get('site')}@{entry.get('position')}"
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     monkeypatch.setattr(
         pipeline_tools,
         "rank_route_candidates_with_llm",
@@ -9944,7 +9946,7 @@ def test_route_ranker_keeps_metric_backed_llm_order_over_stale_strategy_order(mo
         def _canonical_site_label(entry):
             return f"{entry.get('site')}@{entry.get('position')}"
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     monkeypatch.setattr(
         pipeline_tools,
         "rank_route_candidates_with_llm",

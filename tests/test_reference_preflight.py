@@ -5,6 +5,8 @@ from typing import Any
 
 from aso_agents import pipeline_tools
 
+from aso_agents.pipeline import state as pipeline_state
+
 
 def test_missing_reference_preflight_returns_clarification_context(monkeypatch, tmp_path: Path) -> None:
     missing_fasta = tmp_path / "missing.fa"
@@ -79,7 +81,7 @@ def test_static_reference_download_accepts_custom_data_dir(monkeypatch, tmp_path
 
     monkeypatch.setattr(pipeline_tools, "_prepare_execution_stage", fake_prepare_execution_stage)
     monkeypatch.setattr(pipeline_tools.subprocess, "run", fake_run)
-    monkeypatch.setattr(pipeline_tools, "_save_state", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(pipeline_state, "_save_state", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(pipeline_tools, "_promote_atomic_status", fake_promote_atomic_status)
     monkeypatch.setattr(
         pipeline_tools,
@@ -466,8 +468,8 @@ def test_reference_download_refuses_without_bowtie(monkeypatch, tmp_path: Path) 
             "hint": "brew install bowtie",
         },
     )
-    monkeypatch.setattr(pipeline_tools, "_save_state", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(pipeline_tools, "_mark_last_tool", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(pipeline_state, "_save_state", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(pipeline_state, "_mark_last_tool", lambda *_args, **_kwargs: None)
 
     result = pipeline_tools.tool_download_reference_assets(str(tmp_path / "state.json"))
 

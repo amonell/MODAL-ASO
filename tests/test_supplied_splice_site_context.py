@@ -5,6 +5,8 @@ import pytest
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.splicing_agent import _nearest_splice_site_for_mid
 
+from aso_agents.pipeline import runtime as pipeline_runtime
+
 
 def reference(strand="+"):
     intervals = [(101, 200), (4001, 4100), (4201, 4300), (4401, 4500), (9001, 9100)]
@@ -143,7 +145,7 @@ def test_evaluation_dispatches_only_declared_splice_work(scope, request_text, tm
     ref = reference()
     ref["metadata"].update(species="human", assembly_name="neutral-fixture")
     catalog = {"TX_NEUTRAL": ref}
-    monkeypatch.setattr(pipeline, "_goal_runtime_module", lambda: runtime)
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: runtime)
     monkeypatch.setattr(pipeline, "_candidate_run_dirs_for_task", lambda *_: [])
     base_goal = {"intent": "splice_modulation"} if scope == "intent" else {}
     monkeypatch.setattr(pipeline, "_reference_goal_context_for_request", lambda *_: {"structured_goal": base_goal})

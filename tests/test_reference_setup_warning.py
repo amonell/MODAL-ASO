@@ -8,6 +8,9 @@ import run_goal_intake as runtime
 from aso_agents import pipeline_tools, reference_setup, runtime_warnings
 from aso_agents.transcript_chooser_agent import EnsemblServiceError
 
+from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import state as pipeline_state
+
 
 @pytest.fixture
 def local_files(tmp_path, monkeypatch):
@@ -93,8 +96,8 @@ def test_warning_precedes_lookup_is_saved_and_is_not_repeated(local_files, monke
     })
     monkeypatch.setattr(pipeline_tools, "_restore_design_objective_preseed_to_payload", lambda *a, **k: False)
     monkeypatch.setattr(pipeline_tools, "_normalized_design_objective_preseed", lambda *a, **k: {})
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: FakeRuntime())
-    monkeypatch.setattr(pipeline_tools, "_save_state", lambda *a, **k: saved.append(k.get("snapshot_reason")))
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: FakeRuntime())
+    monkeypatch.setattr(pipeline_state, "_save_state", lambda *a, **k: saved.append(k.get("snapshot_reason")))
 
     for _ in range(2):
         pipeline_tools.tool_resolve_isoforms_and_sites(str(tmp_path / "state.json"))

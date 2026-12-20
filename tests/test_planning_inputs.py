@@ -8,6 +8,9 @@ import pytest
 
 from aso_agents import pipeline_tools as tools
 
+from aso_agents.pipeline import controller_policy as pipeline_controller_policy
+from aso_agents.pipeline import state as pipeline_state
+
 
 def make_goal(run, label):
     source = tools._write_run_path(run, "goal_intake.json")
@@ -23,7 +26,7 @@ def count_input(monkeypatch, goal):
         if path == goal:
             seen.append(path)
         return old(path)
-    monkeypatch.setattr(tools, "_read_json", observe)
+    monkeypatch.setattr(pipeline_state, "_read_json", observe)
     return seen
 
 
@@ -134,7 +137,7 @@ def test_failed_action_proposal_preserves_the_last_saved_plan(tmp_path, monkeypa
     state = {"planning": {"prior": True}}
     def broken(state):
         raise ValueError("proposal failed")
-    monkeypatch.setattr(tools, "_allowed_tools_after_last_tool", broken)
+    monkeypatch.setattr(pipeline_controller_policy, "_allowed_tools_after_last_tool", broken)
     original = deepcopy(state)
     tools._save_state(str(path), state)
     assert json.loads(path.read_bytes())["planning"] == original["planning"]

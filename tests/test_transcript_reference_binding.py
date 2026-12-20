@@ -8,6 +8,8 @@ from aso_agents import pipeline_tools as pipeline
 from aso_agents import transcript_reference as binding
 from aso_agents.reference_provenance import evaluation_catalog_provenance
 
+from aso_agents.pipeline import runtime as pipeline_runtime
+
 
 @pytest.fixture
 def references(tmp_path, monkeypatch):
@@ -122,7 +124,7 @@ def test_authoritative_organism_survives_structure_and_metadata_resolution():
 
 def test_evaluation_payload_keeps_per_reference_search_and_primary_context(references, tmp_path, monkeypatch):
     _, catalog = references
-    monkeypatch.setattr(pipeline, '_goal_runtime_module', lambda: runtime)
+    monkeypatch.setattr(pipeline_runtime, '_goal_runtime_module', lambda: runtime)
     monkeypatch.setattr(pipeline, '_candidate_run_dirs_for_task', lambda *_: [])
     monkeypatch.setattr(pipeline, '_reference_goal_context_for_request', lambda *_: {})
     monkeypatch.setattr(pipeline, '_ensure_eval_transcript_catalog', lambda *_: (catalog, catalog, []))
@@ -151,7 +153,7 @@ def test_plural_dependency_evaluation_loads_each_requested_catalog(references, t
                 'isoform_transcripts': {label: catalog[label]}, 'all_transcripts_full': {label: catalog[label]}}
         (directory / 'goal_intake.json').write_text(__import__('json').dumps({'final_payload': {'structured_goal': goal}}))
         contexts[species] = str(directory)
-    monkeypatch.setattr(pipeline, '_goal_runtime_module', lambda: runtime)
+    monkeypatch.setattr(pipeline_runtime, '_goal_runtime_module', lambda: runtime)
     monkeypatch.setattr(pipeline, '_candidate_run_dirs_for_task', lambda *_: list(contexts.values()))
     monkeypatch.setattr(pipeline, '_choose_eval_transcript', lambda *_: ('TX_ALPHA', 'TX_ALPHA', deepcopy(catalog['TX_ALPHA'])))
     scored_catalogs = []

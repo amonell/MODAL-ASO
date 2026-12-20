@@ -8,6 +8,8 @@ import pytest
 from agents import Runner, _build_function_schema
 from aso_agents import agentic_runner, llm_provider, pipeline_tools as pipeline
 
+from aso_agents.pipeline import runtime as pipeline_runtime
+
 
 RESOLVE = "tool_resolve_isoforms_and_sites"
 
@@ -32,7 +34,7 @@ def unresolved(tmp_path, monkeypatch):
         _resolve_gene_id=lambda *args, **kwargs: None,
         _resolve_patient_variant_context=lambda *args: {
             "status": "unresolved", "reason": "ambiguous_input"})
-    monkeypatch.setattr(pipeline, "_goal_runtime_module", lambda: runtime)
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: runtime)
     plan = {"next_actions": [{"tool": RESOLVE}], "allowed_next_tools": [RESOLVE],
             "terminal_status": "in_progress"}
     original = pipeline._derive_next_actions

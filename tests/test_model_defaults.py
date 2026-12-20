@@ -61,13 +61,13 @@ from agents import Agent
 from aso_agents.llm_provider import get_provider_config
 config = get_provider_config()
 agents = {'Agent default': config.resolve_model(Agent(name='neutral', instructions='').model)}
-paths = sorted(Path('aso_agents').glob('*.py')) + [Path('run_goal_intake.py')]
+paths = sorted(Path('aso_agents').rglob('*.py')) + [Path('run_goal_intake.py')]
 for path in paths:
     tree = ast.parse(path.read_text())
     if not any(isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == 'Agent'
                for n in ast.walk(tree)):
         continue
-    module = importlib.import_module('aso_agents.' + path.stem if path.parent.name == 'aso_agents' else path.stem)
+    module = importlib.import_module('.'.join(path.with_suffix('').parts))
     for name, value in vars(module).items():
         if isinstance(value, Agent):
             agents[module.__name__ + '.' + name] = config.resolve_model(value.model)
@@ -77,6 +77,7 @@ print(json.dumps(agents))
                             env=clean_env(), capture_output=True, text=True,
                             check=True, timeout=60)
     models = json.loads(result.stdout)
+    assert 'aso_agents.pipeline.review_agents.request_completeness_review_agent' in models
     assert len(models) > 40
     assert set(models.values()) == {FLASH}, models
     assert 'aso_agents.pipeline_controller_agent.pipeline_controller_agent' in models

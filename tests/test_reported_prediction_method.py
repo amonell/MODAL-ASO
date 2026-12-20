@@ -10,6 +10,8 @@ from aso_agents.evaluation_evidence import attach_measurement_references
 from aso_agents.evaluation_report import evaluation_markdown
 from aso_agents.evaluation_response_audit import splice_metric_index
 
+from aso_agents.pipeline import runtime as pipeline_runtime
+
 
 def method(mask):
     return {
@@ -92,7 +94,7 @@ def test_scoring_method_reaches_both_report_and_audit_with_the_source_row(mask):
 def test_previous_candidate_match_alone_cannot_pass_a_splice_check(
     source, expected, splice, tmp_path, monkeypatch
 ):
-    monkeypatch.setattr(pipeline, "_goal_runtime_module", lambda: SimpleNamespace())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: SimpleNamespace())
     monkeypatch.setattr(pipeline, "_candidate_run_dirs_for_task", lambda *_: [str(tmp_path)])
     monkeypatch.setattr(pipeline, "_reference_goal_context_for_request", lambda *_: {})
     monkeypatch.setattr(pipeline, "_ensure_eval_transcript_catalog", lambda *_: ({}, {}, []))

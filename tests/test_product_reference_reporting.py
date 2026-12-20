@@ -18,6 +18,8 @@ from test_candidate_assessment import row
 from test_report_explorer import run_fixture
 from test_splice_priority_scope import same_record
 
+from aso_agents.pipeline import runtime as pipeline_runtime
+
 
 def shared(strand='+'):
     goal = same_record(strand)
@@ -186,7 +188,7 @@ def test_resolution_returns_limit_before_any_design_or_review(tmp_path, monkeypa
     monkeypatch.setattr(pipeline, '_save_goal_payload', lambda *_: None)
     monkeypatch.setattr(pipeline, '_maybe_rename_run_dir_with_gene', lambda **_: (
         str(tmp_path), context['payload'], goal, context['final_payload'], False, str(path)))
-    monkeypatch.setattr(pipeline, '_goal_runtime_module',
+    monkeypatch.setattr(pipeline_runtime, '_goal_runtime_module',
                         lambda: SimpleNamespace(_resolve_isoform_transcripts=lambda *a, **kw: deepcopy(saved)))
     result = pipeline.tool_resolve_isoforms_and_sites(str(path))
     assert result['status'] == 'ok' and result['isoform_count'] == 2

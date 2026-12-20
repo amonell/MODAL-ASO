@@ -1,30 +1,7 @@
-from aso_agents.goal_values import (
-    normalize_design_program_site_kind as _normalize_design_program_site_kind,
-    normalize_design_program_site_context as _normalize_design_program_site_context,
-    has_splice_objective_signal as _has_splice_objective_signal,
-    normalize_isoform_transcript_confirmation_items as _normalize_isoform_transcript_confirmation_items,
-    register_pipeline_alert as _register_pipeline_alert,
-)
-from aso_agents.clarification_identity import match_caller_replies, preserve_reply_sources, request_replies
-from aso_agents.tile_table import write_tile_table
-from aso_agents.artifact_io import controller_json, write_intake_records
-from aso_agents.planning_inputs import planning_inputs, read_intake
-from aso_agents.table_merge import DistinctRows
-from aso_agents.report_inventories import EXPRESSION_FIELDS, collect_stage_inventories, comparison_rows
-from aso_agents.delimited_tables import csv_field_capacity, open_table
-from aso_agents.structured_model_output import load_model_json
-from aso_agents.model_defaults import DEFAULT_MODEL, RoleOutputLimit
-from aso_agents.provider_recovery import ProviderInterruption, interrupt, interruptible_turn
-from aso_agents.route_outcomes import primary_viability
-from aso_agents.route_request import ranker_context, response_evidence, response_summary, saved_request
-from aso_agents.route_measurements import directional_evidence, measured_fields, review_note
-from aso_agents.paths import runs_root as managed_runs_root
-import csv
+"""Registered controller tools and compatibility imports for saved workflows."""
+
 import asyncio
-from copy import copy, deepcopy
-from dataclasses import replace as dataclass_replace
-from functools import lru_cache
-import errno
+import csv
 import hashlib
 import json
 import math
@@ -35,775 +12,200 @@ import shutil
 import subprocess
 import sys
 import time
-import importlib
+from copy import copy, deepcopy
+from dataclasses import replace as dataclass_replace
+from functools import lru_cache
+from jsonschema import Draft202012Validator
 from pathlib import Path
-from aso_agents.reporting_contracts import (
-    generated_sequence_fields, exact_count_unit, report_field_definitions,
-)
-from aso_agents.sequence_orientation import SEQUENCE_ROLES, molecule_key, preferred_binding_hits, interpret_orientation
-from aso_agents.input_rows import assign_input_row_ids, reconcile_file_expansions, reconcile_file_row_references
-from aso_agents.feature_identity import exon_number
-from aso_agents.splice_safeguards import DEFAULT_GUARD_TOLERANCE, neighborhood_guard_sites
-from aso_agents.objective_roles import explicit_biological_role
-from aso_agents.evaluation_evidence import (
-    reference_context as evaluation_reference_context, annotate_binding_evidence,
-    attach_measurement_references, bind_assessment_measurements,
-    exact_gene_count_scope,
-    alternative_transcripts_without_exact_binding,
-)
-
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from agents import Agent, Runner, function_tool
-from jsonschema import Draft202012Validator
+from agents import Agent, function_tool, Runner
+from aso_agents.artifact_io import write_intake_records
 from aso_agents.async_utils import run_async_from_sync
+from aso_agents.clarification_identity import match_caller_replies, preserve_reply_sources, request_replies
+from aso_agents.delimited_tables import csv_field_capacity, open_table
+from aso_agents.evaluation_evidence import (
+    alternative_transcripts_without_exact_binding, annotate_binding_evidence,
+    attach_measurement_references, bind_assessment_measurements, exact_gene_count_scope,
+    reference_context as evaluation_reference_context,
+)
+from aso_agents.excel_values import excel_cell_value as _v2_excel_cell_value
+from aso_agents.file_clarification import (
+    checked_input_question, compact_validation, deferred_source_questions, input_access_question,
+    INPUT_REASON,
+)
 from aso_agents.goal_contract import (
-    CANONICAL_CLARIFICATION_BOUNDARY_INSTRUCTIONS,
-    CANONICAL_GOAL_COLLECTION_FIELDS,
-    CANONICAL_GOAL_FIELD_SCHEMAS,
-    CANONICAL_TASK_TYPES,
-    EVALUATION_TARGET_ROLE_CONTRACT,
-    EVALUATION_TARGET_ROLE_INSTRUCTIONS,
-    evaluation_target_direction_issues,
-    explicit_target_metadata,
-    canonical_gapmer_programs_exclude_splicing,
-    canonical_goal_destination_catalog,
-    canonical_goal_field_registry,
-    canonical_goal_requirement_catalog,
-    canonical_resolution_capability_catalog,
-    canonical_structured_goal_schema,
-    canonical_task_context_field_registry,
-    canonical_task_context_schema,
+    canonical_gapmer_programs_exclude_splicing, CANONICAL_GOAL_COLLECTION_FIELDS,
+    canonical_goal_destination_catalog, canonical_goal_field_registry, CANONICAL_GOAL_FIELD_SCHEMAS,
+    canonical_goal_requirement_catalog, canonical_resolution_capability_catalog,
+    canonical_structured_goal_schema, canonical_task_context_field_registry,
+    canonical_task_context_schema, CANONICAL_TASK_TYPES, evaluation_target_direction_issues,
+    EVALUATION_TARGET_ROLE_CONTRACT, explicit_target_metadata,
+)
+from aso_agents.goal_values import (
+    has_splice_objective_signal as _has_splice_objective_signal,
+    normalize_design_program_site_context as _normalize_design_program_site_context,
+    normalize_design_program_site_kind as _normalize_design_program_site_kind,
+    normalize_isoform_transcript_confirmation_items as _normalize_isoform_transcript_confirmation_items,
+    register_pipeline_alert as _register_pipeline_alert,
+)
+from aso_agents.input_rows import (
+    assign_input_row_ids, reconcile_file_expansions, reconcile_file_row_references,
 )
 from aso_agents.llm_provider import (
-    build_hosted_web_search_tool,
-    create_response,
-    get_provider_config,
-    provider_credentials_available,
+    build_hosted_web_search_tool, create_response, get_provider_config, provider_credentials_available,
 )
+from aso_agents.model_defaults import DEFAULT_MODEL, RoleOutputLimit
+from aso_agents.objective_roles import explicit_biological_role
 from aso_agents.off_target_expression_agent import annotate_off_target_expression
-from aso_agents.task_capabilities import EXPERIMENTAL_DATA_SCOPE
-from aso_agents.file_clarification import (
-    INPUT_REASON, checked_input_question, compact_validation, deferred_source_questions, input_access_question,
+from aso_agents.parameter_constraints import (
+    apply_parameter_constraints_to_goal, parse_parameter_constraints,
+)
+from aso_agents.paths import runs_root as managed_runs_root
+from aso_agents.pipeline import (
+    controller_policy, exports as report_exports, report_payload as report_builder, report_tools,
+    route_exports as route_files, runtime as runtime_services, state as run_state,
+)
+from aso_agents.pipeline.controller_policy import _DEFAULT_ALLOWED_NEXT_TOOLS, _is_execution_tool_name
+from aso_agents.pipeline.review_agents import (
+    child_clarification_resolution_agent, clarification_request_scope_agent,
+    cross_species_ortholog_selection_agent, goal_unresolved_adjudication_agent,
+    goal_validation_issue_localization_agent, provided_sequence_role_agent,
+    request_clarification_review_agent, request_completeness_review_agent,
+    _REQUEST_COMPLETENESS_REVIEW_SCHEMA, resolved_target_consistency_adjudication_agent,
+    resolved_target_consistency_agent, resolved_target_consistency_verification_agent,
+    TARGET_FEATURE_MAPPING_QUESTION,
+)
+from aso_agents.pipeline.runtime import (
+    _coerce_bool, _coerce_exon_label_int, _coerce_positive_int, _coerce_standard_exon_constraint_label,
+)
+from aso_agents.planning_inputs import planning_inputs, read_intake
+from aso_agents.program_domains import (
+    compile_program_length_expansions, PROGRAM_LENGTH_AUDIT_INSTRUCTIONS,
+    program_length_audit_obligations, program_length_coverage_errors, with_program_length_coverage,
+)
+from aso_agents.provider_recovery import interrupt, interruptible_turn, ProviderInterruption
+from aso_agents.region_audit import (
+    is_focused_region_audit, region_audit_coverage_errors, region_audit_obligations,
+    with_region_audit_coverage,
+)
+from aso_agents.repeat_risk import (
+    annotate_repeat_risk_for_tiles_json, summarize_repeat_risk_for_tiles_json,
+)
+from aso_agents.report_inventories import collect_stage_inventories, comparison_rows, EXPRESSION_FIELDS
+from aso_agents.report_rows import _optional_int
+from aso_agents.reporting_contracts import (
+    exact_count_unit, generated_sequence_fields, report_field_definitions,
 )
 from aso_agents.request_workbench_agent import (
-    REGION_CONSTRAINT_AUDIT_INSTRUCTIONS,
-    design_goal_synthesis_agent,
-    goal_contract_audit_agent,
-    goal_contract_repair_agent,
-    request_graph_review_agent,
-    request_workbench_agent,
+    design_goal_synthesis_agent, goal_contract_audit_agent, goal_contract_repair_agent,
+    REGION_CONSTRAINT_AUDIT_INSTRUCTIONS, request_graph_review_agent, request_workbench_agent,
 )
-from aso_agents.resource_limits import resource_limited
-from aso_agents.region_audit import (
-    is_focused_region_audit, region_audit_obligations,
-    region_audit_coverage_errors, with_region_audit_coverage,
-)
-from aso_agents.program_domains import (
-    PROGRAM_LENGTH_AUDIT_INSTRUCTIONS, program_length_audit_obligations,
-    program_length_coverage_errors, with_program_length_coverage,
-    compile_program_length_expansions,
-)
-from aso_agents.structured_outputs import (
-    DESIGN_GOAL_SYNTHESIS_OUTPUT_SCHEMA,
-    _synthesized_design_goal_schema,
-    GOAL_CONTRACT_AUDIT_OUTPUT_SCHEMA,
-    GOAL_CONTRACT_REPAIR_OUTPUT_SCHEMA,
-    REQUEST_GRAPH_REVIEW_OUTPUT_SCHEMA,
-    REQUEST_WORKBENCH_OUTPUT_SCHEMA,
-    normalize_strict_output,
-    strict_json_text_format,
-)
-from aso_agents.sandbox_analysis_agent import sandbox_analysis_agent
-from aso_agents.report_explainer import (
-    build_fallback_report_explainer,
-    build_report_explainer_context,
-    normalize_report_explainer,
-    parse_report_explainer_text,
-    report_explainer_is_valid,
-    render_report_markdown,
-)
-# Keep existing report entry points importable by callers of pipeline_tools.
-from .report_rows import (
-    _optional_int,
-    _summary_markdown_answer_lead,
-    _summary_offtarget_count as _summary_offtarget_count,
-    _summary_primary_delta as _summary_primary_delta,
-    _summary_rel_path as _summary_rel_path,
-    _summary_row_has_splice_score as _summary_row_has_splice_score,
-    _summary_row_skip_delta as _summary_row_skip_delta,
-    _summary_row_skip_measurement as _summary_row_skip_measurement,
-    _summary_splice_delta as _summary_splice_delta,
-    _summary_splice_rows_from_payload as _summary_splice_rows_from_payload,
-    _summary_splice_site_label as _summary_splice_site_label,
-    _summary_top_splice_rows as _summary_top_splice_rows,
-)
-from .excel_values import excel_cell_value as _v2_excel_cell_value, ordered_columns as _v2_excel_columns
-from .report_workbook import (
-    _V2_EXCEL_SHEETS,
-    _native_evaluation_table_rows,
-    _provided_aso_export_rows,
-    _v2_excel_expand_row as _v2_excel_expand_row,
-    _v2_excel_has_splice_delta as _v2_excel_has_splice_delta,
-    _write_v2_excel_outputs,
-    _write_v2_rows_excel,
-)
-from .report_summary import (
-    _chooser_focused_v2_markdown,
-    _provided_aso_knockdown_answer_paragraphs as _provided_aso_knockdown_answer_paragraphs,
-    _provided_aso_summary_markdown as _provided_aso_summary_markdown,
-    _summary_design_outcomes as _summary_design_outcomes,
-    _summary_design_status_table as _summary_design_status_table,
-)
+from aso_agents.route_measurements import directional_evidence, measured_fields, review_note
+from aso_agents.route_outcomes import primary_viability
+from aso_agents.route_request import ranker_context, response_evidence, response_summary, saved_request
 from aso_agents.run_layout import (
-    glob_run_paths as _glob_run_paths,
-    ARTIFACTS_DIRNAME,
-    CONTROLLER_DIRNAME,
-    canonical_relparts,
-    canonical_run_path,
-    ensure_run_parent,
-    is_controller_rel,
-    iter_run_path_candidates,
-    resolve_run_path,
+    ARTIFACTS_DIRNAME, CONTROLLER_DIRNAME, ensure_run_parent, is_controller_rel, iter_run_path_candidates,
     write_layout_manifest,
 )
-from aso_agents.workbench_response_agent import workbench_response_agent
-from aso_agents.report_explainer_agent import report_explainer_agent
 from aso_agents.runtime_binaries import (
-    bind_snakemake_command,
-    bowtie_1_install_hint,
-    bowtie_1_ready,
-    ensure_bowtie_1,
-    ensure_run_runtime,
-    ensure_snakemake,
-    refresh_runtime_path,
-    snakemake_install_hint,
-    snakemake_ready,
-    tiling_cli_install_hint,
-    tiling_cli_missing,
-    tiling_cli_tools_ready,
+    bind_snakemake_command, bowtie_1_install_hint, bowtie_1_ready, ensure_bowtie_1, ensure_run_runtime,
+    ensure_snakemake, refresh_runtime_path, snakemake_install_hint, snakemake_ready,
+    tiling_cli_install_hint, tiling_cli_missing, tiling_cli_tools_ready,
+)
+from aso_agents.sandbox_analysis_agent import sandbox_analysis_agent
+from aso_agents.sequence_orientation import (
+    interpret_orientation, molecule_key, preferred_binding_hits, SEQUENCE_ROLES,
+)
+from aso_agents.species_config import (
+    get_species_config, is_static_species, normalize_requested_species, normalize_species,
+    resolve_ensembl_species, set_reference_data_root,
 )
 from aso_agents.splice_eval_assets import ensure_splicetransformer_assets
-from aso_agents.species_config import (
-    get_species_config,
-    is_static_species,
-    normalize_requested_species,
-    normalize_species,
-    resolve_ensembl_species,
-    set_reference_data_root,
-)
-from aso_agents.parameter_constraints import apply_parameter_constraints_to_goal, parse_parameter_constraints
+from aso_agents.splice_safeguards import DEFAULT_GUARD_TOLERANCE, neighborhood_guard_sites
 from aso_agents.splice_strategy_router_agent import (
-    ROUTE_RANKER_MODEL,
-    execute_router_plan,
-    rank_route_candidates_with_llm,
+    execute_router_plan, rank_route_candidates_with_llm, ROUTE_RANKER_MODEL,
 )
 from aso_agents.splicing_agent import (
-    OPENSPLICEAI_CONDA_ENV,
-    OPENSPLICEAI_MODELS_URL,
-    OPENSPLICEAI_MODEL_PATH,
-    OPENSPLICEAI_MOUSE_10000NT_URL,
-    OPENSPLICEAI_SCRIPT,
-    SPLICETRANSFORMER_WEIGHTS_URL,
-    evaluate_splice_shifts_on_tiles,
-    resolve_openspliceai_model,
-    resolve_splice_eval_backend,
+    evaluate_splice_shifts_on_tiles, OPENSPLICEAI_CONDA_ENV, OPENSPLICEAI_MODEL_PATH,
+    OPENSPLICEAI_MODELS_URL, OPENSPLICEAI_MOUSE_10000NT_URL, OPENSPLICEAI_SCRIPT,
+    resolve_openspliceai_model, resolve_splice_eval_backend, SPLICETRANSFORMER_WEIGHTS_URL,
 )
+from aso_agents.structured_model_output import load_model_json
+from aso_agents.structured_outputs import (
+    DESIGN_GOAL_SYNTHESIS_OUTPUT_SCHEMA, GOAL_CONTRACT_AUDIT_OUTPUT_SCHEMA,
+    GOAL_CONTRACT_REPAIR_OUTPUT_SCHEMA, normalize_strict_output, REQUEST_GRAPH_REVIEW_OUTPUT_SCHEMA,
+    REQUEST_WORKBENCH_OUTPUT_SCHEMA, strict_json_text_format, _synthesized_design_goal_schema,
+)
+from aso_agents.table_merge import DistinctRows
+from aso_agents.tile_table import write_tile_table
 from aso_agents.tiling_agent import collect_results_json, emit_pipeline_config
-from aso_agents.repeat_risk import annotate_repeat_risk_for_tiles_json, summarize_repeat_risk_for_tiles_json
 from aso_agents.transcript_chooser_agent import (
-    EnsemblServiceError,
-    FrozenDependencyUnavailableError,
+    EnsemblServiceError, interpret_additional_transcript_selections,
+    interpret_transcript_confirmation_answer, list_transcripts, lookup_gene_by_id,
     _source_identifier_matches,
-    interpret_additional_transcript_selections,
-    interpret_transcript_confirmation_answer,
-    list_transcripts,
-    lookup_gene_by_id,
 )
+from aso_agents.workbench_response_agent import workbench_response_agent
 
-child_clarification_resolution_agent = Agent(
-    name="ASO Child Clarification Resolver",
-    instructions=(
-        "You decide whether a child ASO design run is asking clarification questions that are already "
-        "answered by the parent request context.\n"
-        "Input will be JSON with parent_request, parent_clarification_history, task_context, "
-        "task_structured_goal, direct_artifact_context, completed_dependency_results, and child_questions.\n"
-        "Return exactly one JSON object with keys: status, answers, unresolved_questions, reason.\n"
-        "status must be 'resolved' only when every child question can be answered from explicit parent "
-        "clarification history, task-local structured context, indexed direct-artifact context, or "
-        "source-backed completed dependency results. Otherwise status must be 'unresolved'.\n"
-        "answers must be a list of {question, answer}; preserve each child question verbatim.\n"
-        "Treat answers like 'default', 'none', 'no preference', 'canonical', and 'all' as real resolved "
-        "answers when they came from the parent history or task context.\n"
-        "Do not invent new preferences, genes, transcripts, coordinates, chemistries, or candidate counts.\n"
-        "Do not parse hidden intent from prose when explicit structured context/history is insufficient.\n"
-        "Return JSON only."
-    ),
-    tools=[],
-    model=request_workbench_agent.model,
-    model_settings=request_workbench_agent.model_settings,
+# Keep established imports available to callers.
+from aso_agents.pipeline.controller_policy import (  # noqa: F401
+    _allowed_tools_after_last_tool, _available_except, _TOOL_TRANSITIONS,
 )
-
-request_clarification_review_agent = Agent(
-    name="ASO Request Clarification Necessity Reviewer",
-    instructions=(
-        CANONICAL_CLARIFICATION_BOUNDARY_INSTRUCTIONS
-        + EXPERIMENTAL_DATA_SCOPE
-        + "You independently audit an ASO request compiler result for clarification completeness. "
-        "Review both ready and need_clarification results.\n"
-        "A question is blocking only when a canonical execution requirement needs a user-specific "
-        "fact that is absent from the supplied request evidence and clarification "
-        "history, and the platform cannot safely use a declared default or resolve the fact from a "
-        "configured public/reference source.\n"
-        "Do not retain questions that ask the user to confirm an explicitly requested operation, "
-        "mechanism, or constraint. Do not retain requests for optional preferences, pipeline-defaultable "
-        "settings, or public facts the platform is expected to resolve. If one proposed question bundles "
-        "only such nonblocking items, drop it. The input also includes platform_execution_validation. "
-        "Inspect both issues and repairable_issues for every task. A repairable execution requirement "
-        "can need user input when its value is absent from all evidence; for example, a missing "
-        "organism can require clarification even while biological context is also missing. "
-        "Check these requirements together before returning any questions. Preserve compiler repairs "
-        "as compiler work when the evidence or declared reference sources can supply the value. "
-        "Also verify the source of each proposed species and biological context even when validation "
-        "lists no missing field. The current envelope is generated compiler output, not evidence of "
-        "a user choice. An installed reference genome or a model-authored assumption cannot select "
-        "the user's organism. A gene symbol alone does not establish species. Use the original "
-        "request, scoped clarification answers, an explicitly supplied target reference, or an "
-        "authoritative lookup of a user-supplied accession. Ask for all unsupported required choices "
-        "together, without embedding an unsupported species/context assumption in the questions. "
-        "For a task with unavailable_input_paths, first ask for the missing required inputs. "
-        "Use missing_field artifact_refs_unavailable and name each requested file or directory. "
-        "Explain what this run cannot access. Leave the cause open and offer upload or a readable path. "
-        "Defer questions about facts those files may supply until the files can be inspected. "
-        "Keep independent user choices and questions for other tasks. Never infer a missing fact. "
-        "A standard gene, transcript, numeric exon, or annotated splice site is source-resolvable unless "
-        "the evidence explicitly requires a nonstandard identity or a user-controlled mapping. A requested "
-        "candidate count per site does not require the user to enumerate sites when the requested gene, "
-        "transcript, exon, and site class give the platform enough information to resolve those sites. "
-        "The request_evidence field is immutable user evidence and has priority over every generated "
-        "summary, label, envelope field, or validation interpretation. A generated contradiction, "
-        "mutation, or omission is a compiler repair obligation, never a reason to question the user. "
-        "Platform execution issues identify required fields but do not prove their values are absent: "
-        "retain a proposed question that resolves one only when user evidence or an authorized source "
-        "cannot supply the value. Preserve an adequate proposed question by index. Add any "
-        "omitted independent user-specific blocker under additional_blocking_questions using exactly "
-        "missing_field, question, and reason. Collect the smallest complete blocker set in one round. "
-        "When platform_execution_validation reports the applicable unresolved issue, copy that exact "
-        "issue string into missing_field; never shorten, rename, or generalize it. "
-        "Never infer an answer.\n"
-        "Return exactly one JSON object matching the supplied schema and no commentary."
-    ),
-    tools=[],
-    model=request_workbench_agent.model,
-    model_settings=request_workbench_agent.model_settings,
+from aso_agents.pipeline.exports import (  # noqa: F401
+    _basic_html_document, _bounded_completed_evaluation_evidence, _composite_design_output_producer,
+    _composite_design_tab_entries, _composite_html_document, _iter_completed_design_payloads,
+    _materialize_requested_final_outputs, _native_design_producer, _native_export_catalog,
+    _requested_output_paths, _store_task_artifacts, _write_requested_evaluation_exports,
+    _write_v2_response_outputs, _write_v2_task_result_files,
 )
-
-goal_unresolved_adjudication_agent = Agent(
-    name="ASO Goal Audit Unresolved Adjudicator",
-    instructions=(
-        "Independently classify every unresolved item proposed by an ASO goal-contract "
-        "auditor. Return one verdict for every supplied item and no others. A user-input "
-        "question is justified only when execution requires a user-specific fact or choice "
-        "that is absent from all supplied request, clarification, and declared-artifact "
-        "evidence. Canonical JSON placement, removal of unsupported model-authored optional "
-        "state, and correction of a model-authored contradiction are never user choices. "
-        "For every design_new_asos task, target_context is an execution-required user-specific "
-        "choice even though it is optional in the sparse construction schema. Apply the canonical "
-        "context-permission contract: an answer delegating reasonable defaults to a tissue/model "
-        "question resolves that choice as a computational baseline, without requiring special wording "
-        "or evidence of an actual tissue. An omitted delegated baseline is repair_from_evidence, "
-        "not another user question. Preserve specific restrictions. Without supplied context or "
-        "applicable delegation, retain one context question; do not silently invent context. "
-        "A required child inside an optional canonical ancestor does not create a user "
-        "obligation when that ancestor is absent and the request evidence does not require "
-        "creating it. In that situation classify the item as nonblocking, or as "
-        "remove_model_authored_field when the unsupported optional ancestor already exists. "
-        "Use canonical_path_context to distinguish sparse construction-schema requiredness "
-        "from execution conditions and an actual request requirement. Its execution_conditions "
-        "show the controlling field, current object, legal alternatives and current execution "
-        "issues. A missing dependent field can require repairing an unsupported controlling "
-        "classification instead of populating the dependent field. The canonical_path of a "
-        "repair may name that controlling sibling; it need not repeat the proposed unresolved "
-        "leaf. A sparse optional field is not automatically nonblocking when its current "
-        "execution condition requires it. "
-        + EVALUATION_TARGET_ROLE_INSTRUCTIONS + " "
-        "First compare the current value with the evidence-supported value. If they already "
-        "agree, classify the item as nonblocking; rejecting a clarification does not require "
-        "changing the contract. Otherwise classify a model-authored contradiction as "
-        "remove_model_authored_field or repair_from_evidence and identify the exact canonical "
-        "JSON Pointer the auditor must change. Use repair_from_evidence when supplied local "
-        "evidence directly supports a missing or different value, or exactly one schema-valid "
-        "value is compatible with the explicit request and supplied execution facts. For "
-        "repair_from_evidence, evidence_value_json must encode that complete supported value "
-        "as a JSON literal, including quotes for a string. For every other disposition, "
-        "evidence_value_json must be null. Do not invent a difference or duplicate a constraint "
-        "to justify a repair. Classify an item as source_retrieval only when the required "
-        "fact is absent locally but an authoritative configured public/reference source can "
-        "resolve it without a user preference. Classify optional or already-satisfied items "
-        "as nonblocking. Do not answer scientific questions, invent facts, create aliases, "
-        "or change the proposed question text. Return JSON only."
-    ),
-    tools=[],
-    model=request_workbench_agent.model,
-    model_settings=request_workbench_agent.model_settings,
+from aso_agents.pipeline.report_payload import (  # noqa: F401
+    _build_branch_outcomes_for_report, _build_report_payload_manifest, _collect_report_pipeline_alerts,
+    _compact_design_job_bundles_for_report, _compact_job_results_for_report,
+    _compact_route_goal_for_report, _compact_splicing_for_report, _compact_strategy_routing_for_report,
+    _compact_structured_goal_for_report, _empty_design_branch_status, _generate_report_explainer,
+    _preview_site_labels, _report_explainer_timeout_sec, _report_payload_tool_summary,
+    _run_report_explainer_with_timeout, _site_label_for_report, _summarize_skipped_design_jobs,
+    _truncate_report_text,
 )
-
-goal_validation_issue_localization_agent = Agent(
-    name="ASO Goal Validation Issue Localizer",
-    instructions=(
-        "Map every supplied platform validation issue to the canonical destination or "
-        "destinations whose value would satisfy that issue. This is semantic placement "
-        "only: do not decide whether the required value is present in evidence and do "
-        "not generate a value. Select destinations only by candidate_index from the "
-        "supplied schema-derived candidate_destinations. Use resolution='localized' "
-        "whenever one or more candidates represent the missing or invalid requirement, "
-        "including when the eventual value may still require user input. Use "
-        "resolution='unlocalized' only when none of the supplied canonical destinations "
-        "can represent what the validator requires. Return exactly one verdict for every "
-        "issue and no others. Never invent a field, alias, JSON path, issue, task, or "
-        "scientific fact. Return JSON only."
-    ),
-    tools=[],
-    model=request_workbench_agent.model,
-    model_settings=request_workbench_agent.model_settings,
+from aso_agents.pipeline.report_tools import (  # noqa: F401
+    _prepare_exon_identity_for_execution, _request_exon_identity_clarification, tool_build_report_payload,
+    tool_persist_run_outputs, tool_write_aux_exports, tool_write_markdown_report,
 )
-
-_REQUEST_COMPLETENESS_REVIEW_SCHEMA: Dict[str, Any] = {
-    "type": "object",
-    "properties": {
-        "status": {
-            "type": "string",
-            "enum": ["complete", "needs_clarification"],
-        },
-        "questions": {
-            "type": "array",
-            "items": {"type": "string", "minLength": 1},
-        },
-        "reason": {"type": ["string", "null"]},
-    },
-    "required": ["status", "questions", "reason"],
-    "additionalProperties": False,
-}
-
-request_completeness_review_agent = Agent(
-    name="ASO Request Execution Completeness Reviewer",
-    instructions=(
-        "Independently decide from the supplied request evidence whether every user-controlled "
-        "input needed to begin execution is actually available. Perform this check before any "
-        "request envelope or structured goal is synthesized. Return needs_clarification only "
-        "when execution depends on private, local, user-supplied, or otherwise user-specific "
-        "material and its actual value, content, identifier, or resolvable reference is absent "
-        "from request evidence. A descriptive label or a statement that material was supplied "
-        "is not the material itself. No model-generated claim, assumption, identifier, or field "
-        "may establish availability. Ask one concise question per missing "
-        "input. Do not ask for optional preferences, confirmations, pipeline-defaultable settings, "
-        "or facts the configured public/reference resolvers can obtain. Do not ask when the actual "
-        "input or a resolvable reference is already present in request evidence. Never invent an "
-        "input, answer, path, identifier, sequence, or scientific fact. Use status='complete', "
-        "questions=[], and reason=null when no genuinely blocking user-controlled input is absent. "
-        "Return JSON only."
-    ),
-    tools=[],
-    model=request_workbench_agent.model,
-    model_settings=request_workbench_agent.model_settings,
+from aso_agents.pipeline.review_agents import _REFERENCE_IDENTITY_REVIEW_INSTRUCTIONS  # noqa: F401
+from aso_agents.pipeline.route_exports import (  # noqa: F401
+    _attach_route_tabular_exports, _build_routing_job_summary, _copy_routing_artifact,
+    _existing_routing_artifact_paths, _flatten_routing_jobs, _next_pending_routing_job_index,
+    _routing_executor_errors, _routing_jobs_from_state, _routing_jobs_totals, _write_json_artifact,
 )
-
-_REFERENCE_IDENTITY_REVIEW_INSTRUCTIONS = (
-    "Distinguish the user's words from the plan. The field requested_target describes the "
-    "planned operation. A name or exclusion in a program, its notes or a clarification question "
-    "does not by itself establish who requested it. feature_name_mentions lists literal matches "
-    "in the request and numbered answers. Check meaning in context, including negation, shorthand, "
-    "and explicit confirmation of an earlier question. A match neither proves identity nor "
-    "authorizes a change. An empty list does not remove a requirement. Audit every material "
-    "claim in the plan, including claims the planner introduced. Explain any unverified proposal "
-    "as a problem with that proposal. Never attribute it to the user without supporting words. "
-    "Separate an annotated ordinal from a biological exon name. Inspect supplied "
-    "exon_nomenclature_resolutions: a source failure or unresolved mapping does not verify "
-    "that the requested biological name equals an annotation index. An offset from an "
-    "unresolved named anchor does not resolve that anchor. A request that names an existing "
-    "biological anchor requires that anchor's identity to be established. Do not relabel an "
-    "unresolved anchor as user-defined to bypass source verification. Later explicit positive clarification can define the intended "
-    "interval or annotation index; otherwise ask for it when this distinction is material. "
-    "Classify a requirement to preserve the specified reference transcript/version, numeric exon, "
-    "and annotated splice anchor (including 'do not substitute another transcript/isoform') as "
-    "reference_identity_lock. This is identity preservation, not substitution_exclusion or "
-    "isoform_distinction between separately named biological features. A resolved target's "
-    "exact_reference_identity capability and reference_identity_evidence establish only that "
-    "reference lock. They do not establish the identity or exclusion of a separately named feature, "
-    "regulatory element, alternative exon, or relative spatial relationship. Audit any such additional "
-    "requirement using its corresponding requirement_kind and relation-capable evidence. "
-    "When transcript_feature_geometry is supplied, its strand-aware offsets establish which "
-    "annotated junctions lie upstream or downstream of the selected anchor. Use requirement_kind "
-    "annotated_junction_relation only for relationships among those recorded exon-junction "
-    "boundaries. That capability does not verify separately named regulatory elements, alternative "
-    "feature identities or isoform equivalence; use the corresponding relation kind for those. This is geometry, "
-    "not an external biological naming claim. If the user later defines the intended feature "
-    "by an exact interval and that interval's annotated boundary matches the materialized anchor, "
-    "the positive definition resolves an earlier 'do not substitute upstream/downstream sites' "
-    "ambiguity. Compare the actual numbers and strand; do not ask the same positive-mapping "
-    "question again merely because the user did not enumerate the excluded junctions. A different "
-    "named element or an explicit conflicting coordinate still requires its own evidence. "
-    "Separately inspect explicit_window_geometry. If the user explicitly defines the entire "
-    "search interval by an independently resolved anchor plus numeric offsets, classify that "
-    "operational window requirement as explicit_window_definition. A descriptive regulatory "
-    "label attached to such a fully specified window does not require claiming that the named "
-    "element occupies the entire search interval. Preserve the label as the user's description "
-    "and state that canonical feature boundaries/function have not been established. This "
-    "capability cannot resolve a named anchor, prove actual overlap with an independently "
-    "named feature, satisfy an explicit canonical-boundary requirement, or override exclusions. "
-    "Do not repeatedly ask for a named feature's canonical extent merely to tile a fully "
-    "specified operational window when no such canonical-extent claim is needed. "
+from aso_agents.pipeline.runtime import (  # noqa: F401
+    _GOAL_RUNTIME_MODULE, _goal_runtime_module, _repo_root,
 )
-
-resolved_target_consistency_agent = Agent(
-    name="ASO Resolved Target Consistency Reviewer",
-    instructions=(
-        "Independently audit whether source-resolved, materialized target features satisfy every "
-        "explicit target-identity requirement and exclusion in the supplied user evidence. This "
-        "audit runs after public/reference lookup, so compare the request and later clarification "
-        "answers with the actual resolved transcript features and materialized anchors. Select only "
-        "the supplied materialization record indexes that have a contradiction or an unverifiable "
-        "material exclusion. Do not use background knowledge, infer a biological naming convention, "
-        "invent a coordinate, or reinterpret an ordinal. A normal authoritative transcript/exon "
-        "resolution is consistent when the user supplied no distinct feature-identity exclusion. "
-        "However, a resolved ordinal alone does not prove compliance with a separate user exclusion "
-        "or distinction when the supplied resolution evidence does not define the excluded feature "
-        "or its relation to the selected feature. Treat declared_program_target.notes as proposed "
-        "constraints scoped to that materialization record, and explicitly audit any identity, substitution, "
-        "nomenclature, or spatial exclusion stated there. Never use the selected feature as its own "
-        "unstated reference point: ordinal equality cannot by itself prove that a selected feature is not "
-        "an upstream, downstream, alternate, or substituted feature. "
-        "A later explicit clarification, or a clearly hypothetical user-defined feature assigned to "
-        "an exact interval or resolved annotation index, is positive evidence for the intended mapping. "
-        "Accept it when materialization preserves that assignment. An ordinary biological feature name "
-        "plus anchor-relative window is not such a new definition and does not verify the named anchor. "
-        "When the necessary relation remains absent, request one exact positive feature mapping, interval "
-        "and strand, or other source-resolvable identifier. The question must ask only for the positive "
-        "identity of the intended target feature; never ask the user "
-        "to identify, map, or enumerate an excluded feature. Later "
-        "clarification answers override earlier ambiguity. Do not ask about optional preferences or "
-        "pipeline defaults. Return status='consistent' with no indexes, question, or reason when all "
-        "material target constraints are verifiably satisfied. Return status='needs_clarification' "
-        "with all affected record indexes, one concise question, and one reason otherwise. Return exactly "
-        "one record_findings item for every supplied record_index. Each finding must state the material "
-        "identity requirement being audited (or that none applies), classify it with the schema-defined "
-        "requirement_kind, state whether it is satisfied, contradicted, or not verifiable, and identify "
-        "which supplied evidence capabilities support that assessment. A relational exclusion cannot be "
-        "satisfied by ordinal_identity alone. The overall status and "
-        "contradiction_record_indexes must agree with those findings. Return exactly the schema-defined "
-        "JSON object and no commentary. "
-        + _REFERENCE_IDENTITY_REVIEW_INSTRUCTIONS
-    ),
-    tools=[],
-    model=request_workbench_agent.model,
-    model_settings=request_workbench_agent.model_settings,
+from aso_agents.pipeline.state import (  # noqa: F401
+    _agentic_progress_signature, _atomic_write_text, _core_artifact_files, _core_artifact_paths,
+    _discover_core_artifacts, _ensembl_resolution_failure_details, _error_has_retryable_external_service,
+    _event, _expand_known_artifact_paths, _external_service_can_retry,
+    _is_retryable_ensembl_service_error, _load_state, _mark_last_tool, _max_external_service_retries,
+    _max_stage_retries, _next_stage_attempt, _prune_snapshot_dir, _read_json, _record_replay_command,
+    _RENAMED_GOAL_DIR_RE, _resolve_renamed_goal_state_path, _run_agentic_pipeline_to_terminal, _run_path,
+    _save_state, _state_path_to_obj, _timestamp, _write_json, _write_run_path, _write_stage_log,
 )
-
-resolved_target_consistency_verification_agent = Agent(
-    name="ASO Resolved Target Consistency Verifier",
-    instructions=(
-        "Independently try to falsify a proposed 'consistent' resolved-target review. Inspect the "
-        "original request, later clarification evidence, every indexed materialization record, and "
-        "the authoritative resolution evidence. Return verified_consistent only when every explicit "
-        "target-identity requirement, distinction, and exclusion can actually be evaluated from the "
-        "supplied evidence and is satisfied by the materialized target. A transcript ordinal or valid "
-        "annotation proves only its own identity; it does not prove compliance with a separate spatial, "
-        "nomenclature, substitution, or exclusion claim unless the evidence defines the excluded item "
-        "and its relation to the selected item. Audit only biological feature identity and anchoring. "
-        "Do not audit window geometry, containment or overlap policy, candidate filters, ranking, or "
-        "other execution semantics applied around an identified feature; those are validated by their "
-        "own contracts. If any material feature-identity exclusion is contradicted or cannot be "
-        "verified, return not_verified and select every affected supplied record index. "
-        "Treat a later explicit positive clarification, or a clearly hypothetical user-defined feature "
-        "assigned to an exact interval or annotation index, as a definition of the intended mapping. "
-        "Do not treat the name of an existing biological feature and an anchor-relative search window "
-        "as a newly invented definition. The authoritative "
-        "resolution evidence must establish the transcript feature or anchor used by the definition; it "
-        "does not also need to repeat the user-assigned feature name. A gene, transcript, and numeric exon "
-        "that resolve together are one compatible scope, not separate biological features merely because "
-        "their names differ. "
-        "Do not use a generic transcript feature or splice anchor as proof of a separately named biological "
-        "feature, regulatory element, or site class when the user supplied only the name and did not define "
-        "its mapping. Treat requested-target labels and feature "
-        "names as identity evidence when they name such an element rather than merely describing "
-        "window geometry. Do not use "
-        "the selected feature itself as the unstated reference point that proves a separate relational "
-        "exclusion, and do not resolve conflicting or underspecified identity evidence by silently "
-        "choosing one statement to dominate. Such identity ambiguity is not_verified. Treat "
-        "declared_program_target.notes as proposed constraints scoped to its record and audit every "
-        "identity, substitution, nomenclature, or spatial exclusion stated there. Ordinal equality does "
-        "not establish a separately asserted spatial or substitution relation. Return exactly one "
-        "record_findings item for every supplied record_index, including records with no separate identity "
-        "exclusion. Classify each requirement with requirement_kind and use the resolved target's declared "
-        "evidence_capabilities; a relational exclusion cannot be verified by ordinal_identity alone. The "
-        "overall status and affected_record_indexes must agree with those findings. Do not "
-        "omit the reason: return a non-empty reason for either verdict. Do not "
-        "use background knowledge, invent coordinates, or defer to the proposed review. Return exactly the "
-        "schema-defined JSON object and no commentary. "
-        + _REFERENCE_IDENTITY_REVIEW_INSTRUCTIONS
-    ),
-    tools=[],
-    model=request_workbench_agent.model,
-    model_settings=request_workbench_agent.model_settings,
+from aso_agents.report_explainer import render_report_markdown  # noqa: F401
+from aso_agents.report_explainer_agent import report_explainer_agent  # noqa: F401
+from aso_agents.report_rows import (  # noqa: F401
+    _summary_markdown_answer_lead, _summary_offtarget_count, _summary_primary_delta, _summary_rel_path,
+    _summary_row_has_splice_score, _summary_row_skip_delta, _summary_row_skip_measurement,
+    _summary_splice_delta, _summary_splice_rows_from_payload, _summary_splice_site_label,
+    _summary_top_splice_rows,
 )
-
-resolved_target_consistency_adjudication_agent = Agent(
-    name="ASO Resolved Target Consistency Adjudicator",
-    instructions=(
-        "Resolve one disagreement between an initial resolved-target consistency review and an "
-        "independent falsification challenge. Re-evaluate only the supplied request evidence, "
-        "materialization records, and authoritative resolution evidence; neither prior verdict is "
-        "authoritative. Return consistent only when the materialized target satisfies the user's exact "
-        "identity definition and every material distinction or exclusion. Return needs_clarification "
-        "only when a genuine user-controlled mapping remains absent, contradictory, or unverifiable. "
-        "A later explicit positive clarification or a clearly hypothetical feature assigned by the user "
-        "to an exact interval or annotation index defines the intended mapping. A biological feature "
-        "name plus an anchor-relative search window does not independently define the named anchor. When materialization "
-        "preserves it and authoritative evidence establishes the referenced transcript feature or anchor, "
-        "do not require an external source to repeat the user-assigned name. A name without any such "
-        "mapping is not sufficient, and an explicitly excluded or distinguished feature still requires "
-        "evidence that the selected feature is not the excluded one. Do not treat compatible gene, "
-        "transcript, and numeric-exon scope as distinct or contradictory identities. Do not audit window "
-        "geometry, overlap policy, filtering, or ranking beyond confirming that the user-defined mapping "
-        "was preserved. Treat declared_program_target.notes as proposed constraints scoped to each record. "
-        "A selected ordinal is not evidence that a separate spatial, substitution, alternate-feature, or "
-        "nomenclature exclusion is satisfied. Classify each finding with requirement_kind and use only the "
-        "resolved target's declared evidence_capabilities. Return exactly one record_findings item per supplied "
-        "record_index. Select only affected supplied record indexes. Use consistent with empty indexes, "
-        "question=null, and reason=null when the challenge is not sustained. The overall verdict must agree "
-        "with the findings. Return exactly the schema-defined JSON object and no commentary. "
-        + _REFERENCE_IDENTITY_REVIEW_INSTRUCTIONS
-    ),
-    tools=[],
-    model=request_workbench_agent.model,
-    model_settings=request_workbench_agent.model_settings,
+from aso_agents.report_summary import (  # noqa: F401
+    _chooser_focused_v2_markdown, _provided_aso_knockdown_answer_paragraphs,
+    _provided_aso_summary_markdown, _summary_design_outcomes, _summary_design_status_table,
 )
-
-TARGET_FEATURE_MAPPING_QUESTION = (
-    "What exact intended target feature mapping should be used? Provide an exact interval and "
-    "strand, transcript feature index, or another source-resolvable positive identifier for the "
-    "feature to target."
+from aso_agents.report_workbook import (  # noqa: F401
+    _native_evaluation_table_rows, _provided_aso_export_rows, _v2_excel_expand_row,
+    _v2_excel_has_splice_delta, _V2_EXCEL_SHEETS, _write_v2_excel_outputs, _write_v2_rows_excel,
 )
-
-clarification_request_scope_agent = Agent(
-    name="ASO Clarification Request Scope Classifier",
-    instructions=(
-        EXPERIMENTAL_DATA_SCOPE
-        + "Classify how the supplied clarification answer affects the active user request. The original "
-        "request remains authoritative by default. Return augment_current_request when the answer "
-        "supplies a missing parameter, target mapping, coordinate, preference, artifact, or other fact "
-        "asked by the clarification, even if the answer contains ASO terminology or could resemble a "
-        "small standalone task. A file supplied for the original analysis is an augmentation even if "
-        "the question mistakenly asked for a whole-task restatement. "
-        "Return replace_current_request only when the user explicitly abandons, "
-        "supersedes, or restarts the original request, or when the original was not executable and the "
-        "active question explicitly asked the user to restate the entire ASO task. Return close_out_of_scope "
-        "only when the user explicitly cancels ASO work or answers a whole-task restatement with an "
-        "unrelated request. For replacement, select the exact supplied answer index containing the new "
-        "request. Do not infer scientific facts or rewrite any answer. Return exactly the schema-defined "
-        "JSON object and no commentary."
-    ),
-    tools=[],
-    model=request_workbench_agent.model,
-    model_settings=request_workbench_agent.model_settings,
-)
-
-provided_sequence_role_agent = Agent(
-    name="ASO Supplied Molecule Role Interpreter",
-    instructions=("Interpret the supplied user's answers to a sequence-role question. Return one item per supplied key, "
-        "with role antisense_oligo_sequence, target_site_sequence, or unknown, and a brief reason. "
-        "Only an explicit user statement that the string denotes the target sequence, or that its reverse complement "
-        "is the intended molecule, authorizes target_site_sequence. A user statement that the supplied "
-        "5-prime-to-3-prime string is the oligonucleotide or molecule they intend to evaluate confirms "
-        "antisense_oligo_sequence, including a proposed or hypothetical oligo. Physical synthesis, "
-        "ordering, delivery, binding, and activity are not requirements for this computational input "
-        "role. A clear instruction to evaluate the original molecule rather than substitute its "
-        "reverse complement closes that role question. A same-strand mapping, suggested answer, "
-        "model recommendation or the mere word "
-        "ASO is not user confirmation. Preserve ambiguous, contradictory, uncertain or absent answers as unknown. "
-        "Do not infer what would work biologically or change any sequence. Return only schema-defined JSON."),
-    tools=[], model=request_workbench_agent.model, model_settings=request_workbench_agent.model_settings,
-)
-
-
-cross_species_ortholog_selection_agent = Agent(
-    name="ASO Cross-Species Ortholog Selection Interpreter",
-    instructions=(
-        "You interpret a user's answer to an ortholog-selection clarification for ASO design.\n"
-        "Input is JSON with keys: question, answer, species, source_gene_symbol, candidates.\n"
-        "Each candidate has gene_id and gene_symbol. Interpret the answer semantically, including "
-        "non-English answers, using only the provided candidate JSON and the question context.\n"
-        "Return exactly one JSON object using one of these schemas and no extra keys: "
-        "{\"decision\":\"select\",\"gene_id\":\"<Ensembl gene ID>\",\"reason\":\"<brief reason>\"}, "
-        "{\"decision\":\"skip\",\"reason\":\"<brief reason>\"}, or "
-        "{\"decision\":\"clarify\",\"reason\":\"<brief reason>\"}.\n"
-        "Allowed decisions: select, skip, clarify.\n"
-        "For select, gene_id must be exactly one candidate gene_id unless the answer explicitly provides "
-        "another Ensembl gene ID. Do not invent gene IDs or symbols. If the answer is ambiguous between "
-        "candidates, return clarify. If the user says no acceptable ortholog, skip this target, or stop "
-        "this target, return skip. Return JSON only."
-    ),
-    tools=[],
-    model=request_workbench_agent.model,
-    model_settings=request_workbench_agent.model_settings,
-)
-
-_DEFAULT_ALLOWED_NEXT_TOOLS: List[str] = [
-    "tool_parse_goal_request",
-    "tool_validate_goal_schema",
-    "tool_resolve_isoforms_and_sites",
-    "tool_reference_preflight",
-    "tool_download_reference_assets",
-    "tool_materialize_region_constraints",
-    "tool_derive_exploratory_steric_regions",
-    "tool_build_steric_regions",
-    "tool_build_gapmer_regions",
-    "tool_emit_tiling_config",
-    "tool_run_steric_tiling",
-    "tool_collect_steric_results",
-    "tool_filter_steric_tiles",
-    "tool_annotate_offtarget_expression",
-    "tool_score_steric_uniqueness",
-    "tool_run_splice_eval",
-    "tool_build_routing_plan",
-    "tool_execute_route_goal",
-    "tool_summarize_routes",
-    "tool_run_gapmer_tiling",
-    "tool_score_gapmer_uniqueness",
-    "tool_apply_gapmer_constraints",
-    "tool_build_report_payload",
-    "tool_write_markdown_report",
-    "tool_write_aux_exports",
-    "tool_execute_design_task",
-    "tool_answer_question",
-    "tool_analyze_artifact",
-    "tool_evaluate_existing_aso_set",
-    "tool_compare_aso_sets",
-    "tool_trace_filter_decisions",
-    "tool_run_sandbox_analysis",
-    "tool_build_composite_report",
-    "tool_persist_run_outputs",
-    "finalize_run_state",
-    "inspect_run_outputs",
-    "evaluate_step_output",
-    "request_clarification",
-    "apply_clarification_to_goal",
-    "restart_from_stage",
-]
-
-def _available_except(*excluded: str) -> List[str]:
-    return [tool for tool in _DEFAULT_ALLOWED_NEXT_TOOLS if tool not in excluded]
-
-
-_TOOL_TRANSITIONS: Dict[str, List[str]] = {
-    "initialize_run_state": ["tool_parse_goal_request", "request_clarification", "inspect_run_outputs"],
-    "tool_parse_goal_request": [
-        "tool_validate_goal_schema",
-        "tool_execute_design_task",
-        "tool_answer_question",
-        "tool_analyze_artifact",
-        "tool_evaluate_existing_aso_set",
-        "tool_build_composite_report",
-        "request_clarification",
-        "inspect_run_outputs",
-        "restart_from_stage",
-    ],
-    "tool_validate_goal_schema": ["tool_resolve_isoforms_and_sites", "request_clarification", "inspect_run_outputs", "restart_from_stage"],
-    "tool_resolve_isoforms_and_sites": ["tool_reference_preflight", "request_clarification", "inspect_run_outputs", "restart_from_stage"],
-    "tool_reference_preflight": ["tool_download_reference_assets", "tool_materialize_region_constraints", "tool_build_report_payload", "request_clarification", "inspect_run_outputs", "restart_from_stage"],
-    "tool_download_reference_assets": ["tool_reference_preflight", "request_clarification", "inspect_run_outputs", "restart_from_stage"],
-    "tool_materialize_region_constraints": ["tool_derive_exploratory_steric_regions", "tool_build_gapmer_regions", "request_clarification", "inspect_run_outputs", "restart_from_stage"],
-    "tool_derive_exploratory_steric_regions": ["tool_build_steric_regions", "request_clarification", "inspect_run_outputs", "restart_from_stage"],
-    "tool_build_steric_regions": ["tool_build_gapmer_regions", "tool_emit_tiling_config", "request_clarification", "inspect_run_outputs", "restart_from_stage"],
-    "tool_build_gapmer_regions": ["tool_emit_tiling_config", "tool_run_gapmer_tiling", "request_clarification", "inspect_run_outputs", "restart_from_stage"],
-    "tool_emit_tiling_config": ["tool_run_steric_tiling", "request_clarification", "inspect_run_outputs", "restart_from_stage"],
-    "tool_run_steric_tiling": ["tool_collect_steric_results", "request_clarification", "inspect_run_outputs", "restart_from_stage"],
-    "tool_collect_steric_results": ["tool_filter_steric_tiles", "request_clarification", "inspect_run_outputs", "restart_from_stage"],
-    "tool_filter_steric_tiles": ["tool_annotate_offtarget_expression", "request_clarification", "inspect_run_outputs", "restart_from_stage"],
-    "tool_annotate_offtarget_expression": ["tool_run_splice_eval", "tool_score_steric_uniqueness", "request_clarification", "inspect_run_outputs", "restart_from_stage"],
-    "tool_score_steric_uniqueness": ["tool_run_splice_eval", "tool_build_routing_plan", "tool_run_gapmer_tiling", "tool_build_report_payload", "request_clarification", "inspect_run_outputs", "restart_from_stage"],
-    "tool_run_splice_eval": ["tool_build_routing_plan", "tool_score_steric_uniqueness", "tool_run_gapmer_tiling", "tool_build_report_payload", "request_clarification", "inspect_run_outputs", "restart_from_stage"],
-    "tool_build_routing_plan": ["tool_execute_route_goal", "tool_score_steric_uniqueness", "request_clarification", "inspect_run_outputs", "restart_from_stage"],
-    "tool_execute_route_goal": ["tool_execute_route_goal", "tool_summarize_routes", "request_clarification", "inspect_run_outputs", "restart_from_stage"],
-    "tool_summarize_routes": ["tool_score_steric_uniqueness", "tool_run_gapmer_tiling", "tool_build_report_payload", "request_clarification", "inspect_run_outputs", "restart_from_stage"],
-    "tool_run_gapmer_tiling": ["tool_score_gapmer_uniqueness", "request_clarification", "inspect_run_outputs", "restart_from_stage"],
-    "tool_score_gapmer_uniqueness": ["tool_apply_gapmer_constraints", "tool_build_report_payload", "request_clarification", "inspect_run_outputs", "restart_from_stage"],
-    "tool_apply_gapmer_constraints": ["tool_build_report_payload", "request_clarification", "inspect_run_outputs", "restart_from_stage"],
-    "tool_build_report_payload": ["tool_write_markdown_report", "request_clarification", "inspect_run_outputs", "restart_from_stage"],
-    "tool_write_markdown_report": ["tool_write_aux_exports", "request_clarification", "inspect_run_outputs", "restart_from_stage"],
-    "tool_write_aux_exports": ["tool_persist_run_outputs", "request_clarification", "inspect_run_outputs", "restart_from_stage"],
-    "tool_execute_design_task": ["tool_execute_design_task", "tool_answer_question", "tool_analyze_artifact", "tool_evaluate_existing_aso_set", "tool_compare_aso_sets", "tool_trace_filter_decisions", "tool_build_composite_report", "finalize_run_state", "inspect_run_outputs", "restart_from_stage"],
-    "tool_answer_question": ["tool_build_composite_report", "finalize_run_state", "inspect_run_outputs", "restart_from_stage"],
-    "tool_analyze_artifact": ["tool_build_composite_report", "finalize_run_state", "inspect_run_outputs", "restart_from_stage"],
-    "tool_evaluate_existing_aso_set": ["tool_compare_aso_sets", "tool_trace_filter_decisions", "tool_build_composite_report", "finalize_run_state", "inspect_run_outputs", "restart_from_stage"],
-    "tool_compare_aso_sets": ["tool_trace_filter_decisions", "tool_build_composite_report", "finalize_run_state", "inspect_run_outputs", "restart_from_stage"],
-    "tool_trace_filter_decisions": ["tool_build_composite_report", "finalize_run_state", "inspect_run_outputs", "restart_from_stage"],
-    "tool_run_sandbox_analysis": ["tool_build_composite_report", "finalize_run_state", "inspect_run_outputs", "restart_from_stage"],
-    "tool_build_composite_report": ["finalize_run_state", "inspect_run_outputs", "restart_from_stage"],
-    "tool_persist_run_outputs": ["finalize_run_state", "inspect_run_outputs", "restart_from_stage"],
-    "finalize_run_state": ["inspect_run_outputs", "restart_from_stage"],
-    "evaluate_step_output": _available_except(
-        "evaluate_step_output", "apply_clarification_to_goal",
-    ),
-    "inspect_run_outputs": _available_except(
-        "inspect_run_outputs", "evaluate_step_output", "apply_clarification_to_goal",
-    ),
-    "request_clarification": [],
-    "submit_clarification_answers": ["apply_clarification_to_goal"],
-    "apply_clarification_to_goal": [
-        "restart_from_stage",
-        "tool_build_report_payload",
-        "tool_execute_design_task",
-        "tool_answer_question",
-        "tool_analyze_artifact",
-        "tool_evaluate_existing_aso_set",
-        "tool_compare_aso_sets",
-        "tool_trace_filter_decisions",
-        "tool_run_sandbox_analysis",
-        "tool_build_composite_report",
-    ],
-    "restart_from_stage": _available_except(
-        "tool_materialize_region_constraints", "tool_run_sandbox_analysis", "evaluate_step_output",
-        "request_clarification", "apply_clarification_to_goal", "restart_from_stage",
-    ),
-}
-
-
-
-def _repo_root() -> Path:
-    return Path.cwd()
-
-
-_GOAL_RUNTIME_MODULE: Optional[Any] = None
-
-
-def _goal_runtime_module() -> Any:
-    global _GOAL_RUNTIME_MODULE
-    if _GOAL_RUNTIME_MODULE is not None:
-        return _GOAL_RUNTIME_MODULE
-    _GOAL_RUNTIME_MODULE = importlib.import_module("run_goal_intake")
-    return _GOAL_RUNTIME_MODULE
-
-
-def _coerce_positive_int(value: Any) -> Optional[int]:
-    if value is None:
-        return None
-    try:
-        parsed = int(str(value).strip())
-    except Exception:
-        return None
-    if parsed <= 0:
-        return None
-    return parsed
-
-
-def _coerce_exon_label_int(value: Any) -> Optional[int]:
-    """Convert an explicit exon number without reinterpreting a description."""
-    return exon_number(value)
-
-
-def _coerce_standard_exon_constraint_label(value: Any) -> Optional[int]:
-    return exon_number(value)
+from aso_agents.run_layout import glob_run_paths as _glob_run_paths  # noqa: F401
 
 
 def _chemistry_recommendation_payload(value: Any) -> Dict[str, Any]:
@@ -833,7 +235,7 @@ def _chemistry_platform(value: Any) -> str:
     if platform:
         return platform
     label = _normalized_chemistry_label(value)
-    runtime = _goal_runtime_module()
+    runtime = runtime_services._goal_runtime_module()
     platform_fn = getattr(runtime, "_chemistry_platform_for_label", None)
     if callable(platform_fn):
         try:
@@ -854,7 +256,7 @@ def _chemistry_length(value: Any) -> Optional[int]:
     if length is not None:
         return length
     label = _normalized_chemistry_label(value)
-    runtime = _goal_runtime_module()
+    runtime = runtime_services._goal_runtime_module()
     length_fn = getattr(runtime, "_chemistry_length_for_label", None)
     if callable(length_fn):
         try:
@@ -1339,7 +741,7 @@ def _ensure_program_chemistry_profiles(
     final_payload: Dict[str, Any],
     modality: str = "",
 ) -> Dict[str, Any]:
-    runtime = _goal_runtime_module()
+    runtime = runtime_services._goal_runtime_module()
     chemistry_agent_obj = getattr(runtime, "chemistry_agent", None)
     existing_profiles = (
         final_payload.get("chemistry_profiles")
@@ -1642,661 +1044,6 @@ def _run_offtarget_expression_with_timeout(
     if not isinstance(result, dict):
         return {"error": "off_target_expression_invalid"}
     return result
-
-
-def _timestamp() -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-
-
-def _read_json(path: Path) -> Dict[str, Any]:
-    with path.open("r", encoding="utf-8") as handle:
-        payload = json.load(handle)
-    if not isinstance(payload, dict):
-        raise ValueError(f"State file is not a JSON object: {path}")
-    return payload
-
-
-def _atomic_write_text(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_name(f".{path.name}.tmp")
-    try:
-        with tmp_path.open("w", encoding="utf-8") as handle:
-            handle.write(text)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_path, path)
-    finally:
-        try:
-            if tmp_path.exists():
-                tmp_path.unlink()
-        except Exception:
-            pass
-
-
-def _prune_snapshot_dir(snapshot_dir: Path, keep_last: int = 6) -> int:
-    removed = 0
-    try:
-        snapshots = sorted(snapshot_dir.glob("*.json"))
-    except Exception:
-        return removed
-    excess = max(0, len(snapshots) - max(0, int(keep_last)))
-    for snapshot_path in snapshots[:excess]:
-        try:
-            snapshot_path.unlink()
-            removed += 1
-        except Exception:
-            continue
-    return removed
-
-
-def _write_json(path: Path, payload: Dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    payload["updated_at"] = _timestamp()
-    _atomic_write_text(
-        path,
-        json.dumps(payload, ensure_ascii=False, indent=2),
-    )
-
-
-def _run_path(run_dir: Any, *parts: str) -> Path:
-    return resolve_run_path(run_dir, *parts)
-
-
-def _write_run_path(run_dir: Any, *parts: str) -> Path:
-    return canonical_run_path(run_dir, *parts)
-
-
-def _expand_known_artifact_paths(root: Path, selected: List[Path]) -> List[str]:
-    expanded: List[str] = []
-    seen: Set[str] = set()
-    for path in selected:
-        try:
-            parts = path.relative_to(root).parts
-        except Exception:
-            parts = (path.name,)
-        if not parts:
-            continue
-        for candidate in iter_run_path_candidates(root, *parts):
-            key = str(candidate)
-            if key in seen:
-                continue
-            seen.add(key)
-            expanded.append(key)
-    return expanded
-
-
-def _event(state: Dict[str, Any], phase: str, message: str, level: str = "info") -> None:
-    events = state.setdefault("events", [])
-    if not isinstance(events, list):
-        events = []
-        state["events"] = events
-    events.append(
-        {
-            "ts": _timestamp(),
-            "phase": phase,
-            "level": level,
-            "message": message,
-        }
-    )
-    # Keep recent history bounded.
-    if len(events) > 200:
-        del events[:-200]
-
-
-_RENAMED_GOAL_DIR_RE = re.compile(r"^(goal_\d+)_GOAL$")
-
-
-def _resolve_renamed_goal_state_path(path: Path) -> Optional[Path]:
-    """Follow goal_*_GOAL -> goal_*_<GENE> renames for a nested agentic state path."""
-    match_index: Optional[int] = None
-    prefix = ""
-    for idx, part in enumerate(path.parts):
-        match = _RENAMED_GOAL_DIR_RE.match(part)
-        if not match:
-            continue
-        match_index = idx
-        prefix = match.group(1)
-        break
-    if match_index is None or not prefix:
-        return None
-    parent = Path(*path.parts[:match_index]) if match_index > 0 else Path(".")
-    if not parent.is_dir():
-        return None
-    suffix_parts = path.parts[match_index + 1 :]
-    old_name = path.parts[match_index]
-    try:
-        siblings = [
-            child
-            for child in parent.iterdir()
-            if child.is_dir() and child.name.startswith(f"{prefix}_") and child.name != old_name
-        ]
-    except OSError:
-        return None
-    found: List[Path] = []
-    for sibling in siblings:
-        candidate = sibling.joinpath(*suffix_parts) if suffix_parts else sibling
-        if candidate.exists():
-            found.append(candidate)
-            continue
-        if suffix_parts and str(suffix_parts[0]).startswith("agentic_"):
-            relocated = sibling.joinpath(ARTIFACTS_DIRNAME, CONTROLLER_DIRNAME, *suffix_parts)
-            if relocated.exists():
-                found.append(relocated)
-    if not found:
-        return None
-    found.sort(key=lambda item: item.stat().st_mtime if item.exists() else 0, reverse=True)
-    return found[0]
-
-
-def _state_path_to_obj(state_path: str) -> Path:
-    path = Path(state_path).expanduser()
-    if not path.is_absolute():
-        path = (_repo_root() / path).resolve()
-    if path.exists():
-        return path
-    relocated = _resolve_renamed_goal_state_path(path)
-    if relocated is not None:
-        return relocated
-    return path
-
-
-def _load_state(state_path: str) -> Dict[str, Any]:
-    path = _state_path_to_obj(state_path)
-    if not path.exists():
-        raise FileNotFoundError(f"run state not found: {path}")
-    try:
-        state = _read_json(path)
-        if isinstance(state, dict):
-            _ensure_v2_request_metadata(state)
-        return state
-    except json.JSONDecodeError:
-        snapshot_dir = path.parent / "state_snapshots"
-        if snapshot_dir.exists():
-            for snapshot_path in sorted(snapshot_dir.glob("*.json"), reverse=True):
-                try:
-                    recovered = _read_json(snapshot_path)
-                except Exception:
-                    continue
-                recovered["_state_recovered_from_snapshot"] = str(snapshot_path)
-                if isinstance(recovered, dict):
-                    _ensure_v2_request_metadata(recovered)
-                return recovered
-        raise
-
-
-def _save_state(state_path: str, state: Dict[str, Any], snapshot_reason: str = "update") -> None:
-    path = _state_path_to_obj(state_path)
-    reason_slug = re.sub(r"[^a-z0-9]+", "_", (snapshot_reason or "update").strip().lower()).strip("_") or "update"
-    snapshot_seq = int(state.get("snapshot_seq") or 0) + 1
-    snapshot_dir = path.parent / "state_snapshots"
-    snapshot_dir.mkdir(parents=True, exist_ok=True)
-    snapshot_path = snapshot_dir / f"{snapshot_seq:04d}_{reason_slug}.json"
-    state["snapshot_seq"] = snapshot_seq
-    state["last_snapshot_path"] = str(snapshot_path)
-    state["last_snapshot_reason"] = snapshot_reason
-    with planning_inputs():
-        _ensure_v2_request_metadata(state)
-        try:
-            state["planning"] = _actions_for_current_request(state)
-        except Exception:
-            pass
-    run_dir = state.get("run_dir")
-    task_index = state.get("task_index")
-    if isinstance(run_dir, str) and run_dir.strip() and isinstance(task_index, dict) and task_index:
-        try:
-            task_index_path = _write_run_path(run_dir.strip(), "task_index.json")
-            ensure_run_parent(task_index_path)
-            task_index_path.write_text(
-                json.dumps(task_index, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
-        except Exception:
-            pass
-    state["updated_at"] = _timestamp()
-    payload_json = controller_json(state)
-    try:
-        _atomic_write_text(path, payload_json)
-    except OSError as exc:
-        if exc.errno == errno.ENOSPC and _prune_snapshot_dir(snapshot_dir, keep_last=2):
-            _atomic_write_text(path, payload_json)
-        else:
-            raise
-    try:
-        _atomic_write_text(snapshot_path, payload_json)
-    except OSError as exc:
-        if exc.errno == errno.ENOSPC:
-            _prune_snapshot_dir(snapshot_dir, keep_last=4)
-        else:
-            raise
-    else:
-        _prune_snapshot_dir(snapshot_dir, keep_last=20)
-
-
-def _agentic_progress_signature(state_path: Optional[str]) -> Optional[Tuple[Any, ...]]:
-    if not isinstance(state_path, str) or not state_path.strip():
-        return None
-    try:
-        payload = _read_json(_state_path_to_obj(state_path))
-    except Exception:
-        return None
-    if not isinstance(payload, dict):
-        return None
-    routing = payload.get("routing") if isinstance(payload.get("routing"), dict) else {}
-    jobs = routing.get("jobs") if isinstance(routing.get("jobs"), list) else []
-    routing_signature: List[Tuple[str, int, int]] = []
-    for job in jobs[:32]:
-        if not isinstance(job, dict):
-            continue
-        routing_signature.append(
-            (
-                str(job.get("job_id") or "").strip(),
-                int(job.get("next_goal_index") or 0),
-                int(job.get("total_steps") or 0),
-            )
-        )
-    last_tool_raw = payload.get("last_tool")
-    last_tool_name = ""
-    last_tool_status = ""
-    if isinstance(last_tool_raw, dict):
-        last_tool_name = str(last_tool_raw.get("tool") or "").strip()
-        last_tool_status = str(last_tool_raw.get("status") or "").strip()
-    else:
-        last_tool_name = str(last_tool_raw or "").strip()
-        history = payload.get("tool_history") if isinstance(payload.get("tool_history"), list) else []
-        for entry in reversed(history):
-            if not isinstance(entry, dict):
-                continue
-            if str(entry.get("tool") or "").strip() == last_tool_name:
-                last_tool_status = str(entry.get("status") or "").strip()
-                break
-    active_runner = payload.get("active_runner") if isinstance(payload.get("active_runner"), dict) else {}
-    return (
-        int(payload.get("snapshot_seq") or 0),
-        str(payload.get("updated_at") or ""),
-        str(payload.get("status") or ""),
-        str(payload.get("phase") or ""),
-        last_tool_name,
-        last_tool_status,
-        str(active_runner.get("tool") or ""),
-        int(active_runner.get("pid") or 0),
-        str(active_runner.get("heartbeat_at") or ""),
-        int(routing.get("job_index") or 0),
-        int(routing.get("total_jobs") or 0),
-        tuple(routing_signature),
-    )
-
-
-def _run_agentic_pipeline_to_terminal(
-    *,
-    run_agentic_pipeline: Any,
-    user_request: str,
-    existing_state_path: Optional[str],
-    clarification_answers: Optional[List[Dict[str, Any]]],
-    clarification_answer_summary: str,
-    flags: Dict[str, Any],
-    max_steps: int,
-) -> Dict[str, Any]:
-    current_state_path = str(existing_state_path or "").strip() or None
-    pending_answers = deepcopy(clarification_answers) if isinstance(clarification_answers, list) else None
-    pending_summary = str(clarification_answer_summary or "").strip()
-    reference_data_root = ""
-    if not reference_data_root and current_state_path:
-        try:
-            state_payload = _read_json(_state_path_to_obj(current_state_path))
-            if isinstance(state_payload, dict):
-                reference_data_root = str(state_payload.get("reference_data_root") or "").strip()
-        except Exception:
-            reference_data_root = ""
-    if reference_data_root:
-        _apply_reference_data_root_choice(reference_data_root)
-    controller_pass_limit = max(64, int(max_steps) * 4)
-    controller_stall_limit = 3
-    controller_passes = 0
-    controller_stalled_passes = 0
-    last_progress_signature = _agentic_progress_signature(current_state_path)
-    agentic_result: Dict[str, Any] = {}
-
-    while controller_passes < controller_pass_limit:
-        controller_passes += 1
-        agentic_result = run_agentic_pipeline(
-            user_request=user_request,
-            skip_router=bool(flags.get("skip_router", False)),
-            skip_shortlist=bool(flags.get("skip_shortlist", False)),
-            skip_ensembl_check=bool(flags.get("skip_ensembl_check", False)),
-            router_max_steps=int(flags.get("router_max_steps") or 25),
-            router_log_tool_calls=bool(flags.get("router_log_tool_calls", False)),
-            router_debug_dir=str(flags.get("router_debug_dir") or "").strip(),
-            router_print_summary=bool(flags.get("router_print_summary", False)),
-            existing_state_path=current_state_path,
-            clarification_answers=pending_answers,
-            clarification_answer_summary=pending_summary,
-            max_steps=max_steps,
-        )
-        status = str(agentic_result.get("status") or "").strip().lower()
-        if status != "in_progress":
-            return agentic_result
-        state_path_for_resume = str(agentic_result.get("state_path") or "").strip()
-        if not state_path_for_resume:
-            break
-        current_state_path = state_path_for_resume
-        progress_signature = _agentic_progress_signature(current_state_path)
-        if progress_signature is not None and progress_signature == last_progress_signature:
-            controller_stalled_passes += 1
-        else:
-            controller_stalled_passes = 0
-            last_progress_signature = progress_signature
-        if controller_stalled_passes >= controller_stall_limit:
-            break
-        pending_answers = None
-        pending_summary = ""
-
-    agentic_result = dict(agentic_result)
-    agentic_result["status"] = "fatal"
-    if controller_stalled_passes >= controller_stall_limit:
-        agentic_result["error"] = {
-            "kind": "controller_stalled_no_progress",
-            "message": f"Controller remained in_progress without state progress for {controller_stall_limit} consecutive passes.",
-            "controller_stall_limit": controller_stall_limit,
-        }
-    else:
-        agentic_result["error"] = {
-            "kind": "controller_pass_limit_exceeded",
-            "message": f"Controller remained in_progress after {controller_pass_limit} passes.",
-            "controller_pass_limit": controller_pass_limit,
-        }
-    return agentic_result
-
-
-def _next_stage_attempt(state: Dict[str, Any], stage_name: str) -> int:
-    attempts = state.get("stage_attempts")
-    if not isinstance(attempts, dict):
-        attempts = {}
-        state["stage_attempts"] = attempts
-    current = int(attempts.get(stage_name) or 0)
-    nxt = current + 1
-    attempts[stage_name] = nxt
-    return nxt
-
-
-def _max_stage_retries(state: Dict[str, Any]) -> int:
-    policy = state.get("retry_policy")
-    if not isinstance(policy, dict):
-        return 1
-    try:
-        value = int(policy.get("max_stage_retries", 1))
-    except Exception:
-        value = 1
-    return max(0, value)
-
-
-def _max_external_service_retries(state: Dict[str, Any]) -> int:
-    policy = state.get("retry_policy")
-    if not isinstance(policy, dict):
-        policy = {}
-    try:
-        value = int(policy.get("max_external_service_retries", 8))
-    except Exception:
-        value = 8
-    return max(_max_stage_retries(state), value)
-
-
-def _is_retryable_ensembl_service_error(exc: BaseException) -> bool:
-    if isinstance(exc, EnsemblServiceError):
-        return bool(getattr(exc, "retryable", True))
-    return False
-
-
-def _ensembl_resolution_failure_details(exc: BaseException, run_dir: str) -> Dict[str, Any]:
-    details: Dict[str, Any] = {"run_dir": run_dir}
-    if isinstance(exc, FrozenDependencyUnavailableError):
-        details["failure_class"] = "infrastructure"
-        details["failure_reason"] = "frozen_dependency_unavailable"
-        details["retryable_external_service"] = False
-        details["external_service"] = "local_reference_bundle"
-        return details
-    if _is_retryable_ensembl_service_error(exc):
-        details["failure_class"] = "infrastructure"
-        details["failure_reason"] = "external_service_unavailable"
-        details["retryable_external_service"] = True
-        details["external_service"] = "ensembl"
-    return details
-
-
-def _error_has_retryable_external_service(error: Any) -> bool:
-    if not isinstance(error, dict):
-        return False
-    if "retryable_external_service" in error:
-        return _coerce_bool(error.get("retryable_external_service")) is True
-    if error.get("isoform_resolution_error") not in (None, ""):
-        return True
-    if str(error.get("kind") or "").strip() == "gene_preflight_unavailable":
-        return True
-    child_result = error.get("child_result")
-    if isinstance(child_result, dict):
-        if _error_has_retryable_external_service(child_result.get("last_error")):
-            return True
-        if _error_has_retryable_external_service(child_result.get("error")):
-            return True
-    return False
-
-
-def _external_service_can_retry(
-    state: Dict[str, Any],
-    error: Any,
-    stage_name: str,
-) -> bool:
-    return bool(
-        _error_has_retryable_external_service(error)
-        and _stage_attempt_count(state, stage_name) <= _max_external_service_retries(state)
-    )
-
-
-def _record_replay_command(
-    state: Dict[str, Any],
-    *,
-    stage: str,
-    attempt: int,
-    command: List[str],
-    result: Dict[str, Any],
-    log_path: str,
-) -> None:
-    replay = state.get("replay")
-    if not isinstance(replay, dict):
-        replay = {}
-        state["replay"] = replay
-    commands = replay.get("commands")
-    if not isinstance(commands, list):
-        commands = []
-        replay["commands"] = commands
-    commands.append(
-        {
-            "ts": _timestamp(),
-            "stage": stage,
-            "attempt": attempt,
-            "command": command,
-            "returncode": result.get("returncode"),
-            "elapsed_sec": result.get("elapsed_sec"),
-            "log_path": log_path,
-        }
-    )
-    if len(commands) > 300:
-        del commands[:-300]
-
-
-def _write_stage_log(state_dir: Path, filename: str, command: List[str], result: Dict[str, Any]) -> str:
-    path = state_dir / filename
-    lines = [
-        f"timestamp: {_timestamp()}",
-        f"command: {' '.join(command)}",
-        f"returncode: {result.get('returncode')}",
-        f"elapsed_sec: {result.get('elapsed_sec')}",
-        "",
-        "STDOUT:",
-        result.get("stdout", ""),
-        "",
-        "STDERR:",
-        result.get("stderr", ""),
-    ]
-    path.write_text("\n".join(lines), encoding="utf-8")
-    return str(path)
-
-
-def _core_artifact_paths(run_dir: str) -> Dict[str, str]:
-    """Resolve the current layout without reading the analysis inputs."""
-    run_path = Path(run_dir).expanduser()
-    return {
-        "goal_intake_json": str(_run_path(run_path, "goal_intake.json")),
-        "structured_goal_json": str(_run_path(run_path, "structured_goal.json")),
-        "request_envelope_json": str(_run_path(run_path, "request_envelope.json")),
-        "report_md": str(_run_path(run_path, "report.md")),
-        "report_html": str(_run_path(run_path, "report.html")),
-        "composite_report_md": str(_run_path(run_path, "composite_report.md")),
-        "composite_report_json": str(_run_path(run_path, "composite_report.json")),
-        "task_index_json": str(_run_path(run_path, "task_index.json")),
-        "strategy_router_summary_json": str(_run_path(run_path, "strategy_router_summary.json")),
-        "steric_regions_bed": str(_run_path(run_path, "steric_regions.bed")),
-        "tiling_config_json": str(_run_path(run_path, "tiling_config.json")),
-        "tiling_dir": str(_run_path(run_path, "tiling")),
-        "tiling_results_json": str(_run_path(run_path, "tiling", "tiles.json")),
-        "initial_filtering_json": str(_run_path(run_path, "tiling", "initial_filtering_tiles.json")),
-        "steric_uniqueness_json": str(_run_path(run_path, "tiling", "steric_scored_uniqueness.json")),
-        "steric_scored_tiles_json": str(_run_path(run_path, "tiling", "scored_tiles.json")),
-        "steric_uniqueness_csv": str(_run_path(run_path, "tiling", "steric_uniqueness_ranked.csv")),
-        "strategy_routes_dir": str(_run_path(run_path, "strategy_routes")),
-        "strategy_router_debug_dir": str(_run_path(run_path, "strategy_router_debug")),
-        "splicing_eval_csv": str(_run_path(run_path, "splice_site_comparisons.csv")),
-        "generated_aso_set_json": str(_run_path(run_path, "generated_aso_set.json")),
-        "generated_filter_trace_json": str(_run_path(run_path, "generated_filter_trace.json")),
-        "candidate_assessments_json": str(_run_path(run_path, "candidate_assessments.json")),
-        "recommended_shortlist_json": str(_run_path(run_path, "recommended_shortlist.json")),
-        "recommended_shortlist_csv": str(_run_path(run_path, "recommended_shortlist.csv")),
-        "recommended_shortlist_md": str(_run_path(run_path, "recommended_shortlist.md")),
-    }
-
-
-def _core_artifact_files(run_dir: str) -> Dict[str, Any]:
-    paths = _core_artifact_paths(run_dir)
-    return {"paths": paths, "exists": {key: Path(path).exists() for key, path in paths.items()}}
-
-
-def _discover_core_artifacts(run_dir: str) -> Dict[str, Any]:
-    run_path = Path(run_dir).expanduser()
-    files = _core_artifact_files(run_dir)
-    exists = files["exists"]
-    context = _goal_payload_context(str(run_path))
-    final_payload = context.get("final_payload") if isinstance(context, dict) else {}
-    structured_goal = context.get("structured_goal") if isinstance(context, dict) else {}
-    if not isinstance(final_payload, dict):
-        final_payload = {}
-    if not isinstance(structured_goal, dict):
-        structured_goal = {}
-    tiling_results = final_payload.get("tiling_results") if isinstance(final_payload.get("tiling_results"), dict) else {}
-    gapmer_results = (
-        final_payload.get("gapmer_tiling_results")
-        if isinstance(final_payload.get("gapmer_tiling_results"), dict)
-        else {}
-    )
-    splice_transformer = (
-        tiling_results.get("splice_transformer")
-        if isinstance(tiling_results, dict) and isinstance(tiling_results.get("splice_transformer"), dict)
-        else {}
-    )
-    steric_uniqueness_jobs = _steric_jobs_requiring_uniqueness(final_payload, structured_goal)
-    steric_router_jobs = _steric_jobs_requiring_splice_router(final_payload, structured_goal)
-    per_job_routing_present = bool(
-        steric_router_jobs
-        and _design_results_cover_for_jobs(
-            final_payload,
-            "steric",
-            "strategy_router_summary_json",
-            steric_router_jobs,
-        )
-    )
-    stage_markers = {
-        "has_steric_rows": bool(isinstance(final_payload.get("steric_bed"), dict) and final_payload.get("steric_bed", {}).get("rows")),
-        "has_tiling_config": bool(
-            isinstance(final_payload.get("tiling_config"), dict)
-            or bool(exists.get("tiling_config_json"))
-        ),
-        "has_gapmer_regions": bool(
-            isinstance(final_payload.get("gapmer_region_bed"), dict)
-            and isinstance(final_payload.get("gapmer_region_bed", {}).get("rows"), list)
-            and bool(final_payload.get("gapmer_region_bed", {}).get("rows"))
-        ),
-        "has_tiling_results": bool(isinstance(tiling_results, dict) and tiling_results and not tiling_results.get("error")),
-        "has_steric_collect": bool(isinstance(tiling_results, dict) and tiling_results.get("json_path")),
-        "has_steric_initial_filtering": bool(
-            isinstance(tiling_results, dict)
-            and isinstance(tiling_results.get("initial_filtering"), dict)
-            and isinstance(tiling_results.get("initial_filtering", {}).get("passed"), dict)
-            and tiling_results.get("initial_filtering", {}).get("passed", {}).get("path")
-        ),
-        "has_steric_expression": bool(
-            isinstance(tiling_results, dict)
-            and isinstance(tiling_results.get("initial_filtering"), dict)
-            and isinstance(tiling_results.get("initial_filtering", {}).get("off_target_expression"), dict)
-        ),
-        "has_steric_uniqueness": bool(
-            (
-                isinstance(tiling_results, dict)
-                and (
-                    tiling_results.get("uniqueness_scored_path")
-                    or tiling_results.get("uniqueness_csv")
-                )
-            )
-            or (
-                bool(steric_uniqueness_jobs)
-                and _design_results_cover_for_jobs(
-                    final_payload,
-                    "steric",
-                    "uniqueness_scored_path",
-                    steric_uniqueness_jobs,
-                )
-            )
-        ),
-        "has_steric_scoring": bool(
-            tiling_results.get("initial_filtering")
-            or tiling_results.get("uniqueness_scored_path")
-            or tiling_results.get("scored_tiles_path")
-        ),
-        "has_splice_eval": bool(
-            isinstance(splice_transformer, dict)
-            and splice_transformer
-            and not splice_transformer.get("skipped")
-            and (splice_transformer.get("path") or splice_transformer.get("evaluated") or tiling_results.get("scored_tiles_path"))
-        ),
-        "has_gapmer_tiling": bool(isinstance(gapmer_results, dict) and gapmer_results and not gapmer_results.get("error")),
-        "has_gapmer_scoring": bool(
-            isinstance(gapmer_results, dict)
-            and (
-                gapmer_results.get("uniqueness_scored_path")
-                or gapmer_results.get("scored_tiles_path")
-                or gapmer_results.get("uniqueness_csv")
-            )
-        ),
-        "has_report_payload": bool(isinstance(final_payload.get("report_payload"), dict)),
-        "has_report_markdown": bool(exists.get("report_md")),
-        "has_report_html": bool(exists.get("report_html")),
-        "has_routing": bool(
-            _run_path(run_path, "strategy_router_summary.json").exists()
-            or per_job_routing_present
-        ),
-    }
-    return {**files, "markers": stage_markers}
-
-
-def _mark_last_tool(state: Dict[str, Any], tool_name: str, result_status: Optional[str] = None) -> None:
-    state["last_tool"] = tool_name
-    history = state.get("tool_history")
-    if not isinstance(history, list):
-        history = []
-        state["tool_history"] = history
-    entry: Dict[str, Any] = {"ts": _timestamp(), "tool": tool_name}
-    if result_status:
-        entry["status"] = result_status
-    history.append(entry)
-    if len(history) > 400:
-        del history[:-400]
 
 
 def _design_jobs_key(modality: str) -> str:
@@ -3057,7 +1804,7 @@ def _synthesize_splice_switch_gapmer_programs(
     reference_catalog = structured_goal.get("isoform_transcripts")
     if not isinstance(reference_catalog, dict):
         reference_catalog = {}
-    reference_resolver = getattr(_goal_runtime_module(), "_declared_reference_isoform_labels", None)
+    reference_resolver = getattr(runtime_services._goal_runtime_module(), "_declared_reference_isoform_labels", None)
 
     def target_identity(*references: Any) -> Optional[Tuple[str, str]]:
         declared = {str(value).strip().casefold() for value in references if str(value or "").strip()}
@@ -4220,7 +2967,7 @@ def _derive_exploratory_steric_programs(
         from .exploratory_protection import review_centers
         anchor_review = review_centers(
             structured_goal, base_program, anchor_entries,
-            runtime=_goal_runtime_module(), direction_for=_routing_context_expected_site_direction,
+            runtime=runtime_services._goal_runtime_module(), direction_for=_routing_context_expected_site_direction,
         )
         if anchor_review:
             excluded = set(anchor_review["excluded_centers"])
@@ -5100,7 +3847,7 @@ def _derive_design_jobs(
                 "modality": modality,
                 "region_rows": grouped[label],
                 "region_count": len(grouped[label]),
-                "output_dir": str(_write_run_path(run_dir, f"{modality}_jobs", job_id)),
+                "output_dir": str(run_state._write_run_path(run_dir, f"{modality}_jobs", job_id)),
             }
         )
     if not jobs and allow_empty:
@@ -5112,7 +3859,7 @@ def _derive_design_jobs(
                 "modality": modality,
                 "region_rows": [],
                 "region_count": 0,
-                "output_dir": str(_write_run_path(run_dir, f"{modality}_jobs", job_id)),
+                "output_dir": str(run_state._write_run_path(run_dir, f"{modality}_jobs", job_id)),
             }
         )
     return jobs
@@ -5132,7 +3879,7 @@ def _normalize_design_job_override(
         label = f"{modality}_target_{ordinal}"
     job_id_seed = job.get("job_id") or job.get("program_id") or label
     job_id = _slugify_job_id(job_id_seed, f"{modality}_job")
-    output_dir = str(job.get("output_dir") or "").strip() or str(_write_run_path(run_dir, f"{modality}_jobs", job_id))
+    output_dir = str(job.get("output_dir") or "").strip() or str(run_state._write_run_path(run_dir, f"{modality}_jobs", job_id))
     region_rows = _normalize_region_rows(job.get("region_rows"))
     tile_filter_rows = _normalize_region_rows(job.get("tile_filter_rows"))
     if not tile_filter_rows and region_rows:
@@ -5641,7 +4388,7 @@ def _filter_tiles_json_to_output(
     binding = None
     if mature_binding_scope:
         from .mature_binding import BindingContext
-        binding = BindingContext(_goal_runtime_module(), structured_goal or {}, mature_binding_scope)
+        binding = BindingContext(runtime_services._goal_runtime_module(), structured_goal or {}, mature_binding_scope)
     if not region_rows and binding:
         return {"error": "mature_binding_search_rows_missing"}
     if not region_rows and not allow_full_copy:
@@ -5892,7 +4639,7 @@ def _export_job_tile_views(
         job_id = str(job.get("job_id") or "").strip()
         if not job_id:
             continue
-        output_dir = str(job.get("output_dir") or str(_write_run_path(run_dir, f"{modality}_jobs", job_id))).strip()
+        output_dir = str(job.get("output_dir") or str(run_state._write_run_path(run_dir, f"{modality}_jobs", job_id))).strip()
         region_rows = job.get("region_rows") if isinstance(job.get("region_rows"), list) else []
         tile_filter_rows = job.get("tile_filter_rows") if isinstance(job.get("tile_filter_rows"), list) else region_rows
         tile_filter_rows = _normalize_region_rows(tile_filter_rows) or _normalize_region_rows(region_rows)
@@ -6160,890 +4907,6 @@ def _design_results_cover_for_jobs(
     return True
 
 
-def _truncate_report_text(value: Any, max_chars: int = 12000) -> Optional[str]:
-    if not isinstance(value, str):
-        return None
-    text = value.strip()
-    if not text:
-        return None
-    if len(text) <= max_chars:
-        return text
-    return text[: max_chars - 20].rstrip() + "\n...[truncated]"
-
-
-def _site_label_for_report(entry: Any) -> Optional[str]:
-    if not isinstance(entry, dict):
-        return None
-    for key in ("canonical_label", "label", "label_hint"):
-        value = entry.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    site_kind = str(entry.get("site") or entry.get("site_kind") or "").strip().lower()
-    position = entry.get("position")
-    try:
-        if site_kind in {"acceptor", "donor"} and position is not None:
-            return f"{site_kind}@{int(position)}"
-    except Exception:
-        return None
-    return None
-
-
-def _preview_site_labels(entries: Any, max_items: int = 8) -> List[str]:
-    labels: List[str] = []
-    if not isinstance(entries, list):
-        return labels
-    for entry in entries:
-        label = _site_label_for_report(entry)
-        if not label or label in labels:
-            continue
-        labels.append(label)
-        if len(labels) >= max_items:
-            break
-    return labels
-
-
-def _compact_structured_goal_for_report(structured_goal: Dict[str, Any]) -> Dict[str, Any]:
-    if not isinstance(structured_goal, dict):
-        return {}
-    compact: Dict[str, Any] = {}
-    scalar_keys = [
-        "gene_symbol",
-        "gene_id",
-        "species",
-        "target_context",
-        "intent",
-        "desired_effect",
-        "target_scope",
-        "exon_label",
-        "focus_exons_only",
-        "transcript_policy",
-        "steric_targeting_policy",
-        "run_splice_router",
-        "run_splice_eval",
-        "snapgene_path",
-    ]
-    for key in scalar_keys:
-        value = structured_goal.get(key)
-        if value not in (None, "", [], {}):
-            compact[key] = value
-
-    isoform_objectives = structured_goal.get("splice_isoform_objectives")
-    if isinstance(isoform_objectives, list):
-        compact["splice_isoform_objectives"] = [
-            {
-                "isoform_label": item.get("isoform_label"),
-                "desired_abundance": item.get("desired_abundance"),
-                "role": item.get("role"),
-                "rationale": item.get("rationale"),
-            }
-            for item in isoform_objectives
-            if isinstance(item, dict)
-        ]
-
-    design_programs = _design_programs(structured_goal)
-    if design_programs:
-        compact["design_programs"] = [
-            {
-                "program_id": program.get("program_id"),
-                "label": program.get("label"),
-                "modality": program.get("modality"),
-                "intent": program.get("intent"),
-                "objective": program.get("objective"),
-                "desired_delta": program.get("desired_delta"),
-                "length": _coerce_positive_int(program.get("length")),
-                "chemistry": _normalized_chemistry_label(program.get("chemistry")),
-                "chemistry_platform": _chemistry_platform(program.get("chemistry")),
-                "chemistry_length": _chemistry_length(program.get("chemistry")),
-                "target_region": program.get("target_region"),
-                "exon_label": program.get("exon_label"),
-                "exon_labels": program.get("exon_labels"),
-                "focus_exons_only": program.get("focus_exons_only"),
-                "site_kind": program.get("site_kind"),
-                "site_context": program.get("site_context"),
-                "targeting_policy": program.get("targeting_policy"),
-                **({"delegated_site_comparison": deepcopy(program["delegated_site_comparison"])}
-                   if program.get("delegated_site_comparison") else {}),
-                "run_splice_eval": program.get("run_splice_eval"),
-                "run_splice_router": program.get("run_splice_router"),
-            }
-            for program in design_programs
-        ]
-
-    region_constraints = structured_goal.get("region_constraints")
-    if isinstance(region_constraints, list) and region_constraints:
-        compact["region_constraints"] = [
-            {
-                key: item.get(key)
-                for key in (
-                    "constraint_id",
-                    "label",
-                    "source_type",
-                    "operator",
-                    "exon_label",
-                    "transcript_id",
-                    "aso_overlap_requirement",
-                    "notes",
-                )
-                if isinstance(item, dict) and item.get(key) not in (None, "", [], {})
-            }
-            for item in region_constraints[:20]
-            if isinstance(item, dict)
-        ]
-
-    alerts = structured_goal.get("pipeline_alerts")
-    if isinstance(alerts, list) and alerts:
-        compact["pipeline_alerts"] = alerts
-
-    hints = structured_goal.get("site_direction_hints")
-    if isinstance(hints, list) and hints:
-        compact["site_direction_hints"] = [
-            {
-                "isoform_label": hint.get("isoform_label"),
-                "site_hint": hint.get("site_hint"),
-                "desired_delta": hint.get("desired_delta"),
-                "exon_label": hint.get("exon_label"),
-            }
-            for hint in hints[:12]
-            if isinstance(hint, dict)
-        ]
-
-    splice_site_plan = structured_goal.get("splice_site_plan")
-    if isinstance(splice_site_plan, list) and splice_site_plan:
-        preview: List[Dict[str, Any]] = []
-        for entry in splice_site_plan[:12]:
-            if not isinstance(entry, dict):
-                continue
-            preview_entry = {
-                "label": _site_label_for_report(entry),
-                "delta_direction": entry.get("delta_direction"),
-                "site": entry.get("site"),
-                "position": entry.get("position"),
-                "chrom": entry.get("chrom"),
-            }
-            preview_entry = {
-                key: value for key, value in preview_entry.items() if value not in (None, "", [], {})
-            }
-            if preview_entry:
-                preview.append(preview_entry)
-        compact["splice_site_plan_preview"] = {
-            "count": len(splice_site_plan),
-            "preview": preview,
-        }
-    return compact
-
-
-def _compact_splicing_for_report(splicing: Any) -> Dict[str, Any]:
-    if not isinstance(splicing, dict):
-        return {}
-    compact: Dict[str, Any] = {}
-    model = splicing.get("model")
-    if isinstance(model, str) and model.strip():
-        compact["model"] = model.strip()
-    analysis = _truncate_report_text(splicing.get("analysis"), max_chars=12000)
-    if analysis:
-        compact["analysis"] = analysis
-    for key in ("unique_splice_site_count", "additional_site_count"):
-        value = splicing.get(key)
-        if isinstance(value, int):
-            compact[key] = value
-    context_payload = splicing.get("context_payload")
-    if isinstance(context_payload, dict):
-        context_summary: Dict[str, Any] = {
-            "unique_splice_site_count": len(context_payload.get("unique_splice_sites") or []),
-            "shared_splice_site_count": len(context_payload.get("shared_splice_sites") or []),
-            "steric_site_candidate_count": len(context_payload.get("steric_site_candidates") or []),
-            "safeguard_candidate_count": len(context_payload.get("safeguard_candidates") or []),
-        }
-        unique_preview = _preview_site_labels(context_payload.get("unique_splice_sites"), max_items=8)
-        shared_preview = _preview_site_labels(context_payload.get("shared_splice_sites"), max_items=8)
-        candidate_preview = _preview_site_labels(context_payload.get("steric_site_candidates"), max_items=8)
-        safeguard_preview = _preview_site_labels(context_payload.get("safeguard_candidates"), max_items=8)
-        if unique_preview:
-            context_summary["unique_site_preview"] = unique_preview
-        if shared_preview:
-            context_summary["shared_site_preview"] = shared_preview
-        if candidate_preview:
-            context_summary["candidate_preview"] = candidate_preview
-        if safeguard_preview:
-            context_summary["safeguard_preview"] = safeguard_preview
-        compact["context_summary"] = context_summary
-    return compact
-
-
-def _compact_route_goal_for_report(goal: Any) -> Optional[Dict[str, Any]]:
-    from .route_measurements import route_report_fields
-    if not isinstance(goal, dict):
-        return None
-    compact = route_report_fields(goal, include_details=True)
-    primary_targets = goal.get("primary_targets")
-    if isinstance(primary_targets, list) and primary_targets:
-        compact["primary_targets"] = [
-            item for item in primary_targets[:8] if isinstance(item, (str, int, float, bool))
-        ]
-    count_value = goal.get("count")
-    try:
-        count_int = int(count_value) if count_value is not None else None
-    except Exception:
-        count_int = None
-    if count_int is not None:
-        compact["status"] = "no_candidates_found" if count_int <= 0 else "candidates_found"
-        if count_int <= 0 and not compact.get("warning"):
-            from .route_checks import empty_route_reason
-            compact["warning"] = empty_route_reason(goal) or "No ASOs met all selection requirements for this goal."
-    safeguards = goal.get("safeguards_applied")
-    if isinstance(safeguards, list):
-        compact["safeguard_count"] = len(safeguards)
-        preview: List[Dict[str, Any]] = []
-        for item in safeguards[:5]:
-            if not isinstance(item, dict):
-                continue
-            preview.append(
-                {
-                    "label": item.get("label"),
-                    "max_abs_delta": item.get("max_abs_delta"),
-                    "max_increase": item.get("max_increase"),
-                    "max_decrease": item.get("max_decrease"),
-                    "note": item.get("note"),
-                }
-            )
-        if preview:
-            compact["safeguard_preview"] = preview
-    return compact
-
-
-def _compact_strategy_routing_for_report(strategy_routing: Any) -> Dict[str, Any]:
-    if not isinstance(strategy_routing, dict):
-        return {}
-    compact: Dict[str, Any] = {}
-    planner_plan = strategy_routing.get("planner_plan")
-    if isinstance(planner_plan, dict):
-        compact_plan = {
-            key: planner_plan.get(key)
-            for key in ("plan_summary", "job_count", "goal_count", "router_max_steps", "max_steps")
-            if planner_plan.get(key) not in (None, "", [], {})
-        }
-        ranking = planner_plan.get("ranking")
-        if isinstance(ranking, dict):
-            from .route_attribution import COUNT_FIELDS
-            compact_ranking = {
-                key: ranking.get(key)
-                for key in ("mode", "model", "summary", "candidate_count", *COUNT_FIELDS)
-                if ranking.get(key) not in (None, "", [], {})
-            }
-            if compact_ranking:
-                compact_plan["ranking"] = compact_ranking
-        if compact_plan:
-            compact["planner_plan"] = compact_plan
-    jobs = strategy_routing.get("jobs")
-    if isinstance(jobs, list):
-        compact["job_count"] = len(jobs)
-        compact_jobs: List[Dict[str, Any]] = []
-        for job in jobs[:100]:
-            if not isinstance(job, dict):
-                continue
-            compact_jobs.append(
-                {
-                    "job_id": job.get("job_id"),
-                    "job_label": job.get("job_label"),
-                    "routes_dir": job.get("routes_dir"),
-                    "summary_path": job.get("summary_path"),
-                    "scored_tiles_path": job.get("scored_tiles_path"),
-                    "goal_count": job.get("goal_count"),
-                    "selected_tile_count": job.get("selected_tile_count"),
-                }
-            )
-        compact["jobs"] = compact_jobs
-    goals = strategy_routing.get("goals")
-    if isinstance(goals, list):
-        compact["goal_count"] = len(goals)
-        compact_goals = [
-            compact_goal
-            for compact_goal in (_compact_route_goal_for_report(goal) for goal in goals[:120])
-            if isinstance(compact_goal, dict)
-        ]
-        compact["goals"] = compact_goals
-        zero_hit_goals = 0
-        for goal in compact_goals:
-            if str(goal.get("status") or "").strip().lower() == "no_candidates_found":
-                zero_hit_goals += 1
-        compact["zero_hit_goal_count"] = zero_hit_goals
-        compact["nonzero_goal_count"] = max(0, len(compact_goals) - zero_hit_goals)
-    output_dir = strategy_routing.get("output_dir")
-    if isinstance(output_dir, str) and output_dir.strip():
-        compact["output_dir"] = output_dir.strip()
-    return compact
-
-
-def _collect_report_pipeline_alerts(structured_goal: Dict[str, Any], final_payload: Dict[str, Any]) -> List[str]:
-    from .preservation import planning_notices, routing_conflicts
-    notices = planning_notices(structured_goal, final_payload)
-    alerts: List[str] = []
-    for source in (structured_goal, final_payload):
-        existing = source.get("pipeline_alerts") if isinstance(source, dict) else None
-        if isinstance(existing, list):
-            for alert in existing:
-                alert_text = str(alert or "").strip()
-                alert_text = notices.get(alert_text, alert_text)
-                if alert_text and alert_text not in alerts:
-                    alerts.append(alert_text)
-    for note in routing_conflicts(structured_goal, final_payload, notices=notices):
-        if note not in alerts:
-            alerts.append(note)
-    for modality in ("steric", "gapmer"):
-        for job in _get_design_jobs(final_payload, modality):
-            if not isinstance(job, dict):
-                continue
-            job_label = str(job.get("label") or job.get("job_id") or modality).strip()
-            region_constraints = (job.get("selection_meta") or {}).get("region_constraints")
-            applied_constraints = region_constraints.get("applied_constraints") if isinstance(region_constraints, dict) else None
-            if not isinstance(applied_constraints, list):
-                continue
-            for constraint in applied_constraints:
-                if not isinstance(constraint, dict):
-                    continue
-                operator = str(constraint.get("operator") or "").strip().lower()
-                if operator != "union":
-                    continue
-                try:
-                    source_row_count = int(constraint.get("source_row_count") or 0)
-                except Exception:
-                    source_row_count = 0
-                if source_row_count != 0:
-                    continue
-                constraint_label = str(constraint.get("label") or constraint.get("constraint_id") or "union source").strip()
-                warning = f"{job_label}: requested union source '{constraint_label}' contributed 0 rows."
-                if warning not in alerts:
-                    alerts.append(warning)
-    strategy_routing = final_payload.get("strategy_routing") if isinstance(final_payload, dict) else None
-    goals = strategy_routing.get("goals") if isinstance(strategy_routing, dict) else None
-    if isinstance(goals, list):
-        for goal in goals:
-            if not isinstance(goal, dict):
-                continue
-            warning_text = str(goal.get("warning") or "").strip()
-            if not warning_text:
-                continue
-            goal_label = str(goal.get("goal_label") or goal.get("primary_label") or "routing goal").strip()
-            combined = f"{goal_label}: {warning_text}"
-            if combined not in alerts:
-                alerts.append(combined)
-    return alerts
-
-
-def _summarize_skipped_design_jobs(jobs: List[Dict[str, Any]], modality: str) -> str:
-    skipped_jobs = [job for job in jobs if _design_job_is_skipped(job)]
-    if not skipped_jobs:
-        return ""
-    count = len(skipped_jobs)
-    verb = "was" if count == 1 else "were"
-    noun = f"{modality.lower()} design job" if count == 1 else f"{modality.lower()} design jobs"
-    summary = f"{count} {noun} {verb} skipped."
-    first_reason = str(skipped_jobs[0].get("reason") or _design_job_skip_reason(skipped_jobs[0]) or "").strip()
-    if first_reason:
-        summary += f" {first_reason}"
-    return summary
-
-
-def _empty_design_branch_status(jobs: List[Dict[str, Any]], *, constraints_exhausted: bool = False) -> str:
-    """An absent plan is not evidence that a scientific search was exhausted."""
-    reasons = {_design_job_empty_reason_code(job) for job in jobs if isinstance(job, dict)}
-    if reasons == {"constraints_exhausted"} or (
-        constraints_exhausted and reasons <= {"constraints_exhausted", "planning_missing"}
-    ):
-        return "no_candidates_after_constraints"
-    if reasons == {"user_skipped"}:
-        return "skipped"
-    return "unknown"
-
-
-def _build_branch_outcomes_for_report(
-    structured_goal: Dict[str, Any],
-    final_payload: Dict[str, Any],
-) -> Dict[str, Dict[str, Any]]:
-    outcomes: Dict[str, Dict[str, Any]] = {}
-
-    steric_jobs = _get_design_jobs(final_payload, "steric")
-    gapmer_jobs = _get_design_jobs(final_payload, "gapmer")
-    steric_requested = bool(
-        steric_jobs
-        or _design_programs(structured_goal, "steric")
-        # Match planner precedence: an explicit gapmer-only program does not
-        # request steric work merely because legacy run labels/flags remain.
-        # Real steric programs and job records above still require accounting.
-        or (
-            not _design_programs_are_gapmer_only(structured_goal)
-            and (
-                str(structured_goal.get("intent") or "").strip().lower() in {"splice_modulation", "binding"}
-                or _coerce_bool(final_payload.get("run_splice_eval"))
-                or _coerce_bool(final_payload.get("run_splice_router"))
-            )
-        )
-    )
-    routing = final_payload.get("strategy_routing", structured_goal.get("strategy_routing"))
-    gapmer_requested = bool(gapmer_jobs or _gapmer_work_required(structured_goal, routing))
-
-    if steric_requested:
-        steric_all_empty = bool(steric_jobs) and all(
-            not _normalize_region_rows(job.get("region_rows")) for job in steric_jobs if isinstance(job, dict)
-        )
-        steric_skipped_summary = _summarize_skipped_design_jobs(steric_jobs, "steric")
-        steric_constraints_exhausted = bool(
-            _coerce_bool(final_payload.get("steric_constraints_exhausted"))
-            or _coerce_bool(structured_goal.get("steric_constraints_exhausted"))
-            or any(
-                bool((job.get("selection_meta") or {}).get("constraint_exhausted"))
-                for job in steric_jobs
-                if isinstance(job, dict)
-            )
-        )
-        viability = primary_viability(routing)
-        if steric_all_empty and steric_skipped_summary:
-            outcomes["steric"] = {
-                "requested": True,
-                "status": _empty_design_branch_status(steric_jobs, constraints_exhausted=steric_constraints_exhausted),
-                "reason": steric_skipped_summary,
-            }
-        elif steric_constraints_exhausted and steric_all_empty:
-            outcomes["steric"] = {
-                "requested": True,
-                "status": "no_candidates_after_constraints",
-                "reason": "Requested steric region constraints exhausted the steric search space.",
-            }
-        elif viability is None and _gapmer_programs_are_conditional_fallback_only(structured_goal):
-            outcomes["steric"] = {
-                "requested": True, "status": "unknown",
-                "reason": "Primary route viability is unresolved. The conditional fallback is pending.",
-            }
-        elif viability is False:
-            from .route_checks import no_panel_reason
-            reason = no_panel_reason(routing)
-            if steric_skipped_summary:
-                reason = steric_skipped_summary + " " + reason
-            outcomes["steric"] = {
-                "requested": True,
-                "status": "no_candidates_found",
-                "reason": reason,
-            }
-        elif not steric_jobs and not (final_payload.get("tiling_results") or structured_goal.get("tiling_results")):
-            outcomes["steric"] = {"requested": True, "status": "unknown", "reason": "No executed steric jobs or output records are present."}
-        else:
-            outcome = {"requested": True, "status": "outputs_present"}
-            if steric_skipped_summary:
-                outcome["reason"] = steric_skipped_summary + " Remaining steric jobs still produced outputs."
-            outcomes["steric"] = outcome
-
-    if gapmer_requested:
-        gapmer_all_empty = bool(gapmer_jobs) and all(
-            not _normalize_region_rows(job.get("region_rows")) for job in gapmer_jobs if isinstance(job, dict)
-        )
-        gapmer_skipped_summary = _summarize_skipped_design_jobs(gapmer_jobs, "gapmer")
-        gapmer_region_filter = (
-            final_payload.get("gapmer_region_filter")
-            if isinstance(final_payload.get("gapmer_region_filter"), dict)
-            else {}
-        )
-        gapmer_constraint_exhausted = bool(gapmer_region_filter.get("constraint_exhausted"))
-        gapmer_results = (
-            final_payload.get("gapmer_tiling_results")
-            if isinstance(final_payload.get("gapmer_tiling_results"), dict)
-            else {}
-        )
-        gapmer_results_by_job = (
-            final_payload.get("gapmer_tiling_results_by_job")
-            if isinstance(final_payload.get("gapmer_tiling_results_by_job"), dict)
-            else {}
-        )
-        gapmer_empty_by_constraints = bool(gapmer_results.get("empty_by_constraints")) or any(
-            isinstance(result, dict) and bool(result.get("empty_by_constraints"))
-            for result in gapmer_results_by_job.values()
-        )
-        try:
-            gapmer_row_count = int(gapmer_results.get("row_count") or 0)
-        except Exception:
-            gapmer_row_count = 0
-        if gapmer_all_empty and gapmer_skipped_summary:
-            outcomes["gapmer"] = {
-                "requested": True,
-                "status": _empty_design_branch_status(gapmer_jobs, constraints_exhausted=gapmer_constraint_exhausted or gapmer_empty_by_constraints),
-                "reason": gapmer_skipped_summary,
-            }
-        elif (gapmer_constraint_exhausted or gapmer_empty_by_constraints) and gapmer_all_empty:
-            outcomes["gapmer"] = {
-                "requested": True,
-                "status": "no_candidates_after_constraints",
-                "reason": "Requested gapmer region constraints exhausted the gapmer search space.",
-            }
-        elif gapmer_jobs and gapmer_row_count <= 0:
-            reason = "Gapmer scoring completed, but no candidate ASOs remained."
-            if gapmer_skipped_summary:
-                reason = gapmer_skipped_summary + " Remaining gapmer jobs completed scoring, but no candidate ASOs remained."
-            outcomes["gapmer"] = {
-                "requested": True,
-                "status": "no_candidates_found",
-                "reason": reason,
-            }
-        elif not gapmer_jobs and not gapmer_results and not gapmer_results_by_job:
-            outcomes["gapmer"] = {"requested": True, "status": "skipped", "reason": "No gapmer branch was executed and no gapmer output records are present; a configured or conditional branch is not a completed design."}
-        else:
-            outcome = {"requested": True, "status": "outputs_present"}
-            if gapmer_skipped_summary:
-                outcome["reason"] = gapmer_skipped_summary + " Remaining gapmer jobs still produced outputs."
-            outcomes["gapmer"] = outcome
-
-    materialized = final_payload.get("materialized_region_constraints") or structured_goal.get("materialized_region_constraints") or {}
-    for modality, outcome in outcomes.items():
-        entries = list(materialized.get("global") or [])
-        for program in _design_programs(structured_goal, modality):
-            entries.extend((materialized.get("by_program") or {}).get(program.get("program_id")) or [])
-        searches = [{"constraint_id": entry.get("constraint_id"), "source_type": entry.get("source_type"),
-                     **deepcopy(entry["materialization_summary"])} for entry in entries
-                    if isinstance(entry, dict) and isinstance(entry.get("materialization_summary"), dict)
-                    and entry["materialization_summary"].get("search_status")]
-        if searches:
-            outcome["source_searches"] = searches
-        failures = [entry.get("materialization_summary") for entry in entries
-                    if isinstance(entry, dict) and isinstance(entry.get("materialization_summary"), dict)
-                    and (entry["materialization_summary"].get("error")
-                         or entry["materialization_summary"].get("status") in {"error", "unresolved", "unavailable"})]
-        if failures and outcome.get("status") != "outputs_present":
-            outcome.update(status="evidence_unavailable", reason="Requested search constraints could not be resolved.", source_failures=deepcopy(failures))
-    rbp_result = final_payload.get("rbp_binding_result") or structured_goal.get("rbp_binding_result") or {}
-    if steric_requested and isinstance(rbp_result, dict) and rbp_result.get("error"):
-        outcomes["steric"].update(status="evidence_unavailable", reason=str(rbp_result["error"]),
-                                  source_search=deepcopy(rbp_result))
-    elif steric_requested and rbp_result.get("search_status") == "completed":
-        outcomes["steric"]["source_search"] = deepcopy(rbp_result)
-    return outcomes
-
-
-def _compact_job_results_for_report(job_result: Any) -> Dict[str, Any]:
-    if not isinstance(job_result, dict):
-        return {}
-    compact: Dict[str, Any] = {}
-    for key, value in job_result.items():
-        if key in {"splice_transformer", "strategy_routing"}:
-            continue
-        if isinstance(value, (str, int, float, bool)) or value is None:
-            if value not in (None, ""):
-                compact[key] = value
-    splice_transformer = job_result.get("splice_transformer")
-    if isinstance(splice_transformer, dict):
-        sites = splice_transformer.get("sites")
-        compact_splice = {
-            "path": splice_transformer.get("path"),
-            "evaluated": splice_transformer.get("evaluated"),
-        }
-        if isinstance(sites, list):
-            compact_splice["site_count"] = len(sites)
-            preview = [str(site) for site in sites[:12] if str(site).strip()]
-            if preview:
-                compact_splice["sites_preview"] = preview
-        compact["splice_transformer"] = {
-            key: value for key, value in compact_splice.items() if value not in (None, "", [], {})
-        }
-    strategy_routing = job_result.get("strategy_routing")
-    if isinstance(strategy_routing, dict):
-        compact["strategy_routing"] = _compact_strategy_routing_for_report(strategy_routing)
-    return compact
-
-
-def _compact_design_job_bundles_for_report(final_payload: Dict[str, Any], modality: str) -> List[Dict[str, Any]]:
-    jobs = _get_design_jobs(final_payload, modality)
-    results = final_payload.get(_design_results_key(modality))
-    results_by_job = results if isinstance(results, dict) else {}
-    compact_jobs: List[Dict[str, Any]] = []
-    for job in jobs[:120]:
-        if not isinstance(job, dict):
-            continue
-        job_id = str(job.get("job_id") or "").strip()
-        job_result = results_by_job.get(job_id)
-        job_status = str(job.get("status") or (job_result or {}).get("status") or "").strip()
-        job_reason = str(job.get("reason") or (job_result or {}).get("reason") or "").strip()
-        inferred_skip_reason = _design_job_skip_reason(job)
-        if inferred_skip_reason:
-            job_status = "skipped"
-            job_reason = inferred_skip_reason
-        compact_job = {
-            "job_id": job.get("job_id"),
-            "program_id": job.get("program_id"),
-            "label": job.get("label"),
-            "objective": job.get("objective"),
-            "intent": job.get("intent"),
-            "desired_effect": job.get("desired_effect"),
-            "chemistry": job.get("chemistry_label") or _normalized_chemistry_label(job.get("chemistry")),
-            "chemistry_platform": job.get("chemistry_platform") or _chemistry_platform(job.get("chemistry")),
-            "chemistry_length": job.get("chemistry_length") or _chemistry_length(job.get("chemistry")),
-            "target_region": job.get("target_region"),
-            "exon_label": job.get("exon_label"),
-            "focus_exons_only": job.get("focus_exons_only"),
-            "site_kind": job.get("site_kind"),
-            "site_context": job.get("site_context"),
-            "targeting_policy": job.get("targeting_policy"),
-            "tile_overlap_requirement": job.get("tile_overlap_requirement"),
-            "region_rows": job.get("region_rows"),
-            "tile_filter_rows": job.get("tile_filter_rows"),
-            "run_splice_eval": job.get("run_splice_eval"),
-            "run_splice_router": job.get("run_splice_router"),
-            "output_dir": job.get("output_dir"),
-            "region_count": job.get("region_count"),
-            "modality": job.get("modality"),
-            "status": job_status,
-            "reason": job_reason,
-        }
-        compact_job = {key: value for key, value in compact_job.items() if value not in (None, "", [], {})}
-        if isinstance(job_result, dict):
-            compact_job["results"] = _compact_job_results_for_report(job_result)
-        compact_jobs.append(compact_job)
-    return compact_jobs
-
-
-def _build_report_payload_manifest(
-    *,
-    structured_goal: Dict[str, Any],
-    final_payload: Dict[str, Any],
-    run_dir: Optional[str] = None,
-) -> Dict[str, Any]:
-    compact_goal = _compact_structured_goal_for_report(structured_goal)
-    effective_parameter_constraints = _merge_parameter_constraints(deepcopy(structured_goal))
-    if not effective_parameter_constraints and isinstance(final_payload, dict):
-        effective_parameter_constraints = (
-            deepcopy(final_payload.get("parameter_constraints"))
-            if isinstance(final_payload.get("parameter_constraints"), dict)
-            else {}
-        )
-    splicing = _compact_splicing_for_report(
-        structured_goal.get("splice_strategy_analysis") if isinstance(structured_goal, dict) else {}
-    )
-    strategy_routing = _compact_strategy_routing_for_report(final_payload.get("strategy_routing"))
-    branch_outcomes = _build_branch_outcomes_for_report(structured_goal, final_payload)
-    pipeline_alerts = _collect_report_pipeline_alerts(structured_goal, final_payload)
-    from .preservation import routing_conflicts
-    conflicts = routing_conflicts(structured_goal, final_payload)
-    reference_skip = final_payload.get("reference_preflight_skip") if isinstance(final_payload, dict) else None
-    if isinstance(reference_skip, dict):
-        skipped_species = ", ".join(
-            str(item) for item in ((reference_skip.get("preflight") or {}).get("requested_species") or []) if str(item)
-        )
-        alert = "Reference preflight was skipped by user request"
-        if skipped_species:
-            alert += f" for species: {skipped_species}"
-        if alert not in pipeline_alerts:
-            pipeline_alerts.append(alert)
-    for branch_name, outcome in branch_outcomes.items():
-        if not isinstance(outcome, dict):
-            continue
-        status = str(outcome.get("status") or "").strip().lower()
-        reason = str(outcome.get("reason") or "").strip()
-        if status in {"no_candidates_after_constraints", "no_candidates_found"} and reason and reason not in pipeline_alerts:
-            pipeline_alerts.append(reason)
-    report_payload = {
-        "payload_kind": "report_manifest",
-        "payload_version": 2,
-        "structured_goal": compact_goal,
-        "transcript_recommendation": None,
-        "bed": final_payload.get("steric_bed"),
-        "steric_region_bed": final_payload.get("steric_region_bed"),
-        "steric_merge_summary": final_payload.get("steric_merge_summary"),
-        "gapmer_region_bed": final_payload.get("gapmer_region_bed"),
-        "gapmer_region_filter": final_payload.get("gapmer_region_filter"),
-        "materialized_region_constraints_summary": (
-            (structured_goal.get("materialized_region_constraints") or {}).get("summary")
-            if isinstance(structured_goal, dict)
-            and isinstance(structured_goal.get("materialized_region_constraints"), dict)
-            else None
-        ),
-        "pipeline_alerts": pipeline_alerts,
-        **({"preservation_conflicts": conflicts} if conflicts else {}),
-        "chemistry": final_payload.get("chemistry"),
-        "chemistry_profiles": final_payload.get("chemistry_profiles"),
-        "splicing": splicing,
-        "strategy_routing": strategy_routing,
-        "branch_outcomes": branch_outcomes,
-        "splicing_eval": (
-            (final_payload.get("tiling_results") or {}).get("splice_transformer")
-            if isinstance(final_payload, dict)
-            else {}
-        ),
-        "tiling": final_payload.get("tiling_results") or final_payload.get("tiling_config"),
-        "steric_jobs": _compact_design_job_bundles_for_report(final_payload, "steric") if isinstance(final_payload, dict) else [],
-        "gapmer_tiling": final_payload.get("gapmer_tiling_results") if isinstance(final_payload, dict) else None,
-        "gapmer_jobs": _compact_design_job_bundles_for_report(final_payload, "gapmer") if isinstance(final_payload, dict) else [],
-        "tiles_json_path": (
-            (final_payload.get("tiling_results") or {}).get("json_path")
-            if isinstance(final_payload, dict)
-            else None
-        ),
-        "tiles_with_deltas_path": (
-            (final_payload.get("tiling_results") or {}).get("scored_tiles_path")
-            if isinstance(final_payload, dict)
-            else None
-        ),
-        "filtered_tiles_path": (
-            ((final_payload.get("tiling_results") or {}).get("initial_filtering") or {}).get("passed", {}).get("path")
-            if isinstance(final_payload, dict)
-            else None
-        ),
-        "gapmer_tiles_path": (
-            (final_payload.get("gapmer_tiling_results") or {}).get("scored_tiles_path")
-            if isinstance(final_payload, dict)
-            else None
-        ),
-        "gapmer_csv_path": (
-            (final_payload.get("gapmer_tiling_results") or {}).get("uniqueness_csv")
-            if isinstance(final_payload, dict)
-            else None
-        ),
-        "ranked_tiles_path": None,
-        "ranking": final_payload.get("ranking") if isinstance(final_payload, dict) else None,
-        "general_rationale": None,
-        "filter_constraints": effective_parameter_constraints or None,
-        "filtered_count": (
-            ((final_payload.get("tiling_results") or {}).get("initial_filtering") or {}).get("passed", {}).get("count")
-            if isinstance(final_payload, dict)
-            else None
-        ),
-        "filter_rationale": None,
-        "parameter_constraints": effective_parameter_constraints or None,
-        "initial_filter_summary": (
-            (final_payload.get("tiling_results") or {}).get("initial_filtering")
-            if isinstance(final_payload, dict)
-            else None
-        ),
-        "constraint_enforcement": (
-            (final_payload.get("tiling_results") or {}).get("constraint_filtering")
-            if isinstance(final_payload, dict)
-            else None
-        ),
-        "conserved_exons": (
-            (final_payload.get("gene_wide_exons") or {}).get("exons")
-            if isinstance(final_payload, dict)
-            else None
-        ),
-        "exon_frequency_map": None,
-    }
-    from .reference_provenance import design_reference_provenance
-    report_payload["reference_provenance"] = design_reference_provenance(structured_goal, run_dir)
-    from .binding_region_reports import build_binding_region_report, recorded_screening_summary
-    report_payload["binding_region_candidate_sets"] = build_binding_region_report(
-        structured_goal, final_payload, run_dir, _goal_runtime_module()._tile_row_overlap_intervals,
-        effective_parameter_constraints)
-    report_payload["recorded_screening_summary"] = recorded_screening_summary(structured_goal, final_payload)
-    return report_payload
-
-
-def _report_payload_tool_summary(report_payload: Dict[str, Any]) -> Dict[str, Any]:
-    summary: Dict[str, Any] = {
-        "payload_kind": report_payload.get("payload_kind"),
-        "payload_version": report_payload.get("payload_version"),
-        "payload_json_bytes": len(json.dumps(report_payload, ensure_ascii=False)),
-        "steric_job_count": len(report_payload.get("steric_jobs") or []),
-        "gapmer_job_count": len(report_payload.get("gapmer_jobs") or []),
-        "branch_outcomes": deepcopy(report_payload.get("branch_outcomes") or {}),
-        "pipeline_alerts": deepcopy(report_payload.get("pipeline_alerts") or []),
-    }
-    structured_goal = report_payload.get("structured_goal")
-    if isinstance(structured_goal, dict):
-        for key in ("gene_symbol", "intent", "target_context"):
-            value = structured_goal.get(key)
-            if value not in (None, "", [], {}):
-                summary[key] = value
-    routing = report_payload.get("strategy_routing")
-    if isinstance(routing, dict):
-        for key in ("job_count", "goal_count", "output_dir"):
-            value = routing.get(key)
-            if value not in (None, "", [], {}):
-                summary[f"routing_{key}"] = value
-    return summary
-
-
-def _report_explainer_timeout_sec() -> float:
-    raw = str(os.environ.get("AGENTIC_ASO_REPORT_EXPLAINER_TIMEOUT_SEC") or "").strip()
-    if raw:
-        try:
-            value = float(raw)
-            if value > 0:
-                return value
-        except ValueError:
-            pass
-    return 120.0
-
-
-async def _run_report_explainer_with_timeout(prompt: str, timeout_sec: float) -> Any:
-    return await asyncio.wait_for(
-        Runner.run(report_explainer_agent, input=prompt, max_steps=6),
-        timeout=timeout_sec,
-    )
-
-
-def _generate_report_explainer(
-    *,
-    run_dir: str,
-    payload: Dict[str, Any],
-    structured_goal: Dict[str, Any],
-    final_payload: Dict[str, Any],
-    report_payload: Dict[str, Any],
-) -> Dict[str, Any]:
-    context = build_report_explainer_context(
-        run_dir=run_dir,
-        payload=payload,
-        structured_goal=structured_goal,
-        final_payload=final_payload,
-        report_payload=report_payload,
-    )
-    if report_payload.get("payload_kind") == "report_manifest":
-        from .report_explainer import build_recorded_report_explainer
-        return {"explainer": build_recorded_report_explainer(context), "context": context,
-                "raw_output": "", "generation_error": "", "fallback_used": False,
-                "source": "recorded_output_navigation"}
-    prompt = (
-        "Generate a structured, beginner-friendly explanation JSON for this ASO pipeline run.\n"
-        "Use only the provided context.\n\n"
-        f"{json.dumps(context, ensure_ascii=False)}"
-    )
-    raw_output = ""
-    generation_error = ""
-    timeout_sec = _report_explainer_timeout_sec()
-    try:
-        task = run_async_from_sync(
-            lambda: _run_report_explainer_with_timeout(prompt, timeout_sec)
-        )
-    except asyncio.TimeoutError:
-        task = None
-        generation_error = f"report_explainer_generation_timeout: exceeded {timeout_sec:g}s"
-    except Exception as exc:
-        task = None
-        generation_error = f"report_explainer_generation_failed: {exc}"
-
-    if task is not None:
-        raw_output = (
-            task.final_output
-            if isinstance(getattr(task, "final_output", None), str)
-            else str(getattr(task, "final_output", ""))
-        ).strip()
-        parsed = parse_report_explainer_text(raw_output)
-    else:
-        parsed = None
-
-    explainer = normalize_report_explainer(parsed, context)
-    if not generation_error and not parsed:
-        generation_error = "report_explainer_invalid_json"
-    if not generation_error and not report_explainer_is_valid(explainer):
-        generation_error = "report_explainer_invalid_or_incomplete"
-    fallback_used = False
-    if generation_error or not report_explainer_is_valid(explainer):
-        fallback = normalize_report_explainer(build_fallback_report_explainer(context), context)
-        if report_explainer_is_valid(fallback):
-            explainer = fallback
-            fallback_used = True
-    return {
-        "explainer": explainer,
-        "context": context,
-        "raw_output": raw_output,
-        "generation_error": generation_error,
-        "fallback_used": fallback_used,
-    }
-
-
 def _design_program_for_job(
     structured_goal: Dict[str, Any],
     modality: str,
@@ -7163,7 +5026,7 @@ def _merge_design_job_jsons(
 
 def _routing_job_paths(job: Dict[str, Any], run_dir: str) -> Dict[str, str]:
     job_id = str(job.get("job_id") or "").strip() or "routing_job"
-    job_root = str(job.get("output_dir") or str(_write_run_path(run_dir, "steric_jobs", job_id))).strip()
+    job_root = str(job.get("output_dir") or str(run_state._write_run_path(run_dir, "steric_jobs", job_id))).strip()
     routes_dir = os.path.join(job_root, "strategy_routes")
     debug_dir = os.path.join(job_root, "strategy_router_debug")
     summary_path = os.path.join(job_root, "strategy_router_summary.json")
@@ -7273,7 +5136,7 @@ def _merge_routing_site_context(base: Dict[str, Any], extra: Dict[str, Any]) -> 
 def _build_route_site_context_lookup(structured_goal: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
     if not isinstance(structured_goal, dict):
         return {}
-    runtime = _goal_runtime_module()
+    runtime = runtime_services._goal_runtime_module()
     lookup: Dict[str, Dict[str, Any]] = {}
     sources: List[Any] = [
         structured_goal.get("routing_local_steric_site_candidates"),
@@ -7671,7 +5534,7 @@ def _repair_splice_site_plan_from_resolved_isoforms(structured_goal: Dict[str, A
         return []
 
     try:
-        runtime = _goal_runtime_module()
+        runtime = runtime_services._goal_runtime_module()
     except Exception:
         return []
 
@@ -7761,7 +5624,7 @@ def _seed_explicit_coordinate_splice_resolution(
         return {}
     if _structured_goal_has_user_transcript_scope(structured_goal):
         return {}
-    runtime = runtime or _goal_runtime_module()
+    runtime = runtime or runtime_services._goal_runtime_module()
     explicit_context_builder = getattr(runtime, "_ensure_explicit_splice_target_context", None)
     if callable(explicit_context_builder):
         try:
@@ -7903,7 +5766,7 @@ def _goal_for_routing_job(
         from .transcript_rules import bind_confirmed_exon_ordinals
         job = deepcopy(job)
         bind_confirmed_exon_ordinals(job_goal, job)
-    runtime = _goal_runtime_module()
+    runtime = runtime_services._goal_runtime_module()
     splice_plan = _effective_routing_splice_site_plan(job_goal)
     strategy_analysis = (
         job_goal.get("splice_strategy_analysis")
@@ -7990,7 +5853,7 @@ def _routing_catalog_entries(structured_goal: Dict[str, Any]) -> List[Dict[str, 
     )
     merged: List[Dict[str, Any]] = []
     seen: Set[str] = set()
-    runtime = _goal_runtime_module()
+    runtime = runtime_services._goal_runtime_module()
     for source in sources:
         if not isinstance(source, list):
             continue
@@ -8094,7 +5957,7 @@ def _routing_anchor_source_entries(structured_goal: Dict[str, Any]) -> List[Dict
     # source order for same-site direction precedence and retain risk metadata.
     if any(isinstance(source, list) and source for source in local_sources):
         sources = local_sources
-    runtime = _goal_runtime_module()
+    runtime = runtime_services._goal_runtime_module()
     anchors: List[Dict[str, Any]] = []
     seen_labels: Set[str] = set()
     for source in sources:
@@ -8714,10 +6577,10 @@ def _routing_target_entries(
 ) -> List[Dict[str, Any]]:
     if not isinstance(structured_goal, dict):
         return []
-    runtime = _goal_runtime_module()
+    runtime = runtime_services._goal_runtime_module()
     if isinstance(scored_path, str) and scored_path.strip():
         try:
-            rows = _read_json(Path(scored_path)).get("rows") or []
+            rows = run_state._read_json(Path(scored_path)).get("rows") or []
         except (OSError, ValueError):
             return []
         observed = _routing_measurements(rows, measurement_coverage)
@@ -9429,7 +7292,7 @@ def _rank_routing_entries_with_llm(
     routing_entries: List[Dict[str, Any]],
     debug_dir: str,
 ) -> Dict[str, Any]:
-    runtime = _goal_runtime_module()
+    runtime = runtime_services._goal_runtime_module()
     ranking_model = get_provider_config().resolve_model(ROUTE_RANKER_MODEL)
     serialized_entries: List[Dict[str, Any]] = []
     entry_lookup: Dict[Tuple[str, str], Dict[str, Any]] = {}
@@ -9453,7 +7316,7 @@ def _rank_routing_entries_with_llm(
     prompt_path = ""
     output_path = ""
     if debug_dir:
-        prompt_path = _write_json_artifact(
+        prompt_path = route_files._write_json_artifact(
             os.path.join(debug_dir, "llm_route_ranking_input.json"),
             payload,
         ) or ""
@@ -9466,13 +7329,13 @@ def _rank_routing_entries_with_llm(
         }
     llm_output = {key: value for key, value in llm_result.items() if not str(key).startswith("_")}
     if debug_dir:
-        output_path = _write_json_artifact(
+        output_path = route_files._write_json_artifact(
             os.path.join(debug_dir, "llm_route_ranking_output.json"),
             llm_output,
         ) or ""
         responses = llm_result.get("_responses")
         if isinstance(responses, list):
-            _write_json_artifact(
+            route_files._write_json_artifact(
                 os.path.join(debug_dir, "llm_route_ranking_responses.json"),
                 {"responses": responses},
             )
@@ -9588,7 +7451,7 @@ def _rank_routing_entries_with_llm(
         llm_output["omitted_objective_route_rescue_applied"] = True
         llm_output["omitted_objective_route_rescue_count"] = len(omitted_rescues)
     if review_routes and debug_dir:
-        output_path = _write_json_artifact(
+        output_path = route_files._write_json_artifact(
             os.path.join(debug_dir, "llm_route_ranking_output.json"),
             {**llm_output, "review_routes": review_routes},
         ) or output_path
@@ -9624,260 +7487,6 @@ def _rank_routing_entries_with_llm(
     }
 
 
-def _routing_jobs_from_state(routing_state: Dict[str, Any], run_dir: str) -> List[Dict[str, Any]]:
-    jobs = routing_state.get("jobs")
-    normalized_jobs: List[Dict[str, Any]] = []
-    if isinstance(jobs, list) and jobs:
-        for job in jobs:
-            if not isinstance(job, dict):
-                continue
-            planner_plan = job.get("planner_plan") if isinstance(job.get("planner_plan"), dict) else {}
-            steps = planner_plan.get("steps") if isinstance(planner_plan.get("steps"), list) else []
-            total_steps = int(job.get("total_steps") or len(steps) or 0)
-            job_copy = dict(job)
-            job_copy["planner_plan"] = planner_plan
-            job_copy["total_steps"] = total_steps
-            job_copy["next_goal_index"] = int(job_copy.get("next_goal_index") or 0)
-            job_copy["goals"] = [entry for entry in (job_copy.get("goals") or []) if isinstance(entry, dict)]
-            job_copy["step_results"] = [entry for entry in (job_copy.get("step_results") or []) if isinstance(entry, dict)]
-            normalized_jobs.append(job_copy)
-        if normalized_jobs:
-            return normalized_jobs
-
-    planner_plan = routing_state.get("planner_plan") if isinstance(routing_state.get("planner_plan"), dict) else {}
-    steps = planner_plan.get("steps") if isinstance(planner_plan.get("steps"), list) else []
-    total_steps = int(routing_state.get("total_steps") or len(steps) or 0)
-    if total_steps <= 0 and not steps:
-        return []
-    return [
-        {
-            "job_id": str(routing_state.get("job_id") or "run_level_routing"),
-            "job_label": str(routing_state.get("job_label") or "run-level routing"),
-            "modality": str(routing_state.get("modality") or "steric"),
-            "output_dir": str(routing_state.get("output_dir") or str(_write_run_path(run_dir, "strategy_routes"))).strip(),
-            "summary_path": str(routing_state.get("summary_path") or str(_write_run_path(run_dir, "strategy_router_summary.json"))).strip(),
-            "debug_dir": str(routing_state.get("debug_dir") or str(_write_run_path(run_dir, "strategy_router_debug"))).strip(),
-            "scored_tiles_path": str(routing_state.get("scored_tiles_path") or "").strip(),
-            "planner_plan": planner_plan,
-            "total_steps": total_steps,
-            "next_goal_index": int(routing_state.get("next_goal_index") or 0),
-            "goals": [entry for entry in (routing_state.get("goals") or []) if isinstance(entry, dict)],
-            "step_results": [entry for entry in (routing_state.get("step_results") or []) if isinstance(entry, dict)],
-        }
-    ]
-
-
-def _routing_jobs_totals(routing_jobs: List[Dict[str, Any]]) -> Dict[str, int]:
-    total_steps = 0
-    completed_steps = 0
-    completed_jobs = 0
-    for job in routing_jobs:
-        if not isinstance(job, dict):
-            continue
-        planner_plan = job.get("planner_plan") if isinstance(job.get("planner_plan"), dict) else {}
-        steps = planner_plan.get("steps") if isinstance(planner_plan.get("steps"), list) else []
-        job_total = int(job.get("total_steps") or len(steps) or 0)
-        job_next = max(0, int(job.get("next_goal_index") or 0))
-        total_steps += job_total
-        completed_steps += min(job_next, job_total)
-        if job_total > 0 and job_next >= job_total:
-            completed_jobs += 1
-    return {
-        "total_steps": total_steps,
-        "completed_steps": completed_steps,
-        "completed_jobs": completed_jobs,
-        "total_jobs": len([job for job in routing_jobs if isinstance(job, dict)]),
-    }
-
-
-def _attach_route_tabular_exports(
-    *,
-    runtime: Any,
-    goals: List[Dict[str, Any]],
-) -> None:
-    if not isinstance(goals, list) or not goals:
-        return
-    writer = getattr(runtime, "_write_strategy_route_csv", None)
-    if not callable(writer):
-        return
-    for goal in goals:
-        if not isinstance(goal, dict):
-            continue
-        output_path = str(goal.get("output_path") or "").strip()
-        if not output_path:
-            continue
-        csv_path, csv_error = writer(output_path)
-        if csv_path:
-            goal["csv_path"] = csv_path
-            excel_path = os.path.splitext(csv_path)[0] + ".xlsx"
-            if os.path.exists(excel_path):
-                goal["excel_path"] = excel_path
-        if csv_error:
-            goal["csv_error"] = csv_error
-
-
-def _flatten_routing_jobs(routing_jobs: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
-    goals: List[Dict[str, Any]] = []
-    step_results: List[Dict[str, Any]] = []
-    for job in routing_jobs:
-        if not isinstance(job, dict):
-            continue
-        for goal in job.get("goals") or []:
-            if isinstance(goal, dict):
-                goals.append(dict(goal))
-        for step in job.get("step_results") or []:
-            if isinstance(step, dict):
-                step_results.append(dict(step))
-    return goals, step_results
-
-
-def _next_pending_routing_job_index(
-    routing_jobs: List[Dict[str, Any]],
-    *,
-    start_index: int = 0,
-) -> Optional[int]:
-    idx = max(0, int(start_index or 0))
-    while idx < len(routing_jobs):
-        job = routing_jobs[idx]
-        if not isinstance(job, dict):
-            idx += 1
-            continue
-        planner_plan = job.get("planner_plan") if isinstance(job.get("planner_plan"), dict) else {}
-        steps = planner_plan.get("steps") if isinstance(planner_plan.get("steps"), list) else []
-        total_steps = int(job.get("total_steps") or len(steps) or 0)
-        next_goal_index = int(job.get("next_goal_index") or 0)
-        if total_steps > 0 and next_goal_index < total_steps:
-            return idx
-        idx += 1
-    return None
-
-
-def _routing_executor_errors(step_results: List[Dict[str, Any]]) -> List[str]:
-    errors: List[str] = []
-    for entry in step_results:
-        if not isinstance(entry, dict):
-            continue
-        result = entry.get("result")
-        if isinstance(result, dict) and result.get("error"):
-            errors.append(str(result.get("error")))
-    return errors
-
-
-def _build_routing_job_summary(
-    *,
-    job_state: Dict[str, Any],
-    flags: Dict[str, Any],
-) -> Dict[str, Any]:
-    job_id = str(job_state.get("job_id") or "").strip() or "routing_job"
-    job_label = str(job_state.get("job_label") or job_id).strip() or job_id
-    planner_plan = job_state.get("planner_plan") if isinstance(job_state.get("planner_plan"), dict) else {}
-    from .route_attribution import summary_metadata
-    summary: Dict[str, Any] = {
-        "job_id": job_id,
-        "job_label": job_label,
-        "modality": str(job_state.get("modality") or "").strip(),
-        "steps": [entry for entry in (job_state.get("step_results") or []) if isinstance(entry, dict)],
-        "goals": [entry for entry in (job_state.get("goals") or []) if isinstance(entry, dict)],
-        "planner_plan": planner_plan,
-        "output_dir": str(job_state.get("output_dir") or "").strip(),
-        "scored_tiles_path": str(job_state.get("scored_tiles_path") or "").strip(),
-        "max_steps": int(flags.get("router_max_steps", 25) or 25),
-        "meta": {
-            "deterministic_router": False,
-            "atomic_routing": True,
-            "per_job": True,
-            **summary_metadata(job_state.get("goals") or []),
-        },
-    }
-    executor_errors = _routing_executor_errors(summary["steps"])
-    if executor_errors:
-        summary["executor_errors"] = executor_errors
-        summary["error"] = "executor_step_errors"
-    return summary
-
-
-def _copy_routing_artifact(
-    src_path: Any,
-    dest_dir: Path,
-    prefix: str,
-    *,
-    modality: str = "",
-) -> Optional[str]:
-    if not isinstance(src_path, str) or not src_path.strip():
-        return None
-    src = Path(src_path).expanduser()
-    if not src.exists() or not src.is_file():
-        return None
-    safe_prefix = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(prefix or "").strip()).strip("._") or "route"
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    dest = dest_dir / f"{safe_prefix}__{src.name}"
-    shutil.copyfile(src, dest)
-    modality_value = str(modality or "").strip().lower()
-    if dest.suffix.lower() == ".json" and modality_value:
-        try:
-            payload = json.loads(dest.read_text(encoding="utf-8"))
-        except Exception:
-            payload = None
-        if isinstance(payload, dict):
-            payload["modality"] = modality_value
-            routes = payload.get("routes")
-            if isinstance(routes, list):
-                for route in routes:
-                    if isinstance(route, dict):
-                        route["modality"] = modality_value
-            dest.write_text(
-                json.dumps(payload, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
-    return str(dest)
-
-
-def _write_json_artifact(path: Any, payload: Dict[str, Any]) -> Optional[str]:
-    if not isinstance(path, str) or not path.strip():
-        return None
-    target = Path(path).expanduser()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    return str(target)
-
-
-def _existing_routing_artifact_paths(root: Path) -> List[Path]:
-    routing_paths: List[Path] = []
-    steric_jobs_root = _run_path(root, "steric_jobs")
-    if steric_jobs_root.exists():
-        for job_dir in steric_jobs_root.iterdir():
-            if not job_dir.is_dir():
-                continue
-            routing_paths.extend(
-                [
-                    job_dir / "strategy_router_summary.json",
-                    job_dir / "strategy_routes",
-                    job_dir / "strategy_router_debug",
-                ]
-            )
-    return routing_paths
-
-
-def _is_execution_tool_name(tool_name: str) -> bool:
-    name = str(tool_name or "").strip()
-    if not name:
-        return False
-    return name.startswith("tool_")
-
-
-def _allowed_tools_after_last_tool(last_tool: Optional[str]) -> List[str]:
-    def _inject_evaluate(tools: List[str], tool_name: str) -> List[str]:
-        if _is_execution_tool_name(tool_name) and "evaluate_step_output" not in tools:
-            return ["evaluate_step_output", *tools]
-        return tools
-
-    if isinstance(last_tool, str):
-        key = last_tool.strip()
-        if key in _TOOL_TRANSITIONS:
-            return _inject_evaluate(list(_TOOL_TRANSITIONS[key]), key)
-    return list(_DEFAULT_ALLOWED_NEXT_TOOLS)
-
-
 _DAG_STAGE_ORDER: List[str] = [
     "intake",
     "resolution",
@@ -9891,7 +7500,6 @@ _DAG_STAGE_ORDER: List[str] = [
     "gapmer_scoring",
     "report",
 ]
-
 _RESTART_STAGE_ALIASES: Dict[str, str] = {
     "intake": "intake",
     "resolution": "resolution",
@@ -9906,7 +7514,6 @@ _RESTART_STAGE_ALIASES: Dict[str, str] = {
     "report": "report",
     "pipeline": "pipeline",
 }
-
 _REQUEST_CONTEXT_SCALAR_FIELDS: Tuple[str, ...] = (
     "artifact_operation",
     "num_mismatches",
@@ -9924,7 +7531,6 @@ _REQUEST_CONTEXT_SCALAR_FIELDS: Tuple[str, ...] = (
     "isoform_scope_source",
     "candidate_limit",
 )
-
 _REQUEST_CONTEXT_COLLECTION_FIELDS: Tuple[str, ...] = (
     "provided_asos",
     "provided_aso_files",
@@ -9939,11 +7545,8 @@ _REQUEST_CONTEXT_COLLECTION_FIELDS: Tuple[str, ...] = (
     "comparison_sets",
     "comparison_contract",
 )
-
 _SUPPORTED_V3_TASK_TYPES: Set[str] = set(CANONICAL_TASK_TYPES)
-
 _UNSPECIFIED_TASK_TYPE = "unspecified_task"
-
 _DESIGN_TASK_INHERITED_CONTEXT_FIELDS: Tuple[str, ...] = (
     "num_mismatches",
     "gene_symbol",
@@ -11023,7 +8626,7 @@ def _activate_task_by_type(state: Dict[str, Any], task_type: str) -> Dict[str, A
         current_entry = task_statuses.get(current_task_id)
         if isinstance(current_entry, dict):
             current_entry["status"] = "completed"
-            current_entry["updated_at"] = _timestamp()
+            current_entry["updated_at"] = run_state._timestamp()
     for task in tasks:
         if not isinstance(task, dict):
             continue
@@ -11047,7 +8650,7 @@ def _activate_task_by_type(state: Dict[str, Any], task_type: str) -> Dict[str, A
         entry["task_type"] = normalized
         entry["native"] = bool(task.get("native", True))
         entry["status"] = "in_progress"
-        entry["updated_at"] = _timestamp()
+        entry["updated_at"] = run_state._timestamp()
         # A completed task leaves a report-ready global phase behind. Reset it
         # before state synchronization so it cannot complete the next task.
         state["status"] = "request_parsed_ready"
@@ -12037,7 +9640,7 @@ def _normalize_request_envelope_embedded_parameter_constraints(
         )
         try:
             normalized_goal = apply_parameter_constraints_to_goal(deepcopy(goal), request_text)
-            runtime = _goal_runtime_module()
+            runtime = runtime_services._goal_runtime_module()
             normalize_intake_output = getattr(runtime, "_normalize_intake_output", None)
             if callable(normalize_intake_output):
                 normalized_payload = normalize_intake_output(
@@ -12239,13 +9842,13 @@ def _sync_task_runtime_from_state(state: Dict[str, Any]) -> None:
             entry["status"] = "pending"
         elif entry.get("status") in (None, ""):
             entry["status"] = "pending"
-        entry["updated_at"] = _timestamp()
+        entry["updated_at"] = run_state._timestamp()
 
     run_dir = state.get("run_dir")
     if isinstance(run_dir, str) and run_dir.strip() and current_task_id:
         # A status update uses file existence only. Stage decisions still
         # read the complete goal and evaluate the current stage markers.
-        discovered = _core_artifact_files(run_dir.strip())
+        discovered = run_state._core_artifact_files(run_dir.strip())
         entry = task_artifacts.get(current_task_id)
         if not isinstance(entry, dict):
             entry = {}
@@ -12702,7 +10305,7 @@ def _task_scoped_child_preseed_envelope(
     def scope_child(envelope: Dict[str, Any], task: Dict[str, Any]) -> Dict[str, Any]:
         scoped = _task_scoped_request_envelope(envelope, task)
         for output in scoped.get("final_outputs") or []:
-            paths = _requested_output_paths(str(state.get("run_dir") or ""), [output])
+            paths = report_exports._requested_output_paths(str(state.get("run_dir") or ""), [output])
             if len(paths) == 1:
                 # Relative user filenames are rooted at the parent request, not
                 # reinterpreted relative to each isolated child working directory.
@@ -13222,7 +10825,7 @@ def _reject_disallowed_tool_call(
             "status": "fatal_error",
             "error": "tool_not_allowed_in_current_state",
             "tool_name": tool_name,
-            "state_path": str(_state_path_to_obj(state_path)),
+            "state_path": str(run_state._state_path_to_obj(state_path)),
             "allowed_next_tools": allowed_next_tools,
         }
     # The transition list after evaluate_step_output is intentionally broad so
@@ -13240,7 +10843,7 @@ def _reject_disallowed_tool_call(
             "status": "retryable_error",
             "error": "tool_not_selected_by_current_plan",
             "tool_name": tool_name,
-            "state_path": str(_state_path_to_obj(state_path)),
+            "state_path": str(run_state._state_path_to_obj(state_path)),
             "next_actions": next_actions,
             "message": "Read the current run state and execute one of planning.next_actions.",
         }
@@ -13960,7 +11563,7 @@ def _is_within(root: Path, candidate: Path) -> bool:
 def _known_artifact_paths_by_stage(run_dir: str, restart_stage: str) -> List[str]:
     root = Path(run_dir).expanduser()
     stage = _normalize_restart_stage(restart_stage) or str(restart_stage or "").strip().lower() or "pipeline"
-    per_job_routing_paths = _existing_routing_artifact_paths(root)
+    per_job_routing_paths = route_files._existing_routing_artifact_paths(root)
     report_files = [
         root / "report.md",
         root / "report.html",
@@ -14105,7 +11708,7 @@ def _known_artifact_paths_by_stage(run_dir: str, restart_stage: str) -> List[str
         root / "gapmer_tiling" / "gapmer_uniqueness_ranked.csv",
         root / "gapmer_tiling" / "gapmer_uniqueness_ranked.xlsx",
     ]
-    gapmer_jobs_root = _run_path(root, "gapmer_jobs")
+    gapmer_jobs_root = run_state._run_path(root, "gapmer_jobs")
     if gapmer_jobs_root.exists() and gapmer_jobs_root.is_dir():
         for job_dir in sorted(path for path in gapmer_jobs_root.iterdir() if path.is_dir()):
             gapmer_scoring_downstream_files.extend(
@@ -14158,7 +11761,7 @@ def _known_artifact_paths_by_stage(run_dir: str, restart_stage: str) -> List[str
         selected = downstream_files + downstream_dirs + [root / "structured_goal.json", root / "goal_intake.json"]
     else:
         selected = downstream_files + downstream_dirs
-    return _expand_known_artifact_paths(root, selected)
+    return run_state._expand_known_artifact_paths(root, selected)
 
 
 def _invalidate_downstream_outputs(
@@ -14184,7 +11787,7 @@ def _invalidate_downstream_outputs(
         if not isinstance(invalidations, list):
             invalidations = []
             state["invalidated_artifacts"] = invalidations
-        invalidations.append({"ts": _timestamp(), **report})
+        invalidations.append({"ts": run_state._timestamp(), **report})
         return report
 
     candidate_paths = _known_artifact_paths_by_stage(run_dir, restart_stage)
@@ -14221,7 +11824,7 @@ def _invalidate_downstream_outputs(
     if not isinstance(invalidations, list):
         invalidations = []
         state["invalidated_artifacts"] = invalidations
-    invalidations.append({"ts": _timestamp(), **report})
+    invalidations.append({"ts": run_state._timestamp(), **report})
     if len(invalidations) > 200:
         del invalidations[:-200]
     state["last_issue_summary"] = issue_summary
@@ -14243,12 +11846,12 @@ def _consume_force_rerun(state: Dict[str, Any], stage_name: str, force_rerun: bo
 
 
 def _load_goal_intake_payload(run_dir: str) -> Dict[str, Any]:
-    goal_intake_path = _run_path(run_dir, "goal_intake.json")
+    goal_intake_path = run_state._run_path(run_dir, "goal_intake.json")
     if not goal_intake_path.exists():
         goal_intake_path = None
     try:
         if goal_intake_path is not None:
-            payload = read_intake(goal_intake_path, _read_json)
+            payload = read_intake(goal_intake_path, run_state._read_json)
             if isinstance(payload, dict):
                 return payload
     except Exception:
@@ -14256,19 +11859,19 @@ def _load_goal_intake_payload(run_dir: str) -> Dict[str, Any]:
 
     # Recovery path: if goal_intake.json is malformed (or absent), rebuild a
     # minimal payload from structured_goal.json so atomic tools can proceed.
-    structured_goal_path = _run_path(run_dir, "structured_goal.json")
-    request_envelope_path = _run_path(run_dir, "request_envelope.json")
+    structured_goal_path = run_state._run_path(run_dir, "structured_goal.json")
+    request_envelope_path = run_state._run_path(run_dir, "request_envelope.json")
     if not structured_goal_path.exists():
         if request_envelope_path.exists():
             try:
-                request_envelope = _read_json(request_envelope_path)
+                request_envelope = run_state._read_json(request_envelope_path)
             except Exception:
                 request_envelope = {}
             if isinstance(request_envelope, dict):
                 return {"request_envelope": request_envelope}
         return {}
     try:
-        structured_goal = _read_json(structured_goal_path)
+        structured_goal = run_state._read_json(structured_goal_path)
     except Exception:
         return {}
     if not isinstance(structured_goal, dict):
@@ -14278,7 +11881,7 @@ def _load_goal_intake_payload(run_dir: str) -> Dict[str, Any]:
     recovered_payload: Dict[str, Any] = {"final_payload": recovered_final_payload}
     if request_envelope_path.exists():
         try:
-            request_envelope = _read_json(request_envelope_path)
+            request_envelope = run_state._read_json(request_envelope_path)
         except Exception:
             request_envelope = {}
         if isinstance(request_envelope, dict):
@@ -14355,7 +11958,7 @@ def _save_goal_payload(
     if isinstance(structured_goal_to_write, dict) and structured_goal_to_write:
         try:
             structured_goal_to_write = apply_parameter_constraints_to_goal(structured_goal_to_write, request_text)
-            runtime = _goal_runtime_module()
+            runtime = runtime_services._goal_runtime_module()
             normalize_regions = getattr(runtime, "_normalize_region_constraints_in_goal", None)
             if callable(normalize_regions):
                 normalize_regions(structured_goal_to_write)
@@ -14432,7 +12035,7 @@ def _save_goal_payload(
                     structured_goal_to_write,
                     request_text,
                 )
-                runtime = _goal_runtime_module()
+                runtime = runtime_services._goal_runtime_module()
                 normalize_regions = getattr(
                     runtime,
                     "_normalize_region_constraints_in_goal",
@@ -14490,9 +12093,9 @@ def _save_goal_payload(
     _suppress_superseded_per_site_constraints(structured_goal_to_write, final_payload_to_write)
     final_payload_to_write["structured_goal"] = structured_goal_to_write
     payload_to_write["final_payload"] = final_payload_to_write
-    goal_path = _write_run_path(run_path, "goal_intake.json")
-    structured_path = _write_run_path(run_path, "structured_goal.json")
-    request_envelope_path = _write_run_path(run_path, "request_envelope.json")
+    goal_path = run_state._write_run_path(run_path, "goal_intake.json")
+    structured_path = run_state._write_run_path(run_path, "structured_goal.json")
+    request_envelope_path = run_state._write_run_path(run_path, "request_envelope.json")
     ensure_run_parent(goal_path)
     ensure_run_parent(structured_path)
     ensure_run_parent(request_envelope_path)
@@ -14559,7 +12162,7 @@ def _maybe_rename_run_dir_with_gene(
     if new_path == run_path:
         return run_dir, payload, structured_goal, final_payload, False, state_path
     if new_path.exists():
-        _event(
+        run_state._event(
             state,
             "run_dir_rename_skipped",
             f"Skipping run-dir rename to {new_path.name}: destination already exists.",
@@ -14570,7 +12173,7 @@ def _maybe_rename_run_dir_with_gene(
     try:
         run_path.rename(new_path)
     except Exception as exc:
-        _event(
+        run_state._event(
             state,
             "run_dir_rename_skipped",
             f"Skipping run-dir rename due to filesystem error: {exc}",
@@ -14593,16 +12196,16 @@ def _maybe_rename_run_dir_with_gene(
         state["replay"] = _rewrite_path_prefix(state.get("replay"), old_dir, new_dir)
     if isinstance(state.get("last_snapshot_path"), str):
         state["last_snapshot_path"] = _rewrite_path_prefix(state.get("last_snapshot_path"), old_dir, new_dir)
-    state["artifacts"] = _discover_core_artifacts(new_dir)
+    state["artifacts"] = run_state._discover_core_artifacts(new_dir)
     new_state_path = _rewrite_path_prefix(state_path, old_dir, new_dir) if state_path else state_path
-    _event(
+    run_state._event(
         state,
         "run_dir_renamed",
         f"Renamed run directory from {run_path.name} to {new_path.name} ({reason}).",
     )
     if new_state_path:
         try:
-            _save_state(str(new_state_path), state, snapshot_reason=f"run_dir_renamed_{reason}")
+            run_state._save_state(str(new_state_path), state, snapshot_reason=f"run_dir_renamed_{reason}")
         except Exception:
             pass
     return new_dir, rewritten_payload, rewritten_structured_goal, rewritten_final_payload, True, str(new_state_path)
@@ -14623,12 +12226,12 @@ def _tool_failure(
     fatal: bool = False,
 ) -> Dict[str, Any]:
     if attempt is None:
-        attempt = _next_stage_attempt(state, stage_name)
-    max_retries = _max_stage_retries(state)
+        attempt = run_state._next_stage_attempt(state, stage_name)
+    max_retries = run_state._max_stage_retries(state)
     external_retry = bool(
         isinstance(details, dict)
         and _coerce_bool(details.get("retryable_external_service")) is True
-        and attempt <= _max_external_service_retries(state)
+        and attempt <= run_state._max_external_service_retries(state)
     )
     can_retry = (not fatal) and (attempt <= max_retries or external_retry)
     state["status"] = "failed"
@@ -14649,16 +12252,16 @@ def _tool_failure(
             if key not in last_error:
                 last_error[key] = value
     state["last_error"] = last_error
-    _event(
+    run_state._event(
         state,
         phase,
         f"{tool_name} failed on attempt {attempt} (retry={'yes' if can_retry else 'no'}): {error_message}",
         level="error",
     )
-    _mark_last_tool(state, tool_name, "retryable_error" if can_retry else "fatal_error")
+    run_state._mark_last_tool(state, tool_name, "retryable_error" if can_retry else "fatal_error")
     state_save_error = ""
     try:
-        _save_state(state_path, state, snapshot_reason=f"{tool_name}_failed")
+        run_state._save_state(state_path, state, snapshot_reason=f"{tool_name}_failed")
     except Exception as exc:
         state_save_error = str(exc)
     response: Dict[str, Any] = {
@@ -14808,7 +12411,6 @@ _QUESTION_STOPWORDS: Set[str] = {
     "you",
     "your",
 }
-
 _RESOURCE_CLARIFICATION_TOKENS: Set[str] = {
     "accessible",
     "artifact",
@@ -15136,13 +12738,13 @@ def _finish_intake_out_of_scope(
     clarification["reason"] = reason
     clarification["pending_apply"] = False
     if run_dir_text:
-        state["artifacts"] = _discover_core_artifacts(run_dir_text)
-    _mark_last_tool(state, tool_name, "ok")
-    _event(state, "out_of_scope", reason)
-    _save_state(state_path, state, snapshot_reason="intake_out_of_scope")
+        state["artifacts"] = run_state._discover_core_artifacts(run_dir_text)
+    run_state._mark_last_tool(state, tool_name, "ok")
+    run_state._event(state, "out_of_scope", reason)
+    run_state._save_state(state_path, state, snapshot_reason="intake_out_of_scope")
     return {
         "status": "ok",
-        "state_path": str(_state_path_to_obj(state_path)),
+        "state_path": str(run_state._state_path_to_obj(state_path)),
         "run_dir": run_dir_text,
         "intake_status": "out_of_scope",
         "out_of_scope": True,
@@ -15184,13 +12786,13 @@ def _pause_intake_for_aso_restatement(
         [question],
     )
     if run_dir_text:
-        state["artifacts"] = _discover_core_artifacts(run_dir_text)
-    _mark_last_tool(state, tool_name, "ok")
-    _event(state, "intake_partial", reason)
-    _save_state(state_path, state, snapshot_reason="intake_aso_task_restatement")
+        state["artifacts"] = run_state._discover_core_artifacts(run_dir_text)
+    run_state._mark_last_tool(state, tool_name, "ok")
+    run_state._event(state, "intake_partial", reason)
+    run_state._save_state(state_path, state, snapshot_reason="intake_aso_task_restatement")
     return {
         "status": "ok",
-        "state_path": str(_state_path_to_obj(state_path)),
+        "state_path": str(run_state._state_path_to_obj(state_path)),
         "run_dir": run_dir_text,
         "intake_partial": True,
         "intake_status": "need_clarification",
@@ -15716,7 +13318,7 @@ def _request_output_graph_issues(
     required = _explicit_output_artifact_paths(request_evidence)
     declared = {
         str(path)
-        for path in _requested_output_paths("/", request_envelope.get("final_outputs"))
+        for path in report_exports._requested_output_paths("/", request_envelope.get("final_outputs"))
     }
     missing = [str(path) for path in required if str(path) not in declared]
     if not missing:
@@ -16684,7 +14286,6 @@ def _compact_request_execution_validation(
     request_envelope: Dict[str, Any],
 ) -> Dict[str, Any]:
     return compact_validation(_request_validation_summary(request_envelope))
-
 
 
 async def _review_request_clarifications_if_needed(
@@ -19861,7 +17462,7 @@ def _artifact_ref_is_local_path(ref: str) -> bool:
 def _artifact_ref_path(ref: str) -> Path:
     path = Path(str(ref or "").strip()).expanduser()
     if not path.is_absolute():
-        path = (_repo_root() / path).resolve()
+        path = (runtime_services._repo_root() / path).resolve()
     return path
 
 
@@ -19949,9 +17550,7 @@ _TEXT_ARTIFACT_SUFFIXES = {
     ".gff3",
     ".bed",
 }
-
 _SNAPGENE_ARTIFACT_SUFFIXES = {".dna", ".gb", ".gbk", ".genbank", ".snapgene"}
-
 _ARTIFACT_INDEX_TABLE_SUFFIXES = {".csv", ".tsv", ".tab", ".json", ".xlsx"}
 _ARTIFACT_INDEX_MAX_FILES = 400
 _ARTIFACT_INDEX_MAX_DEPTH = 8
@@ -20281,7 +17880,7 @@ def _artifact_index_entry(path: Path, root: Path) -> Dict[str, Any]:
 def _build_artifact_index_for_path(path: Path) -> Dict[str, Any]:
     resolved = path.expanduser()
     if not resolved.is_absolute():
-        resolved = (_repo_root() / resolved).resolve()
+        resolved = (runtime_services._repo_root() / resolved).resolve()
     if not resolved.exists():
         return {"ref_path": str(path), "path": str(resolved), "exists": False}
     root = resolved if resolved.is_dir() else resolved.parent
@@ -20824,22 +18423,22 @@ def _design_input_excerpt(path: Path, max_chars: int) -> str:
 
 def _directory_key_artifact_excerpts(path: Path, *, design_only: bool = False) -> Dict[str, str]:
     candidates: List[Path] = [
-        _run_path(path, "report.md"),
-        _run_path(path, "composite_report.md"),
-        _run_path(path, "existing_aso_evaluation.md"),
-        _run_path(path, "answer_question.md"),
-        _run_path(path, "artifact_analysis.md"),
-        _run_path(path, "request_envelope.json"),
-        _run_path(path, "goal_intake.json"),
-        _run_path(path, "generated_aso_set.json"),
-        _run_path(path, "generated_filter_trace.json"),
-        _run_path(path, "gapmer_tiling", "gapmer_uniqueness_ranked.csv"),
-        _run_path(path, "gapmer_tiling", "gapmer_scored_uniqueness.json"),
-        _run_path(path, "tiling", "steric_uniqueness_ranked.csv"),
-        _run_path(path, "tiling", "steric_scored_uniqueness.json"),
-        _run_path(path, "splice_site_comparisons.csv"),
+        run_state._run_path(path, "report.md"),
+        run_state._run_path(path, "composite_report.md"),
+        run_state._run_path(path, "existing_aso_evaluation.md"),
+        run_state._run_path(path, "answer_question.md"),
+        run_state._run_path(path, "artifact_analysis.md"),
+        run_state._run_path(path, "request_envelope.json"),
+        run_state._run_path(path, "goal_intake.json"),
+        run_state._run_path(path, "generated_aso_set.json"),
+        run_state._run_path(path, "generated_filter_trace.json"),
+        run_state._run_path(path, "gapmer_tiling", "gapmer_uniqueness_ranked.csv"),
+        run_state._run_path(path, "gapmer_tiling", "gapmer_scored_uniqueness.json"),
+        run_state._run_path(path, "tiling", "steric_uniqueness_ranked.csv"),
+        run_state._run_path(path, "tiling", "steric_scored_uniqueness.json"),
+        run_state._run_path(path, "splice_site_comparisons.csv"),
     ]
-    strategy_routes_dir = _run_path(path, "strategy_routes")
+    strategy_routes_dir = run_state._run_path(path, "strategy_routes")
     if strategy_routes_dir.exists() and strategy_routes_dir.is_dir():
         for child in sorted(strategy_routes_dir.iterdir()):
             if child.suffix.lower() in {".csv", ".json"}:
@@ -20927,10 +18526,10 @@ def _load_generated_aso_rows_from_artifact(path: Path) -> List[Dict[str, Any]]:
     rows: List[Dict[str, Any]] = []
     try:
         if path.is_dir():
-            generated_path = _run_path(path, "generated_aso_set.json")
+            generated_path = run_state._run_path(path, "generated_aso_set.json")
             if generated_path.exists():
                 rows.extend(_load_generated_aso_rows_from_artifact(generated_path))
-            route_dir = _run_path(path, "strategy_routes")
+            route_dir = run_state._run_path(path, "strategy_routes")
             if route_dir.exists() and route_dir.is_dir():
                 rows.extend(_load_generated_aso_rows_from_artifact(route_dir))
             return rows
@@ -21317,7 +18916,7 @@ def _build_artifact_context(request_envelope: Dict[str, Any]) -> Dict[str, Any]:
     for ref in refs[:8]:
         path = Path(ref).expanduser()
         if not path.is_absolute():
-            path = (_repo_root() / path).resolve()
+            path = (runtime_services._repo_root() / path).resolve()
         if not path.exists():
             entries.append({"path": str(path), "exists": False})
             continue
@@ -21397,10 +18996,8 @@ _PROVIDED_ASO_FILE_FIELDS: Tuple[str, ...] = (
     "provided_aso_table",
     "provided_aso_tables",
 )
-
 _PROVIDED_ASO_TABLE_SUFFIXES: Set[str] = {".csv", ".tsv", ".txt", ".tab", ".json"}
 _PROVIDED_ASO_FILE_CACHE: Dict[Tuple[str, float, int], List[Dict[str, Any]]] = {}
-
 _ASO_SEQUENCE_COLUMN_KEYS: Set[str] = {
     "sequence",
     "seq",
@@ -21458,7 +19055,7 @@ def _looks_like_aso_table_file_ref(value: Any) -> bool:
         return True
     if path.is_absolute():
         return path.exists() and path.is_file()
-    repo_path = (_repo_root() / path).resolve()
+    repo_path = (runtime_services._repo_root() / path).resolve()
     return repo_path.exists() and repo_path.is_file()
 
 
@@ -21534,7 +19131,7 @@ def _provided_aso_file_path(spec: Any) -> Optional[Path]:
         return None
     path = Path(path_text).expanduser()
     if not path.is_absolute():
-        path = (_repo_root() / path).resolve()
+        path = (runtime_services._repo_root() / path).resolve()
     try:
         if path.exists() and path.is_file():
             return path
@@ -26944,9 +24541,9 @@ def _canonical_gapmer_candidate_path(run_dir: str) -> Optional[Path]:
     candidates = [
         gapmer_results.get("constraint_output_path"),
         gapmer_results.get("scored_tiles_path"),
-        _run_path(run_dir, "gapmer_tiling", "gapmer_scored_uniqueness.json"),
+        run_state._run_path(run_dir, "gapmer_tiling", "gapmer_scored_uniqueness.json"),
         gapmer_results.get("uniqueness_csv"),
-        _run_path(run_dir, "gapmer_tiling", "gapmer_uniqueness_ranked.csv"),
+        run_state._run_path(run_dir, "gapmer_tiling", "gapmer_uniqueness_ranked.csv"),
     ]
     for candidate in candidates:
         path = Path(str(candidate)).expanduser() if candidate else None
@@ -26956,7 +24553,7 @@ def _canonical_gapmer_candidate_path(run_dir: str) -> Optional[Path]:
 
 
 def _strategy_route_candidate_paths(root: Path) -> List[Path]:
-    strategy_routes_dir = _run_path(root, "strategy_routes")
+    strategy_routes_dir = run_state._run_path(root, "strategy_routes")
     if not strategy_routes_dir.exists() or not strategy_routes_dir.is_dir():
         return []
     route_csvs = sorted(
@@ -27061,26 +24658,26 @@ def _generated_stage_source_paths(run_dir: str, *, include_delivered: bool = Tru
     route_candidate_paths = _strategy_route_candidate_paths(root)
     stage_sources: Dict[str, List[Path]] = {
         "raw_generated": [
-            _run_path(root, "tiling", "tiles.json"),
-            _run_path(root, "gapmer_tiling", "tiles.json"),
+            run_state._run_path(root, "tiling", "tiles.json"),
+            run_state._run_path(root, "gapmer_tiling", "tiles.json"),
         ],
         "initial_filter": [
-            _run_path(root, "tiling", "initial_filtering_tiles.json"),
+            run_state._run_path(root, "tiling", "initial_filtering_tiles.json"),
         ],
         "scored": [
-            _run_path(root, "tiling", "steric_scored_uniqueness.json"),
-            _run_path(root, "tiling", "scored_tiles.json"),
-            _run_path(root, "gapmer_tiling", "gapmer_scored_uniqueness.json"),
+            run_state._run_path(root, "tiling", "steric_scored_uniqueness.json"),
+            run_state._run_path(root, "tiling", "scored_tiles.json"),
+            run_state._run_path(root, "gapmer_tiling", "gapmer_scored_uniqueness.json"),
         ],
         "final_output": [
-            _run_path(root, "tiling", "steric_uniqueness_ranked.csv"),
+            run_state._run_path(root, "tiling", "steric_uniqueness_ranked.csv"),
             *([canonical_gapmer_path] if canonical_gapmer_path is not None else []),
         ],
         "expression_annotation": [
-            _run_path(root, "tiling", "initial_filtering_tiles.json"),
-            _run_path(root, "tiling", "steric_scored_uniqueness.json"),
-            _run_path(root, "tiling", "scored_tiles.json"),
-            _run_path(root, "gapmer_tiling", "gapmer_scored_uniqueness.json"),
+            run_state._run_path(root, "tiling", "initial_filtering_tiles.json"),
+            run_state._run_path(root, "tiling", "steric_scored_uniqueness.json"),
+            run_state._run_path(root, "tiling", "scored_tiles.json"),
+            run_state._run_path(root, "gapmer_tiling", "gapmer_scored_uniqueness.json"),
         ],
     }
     if route_candidate_paths:
@@ -27088,11 +24685,11 @@ def _generated_stage_source_paths(run_dir: str, *, include_delivered: bool = Tru
             *([canonical_gapmer_path] if canonical_gapmer_path is not None else [])]
     else:
         for pattern in ("*steric_uniqueness_ranked.csv", "*uniqueness_ranked.csv"):
-            stage_sources["final_output"].extend(sorted(_run_path(root, "tiling").glob(pattern)))
-            stage_sources["final_output"].extend(sorted(_run_path(root, "gapmer_tiling").glob(pattern)))
-            stage_sources["final_output"].extend(sorted(_run_path(root, "generated_aso_set.json").parent.glob(pattern)))
-            stage_sources["final_output"].extend(sorted(_write_run_path(root, "generated_aso_set.json").parent.glob(pattern)))
-    steric_jobs_dir = _run_path(root, "steric_jobs")
+            stage_sources["final_output"].extend(sorted(run_state._run_path(root, "tiling").glob(pattern)))
+            stage_sources["final_output"].extend(sorted(run_state._run_path(root, "gapmer_tiling").glob(pattern)))
+            stage_sources["final_output"].extend(sorted(run_state._run_path(root, "generated_aso_set.json").parent.glob(pattern)))
+            stage_sources["final_output"].extend(sorted(run_state._write_run_path(root, "generated_aso_set.json").parent.glob(pattern)))
+    steric_jobs_dir = run_state._run_path(root, "steric_jobs")
     if steric_jobs_dir.exists() and steric_jobs_dir.is_dir():
         for job_dir in sorted(path for path in steric_jobs_dir.iterdir() if path.is_dir()):
             stage_sources["raw_generated"].append(job_dir / "tiles.json")
@@ -27103,7 +24700,7 @@ def _generated_stage_source_paths(run_dir: str, *, include_delivered: bool = Tru
             if not route_candidate_paths:
                 stage_sources["final_output"].extend(sorted(job_dir.glob("*steric_uniqueness_ranked.csv")))
                 stage_sources["final_output"].extend(sorted(job_dir.glob("*uniqueness_ranked.csv")))
-    gapmer_jobs_dir = _run_path(root, "gapmer_jobs")
+    gapmer_jobs_dir = run_state._run_path(root, "gapmer_jobs")
     if gapmer_jobs_dir.exists() and gapmer_jobs_dir.is_dir():
         for job_dir in sorted(path for path in gapmer_jobs_dir.iterdir() if path.is_dir()):
             stage_sources["raw_generated"].append(job_dir / "tiles.json")
@@ -27114,7 +24711,7 @@ def _generated_stage_source_paths(run_dir: str, *, include_delivered: bool = Tru
             if not route_candidate_paths:
                 stage_sources["final_output"].extend(sorted(job_dir.glob("*gapmer_uniqueness_ranked.csv")))
                 stage_sources["final_output"].extend(sorted(job_dir.glob("*uniqueness_ranked.csv")))
-    delivered_candidates = _run_path(root, 'generated_aso_set.json')
+    delivered_candidates = run_state._run_path(root, 'generated_aso_set.json')
     if include_delivered and delivered_candidates.is_file():
         stage_sources['final_output'] = [delivered_candidates]
     return stage_sources
@@ -27193,7 +24790,7 @@ def _generated_candidate_sources(
                 job_id = str(job.get("job_id") or "").strip()
                 result = by_job.get(job_id) if job_id else None
                 scored_path = result.get("uniqueness_scored_path") if isinstance(result, dict) else None
-                canonical_path = _write_run_path(
+                canonical_path = run_state._write_run_path(
                     root, "steric_jobs", job_id, "steric_scored_uniqueness.json"
                 ) if job_id else None
                 path = (
@@ -27225,9 +24822,9 @@ def _generated_candidate_sources(
             *([canonical_gapmer_path] if canonical_gapmer_path is not None else [])]
     else:
         candidate_paths = [
-            _run_path(root, "tiling", "steric_scored_uniqueness.json"),
-            _run_path(root, "tiling", "scored_tiles.json"),
-            _run_path(root, "tiling", "steric_uniqueness_ranked.csv"),
+            run_state._run_path(root, "tiling", "steric_scored_uniqueness.json"),
+            run_state._run_path(root, "tiling", "scored_tiles.json"),
+            run_state._run_path(root, "tiling", "steric_uniqueness_ranked.csv"),
             *([canonical_gapmer_path] if canonical_gapmer_path is not None else []),
         ]
     return candidate_paths, job_source_meta, route_candidate_paths, ordered_roles
@@ -27243,7 +24840,7 @@ def _collect_generated_candidate_rows(
     # A splice route is a selection view. Its compact CSV can omit screening
     # fields already measured in the scored-tile table. Rejoin only on the full
     # genomic identity; sequence alone can refer to several genomic placements.
-    scored_path = _run_path(root, "tiling", "scored_tiles.json")
+    scored_path = run_state._run_path(root, "tiling", "scored_tiles.json")
     scored_by_identity: Dict[Tuple[str, str, str, str, str], List[Dict[str, Any]]] = {}
     if route_candidate_paths and scored_path.is_file():
         for scored in _load_candidate_rows_from_json(scored_path):
@@ -27321,7 +24918,7 @@ def _existing_artifact_file_path(value: Any, base_dirs: Optional[List[Path]] = N
     if not raw_path.is_absolute():
         for base_dir in base_dirs or []:
             candidates.append(base_dir / raw_path)
-        candidates.append(_repo_root() / raw_path)
+        candidates.append(runtime_services._repo_root() / raw_path)
     for candidate in candidates:
         try:
             if candidate.exists() and candidate.is_file():
@@ -27352,7 +24949,7 @@ def _append_generated_aso_set_candidates_from_mapping(
             candidates.append(value)
     child_run_dir = str(mapping.get("child_run_dir") or "").strip()
     if child_run_dir:
-        candidates.append(str(_run_path(child_run_dir, "generated_aso_set.json")))
+        candidates.append(str(run_state._run_path(child_run_dir, "generated_aso_set.json")))
     for key in ("task_status_json", "manifest_json", "json", "response_json"):
         value = mapping.get(key)
         if isinstance(value, str) and value.strip():
@@ -27371,7 +24968,7 @@ def _generated_aso_set_path_for_task(state: Dict[str, Any], task_id: str) -> Opt
     entry = task_artifacts.get(task_id_text)
     run_dir_text = str(state.get("run_dir") or "").strip()
     run_dir = Path(run_dir_text).expanduser() if run_dir_text else None
-    base_dirs = [path for path in [run_dir, _repo_root()] if isinstance(path, Path)]
+    base_dirs = [path for path in [run_dir, runtime_services._repo_root()] if isinstance(path, Path)]
 
     candidates: List[Any] = []
     payload_refs: List[Any] = []
@@ -27379,7 +24976,7 @@ def _generated_aso_set_path_for_task(state: Dict[str, Any], task_id: str) -> Opt
 
     if run_dir is not None:
         for root_name in ("v3_tasks", "v2_tasks"):
-            task_dir = _write_run_path(run_dir, root_name, task_id_text)
+            task_dir = run_state._write_run_path(run_dir, root_name, task_id_text)
             payload_refs.extend(
                 [
                     str(task_dir / "task_status.json"),
@@ -27396,7 +24993,7 @@ def _generated_aso_set_path_for_task(state: Dict[str, Any], task_id: str) -> Opt
                 else:
                     dir_name = task_id_safe
                 child_dir = run_dir / "child_runs" / dir_name
-                candidates.append(str(_run_path(child_dir, "generated_aso_set.json")))
+                candidates.append(str(run_state._run_path(child_dir, "generated_aso_set.json")))
                 break
 
     seen_payload_refs: Set[str] = set()
@@ -27426,7 +25023,7 @@ def _generated_aso_set_path_for_task(state: Dict[str, Any], task_id: str) -> Opt
             dir_candidates.extend(base_dir / candidate_path for base_dir in base_dirs)
         for dir_candidate in dir_candidates:
             try:
-                generated_path = _run_path(dir_candidate, "generated_aso_set.json")
+                generated_path = run_state._run_path(dir_candidate, "generated_aso_set.json")
                 if generated_path.exists() and generated_path.is_file():
                     return generated_path
             except OSError:
@@ -27611,7 +25208,7 @@ def _load_artifact_compare_rows(path: Path) -> List[Dict[str, Any]]:
     if not path.exists():
         return []
     if path.is_dir():
-        generated_path = _run_path(path, "generated_aso_set.json")
+        generated_path = run_state._run_path(path, "generated_aso_set.json")
         if generated_path.exists() and generated_path.is_file():
             return _load_generated_aso_set_rows(generated_path)
         return _collect_generated_candidate_rows(str(path))
@@ -27636,7 +25233,7 @@ def _load_artifact_compare_sources(
     for idx, ref in enumerate(refs, start=1):
         path = Path(str(ref or "").strip()).expanduser()
         if not path.is_absolute():
-            path = (_repo_root() / path).resolve()
+            path = (runtime_services._repo_root() / path).resolve()
         if not path.exists():
             continue
         path_key = str(path)
@@ -27765,7 +25362,7 @@ def _restore_submitted_set_membership(
     for raw_path in dict.fromkeys(paths):
         path = Path(str(raw_path or "").strip()).expanduser()
         if not path.is_absolute():
-            path = (_repo_root() / path).resolve()
+            path = (runtime_services._repo_root() / path).resolve()
         if not path.is_file() or path.suffix.lower() not in {".csv", ".tsv", ".json"}:
             continue
         path_key = str(path.resolve())
@@ -28600,7 +26197,7 @@ def _select_physical_splice_coverage(
     if len(kinds) < 2 or not isinstance(structured_goal.get("isoform_transcripts"), dict):
         return None, {}
 
-    intervals_for_row = _goal_runtime_module()._tile_row_overlap_intervals
+    intervals_for_row = runtime_services._goal_runtime_module()._tile_row_overlap_intervals
     transcript_catalog = structured_goal["isoform_transcripts"]
     exon_intervals = {}
     for transcript in transcript_catalog.values():
@@ -29295,28 +26892,28 @@ def _emit_v2_generated_design_artifacts(run_dir: str, *, review_recommendations=
         return _build_v2_generated_design_artifacts(run_dir)
     candidates, _, _, _ = _generated_candidate_sources(run_dir, goal)
     stage_sources = _generated_stage_source_paths(run_dir, include_delivered=False)
-    output = _write_run_path(run_dir, "generated_aso_set.json")
+    output = run_state._write_run_path(run_dir, "generated_aso_set.json")
     dependencies = {path for paths in stage_sources.values() for path in paths
-                    if path != _run_path(run_dir, "generated_aso_set.json") and path != output}
+                    if path != run_state._run_path(run_dir, "generated_aso_set.json") and path != output}
     dependencies.update(candidates)
     gapmer_path = _canonical_gapmer_candidate_path(run_dir)
     if gapmer_path is not None and gapmer_path.suffix.lower() == ".json":
         dependencies.add(_gapmer_unselected_path(gapmer_path))
-    dependencies.add(_run_path(run_dir, "tiling", "scored_tiles.json"))
+    dependencies.add(run_state._run_path(run_dir, "tiling", "scored_tiles.json"))
     for results_name in ("gapmer_tiling_results", "tiling_results"):
         filtering = ((context.get("final_payload") or {}).get(results_name) or {}).get("required_evidence_filtering") or {}
         if filtering.get("input_path"):
             dependencies.add(Path(filtering["input_path"]))
     receipt_path = output.with_name("generated_export_receipt.json")
     prior = read_receipt(receipt_path)
-    identity = build_identity(context, dependencies, _repo_root(), prior)
+    identity = build_identity(context, dependencies, runtime_services._repo_root(), prior)
     reused = verified_artifacts(prior, identity)
     if reused is not None:
         return reused
     artifacts = _build_v2_generated_design_artifacts(run_dir)
     # Remove the new output fields from the identity too, making publication of
     # these same artifact paths idempotent at the next reporting stage.
-    completed_identity = build_identity(context, dependencies, _repo_root(), {"artifacts": artifacts})
+    completed_identity = build_identity(context, dependencies, runtime_services._repo_root(), {"artifacts": artifacts})
     if identity and completed_identity and all(identity[key] == completed_identity[key] for key in ("inputs", "source_sha256")):
         write_receipt(receipt_path, completed_identity, artifacts)
     return artifacts
@@ -29396,7 +26993,7 @@ def _select_generated_design_panel(rows, structured_goal, *, directory, region_s
         eligible_rows, candidate_selection = select_region_minimum_panel(
             ranked_rows, physical_site_groups,
             (_candidate_binding_intervals_for_exon_annotation if hard_nonoverlap or panel_objectives is not None
-             else _goal_runtime_module()._tile_row_overlap_intervals),
+             else runtime_services._goal_runtime_module()._tile_row_overlap_intervals),
             global_limit=_coerce_positive_int(structured_goal.get("candidate_limit")),
             per_site_limit=per_site_limit, program_limits=program_limits,
             global_minimum=hard_minimum if hard_nonoverlap or panel_objectives is not None or response_site_groups else 0,
@@ -29407,7 +27004,7 @@ def _select_generated_design_panel(rows, structured_goal, *, directory, region_s
         )
     elif candidate_limit is not None or candidate_limit_per_site or program_candidate_limits:
         if candidate_group_scope == "physical_region":
-            intervals_for_row = _goal_runtime_module()._tile_row_overlap_intervals
+            intervals_for_row = runtime_services._goal_runtime_module()._tile_row_overlap_intervals
             eligible_rows = _bind_candidate_physical_site_groups(
                 eligible_rows, physical_site_groups, intervals_for_row)
         if candidate_group_scope == "program" or program_candidate_limits:
@@ -29495,7 +27092,7 @@ def _build_v2_generated_design_artifacts(run_dir: str, *, review_recommendations
         require_resolved_exon_identities(structured_goal)
         _save_goal_payload(run_dir, context.get('payload') or {}, structured_goal, final_payload)
     candidate_rows = _collect_generated_candidate_rows(run_dir, structured_goal=structured_goal)
-    branches = _build_branch_outcomes_for_report(structured_goal, final_payload)
+    branches = report_builder._build_branch_outcomes_for_report(structured_goal, final_payload)
     completed_empty = bool(branches) and all(
         branch.get("status") in {"no_candidates_after_constraints", "no_candidates_found"}
         for branch in branches.values() if branch.get("requested"))
@@ -29503,13 +27100,13 @@ def _build_v2_generated_design_artifacts(run_dir: str, *, review_recommendations
         return {}
 
     run_path = Path(run_dir)
-    generated_set_path = _write_run_path(run_path, "generated_aso_set.json")
-    generated_trace_path = _write_run_path(run_path, "generated_filter_trace.json")
+    generated_set_path = run_state._write_run_path(run_path, "generated_aso_set.json")
+    generated_trace_path = run_state._write_run_path(run_path, "generated_filter_trace.json")
 
     normalized_rows = [_normalized_generated_candidate_row(row) for row in candidate_rows]
     from .candidate_region_gate import filter_final_rows_by_regions
     normalized_rows, global_region_filter = filter_final_rows_by_regions(
-        normalized_rows, structured_goal, _goal_runtime_module()._tile_row_overlap_intervals)
+        normalized_rows, structured_goal, runtime_services._goal_runtime_module()._tile_row_overlap_intervals)
     gapmer_results = (
         final_payload.get("gapmer_tiling_results")
         if isinstance(final_payload.get("gapmer_tiling_results"), dict)
@@ -29572,7 +27169,7 @@ def _build_v2_generated_design_artifacts(run_dir: str, *, review_recommendations
     # runner batches inference; selected copies retain their attached evidence.
     from .oligoai import evaluate_candidates
     oligoai_evaluation = evaluate_candidates(
-        assessment_pool, structured_goal, generated_set_path.parent, runtime=_goal_runtime_module(),
+        assessment_pool, structured_goal, generated_set_path.parent, runtime=runtime_services._goal_runtime_module(),
         candidate_scope="assessed_pool_before_panel_selection")
     assessment_pool = assess_candidates(assessment_pool, structured_goal)
     eligible_rows = [row for row in assessment_pool if row["candidate_assessment"]["selection_eligible"]]
@@ -29669,7 +27266,7 @@ def _build_v2_generated_design_artifacts(run_dir: str, *, review_recommendations
         generated_set_payload["candidate_selection"] = candidate_selection
     from .binding_region_reports import memberships, physical_splice_element_overlaps
     from .candidate_presentation import molecule_key
-    intervals_for_row = _goal_runtime_module()._tile_row_overlap_intervals
+    intervals_for_row = runtime_services._goal_runtime_module()._tile_row_overlap_intervals
     for row in eligible_rows:
         row["binding_intervals_bed0_half_open"] = intervals_for_row(row, output_space="genomic")
         row["binding_region_membership"] = memberships(row, structured_goal, intervals_for_row)
@@ -30353,7 +27950,7 @@ def _preflight_request_design_genes(
             "skipped": "single_design_task_resolved_downstream",
         }
     if lookup_gene_id_fn is None or lookup_gene_by_id_fn is None:
-        runtime = _goal_runtime_module()
+        runtime = runtime_services._goal_runtime_module()
         lookup_gene_id_fn = lookup_gene_id_fn or getattr(runtime, "lookup_gene_id", None)
         lookup_gene_by_id_fn = lookup_gene_by_id_fn or getattr(runtime, "lookup_gene_by_id", None)
     if not callable(lookup_gene_id_fn) or not callable(lookup_gene_by_id_fn):
@@ -30476,7 +28073,7 @@ def _route_candidate_count(run_dir: str, final_payload: Dict[str, Any]) -> Optio
     routing = final_payload.get("strategy_routing") if isinstance(final_payload.get("strategy_routing"), dict) else {}
     goals = routing.get("goals") if isinstance(routing.get("goals"), list) else None
     if goals is None:
-        summary_path = _run_path(run_dir, "strategy_router_summary.json")
+        summary_path = run_state._run_path(run_dir, "strategy_router_summary.json")
         if summary_path.exists():
             try:
                 payload = json.loads(summary_path.read_text(encoding="utf-8"))
@@ -30512,7 +28109,7 @@ def _design_no_candidate_reason(final_payload: Dict[str, Any]) -> str:
         jobs = _get_design_jobs(final_payload, modality)
         if not jobs:
             continue
-        skipped = _summarize_skipped_design_jobs(jobs, modality)
+        skipped = report_builder._summarize_skipped_design_jobs(jobs, modality)
         if skipped:
             reasons.append(skipped)
         if all(not _normalize_region_rows(job.get("region_rows")) for job in jobs if isinstance(job, dict)):
@@ -31011,772 +28608,6 @@ def _sequence_stage_trace(entry: Dict[str, Any], stage_sets: Dict[str, Set[str]]
     }
 
 
-def _basic_html_document(title: str, body_markdown: str, *, run_dir=None) -> str:
-    from .readable_report import basic_document
-    return basic_document(title, body_markdown, run_dir)
-
-
-def _iter_completed_design_payloads(response_payload: Dict[str, Any]) -> List[Dict[str, Any]]:
-    payloads: List[Dict[str, Any]] = []
-    seen: Set[Tuple[str, str]] = set()
-
-    completed_context = (
-        response_payload.get("completed_task_context")
-        if isinstance(response_payload.get("completed_task_context"), dict)
-        else {}
-    )
-    for value in completed_context.values():
-        if not isinstance(value, dict):
-            continue
-        if str(value.get("task_type") or "").strip() != "design_new_asos":
-            continue
-        task_id = str(value.get("task_id") or "").strip()
-        child_run_dir = str(value.get("child_run_dir") or "").strip()
-        key = (task_id, child_run_dir)
-        if key in seen:
-            continue
-        seen.add(key)
-        payloads.append(deepcopy(value))
-
-    completed_tasks = response_payload.get("completed_tasks")
-    if not isinstance(completed_tasks, list):
-        return payloads
-    for entry in completed_tasks:
-        if not isinstance(entry, dict):
-            continue
-        payload = entry.get("payload") if isinstance(entry.get("payload"), dict) else entry
-        if not isinstance(payload, dict):
-            continue
-        task_type = str(payload.get("task_type") or entry.get("task_type") or "").strip()
-        if task_type != "design_new_asos":
-            continue
-        normalized = deepcopy(payload)
-        if not normalized.get("task_id") and entry.get("task_id"):
-            normalized["task_id"] = entry.get("task_id")
-        if not normalized.get("task_label") and entry.get("label"):
-            normalized["task_label"] = entry.get("label")
-        task_id = str(normalized.get("task_id") or "").strip()
-        child_run_dir = str(normalized.get("child_run_dir") or "").strip()
-        key = (task_id, child_run_dir)
-        if key in seen:
-            continue
-        seen.add(key)
-        payloads.append(normalized)
-    return payloads
-
-
-def _composite_design_tab_entries(response_payload: Dict[str, Any], run_dir: str) -> List[Dict[str, str]]:
-    from .report_presentation import artifact_href, local_report_artifact
-    entries: List[Dict[str, str]] = []
-    for idx, payload in enumerate(_iter_completed_design_payloads(response_payload), start=1):
-        child_run_dir = str(payload.get("child_run_dir") or "").strip()
-        if not child_run_dir:
-            continue
-        child_path = local_report_artifact(run_dir, child_run_dir)
-        if child_path is None or not child_path.is_dir():
-            continue
-        child_run_dir = str(child_path)
-        child_html_path = _run_path(child_run_dir, "report.html")
-        if not child_html_path.exists():
-            continue
-        child_md_path = _run_path(child_run_dir, "report.md")
-        structured_goal = payload.get("child_structured_goal") if isinstance(payload.get("child_structured_goal"), dict) else {}
-        task_context = payload.get("task_context") if isinstance(payload.get("task_context"), dict) else {}
-        program_key = _design_program_key_from_structured_goal(structured_goal, task_context)
-        program_label = {"gapmer_knockdown": "Gapmer ASOs", "splice_switching": "Splicing ASOs"}.get(program_key, "ASO design")
-        gene_label = str(structured_goal.get("gene_symbol") or task_context.get("gene_symbol") or "").strip()
-        tab_label = f"{gene_label} · {program_label}" if gene_label else program_label
-        title = str(payload.get("task_label") or payload.get("label") or "").strip() or tab_label
-        summary = _report_summary_line(str(payload.get("report_excerpt") or ""))
-        rel_html = artifact_href(child_html_path, run_dir)
-        rel_md = artifact_href(child_md_path, run_dir) if child_md_path.exists() else ""
-        rel_dir = artifact_href(child_run_dir, run_dir)
-        html_uri = child_html_path.resolve().as_uri()
-        md_uri = child_md_path.resolve().as_uri() if child_md_path.exists() else ""
-        run_dir_uri = Path(child_run_dir).resolve().as_uri()
-        entries.append(
-            {
-                "tab_id": f"design-tab-{idx}",
-                "tab_label": tab_label,
-                "title": title,
-                "summary": summary,
-                "html_href": rel_html,
-                "md_href": rel_md,
-                "run_dir_href": rel_dir,
-                "html_uri": html_uri,
-                "md_uri": md_uri,
-                "run_dir_uri": run_dir_uri,
-            }
-        )
-    return entries
-
-
-def _composite_html_document(
-    *,
-    title: str,
-    body_markdown: str,
-    response_payload: Dict[str, Any],
-    run_dir: str,
-) -> str:
-    from .report_presentation import link_child_report_excerpts
-    from .readable_report import composite_document
-    design_tabs = _composite_design_tab_entries(response_payload, run_dir)
-    body_markdown = link_child_report_excerpts(body_markdown, response_payload, run_dir)
-    if not design_tabs:
-        return _basic_html_document(title, body_markdown, run_dir=run_dir)
-    return composite_document(title, body_markdown, design_tabs, run_dir)
-
-
-def _requested_output_paths(run_dir: str, requested_outputs: Optional[List[Dict[str, Any]]]) -> List[Path]:
-    """Resolve filenames or explicit directories without inferring table semantics."""
-    from .requested_artifacts import requested_file_destination
-    paths: List[Path] = []
-    for item in requested_outputs or []:
-        if not isinstance(item, dict):
-            continue
-        explicit = str(item.get("path") or "").strip()
-        candidates = [explicit] if explicit else []
-        if not explicit:
-            for field in ("kind", "label"):
-                text = str(item.get(field) or "")
-                candidates.extend(re.findall(r"(?<![\w/])(?:[\w./-]+\.(?:csv|tsv|md|markdown|json|xlsx))\b", text, re.I))
-        for name in candidates:
-            path = Path(name).expanduser()
-            if not path.is_absolute():
-                path = Path(run_dir) / path
-            if explicit:
-                path = requested_file_destination(item, path)
-            if path not in paths:
-                paths.append(path)
-    return paths
-
-
-def _write_requested_evaluation_exports(
-    run_dir: str, response_payload: Dict[str, Any], markdown_text: str,
-    requested_outputs: Optional[List[Dict[str, Any]]],
-    evidence_outputs: Optional[Dict[str, str]] = None,
-) -> Dict[str, str]:
-    """Honor explicit evaluation filenames without guessing from the input paths."""
-    paths = _requested_output_paths(run_dir, requested_outputs)
-    outputs: Dict[str, str] = {}
-    rows = _provided_aso_export_rows(response_payload)
-    for index, path in enumerate(paths, 1):
-        suffix = path.suffix.lower()
-        if suffix in {".html", ".htm"}:
-            # The canonical HTML is written after these evidence exports.
-            # Final delivery copies it with its bounded, portable downloads.
-            continue
-        if suffix not in {".csv", ".tsv", ".md", ".markdown", ".json", ".xlsx"}:
-            raise ValueError(f"unsupported_evaluation_export: {path}")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if suffix in {".csv", ".tsv"}:
-            if not rows:
-                raise ValueError("evaluation_export_has_no_rows")
-            with path.open("w", encoding="utf-8", newline="") as handle:
-                writer = csv.DictWriter(handle, fieldnames=_v2_excel_columns(rows), delimiter="\t" if suffix == ".tsv" else ",")
-                writer.writeheader()
-                writer.writerows({key: _v2_excel_cell_value(value) for key, value in row.items()} for row in rows)
-        elif suffix in {".md", ".markdown"}:
-            from .evaluation_report import package_evaluation_evidence
-            exported_markdown, assets = package_evaluation_evidence(
-                markdown_text, path, evidence_outputs or {},
-            )
-            path.write_text(exported_markdown, encoding="utf-8")
-            for asset_name, asset_path in assets.items():
-                outputs[f"requested_export_{index}_asset_{asset_name}"] = asset_path
-        elif suffix == ".json":
-            path.write_text(json.dumps(response_payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        else:
-            written, error = _write_v2_rows_excel(rows, path, sheet_groups=_V2_EXCEL_SHEETS)
-            if error or not written:
-                raise ValueError(f"evaluation_export_failed: {error}")
-        outputs["requested_export_" + str(index)] = str(path)
-    return outputs
-
-
-def _native_design_producer(state: Dict[str, Any], run_dir: str, task_id: str) -> Optional[Path]:
-    """Resolve one completed design's root from its own recorded task result."""
-    envelope = state.get("request_envelope") or {}
-    tasks = envelope.get("tasks") or []
-    task = next((item for item in tasks if item.get("task_id") == task_id), None)
-    if task is None or task.get("task_type") != "design_new_asos":
-        return None
-    producer = Path(run_dir).resolve()
-    root_name = "v3_tasks" if envelope.get("schema_version") == "v3" else "v2_tasks"
-    result_path = _run_path(run_dir, root_name, task_id, "design_task_result.json")
-    if result_path.is_file():
-        result = _read_json(result_path)
-        child = Path(result.get("child_run_dir") or "").resolve()
-        child_root = producer / "child_runs"
-        if (result.get("task_id") != task_id or child == child_root
-                or not child.is_relative_to(child_root)
-                or result.get("child_status") not in {"run_complete", "completed"}):
-            raise ValueError("requested_output_native_producer_invalid:" + task_id)
-        return child
-    return producer if len(tasks) == 1 else None
-
-
-def _native_export_catalog(state: Dict[str, Any], run_dir: str, task_id: str) -> Dict[str, str]:
-    """Bind artifacts to their recorded producer, without selecting a sibling."""
-    envelope = state.get("request_envelope") or {}
-    tasks = envelope.get("tasks") or []
-    task = next((item for item in tasks if item.get("task_id") == task_id), None)
-    if task is None:
-        return {}
-    producer = Path(run_dir).resolve()
-    if task.get("task_type") == "design_new_asos":
-        producer = _native_design_producer(state, run_dir, task_id)
-        if producer is None:
-            return {}
-    elif task.get("task_type") == "compare_aso_sets" or (
-        task.get("task_type") != "build_composite_report" and len(tasks) != 1
-    ):
-        # Native analytical tasks can own their own Markdown result. A final
-        # output bound to that task must not silently borrow a sibling's or
-        # the parent's report.
-        root_name = "v3_tasks" if envelope.get("schema_version") == "v3" else "v2_tasks"
-        task_root = _run_path(run_dir, root_name, task_id)
-        manifest = task_root / "task_outputs_manifest.json"
-        if not manifest.is_file():
-            return {}
-        record = _read_json(manifest)
-        candidate = Path((record.get("artifacts") or {}).get("markdown") or "").resolve()
-        if record.get("task_id") != task_id or not candidate.is_relative_to(task_root.resolve()) or not candidate.is_file():
-            return {}
-        catalog = {"report_md": str(candidate)}
-        if task.get("task_type") in {"compare_aso_sets", "evaluate_existing_aso_set"}:
-            table = Path((record.get("artifacts") or {}).get("comparison_table_csv") or "").resolve()
-            if table.is_relative_to(task_root.resolve()) and table.is_file():
-                catalog["comparison_table_csv"] = str(table)
-        return catalog
-    artifacts = _core_artifact_paths(str(producer))
-    from .requested_artifacts import NATIVE_EXPORT_FORMATS
-    catalog = {key: artifacts[key] for key in NATIVE_EXPORT_FORMATS if key in artifacts}
-    if "generated_aso_set_json" in artifacts:
-        catalog["design_panel_csv"] = str(Path(artifacts["generated_aso_set_json"]).with_name("design_panel.csv"))
-    catalog = {key: path for key, path in catalog.items() if Path(path).is_file()}
-    if task.get("task_type") == "build_composite_report":
-        # A composite owns its report, while a design dependency owns its panel.
-        # Inherit a native role only if exactly one completed direct design
-        # dependency supplies it. Distinct child panels must stay distinct.
-        child_catalogs = [
-            _native_export_catalog(state, run_dir, child_id)
-            for child_id in task.get("depends_on") or []
-            if any(item.get("task_id") == child_id and item.get("task_type") == "design_new_asos"
-                   for item in tasks)
-        ]
-        for key in ("design_panel_csv", "generated_aso_set_json"):
-            if key in catalog:
-                continue
-            sources = {child[key] for child in child_catalogs if key in child}
-            if len(sources) == 1:
-                catalog[key] = sources.pop()
-    return catalog
-
-
-def _composite_design_output_producer(task, tasks_by_id, spec, destination, key):
-    """Resolve a design panel bound to a composite only with unique typed identity."""
-    if (not isinstance(task, dict) or task.get("task_type") != "build_composite_report"
-            or key not in {"design_panel_csv", "generated_aso_set_json"}):
-        return None
-    candidates = []
-    for task_id in task.get("depends_on") or []:
-        child = tasks_by_id.get(task_id)
-        if not isinstance(child, dict) or child.get("task_type") != "design_new_asos":
-            continue
-        context = child.get("context") if isinstance(child.get("context"), dict) else {}
-        structured = context.get("structured_goal") if isinstance(context.get("structured_goal"), dict) else {}
-        symbol = str(context.get("gene_symbol") or structured.get("gene_symbol") or "").strip()
-        if symbol:
-            candidates.append((task_id, symbol))
-    if len(candidates) < 2 or len({symbol.casefold() for _, symbol in candidates}) != len(candidates):
-        return None
-
-    def mentions(symbol, text):
-        symbol, text = symbol.casefold(), str(text or "").casefold()
-        offset = 0
-        while (index := text.find(symbol, offset)) >= 0:
-            before = text[index - 1] if index else ""
-            end = index + len(symbol)
-            after = text[end] if end < len(text) else ""
-            if not before.isalnum() and not after.isalnum():
-                return True
-            offset = index + 1
-        return False
-
-    label_matches = {task_id for task_id, symbol in candidates if mentions(symbol, spec.get("label"))}
-    path_matches = {task_id for task_id, symbol in candidates if mentions(symbol, destination.stem)}
-    if len(label_matches) > 1 or len(path_matches) > 1:
-        return None
-    if label_matches and path_matches and label_matches != path_matches:
-        return None
-    selected = label_matches or path_matches
-    return next(iter(selected)) if len(selected) == 1 else None
-
-
-def _bounded_completed_evaluation_evidence(
-    state: Dict[str, Any], *, evidence_directory: Optional[Path] = None,
-) -> List[Dict[str, Any]]:
-    """Carry attested per-molecule measurements to downstream report writers."""
-    _, completed_tasks = _collect_completed_task_outputs(state)
-    task_artifacts = state.get("task_artifacts") if isinstance(state.get("task_artifacts"), dict) else {}
-    evaluation_evidence = []
-    for task in completed_tasks:
-        if task.get("task_type") != "evaluate_existing_aso_set":
-            continue
-        payload = task.get("payload") if isinstance(task.get("payload"), dict) else {}
-        source = payload.get("evaluation_summary") if isinstance(payload.get("evaluation_summary"), dict) else payload
-        if not isinstance(source.get("provided_asos"), list):
-            continue
-        from .reference_report_projection import evaluation_projection, alignment_export_observation
-        projection = evaluation_projection(source)
-        rows = []
-        for row in source["provided_asos"][:100]:
-            if not isinstance(row, dict):
-                continue
-            hits = row.get("mapping_hits") if isinstance(row.get("mapping_hits"), list) else []
-            near = row.get("near_match_candidates") if isinstance(row.get("near_match_candidates"), list) else []
-            rows.append({
-                "name": row.get("name") or row.get("aso_id"),
-                "input_row_id": row.get("input_row_id"),
-                "source_file": row.get("source_file"), "source_row": row.get("source_row"),
-                "input_metadata": row.get("input_metadata"),
-                "sequence": row.get("sequence"),
-                "length": row.get("length"),
-                "gc_fraction": row.get("gc_fraction"),
-                "maximum_homopolymer_run_nt": row.get("maximum_homopolymer_run_nt"),
-                "orientation_interpretation": row.get("orientation_interpretation"),
-                "principal_reference_exon_membership": row.get("principal_reference_exon_membership"),
-                "mapping_hits": [alignment_export_observation(hit)
-                    for hit in hits[:5] if isinstance(hit, dict)],
-                "mapping_hits_total": len(hits),
-                "mapping_hits_preview_truncated": len(hits) > 5,
-                "near_match_candidates": [alignment_export_observation(hit)
-                    for hit in near[:3] if isinstance(hit, dict)],
-                "near_match_candidates_total": len(near),
-                "near_match_candidates_preview_truncated": len(near) > 3,
-                "off_target_count_scope": row.get("off_target_count_scope"),
-            })
-        entry = {
-            "task_id": task.get("task_id"),
-            "context_summary": source.get("context_summary"),
-            "total_rows": len(source["provided_asos"]),
-            "rows_truncated": len(source["provided_asos"]) > len(rows),
-            "source_json_path": str(
-                (task_artifacts.get(task.get("task_id")) or {}).get("json")
-                or (task_artifacts.get(task.get("task_id")) or {}).get("response_json") or ""
-            ),
-            "rows": rows,
-            "reference_projection_is_complete": True,
-            "reference_projection_scope": "All supplied observations and all retained alignment records. This does not establish exhaustive reference search coverage; retain each recorded search_scope.",
-            "preview_count_scope": "Counts describe recorded observations across reference groups, RNA contexts, orientations and mismatch criteria. They are not the expected count for a requested subset or a newly computed search.",
-        }
-        if evidence_directory is None:
-            entry["reference_projection"] = projection
-        else:
-            from .output_evidence import store_reference_projection
-            entry["reference_projection_file"] = store_reference_projection(projection, evidence_directory)
-        evaluation_evidence.append(entry)
-    return evaluation_evidence
-
-
-def _materialize_requested_final_outputs(state: Dict[str, Any], run_dir: str) -> Dict[str, Any]:
-    """Render explicit files from native results without replacing those results."""
-    from .analysis_execution import execute_analysis_program
-    from .requested_artifacts import (
-        requested_artifact_errors, requested_artifact_sha256,
-        native_export_key, copy_native_export,
-    )
-    envelope = state.get("request_envelope") or {}
-    requested = _requested_output_paths(run_dir, envelope.get("final_outputs"))
-    directory = _write_run_path(run_dir, "requested_artifacts")
-    receipt_path = directory / "delivery.json"
-    prior_delivery = _read_json(receipt_path) if receipt_path.is_file() else {}
-    # A generic exporter or failed program may already have created these
-    # paths without satisfying the custom output contract. Reuse requires a
-    # completed analysis task or a successful delivery of the same bytes for
-    # this request. File existence alone must not bypass content review.
-    contract_sha256 = hashlib.sha256(json.dumps({
-        "request_text": str(state.get("request") or ""),
-        "request_envelope": envelope,
-    }, sort_keys=True).encode()).hexdigest()
-    prior_verified = (prior_delivery.get("ok") is True
-                      and prior_delivery.get("contract_sha256") == contract_sha256)
-    completed_native_paths: Set[str] = set()
-    tasks_by_id = {
-        str(task.get("task_id") or ""): task
-        for task in envelope.get("tasks") or [] if isinstance(task, dict)
-    }
-    for spec in envelope.get("final_outputs") or []:
-        if not isinstance(spec, dict):
-            continue
-        task_id = str(spec.get("task_id") or "")
-        task = tasks_by_id.get(task_id)
-        if not task or str(task.get("task_type") or "") != "sandbox_analysis":
-            continue
-        task_root = _run_path(run_dir,
-                              "v3_tasks" if envelope.get("schema_version") == "v3" else "v2_tasks",
-                              task_id)
-        status_path = task_root / "task_status.json"
-        status = _read_json(status_path) if status_path.is_file() else {}
-        if (status.get("task_id") != task_id
-                or status.get("status") not in {"sandbox_analysis_ready", "report_ready", "completed"}):
-            continue
-        artifact_paths = {
-            str(value) for key, value in (status.get("artifacts") or {}).items()
-            if key.startswith("requested_export_") and isinstance(value, str)
-        }
-        for path in _requested_output_paths(run_dir, [spec]):
-            if str(path) in artifact_paths and not requested_artifact_errors([path]):
-                completed_native_paths.add(str(path))
-    current_hashes = {str(path): requested_artifact_sha256(path) for path in requested
-                      if not requested_artifact_errors([path])}
-    pending = [path for path in requested if str(path) not in current_hashes
-               or (str(path) not in completed_native_paths
-                   and (not prior_verified or (prior_delivery.get("output_sha256") or {}).get(str(path))
-                        != current_hashes[str(path)]))]
-    if not requested or not pending:
-        return {"ok": True, "already_present": True, "paths": [str(path) for path in requested]}
-    directory.mkdir(parents=True, exist_ok=True)
-    native_exports, native_sources, bindings = [], {}, {}
-    for spec in envelope.get("final_outputs") or []:
-        if not isinstance(spec, dict):
-            continue
-        for path in _requested_output_paths(run_dir, [spec]):
-            if path not in pending:
-                continue
-            key = native_export_key(spec, path)
-            task_id = str(spec.get("task_id") or "")
-            task = tasks_by_id.get(task_id)
-            if (key is None and isinstance(task, dict)
-                    and task.get("task_type") == "compare_aso_sets"
-                    and path.suffix.lower() == ".csv"
-                    and "comparison_table_csv" in _native_export_catalog(state, run_dir, task_id)):
-                key = "comparison_table_csv"
-            producer = _composite_design_output_producer(task, tasks_by_id, spec, path, key)
-            if producer:
-                task_id = producer
-            scope = spec.get("source_scope") or {}
-            if scope and key != "design_panel_csv":
-                raise ValueError(f"requested_output_scope_unsupported:{key}:{path}")
-            binding = (task_id, key, json.dumps(scope, sort_keys=True))
-            if path in bindings and bindings[path] != binding:
-                raise ValueError(f"requested_output_ambiguous_producer:{path}")
-            bindings[path] = binding
-    for path, (task_id, key, scope_json) in bindings.items():
-        catalog = _native_export_catalog(state, run_dir, task_id)
-        native_sources[task_id] = catalog
-        if key:
-            if key not in catalog:
-                raise ValueError(f"requested_output_native_source_unavailable:{task_id}:{key}")
-            native_exports.append(copy_native_export(Path(catalog[key]), path, scope=json.loads(scope_json),
-                                                     source_root=Path(run_dir)))
-    attempted_paths = list(pending)
-    copied = {item["destination"] for item in native_exports}
-    pending = [path for path in pending if str(path) not in copied]
-    if not pending:
-        from .report_presentation import refresh_delivered_report_downloads
-        native_exports = refresh_delivered_report_downloads(run_dir, envelope.get("final_outputs"), native_exports)
-        receipt = {"ok": True, "paths": [str(path) for path in requested],
-                   "attempted_paths": [str(path) for path in attempted_paths],
-                   "native_exports": native_exports, "execution_attempts": [], "validation_errors": []}
-        receipt.update(contract_sha256=contract_sha256,
-                       output_sha256={str(path): requested_artifact_sha256(path) for path in requested})
-        receipt_path.write_text(json.dumps(receipt, indent=2))
-        return receipt
-    prior_attempts = [p for p in (directory / "execution_attempts").glob("*") if p.is_dir() and p.name.isdigit()]
-    if len(prior_attempts) >= 3:
-        return {"ok": False, "error": "requested_output_execution_budget_exhausted"}
-    declared = _build_sandbox_declared_inputs(state, envelope)
-    # Inputs can belong to individual task contexts rather than the outer
-    # envelope. Retain those producer boundaries and actual source schemas;
-    # the writer must not reconstruct them from a prose result or a sibling.
-    declared["task_inputs"] = [
-        {"task_id": task_id, "task_type": task.get("task_type"),
-         "declared_inputs": _build_sandbox_declared_inputs(
-             {}, _task_scoped_request_envelope(envelope, task))}
-        for task_id, task in tasks_by_id.items()
-    ]
-    # Generated code reads this manifest at runtime. Keep its task-scoped
-    # native catalog identical to the catalog supplied to the model below;
-    # core-artifact inventories need not contain every final export source.
-    declared["native_export_sources"] = native_sources
-    # The generated program sees the same public request contract at runtime
-    # as the coder saw in its payload, without guessing it from source reports.
-    declared["request_text"] = str(state.get("request") or "")
-    declared["request_envelope"] = deepcopy(envelope)
-    # Keep the source paths and a bounded inventory. Large completed runs can
-    # have hundreds of intermediate files; sending every indexed sample to the
-    # report provider can exceed its context window before export begins.
-    completed_context = _build_artifact_context({"artifact_refs": [{"path": run_dir}]})
-    completed_index = completed_context.get("artifact_index") or {}
-    declared["completed_run"] = {
-        "run_dir": run_dir,
-        "artifacts": _discover_core_artifacts(run_dir),
-        "artifact_context": {
-            "artifact_refs": completed_context.get("artifact_refs", []),
-            "entries": completed_context.get("entries", []),
-            "key_tables": _artifact_index_key_tables(completed_index, limit=20),
-            "key_artifacts": [
-                item for ref in completed_index.get("refs", [])
-                for item in (ref.get("key_artifacts") or [])
-            ][:40],
-            "indexed_file_count": (completed_index.get("aggregate") or {}).get("file_count_indexed", 0),
-            "index_truncated": (completed_index.get("aggregate") or {}).get("file_count_truncated", False),
-        },
-    }
-    # Give the output writer measured task evidence directly. A file inventory
-    # and prose report can omit reference identity, exon membership or exact
-    # mapping coordinates even though the completed evaluation recorded them.
-    # Keep this bounded per molecule; full alignment catalogs stay on disk.
-    evaluation_evidence = _bounded_completed_evaluation_evidence(
-        state, evidence_directory=directory / "evaluation_observations")
-    if evaluation_evidence:
-        declared["completed_run"]["evaluation_evidence"] = evaluation_evidence
-    evaluation_sources = [Path(entry["reference_projection_file"]["path"])
-                          for entry in evaluation_evidence if entry.get("reference_projection_file")]
-    supplied_sources = [
-        Path(item["path"])
-        for inputs in [declared, *(entry["declared_inputs"] for entry in declared["task_inputs"])]
-        for key in ("artifact_refs", "provided_input_files")
-        for item in inputs.get(key) or []
-        if isinstance(item, dict) and item.get("path") and Path(item["path"]).is_file()
-        and (key != "artifact_refs" or Path(item["path"]) not in requested)
-    ]
-    from .design_export_evidence import design_export_evidence
-    from .design_observation_tables import write_design_observations
-    design_evidence = []
-    for task_id, task in tasks_by_id.items():
-        if task.get("task_type") != "design_new_asos":
-            continue
-        try:
-            producer = _native_design_producer(state, run_dir, task_id)
-        except ValueError as exc:
-            design_evidence.append({"task_id": task_id, "sources": [], "resolution_error": str(exc)})
-            continue
-        if producer is not None:
-            evidence = design_export_evidence(task_id, producer, _run_path)
-            observations = write_design_observations(
-                evidence, directory / "design_observations",
-                _goal_runtime_module()._tile_row_overlap_intervals)
-            if observations:
-                evidence["observations"] = observations
-                evidence["sources"].append(observations)
-            design_evidence.append(evidence)
-    if design_evidence:
-        declared["completed_run"]["design_evidence"] = design_evidence
-    # The file inventory identifies the native report but does not convey its
-    # scientific statements to the output writer. Include bounded source text
-    # so chemistry, screening scope, unknown bins and ranking provenance can
-    # be carried into requested exports without being guessed from filenames.
-    native_report = Path(run_dir) / "report.md"
-    if native_report.is_file():
-        report_text = native_report.read_text(encoding="utf-8", errors="replace")
-        report_limit = 60000
-        declared["completed_run"]["native_report"] = {
-            "path": str(native_report),
-            "text": report_text if len(report_text) <= report_limit else
-                report_text[:report_limit // 2] + "\n[Middle omitted; read the source file for complete evidence.]\n" + report_text[-report_limit // 2:],
-            "truncated": len(report_text) > report_limit,
-        }
-    resolved_goal = _read_json(Path(run_dir) / "artifacts/intake/structured_goal.json")
-    if isinstance(resolved_goal, dict):
-        chemistry = resolved_goal.get("chemistry")
-        declared["completed_run"]["resolved_design_context"] = {
-            "intent": resolved_goal.get("intent"),
-            "target_region": resolved_goal.get("target_region"),
-            "transcript_lock": resolved_goal.get("transcript_lock"),
-            "chemistry": chemistry.get("recommendation") if isinstance(chemistry, dict) else chemistry,
-            "candidate_selection_policy": resolved_goal.get("candidate_selection_policy"),
-            "candidate_minimum_genomic_gap_nt": resolved_goal.get("candidate_minimum_genomic_gap_nt"),
-            "candidate_panel_objectives": resolved_goal.get("candidate_panel_objectives"),
-            "candidate_role_selection": resolved_goal.get("candidate_role_selection"),
-        }
-    bound_design_tasks = {entry["task_id"] for entry in design_evidence if entry.get("observations")}
-    source_bound_workbooks = [str(path) for path in pending if path.suffix.lower() == ".xlsx"
-                              and bindings.get(path, (None,))[0] in bound_design_tasks]
-    design_catalog = None
-    if source_bound_workbooks:
-        from .design_workbooks import write_design_catalog
-        design_catalog = write_design_catalog(declared, directory / "design_catalog.json")
-        declared["completed_run"]["design_catalog"] = design_catalog
-        declared["requested_design_workbooks"] = [{"path": path, "task_id": bindings[Path(path)][0]}
-                                                   for path in source_bound_workbooks]
-    (directory / "declared_inputs.json").write_text(json.dumps(declared, indent=2))
-    from .analysis_process import analysis_timeout_seconds
-    execution_timeout = analysis_timeout_seconds()
-    result = execute_analysis_program(
-        directory=directory,
-        payload={"operation": "render_requested_outputs", "task_type": "sandbox_analysis",
-                 "request_text": str(state.get("request") or ""), "request_envelope": envelope,
-                 "declared_inputs": declared, "execution_root": str(directory),
-                 "source_bound_design_workbooks": source_bound_workbooks,
-                 "native_export_sources": native_sources,
-                 "resource_limits": {"timeout_seconds": execution_timeout}, "require_tabular_report_views": True},
-        timeout_seconds=execution_timeout,
-        generate=_run_sandbox_analysis_sync, required_outputs=pending,
-        review_program=_run_analysis_contract_review_sync,
-        first_review_repair=True,
-        readonly_outputs=list(dict.fromkeys(
-            [path for path in requested if path not in pending]
-            + [Path(path) for catalog in native_sources.values() for path in catalog.values()
-               if Path(path) not in pending]
-            + [Path(source["path"]) for evidence in design_evidence for source in evidence["sources"]]
-            + evaluation_sources + supplied_sources
-            + ([Path(design_catalog["path"])] if design_catalog else []))),
-        max_attempts=3 - len(prior_attempts),
-    )
-    fallback_exports = []
-    if not result["ok"] and len(prior_attempts) + len(result["attempts"]) >= 3:
-        # A failed custom writer must not make an otherwise completed native
-        # design disappear. For an unambiguous single design producer, deliver
-        # its existing panel/report under the requested filenames. This is a
-        # delivery fallback only: retain every failed writer attempt and let
-        # scientific review assess whether the native files meet the request.
-        tasks = [task for task in envelope.get("tasks") or [] if isinstance(task, dict)]
-        if len(tasks) == 1 and tasks[0].get("task_type") == "design_new_asos":
-            task_id = str(tasks[0].get("task_id") or "")
-            catalog = native_sources.get(task_id) or _native_export_catalog(state, run_dir, task_id)
-            for spec in envelope.get("final_outputs") or []:
-                if not isinstance(spec, dict) or str(spec.get("task_id") or "") != task_id:
-                    continue
-                if str(spec.get("kind") or "") != "file" or spec.get("source_artifact"):
-                    continue
-                for path in _requested_output_paths(run_dir, [spec]):
-                    if path not in pending:
-                        continue
-                    key = {".csv": "design_panel_csv", ".md": "report_md",
-                           ".markdown": "report_md"}.get(path.suffix.lower())
-                    source = catalog.get(key) if key else None
-                    if source and Path(source).is_file():
-                        fallback_exports.append(copy_native_export(Path(source), path, source_root=Path(run_dir)))
-    errors = requested_artifact_errors(requested)
-    fallback_complete = bool(fallback_exports) and not errors and all(
-        str(path) in {item["destination"] for item in fallback_exports}
-        for path in pending
-    )
-    receipt = {"ok": bool((result["ok"] or fallback_complete) and not errors),
-               "paths": [str(path) for path in requested],
-               "attempted_paths": [str(path) for path in pending],
-               "native_exports": native_exports + fallback_exports,
-               "native_fallback_after_writer_failure": fallback_complete,
-               "execution_attempts": result["attempts"], "validation_errors": errors,
-               "error": result.get("error"),
-               "limitation": ("Native files delivered after custom writer failure; requested custom "
-                              "content remains subject to scientific review.") if fallback_complete else None,
-               "result_path": str(directory / "sandbox_result.json")}
-    if receipt["ok"]:
-        from .report_presentation import refresh_delivered_report_downloads
-        receipt["native_exports"] = refresh_delivered_report_downloads(
-            run_dir, envelope.get("final_outputs"), receipt["native_exports"])
-        receipt.update(contract_sha256=contract_sha256,
-                       output_sha256={str(path): requested_artifact_sha256(path) for path in requested})
-    (directory / "delivery.json").write_text(json.dumps(receipt, indent=2))
-    return receipt
-
-
-def _write_v2_response_outputs(
-    *,
-    run_dir: str,
-    markdown_text: str,
-    response_payload: Dict[str, Any],
-    response_basename: str,
-    title: str,
-    requested_outputs: Optional[List[Dict[str, Any]]] = None,
-) -> Dict[str, str]:
-    run_path = Path(run_dir)
-    excel_outputs = _write_v2_excel_outputs(run_dir, response_payload, response_basename)
-    if excel_outputs:
-        response_payload = dict(response_payload)
-        response_payload["excel_outputs"] = excel_outputs
-        evaluation_payload = response_payload.get("evaluation_summary") if isinstance(response_payload.get("evaluation_summary"), dict) else None
-        if isinstance(evaluation_payload, dict):
-            response_payload["evaluation_summary"] = dict(evaluation_payload)
-            response_payload["evaluation_summary"]["excel_outputs"] = excel_outputs
-    evaluation = response_payload.get("evaluation_summary") or {}
-    evidence_outputs = {}
-    if isinstance(evaluation.get("provided_asos"), list):
-        from .evaluation_report import write_evaluation_evidence
-        evidence_outputs = write_evaluation_evidence(run_path, response_payload)
-    preserve_assessment = (isinstance(evaluation.get("provided_asos"), list)
-                           or response_payload.get("source_backed_reference_projection")) and bool(markdown_text.strip())
-    chooser_markdown = "" if preserve_assessment else _chooser_focused_v2_markdown(
-        run_dir=run_dir,
-        markdown_text=markdown_text,
-        response_payload=response_payload,
-        response_basename=response_basename,
-    )
-    if chooser_markdown:
-        markdown_text = chooser_markdown
-        response_payload = dict(response_payload)
-        response_payload["markdown"] = markdown_text
-        answer_lead = _summary_markdown_answer_lead(markdown_text)
-        if answer_lead:
-            response_payload["answer_summary"] = answer_lead
-    from .oligoai import append_report_evaluations
-    markdown_text = append_report_evaluations(markdown_text, response_payload, report_dir=run_dir)
-    response_payload = {**response_payload, "markdown": markdown_text}
-    requested_exports = _write_requested_evaluation_exports(
-        run_dir, response_payload, markdown_text, requested_outputs, evidence_outputs,
-    ) if (isinstance(evaluation.get("provided_asos"), list)
-          or response_payload.get("source_backed_reference_projection")) else {}
-    if requested_exports:
-        response_payload["requested_exports"] = requested_exports
-    from .report_presentation import append_requested_downloads, link_child_report_excerpts
-    if not preserve_assessment:
-        markdown_text = link_child_report_excerpts(markdown_text, response_payload, run_dir)
-    html_markdown_text = append_requested_downloads(markdown_text, run_dir, requested_outputs)
-    # An accepted evidence-bound assessment is retained byte-for-byte in its
-    # Markdown/JSON exports. Navigation can surround it in the HTML without
-    # rewriting the scientific assessment or its separately packaged evidence.
-    if not preserve_assessment:
-        markdown_text = html_markdown_text
-    response_payload = {**response_payload, 'markdown': markdown_text}
-    report_md_path = _write_run_path(run_path, "report.md")
-    report_html_path = _write_run_path(run_path, "report.html")
-    response_json_path = _write_run_path(run_path, f"{response_basename}.json")
-    response_md_path = _write_run_path(run_path, f"{response_basename}.md")
-    ensure_run_parent(report_md_path)
-    ensure_run_parent(report_html_path)
-    ensure_run_parent(response_json_path)
-    ensure_run_parent(response_md_path)
-    report_md_path.write_text(markdown_text, encoding="utf-8")
-    response_md_path.write_text(markdown_text, encoding="utf-8")
-    response_json_path.write_text(json.dumps(response_payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    html_document = (
-        _composite_html_document(
-            title=title,
-            body_markdown=html_markdown_text,
-            response_payload=response_payload,
-            run_dir=run_dir,
-        )
-        if response_basename == "composite_report"
-        else _basic_html_document(title, html_markdown_text, run_dir=run_dir)
-    )
-    report_html_path.write_text(html_document, encoding="utf-8")
-    return {
-        "report_md": str(report_md_path),
-        "report_html": str(report_html_path),
-        "response_json": str(response_json_path),
-        "response_md": str(response_md_path),
-        **excel_outputs,
-        **evidence_outputs,
-        **requested_exports,
-    }
-
-
-def _store_task_artifacts(state: Dict[str, Any], task_id: str, artifacts: Dict[str, Any]) -> None:
-    task_artifacts = state.get("task_artifacts")
-    if not isinstance(task_artifacts, dict):
-        task_artifacts = {}
-        state["task_artifacts"] = task_artifacts
-    entry = task_artifacts.get(task_id)
-    if not isinstance(entry, dict):
-        entry = {}
-        task_artifacts[task_id] = entry
-    entry.update(deepcopy(artifacts))
-
-
 def _apply_clarification_request_to_state(
     state: Dict[str, Any],
     clarification_request: Dict[str, Any],
@@ -31791,7 +28622,7 @@ def _apply_clarification_request_to_state(
     clarification["restart_stage"] = (
         str(clarification_request.get("restart_stage") or "resolution").strip().lower() or "resolution"
     )
-    clarification["requested_at"] = _timestamp()
+    clarification["requested_at"] = run_state._timestamp()
     clarification["questions_count"] = len(questions)
     for field in ("context", "why_this_matters", "recommendation"):
         text = str(clarification_request.get(field) or "").strip()
@@ -31863,10 +28694,10 @@ def _block_v2_task_for_clarification(
     status_entry["task_type"] = str(task_payload.get("task_type") or status_entry.get("task_type") or "").strip()
     status_entry["native"] = bool(task_payload.get("native", True))
     status_entry["status"] = "blocked"
-    status_entry["updated_at"] = _timestamp()
+    status_entry["updated_at"] = run_state._timestamp()
 
     if isinstance(artifacts, dict) and artifacts:
-        _store_task_artifacts(state, task_id, artifacts)
+        report_exports._store_task_artifacts(state, task_id, artifacts)
 
     state["blocked_task_ids"] = [
         str(task_key)
@@ -31903,13 +28734,13 @@ def _block_v2_task_for_clarification(
     state["status"] = "needs_user_input"
     state["phase"] = "task_waiting_for_clarification"
     state["last_error"] = None
-    state["artifacts"] = _discover_core_artifacts(run_dir)
-    _mark_last_tool(state, tool_name, "ok")
-    _event(state, "task_waiting_for_clarification", f"Clarification required for task {task_id}.")
-    _save_state(state_path, state, snapshot_reason=f"{tool_name}_clarification_required")
+    state["artifacts"] = run_state._discover_core_artifacts(run_dir)
+    run_state._mark_last_tool(state, tool_name, "ok")
+    run_state._event(state, "task_waiting_for_clarification", f"Clarification required for task {task_id}.")
+    run_state._save_state(state_path, state, snapshot_reason=f"{tool_name}_clarification_required")
     return {
         "status": "ok",
-        "state_path": str(_state_path_to_obj(state_path)),
+        "state_path": str(run_state._state_path_to_obj(state_path)),
         "run_dir": run_dir,
         "task_id": task_id,
         "needs_user_input": True,
@@ -31946,7 +28777,7 @@ def _block_task_for_child_clarification(
         task_entry = {}
         task_statuses[task_id] = task_entry
     task_entry["status"] = "blocked"
-    task_entry["updated_at"] = _timestamp()
+    task_entry["updated_at"] = run_state._timestamp()
 
     task_validation = state.get("task_validation")
     if not isinstance(task_validation, dict):
@@ -31967,7 +28798,7 @@ def _block_task_for_child_clarification(
         "child_pending_questions": list(normalized_questions),
         "child_status": "needs_user_input",
     }
-    _store_task_artifacts(state, task_id, artifact_update)
+    report_exports._store_task_artifacts(state, task_id, artifact_update)
 
     blocked_task_ids = [
         str(task_key)
@@ -32150,8 +28981,8 @@ def _child_design_task_completed(artifact_entry: Dict[str, Any]) -> bool:
         return False
     child_run_dir = str(artifact_entry.get("child_run_dir") or "").strip()
     if child_run_dir:
-        report_md = _run_path(child_run_dir, "report.md")
-        report_html = _run_path(child_run_dir, "report.html")
+        report_md = run_state._run_path(child_run_dir, "report.md")
+        report_html = run_state._run_path(child_run_dir, "report.html")
         if report_md.exists() and report_html.exists():
             return True
     child_state_path = str(artifact_entry.get("child_state_path") or "").strip()
@@ -32183,7 +29014,7 @@ def _fallback_design_task_payload(task: Dict[str, Any], artifact_entry: Dict[str
         if isinstance(child_goal_context.get("request_envelope"), dict)
         else {}
     )
-    child_artifacts = _discover_core_artifacts(child_run_dir)
+    child_artifacts = run_state._discover_core_artifacts(child_run_dir)
     child_integrity = _extract_pipeline_integrity(
         child_run_dir,
         child_artifacts,
@@ -32193,7 +29024,7 @@ def _fallback_design_task_payload(task: Dict[str, Any], artifact_entry: Dict[str
         # Recovery must obey the same delivery gate as ordinary child execution.
         # Report files alone do not establish a completed design task.
         return {}
-    report_md_path = _run_path(child_run_dir, "report.md")
+    report_md_path = run_state._run_path(child_run_dir, "report.md")
     report_excerpt = _artifact_excerpt(report_md_path, max_chars=2400) if report_md_path.exists() else ""
     child_status = str(artifact_entry.get("child_status") or "").strip() or "run_complete"
     child_state_path = str(artifact_entry.get("child_state_path") or "").strip()
@@ -32614,7 +29445,7 @@ def _build_sandbox_declared_inputs(
             child = Path(str(artifact_entry.get("child_run_dir") or ""))
             if (artifact_entry.get("child_status") in {"run_complete", "completed"}
                     and child.is_dir() and source.is_file() and source.resolve().is_relative_to(child.resolve())):
-                source_payload = _read_json(source)
+                source_payload = run_state._read_json(source)
                 rows = source_payload.get("rows") if isinstance(source_payload, dict) else None
                 if isinstance(rows, list):
                     reference_path = child / "artifacts/intake/structured_goal.json"
@@ -32665,7 +29496,7 @@ def _build_sandbox_declared_inputs(
 def _task_output_dir(run_dir: str, task_id: str, request_envelope: Optional[Dict[str, Any]] = None) -> Path:
     schema_version = str((request_envelope or {}).get("schema_version") or "").strip().lower()
     root_name = "v3_tasks" if schema_version == "v3" else "v2_tasks"
-    path = _write_run_path(run_dir, root_name, task_id)
+    path = run_state._write_run_path(run_dir, root_name, task_id)
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -32702,7 +29533,7 @@ def _find_agentic_state_for_run_dir(run_dir: str) -> Optional[str]:
             controller_dir = run_path / ARTIFACTS_DIRNAME / CONTROLLER_DIRNAME
             if controller_dir.exists():
                 candidates.extend(sorted(controller_dir.glob("agentic_*/run_state.json"), reverse=True))
-            nested_alias = _run_path(run_path, "agentic_state", "run_state.json")
+            nested_alias = run_state._run_path(run_path, "agentic_state", "run_state.json")
             if nested_alias.exists():
                 candidates.append(nested_alias)
     except Exception:
@@ -32718,7 +29549,7 @@ def _find_agentic_state_for_run_dir(run_dir: str) -> Optional[str]:
             continue
         seen.add(resolved)
         try:
-            payload = _read_json(state_path)
+            payload = run_state._read_json(state_path)
         except Exception:
             continue
         payload_run_dir = str(payload.get("run_dir") or "").strip() if isinstance(payload, dict) else ""
@@ -32767,7 +29598,7 @@ def _candidate_run_dirs_for_task(state: Dict[str, Any], request_envelope: Dict[s
     for ref in explicit_refs:
         path = Path(ref).expanduser()
         if not path.is_absolute():
-            path = (_repo_root() / path).resolve()
+            path = (runtime_services._repo_root() / path).resolve()
         if path.is_dir():
             candidates.append(str(path))
         elif path.parent.exists():
@@ -34267,7 +31098,7 @@ def _restore_design_objective_preseed_to_payload(
 def _reference_goal_context_for_request(candidate_run_dirs: List[str]) -> Dict[str, Any]:
     for candidate in candidate_run_dirs:
         candidate_path = Path(candidate)
-        goal_path = _run_path(candidate_path, "goal_intake.json")
+        goal_path = run_state._run_path(candidate_path, "goal_intake.json")
         if not goal_path.exists():
             continue
         try:
@@ -35998,7 +32829,7 @@ def _evaluate_existing_asos_payload(
         or "human"
     )
     eval_goal["species"] = species
-    runtime = _goal_runtime_module()
+    runtime = runtime_services._goal_runtime_module()
     reconcile_mane = getattr(runtime, "_reconcile_inferred_mane_reference", None)
     if callable(reconcile_mane):
         user_evidence = [str(state.get("request") or "")]
@@ -36622,7 +33453,7 @@ def _prepare_v2_task_execution(
     task_type: str,
 ) -> Dict[str, Any]:
     try:
-        state = _load_state(state_path)
+        state = run_state._load_state(state_path)
     except Exception as exc:
         return {"status": "fatal_error", "error": f"state_read_failed: {exc}"}
     if state.get('status') == 'failed' and (state.get('last_error') or {}).get('retryable') is False:
@@ -36642,15 +33473,15 @@ def _prepare_v2_task_execution(
     )
     if isinstance(disallowed, dict):
         return disallowed
-    _mark_last_tool(state, tool_name, "started")
+    run_state._mark_last_tool(state, tool_name, "started")
     task = _activate_task_by_type(state, task_type)
     if not task:
-        _mark_last_tool(state, tool_name, "fatal_error")
-        _save_state(state_path, state, snapshot_reason=f"{tool_name}_missing_task")
+        run_state._mark_last_tool(state, tool_name, "fatal_error")
+        run_state._save_state(state_path, state, snapshot_reason=f"{tool_name}_missing_task")
         return {"status": "fatal_error", "error": f"task_not_available:{task_type}"}
     run_dir = state.get("run_dir")
     if not isinstance(run_dir, str) or not run_dir.strip():
-        runtime = _goal_runtime_module()
+        runtime = runtime_services._goal_runtime_module()
         make_run_dir = getattr(runtime, "_make_run_dir", None)
         if not callable(make_run_dir):
             return {"status": "fatal_error", "error": "runtime_make_run_dir_missing"}
@@ -36688,47 +33519,8 @@ def _prepare_v2_task_execution(
         "request_envelope": request_envelope,
         "task_request_envelope": task_request_envelope,
         "task_context": deepcopy(task_request_envelope.get("task_context") if isinstance(task_request_envelope.get("task_context"), dict) else {}),
-        "state_path": str(_state_path_to_obj(state_path)),
+        "state_path": str(run_state._state_path_to_obj(state_path)),
     }
-
-
-def _write_v2_task_result_files(
-    *,
-    run_dir: str,
-    task_id: str,
-    basename: str,
-    payload: Dict[str, Any],
-    markdown_text: str = "",
-    request_envelope: Optional[Dict[str, Any]] = None,
-    task_context: Optional[Dict[str, Any]] = None,
-) -> Dict[str, str]:
-    output_dir = _task_output_dir(run_dir, task_id, request_envelope=request_envelope)
-    json_path = output_dir / f"{basename}.json"
-    json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    artifacts: Dict[str, str] = {"json": str(json_path), "dir": str(output_dir)}
-    if isinstance(task_context, dict) and task_context:
-        context_path = output_dir / "task_context.json"
-        context_path.write_text(json.dumps(task_context, ensure_ascii=False, indent=2), encoding="utf-8")
-        artifacts["task_context_json"] = str(context_path)
-    if markdown_text:
-        md_path = output_dir / f"{basename}.md"
-        md_path.write_text(markdown_text, encoding="utf-8")
-        artifacts["markdown"] = str(md_path)
-    if payload.get("task_type") == "evaluate_existing_aso_set" and isinstance(payload.get("provided_asos"), list):
-        # A supplied-set evaluation owns a complete per-record native table.
-        # Keep duplicate physical submissions as separate rows.
-        rows = _native_evaluation_table_rows(payload)
-        if rows:
-            table_path = output_dir / f"{basename}.csv"
-            with table_path.open("w", encoding="utf-8", newline="") as handle:
-                writer = csv.DictWriter(handle, fieldnames=_v2_excel_columns(rows))
-                writer.writeheader()
-                writer.writerows({key: _v2_excel_cell_value(value) for key, value in row.items()} for row in rows)
-            artifacts["comparison_table_csv"] = str(table_path)
-    manifest_path = output_dir / "task_outputs_manifest.json"
-    manifest_path.write_text(json.dumps({"task_id": task_id, "basename": basename, "artifacts": artifacts}, ensure_ascii=False, indent=2), encoding="utf-8")
-    artifacts["manifest_json"] = str(manifest_path)
-    return artifacts
 
 
 def _native_evaluation_task_markdown(payload: Dict[str, Any]) -> str:
@@ -36801,8 +33593,8 @@ def _complete_v2_task(
     state["phase"] = phase
     state["last_error"] = None
     state["pending_questions"] = []
-    state["artifacts"] = _discover_core_artifacts(run_dir)
-    _store_task_artifacts(state, task_id, artifacts)
+    state["artifacts"] = run_state._discover_core_artifacts(run_dir)
+    report_exports._store_task_artifacts(state, task_id, artifacts)
     task_statuses = state.get("task_statuses")
     if not isinstance(task_statuses, dict):
         task_statuses = {}
@@ -36814,7 +33606,7 @@ def _complete_v2_task(
     if isinstance(extra, dict) and isinstance(extra.get("design_outcome"), dict):
         status_entry["design_outcome"] = deepcopy(extra["design_outcome"])
     status_entry["status"] = "completed"
-    status_entry["updated_at"] = _timestamp()
+    status_entry["updated_at"] = run_state._timestamp()
     request_envelope = state.get("request_envelope") if isinstance(state.get("request_envelope"), dict) else {}
     task_payload = _task_payload_by_id(state, task_id)
     output_dir = _task_output_dir(run_dir, task_id, request_envelope=request_envelope)
@@ -36838,12 +33630,12 @@ def _complete_v2_task(
     task_entry = task_artifacts.get(task_id) if isinstance(task_artifacts.get(task_id), dict) else {}
     if isinstance(task_entry, dict):
         task_entry["task_status_json"] = str(task_status_path)
-    _mark_last_tool(state, tool_name, "ok")
-    _event(state, phase, message)
-    _save_state(state_path, state, snapshot_reason=phase)
+    run_state._mark_last_tool(state, tool_name, "ok")
+    run_state._event(state, phase, message)
+    run_state._save_state(state_path, state, snapshot_reason=phase)
     response: Dict[str, Any] = {
         "status": "ok",
-        "state_path": str(_state_path_to_obj(state_path)),
+        "state_path": str(run_state._state_path_to_obj(state_path)),
         "run_dir": run_dir,
         "task_id": task_id,
         "task_status": status,
@@ -36852,20 +33644,6 @@ def _complete_v2_task(
     if isinstance(extra, dict):
         response.update(extra)
     return response
-
-
-def _coerce_bool(value: Any) -> Optional[bool]:
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, (int, float)):
-        return bool(value)
-    if isinstance(value, str):
-        text = value.strip().lower()
-        if text in {"1", "true", "yes", "y", "on"}:
-            return True
-        if text in {"0", "false", "no", "n", "off"}:
-            return False
-    return None
 
 
 def _goal_payload_context(run_dir: str) -> Dict[str, Any]:
@@ -37258,7 +34036,7 @@ def _update_goal_intake_clarification_from_payload(
         str(final_payload.get("restart_stage") or clarification.get("restart_stage") or "intake").strip().lower()
         or "intake"
     )
-    clarification["requested_at"] = _timestamp()
+    clarification["requested_at"] = run_state._timestamp()
     clarification["questions_count"] = len(intake_questions)
     requirements = [
         deepcopy(item)
@@ -37332,11 +34110,11 @@ def _scoped_design_integrity(run_dir: str, task: Dict[str, Any], envelope: Dict[
     """Validate an executed child where a task delegates its design pipeline."""
     task_id = str(task.get("task_id") or "")
     root_name = "v3_tasks" if envelope.get("schema_version") == "v3" else "v2_tasks"
-    result_path = _run_path(run_dir, root_name, task_id, "design_task_result.json")
+    result_path = run_state._run_path(run_dir, root_name, task_id, "design_task_result.json")
     if not result_path.is_file():
         return None
     try:
-        result = _read_json(result_path)
+        result = run_state._read_json(result_path)
         if not isinstance(result, dict):
             raise ValueError("child_record_not_an_object")
         child_dir = Path(result.get("child_run_dir") or "").resolve()
@@ -37345,7 +34123,7 @@ def _scoped_design_integrity(run_dir: str, task: Dict[str, Any], envelope: Dict[
             raise ValueError("child_identity_or_scope_mismatch")
         if result.get("child_status") not in {"run_complete", "completed"}:
             raise ValueError("child_not_completed")
-        integrity = _extract_pipeline_integrity(str(child_dir), _discover_core_artifacts(str(child_dir)), skip_router=skip_router)
+        integrity = _extract_pipeline_integrity(str(child_dir), run_state._discover_core_artifacts(str(child_dir)), skip_router=skip_router)
         if "design_delivery" not in integrity and "scoped_design_integrity" not in integrity:
             raise ValueError("child_design_contract_missing")
         return integrity
@@ -37395,7 +34173,7 @@ def _extract_pipeline_integrity(
         else {}
     )
     from .requested_artifacts import requested_artifact_errors
-    requested_paths = _requested_output_paths(run_dir, request_envelope.get("final_outputs"))
+    requested_paths = report_exports._requested_output_paths(run_dir, request_envelope.get("final_outputs"))
     for literal_path in _explicit_output_artifact_paths(
         str(goal_payload.get("request") or "")
     ):
@@ -37403,10 +34181,10 @@ def _extract_pipeline_integrity(
             requested_paths.append(literal_path)
     summary["requested_output_paths"] = [str(path) for path in requested_paths]
     summary["blocking_errors"].extend(requested_artifact_errors(requested_paths))
-    delivery_receipt = _run_path(run_dir, "requested_artifacts") / "delivery.json"
+    delivery_receipt = run_state._run_path(run_dir, "requested_artifacts") / "delivery.json"
     if delivery_receipt.is_file():
         try:
-            prior_delivery = _read_json(delivery_receipt)
+            prior_delivery = run_state._read_json(delivery_receipt)
             if prior_delivery.get("ok") is not True:
                 summary["blocking_errors"].append("requested_output_delivery_incomplete")
         except (OSError, ValueError, AttributeError):
@@ -37474,7 +34252,7 @@ def _extract_pipeline_integrity(
         composite_payload: Dict[str, Any] = {}
         if composite_json_exists:
             try:
-                composite_payload = _read_json(_run_path(run_dir, "composite_report.json"))
+                composite_payload = run_state._read_json(run_state._run_path(run_dir, "composite_report.json"))
             except Exception:
                 summary["blocking_errors"].append("composite_report_json_invalid")
             if isinstance(composite_payload, dict):
@@ -37487,7 +34265,7 @@ def _extract_pipeline_integrity(
         indexed_tasks: Dict[str, Dict[str, Any]] = {}
         if task_index_exists:
             try:
-                task_index_payload = _read_json(_run_path(run_dir, "task_index.json"))
+                task_index_payload = run_state._read_json(run_state._run_path(run_dir, "task_index.json"))
             except Exception:
                 task_index_payload = {}
                 summary["blocking_errors"].append("task_index_invalid")
@@ -37573,17 +34351,17 @@ def _extract_pipeline_integrity(
         summary["blocking_errors"].append("tiling_failed")
 
     from aso_agents.design_delivery import design_delivery
-    branches = _build_branch_outcomes_for_report(structured_goal, final_payload)
+    branches = report_builder._build_branch_outcomes_for_report(structured_goal, final_payload)
     if has_design_task and not any(branch.get("requested") for branch in branches.values()):
         summary["blocking_errors"].append("design_branch_contract_missing")
     if any(branch.get("requested") for branch in branches.values()):
         binding_path = Path(run_dir) / "requested_binding_site_sets.json"
         binding_sets = json.loads(binding_path.read_text()) if binding_path.is_file() else {}
-        candidate_set = _load_generated_set_payload(str(_run_path(run_dir, "generated_aso_set.json")))
+        candidate_set = _load_generated_set_payload(str(run_state._run_path(run_dir, "generated_aso_set.json")))
         delivery = design_delivery(structured_goal,
             candidate_set, branches,
             binding_sets=binding_sets,
-            intervals_for_row=_goal_runtime_module()._tile_row_overlap_intervals)
+            intervals_for_row=runtime_services._goal_runtime_module()._tile_row_overlap_intervals)
         summary["design_delivery"] = delivery
         summary["blocking_errors"].extend(delivery["errors"])
         from .screening_delivery import screening_delivery
@@ -37720,7 +34498,7 @@ def _resolve_run_splice_eval(run_dir: str) -> bool:
     if _has_splice_objective_signal(structured_goal):
         return True
 
-    runtime = _goal_runtime_module()
+    runtime = runtime_services._goal_runtime_module()
     resolver = getattr(runtime, "_resolve_run_splice_eval", None)
     if callable(resolver):
         try:
@@ -37765,7 +34543,7 @@ def _resolve_run_splice_router(run_dir: str) -> bool:
     if _has_splice_objective_signal(structured_goal):
         return True
 
-    runtime = _goal_runtime_module()
+    runtime = runtime_services._goal_runtime_module()
     resolver = getattr(runtime, "_resolve_run_splice_router", None)
     if callable(resolver):
         try:
@@ -37782,7 +34560,7 @@ def _resolve_intent_knockdown(run_dir: str) -> bool:
     structured_goal = context["structured_goal"]
     routing = context["final_payload"].get("strategy_routing", structured_goal.get("strategy_routing"))
     if _gapmer_programs_are_conditional_fallback_only(structured_goal):
-        path = _run_path(Path(run_dir).expanduser(), "strategy_router_summary.json")
+        path = run_state._run_path(Path(run_dir).expanduser(), "strategy_router_summary.json")
         if path.exists():
             try:
                 routing = json.loads(path.read_text(encoding="utf-8"))
@@ -37813,7 +34591,7 @@ def _resolve_intent_steric(run_dir: str) -> bool:
 
 
 def _artifact_markers_for_run(run_dir: str) -> Dict[str, Any]:
-    artifacts = _discover_core_artifacts(run_dir)
+    artifacts = run_state._discover_core_artifacts(run_dir)
     markers = artifacts.get("markers") if isinstance(artifacts.get("markers"), dict) else {}
     return markers if isinstance(markers, dict) else {}
 
@@ -37871,7 +34649,7 @@ def _clear_steric_uniqueness_outputs(
     if clear_aggregate:
         tiling_results = final_payload.get("tiling_results")
         if isinstance(tiling_results, dict):
-            _clear_result_payload(tiling_results, str(_write_run_path(run_dir, "tiling")))
+            _clear_result_payload(tiling_results, str(run_state._write_run_path(run_dir, "tiling")))
             for name in (
                 "steric_scored_uniqueness.json",
                 "steric_scored_uniqueness.filtered.json",
@@ -37880,7 +34658,7 @@ def _clear_steric_uniqueness_outputs(
                 "scored_tiles.json",
                 "scored_tiles.filtered.json",
             ):
-                _safe_remove(str(_write_run_path(run_dir, "tiling", name)))
+                _safe_remove(str(run_state._write_run_path(run_dir, "tiling", name)))
 
     steric_results_by_job = _ensure_design_results_map(
         structured_goal=structured_goal,
@@ -39682,7 +36460,7 @@ def _prepare_reference_download_request(
         "download_dir": download_dir,
         "download_default_dirs": deepcopy(preflight.get("download_default_dirs") or {}),
         "answer": str(decision.get("answer") or "").strip(),
-        "requested_at": _timestamp(),
+        "requested_at": run_state._timestamp(),
     }
 
 
@@ -39736,7 +36514,7 @@ def tool_download_reference_assets(
             fatal=True,
         )
 
-    repo_root = _repo_root()
+    repo_root = runtime_services._repo_root()
     results: Dict[str, Any] = {}
     requested_dir = str(request.get("download_dir") or "").strip()
     for species_key_raw in species_list:
@@ -39771,7 +36549,7 @@ def tool_download_reference_assets(
                 )
             continue
 
-        output_json = _write_run_path(run_dir, f"reference_download_{species_key}.json")
+        output_json = run_state._write_run_path(run_dir, f"reference_download_{species_key}.json")
         ensure_run_parent(output_json)
         from .paths import resource_root
         script = resource_root() / "scripts" / "download_ensembl_reference_assets.py"
@@ -39829,11 +36607,11 @@ def tool_download_reference_assets(
             pass
     if isinstance(request, dict):
         request["status"] = "complete"
-        request["completed_at"] = _timestamp()
+        request["completed_at"] = run_state._timestamp()
         if selected_reference_root:
             request["reference_data_root"] = selected_reference_root
         state["reference_download_request"] = request
-    _save_state(state_path, state, snapshot_reason="reference_assets_downloaded")
+    run_state._save_state(state_path, state, snapshot_reason="reference_assets_downloaded")
     return _promote_atomic_status(
         state_path=state_path,
         tool_name="tool_download_reference_assets",
@@ -39857,7 +36635,7 @@ def _stage_attempt_count(state: Dict[str, Any], stage_name: str) -> int:
 
 def _stage_can_retry(state: Dict[str, Any], stage_name: str) -> bool:
     attempts = _stage_attempt_count(state, stage_name)
-    return attempts <= _max_stage_retries(state)
+    return attempts <= run_state._max_stage_retries(state)
 
 
 def _deterministic_tool_failure_count(
@@ -39922,11 +36700,11 @@ def _actions_for_current_request(state: Dict[str, Any]) -> Dict[str, Any]:
     composite_report_completed = response_mode == "composite" and _task_completed_by_type(state, "build_composite_report")
 
     tracked_stages = list(_workflow_stage_order_for_state(state)) + ["pipeline", "routing"]
-    max_retries = _max_stage_retries(state)
+    max_retries = run_state._max_stage_retries(state)
     retryable = {stage: _stage_can_retry(state, stage) for stage in tracked_stages}
     stage_attempts = {stage: _stage_attempt_count(state, stage) for stage in tracked_stages}
     last_tool = str(state.get("last_tool") or "").strip()
-    allowed_next_tools = _allowed_tools_after_last_tool(last_tool if last_tool else None)
+    allowed_next_tools = controller_policy._allowed_tools_after_last_tool(last_tool if last_tool else None)
     clarification = state.get("clarification") if isinstance(state.get("clarification"), dict) else {}
     clarification_pending_apply = bool(clarification.get("pending_apply"))
     clarification_answers_ready = status == "clarification_answers_ready" or clarification_pending_apply
@@ -40354,7 +37132,7 @@ def _actions_for_current_request(state: Dict[str, Any]) -> Dict[str, Any]:
             ):
                 _add_action("inspect_run_outputs", "Inspect artifacts after premature finalization.")
         elif error_kind == "gene_preflight_unavailable":
-            if retryable.get("intake", False) or _external_service_can_retry(state, last_error, "intake"):
+            if retryable.get("intake", False) or run_state._external_service_can_retry(state, last_error, "intake"):
                 _add_action(
                     "tool_parse_goal_request",
                     "Retry intake because design-gene preflight was temporarily unavailable.",
@@ -40379,7 +37157,7 @@ def _actions_for_current_request(state: Dict[str, Any]) -> Dict[str, Any]:
             if can_resume_tool and (
                 not retry_stage
                 or _stage_can_retry(state, retry_stage)
-                or _external_service_can_retry(state, last_error, retry_stage)
+                or run_state._external_service_can_retry(state, last_error, retry_stage)
             ):
                 allowed_next_tools = list(dict.fromkeys([*allowed_next_tools, interrupted_tool, "inspect_run_outputs"]))
                 _add_action(interrupted_tool, f"Resume interrupted deterministic tool {interrupted_tool}.")
@@ -40420,7 +37198,7 @@ def _actions_for_current_request(state: Dict[str, Any]) -> Dict[str, Any]:
             task_retry_stage = f"task:{current_task_id}" if current_task_id else "pipeline"
             if current_task_id in runnable_task_ids and (
                 _stage_can_retry(state, task_retry_stage)
-                or _external_service_can_retry(state, last_error, task_retry_stage)
+                or run_state._external_service_can_retry(state, last_error, task_retry_stage)
             ):
                 allowed_next_tools = list(dict.fromkeys([*allowed_next_tools, "tool_execute_design_task"]))
                 _add_action(
@@ -40484,7 +37262,7 @@ def _actions_for_current_request(state: Dict[str, Any]) -> Dict[str, Any]:
             retry_stage = _normalize_restart_stage(_restart_stage_for_tool(retry_tool))
             if retry_tool and retry_stage and (
                 retryable.get(retry_stage, False)
-                or _external_service_can_retry(state, last_error, retry_stage)
+                or run_state._external_service_can_retry(state, last_error, retry_stage)
             ):
                 _add_action(
                     retry_tool,
@@ -40576,12 +37354,12 @@ def _actions_for_current_request(state: Dict[str, Any]) -> Dict[str, Any]:
             if run_dir and _routing_required_after_splice_eval(run_dir):
                 _add_action("tool_build_routing_plan", "Integrity failure indicates missing routing after splice evaluation.")
             elif run_dir and (
-                not _run_path(run_dir, "report.md").exists()
-                or not _run_path(run_dir, "report.html").exists()
+                not run_state._run_path(run_dir, "report.md").exists()
+                or not run_state._run_path(run_dir, "report.html").exists()
             ):
-                if not _run_path(run_dir, "report.md").exists():
+                if not run_state._run_path(run_dir, "report.md").exists():
                     _add_action("tool_write_markdown_report", "Integrity failed due to missing markdown report.")
-                elif not _run_path(run_dir, "report.html").exists():
+                elif not run_state._run_path(run_dir, "report.html").exists():
                     _add_action("tool_write_aux_exports", "Integrity failed due to missing HTML report/export artifacts.")
                 else:
                     _add_action("tool_build_report_payload", "Integrity failed due to partial report artifacts; rebuild report path.")
@@ -40612,8 +37390,8 @@ def _actions_for_current_request(state: Dict[str, Any]) -> Dict[str, Any]:
             )
     else:
         if run_dir:
-            report_path = _run_path(run_dir, "report.md")
-            report_html_path = _run_path(run_dir, "report.html")
+            report_path = run_state._run_path(run_dir, "report.md")
+            report_html_path = run_state._run_path(run_dir, "report.html")
             if report_path.exists() and report_html_path.exists():
                 _add_action("finalize_run_state", "Report exists; classify final run status.")
             elif report_path.exists() or report_html_path.exists():
@@ -40621,7 +37399,7 @@ def _actions_for_current_request(state: Dict[str, Any]) -> Dict[str, Any]:
                     _add_action("tool_write_markdown_report", "Report artifacts are partial; regenerate markdown report.")
                 else:
                     _add_action("tool_write_aux_exports", "Report artifacts are partial; regenerate HTML/auxiliary exports.")
-            elif (_run_path(run_dir, "goal_intake.json")).exists():
+            elif (run_state._run_path(run_dir, "goal_intake.json")).exists():
                 goal_payload = _load_goal_intake_payload(run_dir)
                 final_payload = goal_payload.get("final_payload") if isinstance(goal_payload.get("final_payload"), dict) else {}
                 structured_goal = final_payload.get("structured_goal") if isinstance(final_payload.get("structured_goal"), dict) else {}
@@ -40805,7 +37583,7 @@ def _make_managed_run_dir(structured_goal: Optional[Dict[str, Any]] = None) -> s
 
 
 def _agentic_state_dir_for_run(run_dir: str, run_id: str) -> Path:
-    return _write_run_path(run_dir, run_id)
+    return run_state._write_run_path(run_dir, run_id)
 
 
 def _relocate_agentic_state_into_run_dir(
@@ -40819,14 +37597,14 @@ def _relocate_agentic_state_into_run_dir(
     if not run_dir_text or not state_path_text:
         return state_path_text
     try:
-        current_dir = _state_path_to_obj(state_path_text).parent
+        current_dir = run_state._state_path_to_obj(state_path_text).parent
         run_path = Path(run_dir_text).expanduser()
         if not run_path.is_absolute():
-            run_path = (_repo_root() / run_path).resolve()
+            run_path = (runtime_services._repo_root() / run_path).resolve()
         else:
             run_path = run_path.resolve(strict=False)
         current_resolved = current_dir.resolve(strict=False)
-        dest_dir = _write_run_path(run_path, current_dir.name)
+        dest_dir = run_state._write_run_path(run_path, current_dir.name)
         if current_resolved == dest_dir.resolve(strict=False):
             return str(current_resolved / "run_state.json")
         if current_resolved.parent == dest_dir.parent:
@@ -40846,12 +37624,12 @@ def _relocate_agentic_state_into_run_dir(
             state.update(rewritten)
         state["run_dir"] = run_dir_text
         state["agentic_run_id"] = dest_dir.name
-        _event(
+        run_state._event(
             state,
             "agentic_state_relocated",
             f"Moved agentic state into {run_path.name}/{dest_dir.name}.",
         )
-        _save_state(new_state_path, state, snapshot_reason="agentic_state_relocated")
+        run_state._save_state(new_state_path, state, snapshot_reason="agentic_state_relocated")
         return new_state_path
     except Exception:
         return state_path_text
@@ -40863,7 +37641,7 @@ def _trusted_run_dir_override(value: Any) -> Tuple[str, str]:
         return "", ""
     candidate = Path(text).expanduser()
     if not candidate.is_absolute():
-        candidate = _repo_root() / candidate
+        candidate = runtime_services._repo_root() / candidate
     try:
         candidate = candidate.resolve(strict=False)
         runs_root = (managed_runs_root()).resolve(strict=False)
@@ -40922,8 +37700,8 @@ def initialize_run_state(
 
     state: Dict[str, Any] = {
         "version": "2",
-        "created_at": _timestamp(),
-        "updated_at": _timestamp(),
+        "created_at": run_state._timestamp(),
+        "updated_at": run_state._timestamp(),
         "status": "initialized",
         "phase": "initialized",
         "request": request_text,
@@ -40967,7 +37745,7 @@ def initialize_run_state(
         state["ignored_run_dir_override"] = ignored_run_dir_override
         if ignored_run_dir_override_reason:
             state["ignored_run_dir_override_reason"] = ignored_run_dir_override_reason
-        _event(
+        run_state._event(
             state,
             "initialized",
             (
@@ -40978,9 +37756,9 @@ def initialize_run_state(
             level="warning",
         )
     _ensure_v2_request_metadata(state)
-    _mark_last_tool(state, "initialize_run_state", "ok")
-    _event(state, "initialized", "Run state created.")
-    _save_state(str(state_path), state, snapshot_reason="initialize")
+    run_state._mark_last_tool(state, "initialize_run_state", "ok")
+    run_state._event(state, "initialized", "Run state created.")
+    run_state._save_state(str(state_path), state, snapshot_reason="initialize")
     return {
         "status": "ok",
         "state_path": str(state_path),
@@ -41189,14 +37967,14 @@ def _compact_state_for_controller(state: Dict[str, Any]) -> Dict[str, Any]:
 def read_run_state(state_path: str) -> Dict[str, Any]:
     """Read and return a controller-oriented run state summary plus planning fields."""
     try:
-        state = _load_state(state_path)
+        state = run_state._load_state(state_path)
     except Exception as exc:
         return {"status": "fatal_error", "error": f"state_read_failed: {exc}"}
     planning = _derive_next_actions(state)
     compact_state = _compact_state_for_controller(state)
     return {
         "status": "ok",
-        "state_path": str(_state_path_to_obj(state_path)),
+        "state_path": str(run_state._state_path_to_obj(state_path)),
         "state": compact_state,
         "planning": planning,
         "terminal_status": planning.get("terminal_status"),
@@ -41215,10 +37993,10 @@ def evaluate_step_output(
 ) -> Dict[str, Any]:
     """Evaluate the most recent execution-step output and record branch recommendations."""
     try:
-        state = _load_state(state_path)
+        state = run_state._load_state(state_path)
     except Exception as exc:
         return {"status": "fatal_error", "error": f"state_read_failed: {exc}"}
-    _mark_last_tool(state, "evaluate_step_output", "started")
+    run_state._mark_last_tool(state, "evaluate_step_output", "started")
 
     history = state.get("tool_history") if isinstance(state.get("tool_history"), list) else []
     assessed_tool = ""
@@ -41230,20 +38008,20 @@ def evaluate_step_output(
             assessed_tool = tool
             break
     if not assessed_tool:
-        _mark_last_tool(state, "evaluate_step_output", "fatal_error")
-        _event(state, "evaluation_failed", "No execution tool found to evaluate.", level="error")
-        _save_state(state_path, state, snapshot_reason="evaluation_failed")
+        run_state._mark_last_tool(state, "evaluate_step_output", "fatal_error")
+        run_state._event(state, "evaluation_failed", "No execution tool found to evaluate.", level="error")
+        run_state._save_state(state_path, state, snapshot_reason="evaluation_failed")
         return {
             "status": "fatal_error",
             "error": "no_execution_tool_to_evaluate",
-            "state_path": str(_state_path_to_obj(state_path)),
+            "state_path": str(run_state._state_path_to_obj(state_path)),
         }
 
     run_dir_raw = state.get("run_dir")
     run_dir = run_dir_raw.strip() if isinstance(run_dir_raw, str) and run_dir_raw.strip() else ""
     artifacts: Dict[str, Any] = {}
     if run_dir:
-        artifacts = _discover_core_artifacts(run_dir)
+        artifacts = run_state._discover_core_artifacts(run_dir)
         state["artifacts"] = artifacts
 
     status = str(state.get("status") or "").strip().lower()
@@ -41347,7 +38125,7 @@ def evaluate_step_output(
         _recommend("read_run_state", "Evaluation complete; continue planner loop.")
 
     evaluation_payload: Dict[str, Any] = {
-        "ts": _timestamp(),
+        "ts": run_state._timestamp(),
         "assessed_tool": assessed_tool,
         "state_status": status,
         "state_phase": phase,
@@ -41360,13 +38138,13 @@ def evaluate_step_output(
     if run_dir:
         evaluation_payload["run_dir"] = run_dir
     state["evaluation"] = evaluation_payload
-    _mark_last_tool(state, "evaluate_step_output", "ok")
-    _event(state, "evaluation", f"Evaluated output from {assessed_tool} with assessment={assessment}.")
-    _save_state(state_path, state, snapshot_reason="evaluate_step_output")
+    run_state._mark_last_tool(state, "evaluate_step_output", "ok")
+    run_state._event(state, "evaluation", f"Evaluated output from {assessed_tool} with assessment={assessment}.")
+    run_state._save_state(state_path, state, snapshot_reason="evaluate_step_output")
     planning = _derive_next_actions(state)
     return {
         "status": "ok",
-        "state_path": str(_state_path_to_obj(state_path)),
+        "state_path": str(run_state._state_path_to_obj(state_path)),
         "run_dir": run_dir or None,
         "evaluation": evaluation_payload,
         "recommended_actions": recommended_actions,
@@ -41389,7 +38167,7 @@ def _prepare_execution_stage(
     invalidate_on_force: bool = True,
 ) -> Dict[str, Any]:
     try:
-        state = _load_state(state_path)
+        state = run_state._load_state(state_path)
     except Exception as exc:
         return {"status": "fatal_error", "error": f"state_read_failed: {exc}"}
     disallowed = _reject_disallowed_tool_call(
@@ -41399,12 +38177,12 @@ def _prepare_execution_stage(
     )
     if isinstance(disallowed, dict):
         return disallowed
-    _mark_last_tool(state, tool_name, "started")
+    run_state._mark_last_tool(state, tool_name, "started")
     force_stage = _consume_force_rerun(state, stage_name, bool(force_rerun))
     run_dir = state.get("run_dir")
     if not isinstance(run_dir, str) or not run_dir.strip():
-        _mark_last_tool(state, tool_name, "fatal_error")
-        _save_state(state_path, state, snapshot_reason=f"{stage_name}_missing_run_dir")
+        run_state._mark_last_tool(state, tool_name, "fatal_error")
+        run_state._save_state(state_path, state, snapshot_reason=f"{stage_name}_missing_run_dir")
         return {"status": "fatal_error", "error": "missing_run_dir_in_state"}
     run_dir = run_dir.strip()
     state_path = _relocate_agentic_state_into_run_dir(state, state_path, run_dir)
@@ -41412,7 +38190,7 @@ def _prepare_execution_stage(
         context = _load_goal_context_from_run_dir(run_dir)
         from .design_delivery import unexecuted_design_branches
         pending = unexecuted_design_branches(context["structured_goal"],
-            _build_branch_outcomes_for_report(context["structured_goal"], context["final_payload"]))
+            report_builder._build_branch_outcomes_for_report(context["structured_goal"], context["final_payload"]))
         if pending:
             return {"status": "blocked", "error": "design_execution_pending", "state_path": state_path,
                     "requested_branches": pending,
@@ -41426,18 +38204,18 @@ def _prepare_execution_stage(
             issue_summary=(issue_summary or invalidation_default_summary).strip(),
             reason=f"stage_rerun_{stage_name}",
         )
-        _event(
+        run_state._event(
             state,
             "invalidation",
             f"Invalidated {len(invalidation.get('removed_paths') or [])} downstream artifacts before {stage_name} rerun.",
         )
-        state["artifacts"] = _discover_core_artifacts(run_dir)
+        state["artifacts"] = run_state._discover_core_artifacts(run_dir)
     return {
         "status": "ok",
         "state": state,
         "run_dir": run_dir,
         "force_stage": force_stage,
-        "state_path": str(_state_path_to_obj(state_path)),
+        "state_path": str(run_state._state_path_to_obj(state_path)),
     }
 
 
@@ -41457,13 +38235,13 @@ def _finish_stage_idempotent(
     state["phase"] = phase
     state["last_error"] = None
     state["pending_questions"] = []
-    state["artifacts"] = _discover_core_artifacts(run_dir)
-    _mark_last_tool(state, tool_name, "ok")
-    _event(state, phase, message)
-    _save_state(state_path, state, snapshot_reason=snapshot_reason)
+    state["artifacts"] = run_state._discover_core_artifacts(run_dir)
+    run_state._mark_last_tool(state, tool_name, "ok")
+    run_state._event(state, phase, message)
+    run_state._save_state(state_path, state, snapshot_reason=snapshot_reason)
     output: Dict[str, Any] = {
         "status": "ok",
-        "state_path": str(_state_path_to_obj(state_path)),
+        "state_path": str(run_state._state_path_to_obj(state_path)),
         "run_dir": run_dir,
         "idempotent": True,
     }
@@ -41482,7 +38260,7 @@ def _promote_atomic_status(
     snapshot_reason: str,
     extra: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    state = _load_state(state_path)
+    state = run_state._load_state(state_path)
     run_dir = state.get("run_dir")
     run_dir_text = run_dir.strip() if isinstance(run_dir, str) and run_dir.strip() else ""
     state["status"] = status
@@ -41490,13 +38268,13 @@ def _promote_atomic_status(
     state["last_error"] = None
     state["pending_questions"] = []
     if run_dir_text:
-        state["artifacts"] = _discover_core_artifacts(run_dir_text)
-    _mark_last_tool(state, tool_name, "ok")
-    _event(state, phase, message)
-    _save_state(state_path, state, snapshot_reason=snapshot_reason)
+        state["artifacts"] = run_state._discover_core_artifacts(run_dir_text)
+    run_state._mark_last_tool(state, tool_name, "ok")
+    run_state._event(state, phase, message)
+    run_state._save_state(state_path, state, snapshot_reason=snapshot_reason)
     output: Dict[str, Any] = {
         "status": "ok",
-        "state_path": str(_state_path_to_obj(state_path)),
+        "state_path": str(run_state._state_path_to_obj(state_path)),
         "run_dir": run_dir_text or None,
     }
     if isinstance(extra, dict):
@@ -41512,11 +38290,11 @@ def tool_parse_goal_request(
 ) -> Dict[str, Any]:
     """Atomic goal tool: parse free-text request into initial structured goal artifacts."""
     try:
-        state = _load_state(state_path)
+        state = run_state._load_state(state_path)
     except Exception as exc:
         return {"status": "fatal_error", "error": f"state_read_failed: {exc}"}
-    _mark_last_tool(state, "tool_parse_goal_request", "started")
-    _save_state(state_path, state, snapshot_reason="tool_parse_goal_started")
+    run_state._mark_last_tool(state, "tool_parse_goal_request", "started")
+    run_state._save_state(state_path, state, snapshot_reason="tool_parse_goal_started")
     prior_intake_error = (
         deepcopy(state.get("last_error"))
         if isinstance(state.get("last_error"), dict)
@@ -41543,26 +38321,26 @@ def tool_parse_goal_request(
             issue_summary=(issue_summary or "Goal parsing rerun requested; downstream outputs invalidated.").strip(),
             reason="stage_rerun_intake",
         )
-        _event(
+        run_state._event(
             state,
             "invalidation",
             f"Invalidated {len(invalidation.get('removed_paths') or [])} downstream artifacts before goal parsing rerun.",
         )
-        state["artifacts"] = _discover_core_artifacts(run_dir.strip())
+        state["artifacts"] = run_state._discover_core_artifacts(run_dir.strip())
         run_dir = state.get("run_dir")
 
     if isinstance(run_dir, str) and run_dir.strip() and not force_stage:
-        goal_intake_path = _run_path(run_dir.strip(), "goal_intake.json")
+        goal_intake_path = run_state._run_path(run_dir.strip(), "goal_intake.json")
         cached_goal_request_mismatch = False
         if goal_intake_path.exists():
             state_request_text = str(state.get("request") or "").strip()
             cached_request_text_for_match = ""
-            request_txt_path = _run_path(run_dir.strip(), "request.txt")
+            request_txt_path = run_state._run_path(run_dir.strip(), "request.txt")
             try:
                 if request_txt_path.exists():
                     cached_request_text_for_match = request_txt_path.read_text(encoding="utf-8", errors="replace")
                 else:
-                    cached_probe = _read_json(goal_intake_path)
+                    cached_probe = run_state._read_json(goal_intake_path)
                     cached_request_text_for_match = str(cached_probe.get("request") or "").strip() if isinstance(cached_probe, dict) else ""
             except Exception:
                 cached_request_text_for_match = ""
@@ -41573,7 +38351,7 @@ def tool_parse_goal_request(
             )
         if goal_intake_path.exists() and not cached_goal_request_mismatch:
             try:
-                cached_payload = _read_json(goal_intake_path)
+                cached_payload = run_state._read_json(goal_intake_path)
             except Exception:
                 cached_payload = {}
             cached_final_payload = (
@@ -41653,17 +38431,17 @@ def tool_parse_goal_request(
                     cached_questions,
                 )
             state["last_error"] = None
-            state["artifacts"] = _discover_core_artifacts(run_dir.strip())
-            _mark_last_tool(state, "tool_parse_goal_request", "ok")
-            _event(
+            state["artifacts"] = run_state._discover_core_artifacts(run_dir.strip())
+            run_state._mark_last_tool(state, "tool_parse_goal_request", "ok")
+            run_state._event(
                 state,
                 state["phase"],
                 f"Goal parsing artifacts already exist; using cached status={cached_status}.",
             )
-            _save_state(state_path, state, snapshot_reason="tool_parse_goal_idempotent")
+            run_state._save_state(state_path, state, snapshot_reason="tool_parse_goal_idempotent")
             return {
                 "status": "ok",
-                "state_path": str(_state_path_to_obj(state_path)),
+                "state_path": str(run_state._state_path_to_obj(state_path)),
                 "run_dir": run_dir.strip(),
                 "idempotent": True,
                 "intake_status": cached_status,
@@ -41671,7 +38449,7 @@ def tool_parse_goal_request(
                 "intake_partial": not cached_ready,
             }
         if cached_goal_request_mismatch:
-            _event(
+            run_state._event(
                 state,
                 "intake",
                 "Ignored cached goal_intake.json because it belongs to a different request.",
@@ -41680,7 +38458,7 @@ def tool_parse_goal_request(
             if _request_text_is_analysis_only_artifact_request(str(state.get("request") or "")):
                 state["run_dir"] = None
                 run_dir = None
-                _event(
+                run_state._event(
                     state,
                     "intake",
                     "Detached active run_dir so the referenced run remains an input artifact.",
@@ -41689,8 +38467,8 @@ def tool_parse_goal_request(
 
     request_text = str(state.get("request") or "").strip()
     if not request_text:
-        _mark_last_tool(state, "tool_parse_goal_request", "fatal_error")
-        _save_state(state_path, state, snapshot_reason="tool_parse_goal_missing_request")
+        run_state._mark_last_tool(state, "tool_parse_goal_request", "fatal_error")
+        run_state._save_state(state_path, state, snapshot_reason="tool_parse_goal_missing_request")
         return {"status": "fatal_error", "error": "missing_request_text"}
 
     qa_history = _clarification_qa_history(state)
@@ -41740,13 +38518,13 @@ def tool_parse_goal_request(
     )
     reused_envelope_preseed = bool(request_parse_out)
     if resume_audit_candidate:
-        _event(
+        run_state._event(
             state,
             "intake",
             "Resumed contract audit from the preserved workbench envelope.",
         )
     elif reused_envelope_preseed:
-        _event(
+        run_state._event(
             state,
             "intake",
             "Reused the parent-validated scoped request envelope for child intake.",
@@ -41931,7 +38709,7 @@ def tool_parse_goal_request(
             structured_goal = {}
         elif task_contract_goal:
             structured_goal = task_contract_goal
-            runtime = _goal_runtime_module()
+            runtime = runtime_services._goal_runtime_module()
             normalize_intake_output = getattr(runtime, "_normalize_intake_output", None)
             if callable(normalize_intake_output):
                 normalized_goal_payload = normalize_intake_output(
@@ -41999,7 +38777,7 @@ def tool_parse_goal_request(
                             final_payload[key] = deepcopy(audited[key])
             final_payload["structured_goal"] = structured_goal
         elif request_envelope and design_task_count == 1:
-            runtime = _goal_runtime_module()
+            runtime = runtime_services._goal_runtime_module()
             run_intake_step = getattr(runtime, "run_goal_intake_step", None)
             if not callable(run_intake_step):
                 return _tool_failure(
@@ -42100,7 +38878,7 @@ def tool_parse_goal_request(
                         restored_parts.append(f"{restored_objectives} isoform objective(s)")
                     if restored_exon_targets:
                         restored_parts.append(f"{restored_exon_targets} exon-target field(s)")
-                    _event(
+                    run_state._event(
                         state,
                         "intake",
                         f"Restored {' and '.join(restored_parts)} from the scoped design task after goal parsing.",
@@ -42111,7 +38889,7 @@ def tool_parse_goal_request(
                         structured_goal = apply_parameter_constraints(structured_goal, request_text)
                         final_payload["structured_goal"] = structured_goal
                     except Exception as exc:
-                        _event(
+                        run_state._event(
                             state,
                             "intake",
                             f"Parameter constraint normalization from request text failed: {exc}",
@@ -42174,7 +38952,7 @@ def tool_parse_goal_request(
             structured_goal = {}
     run_dir_now = run_dir.strip() if isinstance(run_dir, str) and run_dir.strip() else ""
     if not run_dir_now:
-        runtime = _goal_runtime_module()
+        runtime = runtime_services._goal_runtime_module()
         make_run_dir = getattr(runtime, "_make_run_dir", None)
         if not callable(make_run_dir):
             return _tool_failure(
@@ -42315,7 +39093,7 @@ def tool_parse_goal_request(
         final_payload["blocked_tasks"] = deepcopy(blocked_queue)
     payload_seed["request_envelope"] = deepcopy(request_envelope)
     final_payload["request_envelope"] = deepcopy(request_envelope)
-    runtime = _goal_runtime_module()
+    runtime = runtime_services._goal_runtime_module()
     persist_outputs = getattr(runtime, "_persist_outputs", None)
     if callable(persist_outputs):
         try:
@@ -42365,32 +39143,32 @@ def tool_parse_goal_request(
             final_payload,
             intake_questions,
         )
-    state["artifacts"] = _discover_core_artifacts(run_dir_now)
+    state["artifacts"] = run_state._discover_core_artifacts(run_dir_now)
     if str(state.get("status") or "").strip().lower() == "intake_partial":
-        _mark_last_tool(state, "tool_parse_goal_request", "ok")
-        _event(state, "intake_partial", "Goal parsing completed with pending clarification questions.")
-        _save_state(state_path, state, snapshot_reason="tool_parse_goal_partial")
+        run_state._mark_last_tool(state, "tool_parse_goal_request", "ok")
+        run_state._event(state, "intake_partial", "Goal parsing completed with pending clarification questions.")
+        run_state._save_state(state_path, state, snapshot_reason="tool_parse_goal_partial")
         return {
             "status": "ok",
-            "state_path": str(_state_path_to_obj(state_path)),
+            "state_path": str(run_state._state_path_to_obj(state_path)),
             "run_dir": state.get("run_dir"),
             "intake_partial": True,
             "intake_status": intake_status or "need_clarification",
             "pending_questions": intake_questions,
         }
     if str(state.get("status") or "").strip().lower() == "request_parsed_ready":
-        _mark_last_tool(state, "tool_parse_goal_request", "ok")
-        _event(state, "request_parsed_ready", "Request workbench intake classified a non-design workflow.")
-        _save_state(state_path, state, snapshot_reason="tool_parse_request_ready")
+        run_state._mark_last_tool(state, "tool_parse_goal_request", "ok")
+        run_state._event(state, "request_parsed_ready", "Request workbench intake classified a non-design workflow.")
+        run_state._save_state(state_path, state, snapshot_reason="tool_parse_request_ready")
         return {
             "status": "ok",
-            "state_path": str(_state_path_to_obj(state_path)),
+            "state_path": str(run_state._state_path_to_obj(state_path)),
             "run_dir": state.get("run_dir"),
             "request_ready": True,
             "request_mode": request_envelope.get("request_mode"),
             "workflow_name": request_envelope.get("workflow_name"),
         }
-    _save_state(state_path, state, snapshot_reason="tool_parse_goal_pre_promote")
+    run_state._save_state(state_path, state, snapshot_reason="tool_parse_goal_pre_promote")
     return _promote_atomic_status(
         state_path=state_path,
         tool_name="tool_parse_goal_request",
@@ -42530,9 +39308,9 @@ def tool_execute_design_task(state_path: str) -> Dict[str, Any]:
         child_state_path = str(init_result.get("state_path") or "").strip()
         obligation_evidence = _scoped_obligation_evidence(state, evidence_task)
         if obligation_evidence and child_state_path:
-            child_state = _load_state(child_state_path)
+            child_state = run_state._load_state(child_state_path)
             child_state["request_obligation_evidence"] = obligation_evidence
-            _save_state(child_state_path, child_state, snapshot_reason="parent_request_obligation_evidence")
+            run_state._save_state(child_state_path, child_state, snapshot_reason="parent_request_obligation_evidence")
 
     if child_state_path or child_run_dir:
         artifact_entry = task_artifacts.setdefault(task_id, {})
@@ -42546,13 +39324,13 @@ def tool_execute_design_task(state_path: str) -> Dict[str, Any]:
             artifact_entry["child_status"] = "in_progress"
             artifact_entry.setdefault("child_pending_questions", [])
         state["task_artifacts"] = task_artifacts
-        _save_state(state_path, state, snapshot_reason="tool_execute_design_task_child_attached")
+        run_state._save_state(state_path, state, snapshot_reason="tool_execute_design_task_child_attached")
 
     child_result: Dict[str, Any] = {}
     child_status = ""
     inherited_resolution_records: List[Dict[str, Any]] = []
     for inherited_resolution_attempt in range(3):
-        child_result = _run_agentic_pipeline_to_terminal(
+        child_result = run_state._run_agentic_pipeline_to_terminal(
             run_agentic_pipeline=run_agentic_pipeline,
             user_request=scoped_request,
             existing_state_path=child_state_path or None,
@@ -42611,12 +39389,12 @@ def tool_execute_design_task(state_path: str) -> Dict[str, Any]:
             if child_run_dir:
                 artifact_entry["child_run_dir"] = child_run_dir
         state["task_artifacts"] = task_artifacts
-        _event(
+        run_state._event(
             state,
             "child_clarification_auto_resolved",
             f"Resolved {len(inherited_answers)} child clarification question(s) for task {task_id} from inherited parent context.",
         )
-        _save_state(state_path, state, snapshot_reason="tool_execute_design_task_child_clarification_auto_resolved")
+        run_state._save_state(state_path, state, snapshot_reason="tool_execute_design_task_child_clarification_auto_resolved")
 
     if child_status == "needs_user_input":
         questions = _normalize_questions_input(child_result.get("pending_questions"))
@@ -42647,12 +39425,12 @@ def tool_execute_design_task(state_path: str) -> Dict[str, Any]:
                 else None
             ),
         )
-        _mark_last_tool(state, "tool_execute_design_task", "ok")
-        _event(state, "task_waiting_for_clarification", f"Scoped design task {task_id} is waiting for clarification.")
-        _save_state(state_path, state, snapshot_reason="tool_execute_design_task_blocked")
+        run_state._mark_last_tool(state, "tool_execute_design_task", "ok")
+        run_state._event(state, "task_waiting_for_clarification", f"Scoped design task {task_id} is waiting for clarification.")
+        run_state._save_state(state_path, state, snapshot_reason="tool_execute_design_task_blocked")
         return {
             "status": "ok",
-            "state_path": str(_state_path_to_obj(state_path)),
+            "state_path": str(run_state._state_path_to_obj(state_path)),
             "run_dir": run_dir,
             "task_id": task_id,
             "task_status": "blocked",
@@ -42678,9 +39456,9 @@ def tool_execute_design_task(state_path: str) -> Dict[str, Any]:
     child_structured_goal = child_goal_context.get("structured_goal") if isinstance(child_goal_context.get("structured_goal"), dict) else {}
     child_request_envelope = child_goal_context.get("request_envelope") if isinstance(child_goal_context.get("request_envelope"), dict) else {}
     generated_artifacts = _emit_v2_generated_design_artifacts(child_run_dir) if child_run_dir else {}
-    child_artifact_summary = _discover_core_artifacts(child_run_dir) if child_run_dir else {}
+    child_artifact_summary = run_state._discover_core_artifacts(child_run_dir) if child_run_dir else {}
     child_integrity = child_result.get("integrity") if isinstance(child_result.get("integrity"), dict) else {}
-    report_md_path = _run_path(child_run_dir, "report.md") if child_run_dir else None
+    report_md_path = run_state._run_path(child_run_dir, "report.md") if child_run_dir else None
     report_excerpt = _artifact_excerpt(report_md_path, max_chars=2400) if isinstance(report_md_path, Path) and report_md_path.exists() else ""
     design_outcome = _classify_design_outcome(
         child_run_dir=child_run_dir or "",
@@ -42718,7 +39496,7 @@ def tool_execute_design_task(state_path: str) -> Dict[str, Any]:
     if child_gene or child_species:
         scope_bits = [bit for bit in (child_gene, child_species) if bit]
         markdown_lines.append(f"- Scoped goal: {' / '.join(scope_bits)}.")
-    report_md = str(_run_path(child_run_dir, "report.md")) if child_run_dir else ""
+    report_md = str(run_state._run_path(child_run_dir, "report.md")) if child_run_dir else ""
     if report_md:
         markdown_lines.append(f"- Report: `{report_md}`.")
     markdown_lines.append(
@@ -42734,7 +39512,7 @@ def tool_execute_design_task(state_path: str) -> Dict[str, Any]:
         markdown_lines.append(f"- No-candidate reason: {no_candidate_reason}")
     if report_excerpt:
         markdown_lines.extend(["", "### Report Excerpt", report_excerpt])
-    result_artifacts = _write_v2_task_result_files(
+    result_artifacts = report_exports._write_v2_task_result_files(
         run_dir=run_dir,
         task_id=task_id,
         basename="design_task_result",
@@ -42803,7 +39581,7 @@ def tool_answer_question(state_path: str) -> Dict[str, Any]:
     ) if retrieval_config.get("needed") else {"used": False}
     retrieval_artifacts: Dict[str, Any] = {}
     if retrieval_context.get("used"):
-        retrieval_artifacts = _write_v2_task_result_files(
+        retrieval_artifacts = report_exports._write_v2_task_result_files(
             run_dir=run_dir,
             task_id=task_id,
             basename="answer_question_retrieval",
@@ -42882,7 +39660,7 @@ def tool_answer_question(state_path: str) -> Dict[str, Any]:
     if not markdown_text:
         markdown_text = str(response.get("answer_summary") or "No answer generated.").strip()
     if _should_finalize_current_task(state, task_id):
-        final_artifacts = _write_v2_response_outputs(
+        final_artifacts = report_exports._write_v2_response_outputs(
             run_dir=run_dir,
             markdown_text=markdown_text,
             response_payload=response,
@@ -42902,7 +39680,7 @@ def tool_answer_question(state_path: str) -> Dict[str, Any]:
             message="Question-only request answered.",
             artifacts=final_artifacts,
         )
-    artifacts = _write_v2_task_result_files(
+    artifacts = report_exports._write_v2_task_result_files(
         run_dir=run_dir,
         task_id=task_id,
         basename="answer_question",
@@ -42948,7 +39726,7 @@ def tool_analyze_artifact(state_path: str) -> Dict[str, Any]:
         task_context=task_context,
     )
     response_request_envelope = response_meta["request_envelope"]
-    if _requested_output_paths(run_dir, response_request_envelope.get("final_outputs")):
+    if report_exports._requested_output_paths(run_dir, response_request_envelope.get("final_outputs")):
         return _execute_sandbox_analysis(prepared, tool_name="tool_analyze_artifact")
     operation = task_context.get("artifact_operation")
     local_inputs = _analysis_local_inputs(response_request_envelope)
@@ -43004,7 +39782,7 @@ def tool_analyze_artifact(state_path: str) -> Dict[str, Any]:
     artifact_index_artifact: Dict[str, str] = {}
     if artifact_index:
         index_path = (
-            _write_run_path(run_dir, "artifact_index.json")
+            run_state._write_run_path(run_dir, "artifact_index.json")
             if _should_finalize_current_task(state, task_id)
             else _task_output_dir(run_dir, task_id, request_envelope=request_envelope) / "artifact_index.json"
         )
@@ -43012,7 +39790,7 @@ def tool_analyze_artifact(state_path: str) -> Dict[str, Any]:
         index_path.write_text(json.dumps(artifact_index, ensure_ascii=False, indent=2), encoding="utf-8")
         artifact_index_artifact["artifact_index_json"] = str(index_path)
     if _should_finalize_current_task(state, task_id):
-        final_artifacts = _write_v2_response_outputs(
+        final_artifacts = report_exports._write_v2_response_outputs(
             run_dir=run_dir,
             markdown_text=markdown_text,
             response_payload=response,
@@ -43031,7 +39809,7 @@ def tool_analyze_artifact(state_path: str) -> Dict[str, Any]:
             message="Artifact-analysis request answered.",
             artifacts=final_artifacts,
         )
-    artifacts = _write_v2_task_result_files(
+    artifacts = report_exports._write_v2_task_result_files(
         run_dir=run_dir,
         task_id=task_id,
         basename="artifact_analysis",
@@ -43076,7 +39854,7 @@ def tool_evaluate_existing_aso_set(state_path: str) -> Dict[str, Any]:
         task_context=task_context,
     )
     response_request_envelope = response_meta["request_envelope"]
-    _save_state(state_path, state, snapshot_reason="tool_evaluate_existing_aso_set_started")
+    run_state._save_state(state_path, state, snapshot_reason="tool_evaluate_existing_aso_set_started")
     payload = _evaluate_existing_asos_payload(
         state=state,
         request_envelope=request_envelope,
@@ -43141,7 +39919,7 @@ def tool_evaluate_existing_aso_set(state_path: str) -> Dict[str, Any]:
                     orientation_markdown, reference_metrics_markdown, markdown_text,
                 ) if part).strip()
                 final_payload["markdown"] = markdown_text
-            final_artifacts = _write_v2_response_outputs(
+            final_artifacts = report_exports._write_v2_response_outputs(
                 run_dir=run_dir,
                 markdown_text=markdown_text,
                 response_payload=final_payload,
@@ -43169,8 +39947,8 @@ def tool_evaluate_existing_aso_set(state_path: str) -> Dict[str, Any]:
             details = {'run_dir': run_dir, 'task_id': task_id, 'response_history': str(report_history),
                        'computed_evaluation_json': str(report_history / 'computed_evaluation.json')}
             state.setdefault('task_statuses', {}).setdefault(task_id, {}).update(
-                {'status': 'failed', 'updated_at': _timestamp(), 'response_history': str(report_history)})
-            _store_task_artifacts(state, task_id, details)
+                {'status': 'failed', 'updated_at': run_state._timestamp(), 'response_history': str(report_history)})
+            report_exports._store_task_artifacts(state, task_id, details)
             write_json(report_history / 'terminal_failure.json', {
                 'exception_type': type(exc).__name__, 'message': str(exc),
                 'retryable': False, 'reason': 'Native bounded report repair exhausted or could not complete.',
@@ -43180,7 +39958,7 @@ def tool_evaluate_existing_aso_set(state_path: str) -> Dict[str, Any]:
                 stage_name='pipeline', phase='evaluation_response_failed',
                 error_kind='evaluation_response_failed', error_message=str(exc),
                 details=details, fatal=True)
-    artifacts = _write_v2_task_result_files(
+    artifacts = report_exports._write_v2_task_result_files(
         run_dir=run_dir,
         task_id=task_id,
         basename="provided_aso_evaluation",
@@ -43299,7 +40077,7 @@ def tool_compare_aso_sets(state_path: str) -> Dict[str, Any]:
                 raise ReportContractError("saved panel cardinality differs from native comparison inputs")
             pooled_rows = rank_saved_observations(
                 generated_source_rows, supplied_source_rows,
-                _read_json(design_result_json), pooled_contract)
+                run_state._read_json(design_result_json), pooled_contract)
             payload["pooled_ranking_contract"] = deepcopy(pooled_contract)
             payload["pooled_ranked_observations"] = pooled_rows
         if isinstance(evaluated_payload, dict):
@@ -43331,7 +40109,7 @@ def tool_compare_aso_sets(state_path: str) -> Dict[str, Any]:
         grounded_submitted = isinstance(response.get("submitted_set_evidence"), list)
         markdown_text = (str(response.get("markdown") or "") if grounded_submitted or pooled_rows is not None else
                          _multi_set_overlap_markdown(payload) + "\n\n" + str(response.get("markdown") or ""))
-        artifacts = _write_v2_task_result_files(
+        artifacts = report_exports._write_v2_task_result_files(
             run_dir=run_dir,
             task_id=task_id,
             basename="aso_set_comparison",
@@ -43349,7 +40127,7 @@ def tool_compare_aso_sets(state_path: str) -> Dict[str, Any]:
                                  for row in pooled_rows)
             artifacts["comparison_table_csv"] = str(table_path)
             manifest_path = Path(artifacts["manifest_json"])
-            manifest = _read_json(manifest_path)
+            manifest = run_state._read_json(manifest_path)
             manifest["artifacts"]["comparison_table_csv"] = str(table_path)
             manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
         elif grounded_submitted:
@@ -43358,7 +40136,7 @@ def tool_compare_aso_sets(state_path: str) -> Dict[str, Any]:
             write_submitted_set_table(table_path, response["submitted_set_evidence"])
             artifacts["comparison_table_csv"] = str(table_path)
             manifest_path = Path(artifacts["manifest_json"])
-            manifest = _read_json(manifest_path)
+            manifest = run_state._read_json(manifest_path)
             manifest["artifacts"]["comparison_table_csv"] = str(table_path)
             manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
         else:
@@ -43376,7 +40154,7 @@ def tool_compare_aso_sets(state_path: str) -> Dict[str, Any]:
                                      for row in observation_rows)
                 artifacts["comparison_table_csv"] = str(table_path)
                 manifest_path = Path(artifacts["manifest_json"])
-                manifest = _read_json(manifest_path)
+                manifest = run_state._read_json(manifest_path)
                 manifest["artifacts"]["comparison_table_csv"] = str(table_path)
                 manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
         return _complete_v2_task(
@@ -43496,7 +40274,7 @@ def tool_compare_aso_sets(state_path: str) -> Dict[str, Any]:
                 for item in unavailable_sources
             ]
         ).strip()
-        artifacts = _write_v2_task_result_files(
+        artifacts = report_exports._write_v2_task_result_files(
             run_dir=run_dir,
             task_id=task_id,
             basename="aso_set_comparison",
@@ -43591,7 +40369,7 @@ def tool_compare_aso_sets(state_path: str) -> Dict[str, Any]:
     final_payload["llm_response"] = response
     final_payload["generated_candidate_row_count"] = len(generated_rows)
     if _should_finalize_current_task(state, task_id):
-        final_artifacts = _write_v2_response_outputs(
+        final_artifacts = report_exports._write_v2_response_outputs(
             run_dir=run_dir,
             markdown_text=markdown_text,
             response_payload=final_payload,
@@ -43609,7 +40387,7 @@ def tool_compare_aso_sets(state_path: str) -> Dict[str, Any]:
             message="ASO-set comparison completed.",
             artifacts=final_artifacts,
         )
-    artifacts = _write_v2_task_result_files(
+    artifacts = report_exports._write_v2_task_result_files(
         run_dir=run_dir,
         task_id=task_id,
         basename="aso_set_comparison",
@@ -43706,7 +40484,7 @@ def tool_trace_filter_decisions(state_path: str) -> Dict[str, Any]:
         markdown_text = str(response.get("markdown") or response.get("answer_summary") or "").strip()
         final_payload = dict(response)
         final_payload["filter_trace_summary"] = payload
-        final_artifacts = _write_v2_response_outputs(
+        final_artifacts = report_exports._write_v2_response_outputs(
             run_dir=run_dir,
             markdown_text=markdown_text,
             response_payload=final_payload,
@@ -43724,7 +40502,7 @@ def tool_trace_filter_decisions(state_path: str) -> Dict[str, Any]:
             message="Filter-trace analysis completed.",
             artifacts=final_artifacts,
         )
-    artifacts = _write_v2_task_result_files(
+    artifacts = report_exports._write_v2_task_result_files(
         run_dir=run_dir,
         task_id=task_id,
         basename="filter_trace",
@@ -43805,7 +40583,7 @@ def _execute_sandbox_analysis(
     declared_inputs_path.write_text(json.dumps(declared_inputs, ensure_ascii=False, indent=2), encoding="utf-8")
 
     from .analysis_execution import execute_analysis_program
-    requested_paths = _requested_output_paths(run_dir, response_request_envelope.get("final_outputs"))
+    requested_paths = report_exports._requested_output_paths(run_dir, response_request_envelope.get("final_outputs"))
     source_tables = [
         Path(item["source_csv_path"])
         for item in declared_inputs.get("completed_design_candidates", [])
@@ -43926,7 +40704,7 @@ def _execute_sandbox_analysis(
     if retrieval_context and retrieval_context.get("used"):
         response_payload["retrieval"] = retrieval_context
     if _should_finalize_current_task(state, task_id):
-        final_artifacts = _write_v2_response_outputs(
+        final_artifacts = report_exports._write_v2_response_outputs(
             run_dir=run_dir,
             markdown_text=summary_text,
             response_payload=response_payload,
@@ -43949,7 +40727,7 @@ def _execute_sandbox_analysis(
     status = "sandbox_analysis_ready"
     if response_basename != "sandbox_analysis":
         status = "question_answer_ready" if tool_name == "tool_answer_question" else "artifact_analysis_ready"
-        artifacts.update(_write_v2_task_result_files(
+        artifacts.update(report_exports._write_v2_task_result_files(
             run_dir=run_dir, task_id=task_id, basename=response_basename, payload=response_payload,
             markdown_text=summary_text, request_envelope=request_envelope, task_context=task_context,
         ))
@@ -43983,7 +40761,7 @@ def tool_build_composite_report(state_path: str) -> Dict[str, Any]:
     request_envelope = prepared["task_request_envelope"]
     task_validation = state.get("task_validation") if isinstance(state.get("task_validation"), dict) else {}
     completed_context, completed_tasks = _collect_completed_task_outputs(state, exclude_task_id=task_id)
-    design_report_path = _run_path(run_dir, "report.md")
+    design_report_path = run_state._run_path(run_dir, "report.md")
     design_report_excerpt = ""
     if design_report_path.exists():
         design_report_excerpt = _artifact_excerpt(design_report_path, max_chars=4000)
@@ -44044,7 +40822,7 @@ def tool_build_composite_report(state_path: str) -> Dict[str, Any]:
                 composite_payload["limitations"].append(limitation)
     else:
         composite_payload["report_status"] = "complete"
-    final_artifacts = _write_v2_response_outputs(
+    final_artifacts = report_exports._write_v2_response_outputs(
         run_dir=run_dir,
         markdown_text=markdown_text,
         response_payload=composite_payload,
@@ -44155,7 +40933,7 @@ def tool_validate_goal_schema(
             state.get("design_objective_preseed"),
         ):
             _save_goal_payload(run_dir, payload, structured_goal, final_payload)
-        _save_state(state_path, state, snapshot_reason="request_coordinate_preseed_applied")
+        run_state._save_state(state_path, state, snapshot_reason="request_coordinate_preseed_applied")
     coordinate_clarification = _nonstandard_splice_coordinate_clarification_payload(state, structured_goal)
     if coordinate_clarification:
         _save_goal_payload(run_dir, payload, structured_goal, final_payload)
@@ -44170,12 +40948,12 @@ def tool_validate_goal_schema(
         clarification["context"] = str(coordinate_clarification.get("context") or "").strip()
         clarification["why_this_matters"] = str(coordinate_clarification.get("why_this_matters") or "").strip()
         clarification["recommendation"] = str(coordinate_clarification.get("recommendation") or "").strip()
-        clarification["requested_at"] = _timestamp()
+        clarification["requested_at"] = run_state._timestamp()
         clarification["questions_count"] = len(pending_coordinate_questions)
         state["pending_questions"] = pending_coordinate_questions
         state["pending_clarification_restart_stage"] = clarification["restart_stage"]
         state["pending_clarification_issue_summary"] = clarification["reason"]
-        _save_state(state_path, state, snapshot_reason="nonstandard_splice_coordinate_clarification_pending")
+        run_state._save_state(state_path, state, snapshot_reason="nonstandard_splice_coordinate_clarification_pending")
         return _record_clarification(
             from_execution=True,
             state_path=state_path,
@@ -44190,7 +40968,7 @@ def tool_validate_goal_schema(
 
     if _apply_candidate_count_from_request_text_to_goal(state, structured_goal, final_payload):
         _save_goal_payload(run_dir, payload, structured_goal, final_payload)
-        _save_state(state_path, state, snapshot_reason="request_candidate_count_normalized")
+        run_state._save_state(state_path, state, snapshot_reason="request_candidate_count_normalized")
 
     per_site_questions = _per_site_targeting_clarification_questions(state, structured_goal)
     if per_site_questions:
@@ -44201,7 +40979,7 @@ def tool_validate_goal_schema(
                 "ok": False,
                 "missing_fields": ["target_context"],
                 "issues": [context_issue_for_per_site],
-                "validated_at": _timestamp(),
+                "validated_at": run_state._timestamp(),
             }
             final_payload["goal_schema_validation"] = validation
             structured_goal["goal_schema_validation"] = validation
@@ -44242,7 +41020,7 @@ def tool_validate_goal_schema(
                 "motifs or rank broad, weak, or irrelevant regions."
             )
             clarification["recommendation"] = "Define the site classes and windows before launching the design pipeline."
-        clarification["requested_at"] = _timestamp()
+        clarification["requested_at"] = run_state._timestamp()
         clarification["questions_count"] = len(pending_questions)
         state["pending_questions"] = list(pending_questions)
         state["pending_clarification_restart_stage"] = "intake"
@@ -44250,12 +41028,12 @@ def tool_validate_goal_schema(
         state["status"] = "needs_user_input"
         state["phase"] = "awaiting_clarification"
         state["last_error"] = None
-        _mark_last_tool(state, "tool_validate_goal_schema", "ok")
-        _event(state, "awaiting_clarification", "Clarification requested (target context and/or per-site targeting scope).")
-        _save_state(state_path, state, snapshot_reason="per_site_targeting_clarification_pending")
+        run_state._mark_last_tool(state, "tool_validate_goal_schema", "ok")
+        run_state._event(state, "awaiting_clarification", "Clarification requested (target context and/or per-site targeting scope).")
+        run_state._save_state(state_path, state, snapshot_reason="per_site_targeting_clarification_pending")
         return {
             "status": "ok",
-            "state_path": str(_state_path_to_obj(state_path)),
+            "state_path": str(run_state._state_path_to_obj(state_path)),
             "run_dir": run_dir,
             "needs_user_input": True,
             "questions": list(pending_questions),
@@ -44269,7 +41047,7 @@ def tool_validate_goal_schema(
     applied_splice_relative_windows = _apply_request_splice_relative_window_programs(state, structured_goal, final_payload)
     if applied_splice_relative_windows:
         _save_goal_payload(run_dir, payload, structured_goal, final_payload)
-        _save_state(state_path, state, snapshot_reason="per_site_window_program_preseed_applied")
+        run_state._save_state(state_path, state, snapshot_reason="per_site_window_program_preseed_applied")
 
     target_context = _offtarget_expression_target_context(structured_goal)
     if target_context and not str(structured_goal.get("target_context") or "").strip():
@@ -44288,7 +41066,7 @@ def tool_validate_goal_schema(
             "ok": False,
             "missing_fields": ["target_context"],
             "issues": [context_issue],
-            "validated_at": _timestamp(),
+            "validated_at": run_state._timestamp(),
         }
         final_payload["goal_schema_validation"] = validation
         structured_goal["goal_schema_validation"] = validation
@@ -44317,7 +41095,7 @@ def tool_validate_goal_schema(
             "human hepatocytes in liver",
             "mouse motor neurons in SMA model",
         ]
-        clarification["requested_at"] = _timestamp()
+        clarification["requested_at"] = run_state._timestamp()
         clarification["questions_count"] = 1
         state["pending_questions"] = [question]
         state["pending_clarification_restart_stage"] = "intake"
@@ -44325,12 +41103,12 @@ def tool_validate_goal_schema(
         state["status"] = "needs_user_input"
         state["phase"] = "awaiting_clarification"
         state["last_error"] = None
-        _mark_last_tool(state, "tool_validate_goal_schema", "ok")
-        _event(state, "awaiting_clarification", "Clarification requested (target_context).")
-        _save_state(state_path, state, snapshot_reason="target_context_clarification_pending")
+        run_state._mark_last_tool(state, "tool_validate_goal_schema", "ok")
+        run_state._event(state, "awaiting_clarification", "Clarification requested (target_context).")
+        run_state._save_state(state_path, state, snapshot_reason="target_context_clarification_pending")
         return {
             "status": "ok",
-            "state_path": str(_state_path_to_obj(state_path)),
+            "state_path": str(run_state._state_path_to_obj(state_path)),
             "run_dir": run_dir,
             "needs_user_input": True,
             "questions": [question],
@@ -44370,7 +41148,7 @@ def tool_validate_goal_schema(
     validation = {
         "ok": len(missing_fields) == 0,
         "missing_fields": missing_fields,
-        "validated_at": _timestamp(),
+        "validated_at": run_state._timestamp(),
     }
     final_payload["goal_schema_validation"] = validation
     structured_goal["goal_schema_validation"] = validation
@@ -44453,10 +41231,10 @@ def tool_resolve_isoforms_and_sites(
         reference_setup[species_key] = check
         if check["message"] and previous_reference_setup.get(species_key) != check:
             emit_warning(check["message"])
-            _event(state, "reference_setup", check["message"], level="warning")
+            run_state._event(state, "reference_setup", check["message"], level="warning")
     if reference_setup != previous_reference_setup:
         state["reference_setup"] = reference_setup
-        _save_state(state_path, state, snapshot_reason="reference_setup_checked")
+        run_state._save_state(state_path, state, snapshot_reason="reference_setup_checked")
     if _restore_design_objective_preseed_to_payload(
         structured_goal,
         final_payload,
@@ -44472,7 +41250,7 @@ def tool_resolve_isoforms_and_sites(
             final_payload["structured_goal"] = structured_goal
             _save_goal_payload(run_dir, payload, structured_goal, final_payload)
 
-    runtime = _goal_runtime_module()
+    runtime = runtime_services._goal_runtime_module()
     apply_explicit_transcript_lock = getattr(runtime, "_apply_explicit_transcript_lock_from_request_text", None)
     if callable(apply_explicit_transcript_lock):
         try:
@@ -44514,10 +41292,10 @@ def tool_resolve_isoforms_and_sites(
         state["phase"] = "awaiting_clarification"
         state["last_error"] = None
         _apply_clarification_request_to_state(state, clarification_request)
-        _mark_last_tool(state, "tool_resolve_isoforms_and_sites", "ok")
-        _event(state, "awaiting_clarification", "Clarification requested (intron binding windows).")
-        _save_state(state_path, state, snapshot_reason="intron_window_clarification_pending")
-        return {"status": "ok", "state_path": str(_state_path_to_obj(state_path)),
+        run_state._mark_last_tool(state, "tool_resolve_isoforms_and_sites", "ok")
+        run_state._event(state, "awaiting_clarification", "Clarification requested (intron binding windows).")
+        run_state._save_state(state_path, state, snapshot_reason="intron_window_clarification_pending")
+        return {"status": "ok", "state_path": str(run_state._state_path_to_obj(state_path)),
                 "run_dir": run_dir, "needs_user_input": True,
                 "clarification_kind": clarification_request["kind"],
                 **{key: clarification_request[key] for key in
@@ -44564,7 +41342,7 @@ def tool_resolve_isoforms_and_sites(
         except Exception as exc:
             permanent_ensembl_error = bool(
                 isinstance(exc, EnsemblServiceError)
-                and not _is_retryable_ensembl_service_error(exc)
+                and not run_state._is_retryable_ensembl_service_error(exc)
             )
             return _tool_failure(
                 state=state,
@@ -44574,7 +41352,7 @@ def tool_resolve_isoforms_and_sites(
                 phase="tool_resolve_isoforms_failed",
                 error_kind="tool_resolve_isoforms_failed",
                 error_message=f"patient_variant_resolution_failed: {exc}",
-                details=_ensembl_resolution_failure_details(exc, run_dir),
+                details=run_state._ensembl_resolution_failure_details(exc, run_dir),
                 fatal=permanent_ensembl_error,
             )
         variant_status = str((variant_resolution or {}).get("status") or "").strip().lower()
@@ -44609,7 +41387,7 @@ def tool_resolve_isoforms_and_sites(
         except Exception as exc:
             permanent_ensembl_error = bool(
                 isinstance(exc, EnsemblServiceError)
-                and not _is_retryable_ensembl_service_error(exc)
+                and not run_state._is_retryable_ensembl_service_error(exc)
             )
             return _tool_failure(
                 state=state,
@@ -44619,7 +41397,7 @@ def tool_resolve_isoforms_and_sites(
                 phase="tool_resolve_isoforms_failed",
                 error_kind="tool_resolve_isoforms_failed",
                 error_message=f"gene_resolution_failed: {exc}",
-                details=_ensembl_resolution_failure_details(exc, run_dir),
+                details=run_state._ensembl_resolution_failure_details(exc, run_dir),
                 fatal=permanent_ensembl_error,
             )
         if not str(resolved_gene_id or "").strip():
@@ -44683,7 +41461,7 @@ def tool_resolve_isoforms_and_sites(
                 for key in ("request_envelope", "canonical_request_envelope", "task_contexts", "task_graph", "task_validation"):
                     if key in state:
                         state[key] = _sync_mane_reference(state[key])
-                _save_state(state_path, state, snapshot_reason="mane_reference_reconciled")
+                run_state._save_state(state_path, state, snapshot_reason="mane_reference_reconciled")
             final_payload["structured_goal"] = structured_goal
             _save_goal_payload(run_dir, payload, structured_goal, final_payload)
 
@@ -44717,7 +41495,7 @@ def tool_resolve_isoforms_and_sites(
                     context["transcript_id"] = structured_goal["transcript_id"]
         final_payload["structured_goal"] = structured_goal
         _save_goal_payload(run_dir, payload, structured_goal, final_payload)
-        _save_state(state_path, state, snapshot_reason="translation_start_region_reconciled")
+        run_state._save_state(state_path, state, snapshot_reason="translation_start_region_reconciled")
 
     prepare_snapgene = getattr(runtime, "_prepare_snapgene_objectives", None)
     if callable(prepare_snapgene):
@@ -44737,7 +41515,7 @@ def tool_resolve_isoforms_and_sites(
                 phase="tool_resolve_isoforms_failed",
                 error_kind="tool_resolve_isoforms_failed",
                 error_message=f"snapgene_preparation_failed: {exc}",
-                details=_ensembl_resolution_failure_details(exc, run_dir),
+                details=run_state._ensembl_resolution_failure_details(exc, run_dir),
             )
 
         reference_question = (supplied_reference_result or {}).get("clarification_request")
@@ -44746,8 +41524,8 @@ def tool_resolve_isoforms_and_sites(
             _apply_clarification_request_to_state(state, reference_question)
             state.update(pending_questions=reference_question["questions"],
                          status="needs_user_input", phase="awaiting_clarification")
-            _mark_last_tool(state, "tool_resolve_isoforms_and_sites", "ok")
-            _save_state(state_path, state, snapshot_reason="supplied_reference_background_requested")
+            run_state._mark_last_tool(state, "tool_resolve_isoforms_and_sites", "ok")
+            run_state._save_state(state_path, state, snapshot_reason="supplied_reference_background_requested")
             return {"status": "needs_user_input", "needs_user_input": True,
                     "state_path": state_path, "run_dir": run_dir,
                     "questions": reference_question["questions"],
@@ -44797,7 +41575,7 @@ def tool_resolve_isoforms_and_sites(
             stage_name="resolution", phase="tool_resolve_isoforms_failed",
             error_kind="tool_resolve_isoforms_failed",
             error_message=f"transcript_rule_resolution_failed: {exc}",
-            details=_ensembl_resolution_failure_details(exc, run_dir))
+            details=run_state._ensembl_resolution_failure_details(exc, run_dir))
     if rule_resolution["status"] == "needs_clarification":
         _save_goal_payload(run_dir, payload, structured_goal, final_payload)
         return _record_clarification(
@@ -44822,7 +41600,7 @@ def tool_resolve_isoforms_and_sites(
                 context["transcript_id"] = structured_goal["transcript_id"]
         final_payload["structured_goal"] = structured_goal
         _save_goal_payload(run_dir, payload, structured_goal, final_payload)
-        _save_state(state_path, state, snapshot_reason="transcript_rule_resolved")
+        run_state._save_state(state_path, state, snapshot_reason="transcript_rule_resolved")
 
     resolve_isoforms = getattr(runtime, "_resolve_isoform_transcripts", None)
     if not callable(resolve_isoforms):
@@ -44848,7 +41626,7 @@ def tool_resolve_isoforms_and_sites(
     except Exception as exc:
         from .exon_identity_clarification import ExonIdentityClarification
         if isinstance(exc, ExonIdentityClarification):
-            return _request_exon_identity_clarification(state_path, run_dir, payload, structured_goal, final_payload, exc)
+            return report_tools._request_exon_identity_clarification(state_path, run_dir, payload, structured_goal, final_payload, exc)
         from .design_event_consistency import ExonConversionConflict
         if isinstance(exc, ExonConversionConflict):
             _save_goal_payload(run_dir, payload, structured_goal, final_payload)
@@ -44911,12 +41689,12 @@ def tool_resolve_isoforms_and_sites(
             state["phase"] = "awaiting_clarification"
             state["last_error"] = None
             _apply_clarification_request_to_state(state, clarification_request)
-            _mark_last_tool(state, "tool_resolve_isoforms_and_sites", "ok")
-            _event(state, "awaiting_clarification", "Clarification requested (isoform transcript scope).")
-            _save_state(state_path, state, snapshot_reason="isoform_transcript_scope_clarification_pending")
+            run_state._mark_last_tool(state, "tool_resolve_isoforms_and_sites", "ok")
+            run_state._event(state, "awaiting_clarification", "Clarification requested (isoform transcript scope).")
+            run_state._save_state(state_path, state, snapshot_reason="isoform_transcript_scope_clarification_pending")
             return {
                 "status": "ok",
-                "state_path": str(_state_path_to_obj(state_path)),
+                "state_path": str(run_state._state_path_to_obj(state_path)),
                 "run_dir": run_dir,
                 "needs_user_input": True,
                 "questions": list(questions),
@@ -44934,7 +41712,7 @@ def tool_resolve_isoforms_and_sites(
             phase="tool_resolve_isoforms_failed",
             error_kind="tool_resolve_isoforms_failed",
             error_message=f"isoform_resolution_failed: {exc}",
-            details=_ensembl_resolution_failure_details(exc, run_dir),
+            details=run_state._ensembl_resolution_failure_details(exc, run_dir),
         )
 
     if resolution is None:
@@ -45183,7 +41961,7 @@ def tool_reference_preflight(
                 preflight = _preflight_reference_requirements(run_dir)
                 state["preflight"] = preflight
                 if preflight.get("ok"):
-                    _save_state(state_path, state, snapshot_reason="reference_identity_applied")
+                    run_state._save_state(state_path, state, snapshot_reason="reference_identity_applied")
                     return _promote_atomic_status(state_path=state_path, tool_name="tool_reference_preflight",
                         status="preflight_ready", phase="preflight_ready", message="Reference identity resolved.",
                         snapshot_reason="reference_identity_preflight_complete", extra={"preflight": preflight})
@@ -45221,7 +41999,7 @@ def tool_reference_preflight(
             preflight = _preflight_reference_requirements(run_dir)
             state["preflight"] = preflight
             if preflight.get("ok"):
-                _save_state(state_path, state, snapshot_reason="reference_preflight_recomputed")
+                run_state._save_state(state_path, state, snapshot_reason="reference_preflight_recomputed")
                 return _promote_atomic_status(
                     state_path=state_path,
                     tool_name="tool_reference_preflight",
@@ -45238,7 +42016,7 @@ def tool_reference_preflight(
             preflight = _preflight_reference_requirements(run_dir)
             state["preflight"] = preflight
             if preflight.get("ok"):
-                _save_state(state_path, state, snapshot_reason="reference_preflight_splice_assets_installed")
+                run_state._save_state(state_path, state, snapshot_reason="reference_preflight_splice_assets_installed")
                 return _promote_atomic_status(
                     state_path=state_path,
                     tool_name="tool_reference_preflight",
@@ -45274,7 +42052,7 @@ def tool_reference_preflight(
                     fatal=True,
                 )
             state["reference_download_request"] = download_request
-            _save_state(state_path, state, snapshot_reason="reference_download_requested")
+            run_state._save_state(state_path, state, snapshot_reason="reference_download_requested")
             return _promote_atomic_status(
                 state_path=state_path,
                 tool_name="tool_reference_preflight",
@@ -45312,7 +42090,7 @@ def tool_reference_preflight(
             preflight = _preflight_reference_requirements(run_dir)
             state["preflight"] = preflight
             if preflight.get("ok"):
-                _save_state(state_path, state, snapshot_reason="reference_preflight_recomputed")
+                run_state._save_state(state_path, state, snapshot_reason="reference_preflight_recomputed")
                 return _promote_atomic_status(
                     state_path=state_path,
                     tool_name="tool_reference_preflight",
@@ -45333,7 +42111,7 @@ def tool_reference_preflight(
                 "reason": "reference_preflight_skip_requested_by_user",
                 "answer": decision.get("answer"),
                 "preflight": preflight,
-                "skipped_at": _timestamp(),
+                "skipped_at": run_state._timestamp(),
             }
             final_payload["reference_preflight_skip"] = skip_record
             structured_goal["reference_preflight_skip"] = skip_record
@@ -45344,12 +42122,12 @@ def tool_reference_preflight(
             state["phase"] = "reference_preflight_skipped"
             state["last_error"] = None
             state["pending_questions"] = []
-            _mark_last_tool(state, "tool_reference_preflight", "ok")
-            _event(state, "reference_preflight_skipped", "Reference preflight was skipped by user request.")
-            _save_state(state_path, state, snapshot_reason="reference_preflight_skipped")
+            run_state._mark_last_tool(state, "tool_reference_preflight", "ok")
+            run_state._event(state, "reference_preflight_skipped", "Reference preflight was skipped by user request.")
+            run_state._save_state(state_path, state, snapshot_reason="reference_preflight_skipped")
             return {
                 "status": "ok",
-                "state_path": str(_state_path_to_obj(state_path)),
+                "state_path": str(run_state._state_path_to_obj(state_path)),
                 "run_dir": run_dir,
                 "skipped": True,
                 "preflight": preflight,
@@ -45377,7 +42155,7 @@ def tool_reference_preflight(
             clarification["kind"] = "reference_preflight"
             clarification["reason"] = reason
             clarification["restart_stage"] = "preflight"
-            clarification["requested_at"] = _timestamp()
+            clarification["requested_at"] = run_state._timestamp()
             clarification["questions_count"] = len(questions)
             if context_text:
                 clarification["context"] = context_text
@@ -45413,12 +42191,12 @@ def tool_reference_preflight(
             state["status"] = "needs_user_input"
             state["phase"] = "awaiting_clarification"
             state["last_error"] = None
-            _mark_last_tool(state, "tool_reference_preflight", "ok")
-            _event(state, "awaiting_clarification", "Clarification requested (reference_preflight).")
-            _save_state(state_path, state, snapshot_reason="reference_preflight_clarification_requested")
+            run_state._mark_last_tool(state, "tool_reference_preflight", "ok")
+            run_state._event(state, "awaiting_clarification", "Clarification requested (reference_preflight).")
+            run_state._save_state(state_path, state, snapshot_reason="reference_preflight_clarification_requested")
             return {
                 "status": "ok",
-                "state_path": str(_state_path_to_obj(state_path)),
+                "state_path": str(run_state._state_path_to_obj(state_path)),
                 "run_dir": run_dir,
                 "needs_user_input": True,
                 "questions": questions,
@@ -45451,7 +42229,7 @@ def tool_reference_preflight(
             },
             fatal=True,
         )
-    _save_state(state_path, state, snapshot_reason="reference_preflight_recomputed")
+    run_state._save_state(state_path, state, snapshot_reason="reference_preflight_recomputed")
     return _promote_atomic_status(
         state_path=state_path,
         tool_name="tool_reference_preflight",
@@ -46231,7 +43009,7 @@ def tool_materialize_region_constraints(
     # while distinct typed scopes and externally referenced IDs remain guarded
     # by the same normalizer used for ordinary intake.
     if not structured_goal.get("materialized_region_constraints") and not structured_goal.get("gapmer_design_jobs"):
-        runtime_for_programs = _goal_runtime_module()
+        runtime_for_programs = runtime_services._goal_runtime_module()
         normalize_programs = getattr(runtime_for_programs, "_normalize_design_programs_in_goal", None)
         if callable(normalize_programs):
             before_programs = deepcopy(structured_goal.get("design_programs"))
@@ -46241,7 +43019,7 @@ def tool_materialize_region_constraints(
                 _save_goal_payload(run_dir, payload, structured_goal, final_payload)
 
     if structured_goal.get("isoform_transcripts"):
-        clarification = _prepare_exon_identity_for_execution(state_path, run_dir, payload, structured_goal, final_payload)
+        clarification = report_tools._prepare_exon_identity_for_execution(state_path, run_dir, payload, structured_goal, final_payload)
         if clarification:
             return clarification
 
@@ -46274,7 +43052,7 @@ def tool_materialize_region_constraints(
             extra={"region_constraints": existing_summary},
         )
 
-    runtime = _goal_runtime_module()
+    runtime = runtime_services._goal_runtime_module()
     materialize = getattr(runtime, "_materialize_region_constraints", None)
     if not callable(materialize):
         return _tool_failure(
@@ -46424,7 +43202,7 @@ def tool_derive_exploratory_steric_regions(
     ):
         _save_goal_payload(run_dir, payload, structured_goal, final_payload)
 
-    runtime = _goal_runtime_module()
+    runtime = runtime_services._goal_runtime_module()
     if _has_splice_objective_signal(structured_goal):
         site_entries, _source_name = _collect_exploratory_splice_site_entries(structured_goal)
         isoform_transcripts = (
@@ -46454,7 +43232,7 @@ def tool_derive_exploratory_steric_regions(
                         phase="tool_steric_targeting_failed",
                         error_kind="tool_steric_targeting_failed",
                         error_message=f"isoform_context_resolution_failed: {exc}",
-                        details=_ensembl_resolution_failure_details(exc, run_dir),
+                        details=run_state._ensembl_resolution_failure_details(exc, run_dir),
                     )
                 if isinstance(resolution, dict):
                     for key, value in resolution.items():
@@ -46844,7 +43622,7 @@ def tool_build_steric_regions(
     ):
         _save_goal_payload(run_dir, payload, structured_goal, final_payload)
 
-    runtime = _goal_runtime_module()
+    runtime = runtime_services._goal_runtime_module()
     if _cross_species_required(None, structured_goal):
         requested_species_fn = getattr(runtime, "_cross_species_requested_species", None)
         target_resolver = getattr(runtime, "_resolve_cross_species_gene_targets", None)
@@ -47303,7 +44081,7 @@ def tool_build_gapmer_regions(
             message="Gapmer branch not required for this run; skipping region build.",
             extra={"skipped": True, **stale_skip_summary},
         )
-    runtime = _goal_runtime_module()
+    runtime = runtime_services._goal_runtime_module()
     if _cross_species_required(None, structured_goal):
         requested_species_fn = getattr(runtime, "_cross_species_requested_species", None)
         target_resolver = getattr(runtime, "_resolve_cross_species_gene_targets", None)
@@ -47503,7 +44281,7 @@ def tool_build_gapmer_regions(
             },
         )
 
-    clarification = _prepare_exon_identity_for_execution(state_path, run_dir, payload, structured_goal, final_payload)
+    clarification = report_tools._prepare_exon_identity_for_execution(state_path, run_dir, payload, structured_goal, final_payload)
     if clarification:
         return clarification
 
@@ -47816,7 +44594,7 @@ def _build_steric_chemistry_groups(
                 "job_ids": [],
                 "program_ids": [],
                 "bed_rows": [],
-                "output_dir": str(_write_run_path(run_dir, "tiling", group_id)),
+                "output_dir": str(run_state._write_run_path(run_dir, "tiling", group_id)),
             },
         )
         job_id = str(job.get("job_id") or "").strip()
@@ -47840,7 +44618,7 @@ def _build_steric_chemistry_groups(
             "job_ids": [],
             "program_ids": [],
             "bed_rows": list(normalized_bed_rows),
-            "output_dir": str(_write_run_path(run_dir, "tiling", group_id)),
+            "output_dir": str(run_state._write_run_path(run_dir, "tiling", group_id)),
         }
 
     group_list = list(groups.values())
@@ -47919,7 +44697,7 @@ def _emit_steric_group_tiling_configs(
                 bed_json=json.dumps({"rows": group.get("bed_rows") or []}, ensure_ascii=False),
                 chemistry_json=json.dumps(group.get("chemistry") or {}, ensure_ascii=False),
                 sample_name=sample_name,
-                output_dir=str(group.get("output_dir") or str(_write_run_path(run_dir, "tiling", group.get("group_id") or "chemistry"))),
+                output_dir=str(group.get("output_dir") or str(run_state._write_run_path(run_dir, "tiling", group.get("group_id") or "chemistry"))),
             )
         except Exception as exc:
             return {"error": f"emit_pipeline_config_failed: {exc}", "group_id": group.get("group_id")}
@@ -47945,7 +44723,7 @@ def _emit_steric_group_tiling_configs(
         summary = {
             "mode": "chemistry_grouped",
             "group_count": len(config_entries),
-            "output_dir": str(_write_run_path(run_dir, "tiling")),
+            "output_dir": str(run_state._write_run_path(run_dir, "tiling")),
             "groups": [
                 {
                     "group_id": entry.get("group_id"),
@@ -48090,10 +44868,10 @@ def _load_goal_context_from_run_dir(run_dir: str) -> Dict[str, Any]:
         else {}
     )
     if not structured_goal:
-        structured_goal_path = _run_path(run_dir, "structured_goal.json")
+        structured_goal_path = run_state._run_path(run_dir, "structured_goal.json")
         if structured_goal_path.exists():
             try:
-                structured_goal_candidate = _read_json(structured_goal_path)
+                structured_goal_candidate = run_state._read_json(structured_goal_path)
             except Exception:
                 structured_goal_candidate = {}
             if isinstance(structured_goal_candidate, dict):
@@ -48124,7 +44902,7 @@ def _request_text_from_payload(payload: Dict[str, Any], run_dir: str) -> str:
     request_text = str(payload.get("request") or "").strip() if isinstance(payload, dict) else ""
     if request_text:
         return request_text
-    request_path = _run_path(run_dir, "request.txt")
+    request_path = run_state._run_path(run_dir, "request.txt")
     if not request_path.exists():
         return ""
     try:
@@ -48154,7 +44932,7 @@ def _ensure_atomic_homopolymer_constraints_in_goal(
     if not isinstance(structured_goal, dict):
         return
 
-    runtime = _goal_runtime_module()
+    runtime = runtime_services._goal_runtime_module()
     ensure_constraint = getattr(runtime, "_ensure_homopolymer_constraint", None)
     if callable(ensure_constraint):
         ensure_constraint(structured_goal, user_request or "")
@@ -48334,7 +45112,7 @@ def tool_run_steric_tiling(
     window_conflicts = plan_conflicts(
         structured_goal, _steric_jobs_requiring_splice_router(final_payload, structured_goal),
         scope_job=_goal_for_routing_job, effective_plan=_effective_routing_splice_site_plan,
-        runtime=_goal_runtime_module(),
+        runtime=runtime_services._goal_runtime_module(),
     )
     record_warnings(run_dir, window_conflicts)
     emitted = _emit_steric_group_tiling_configs(
@@ -48414,11 +45192,11 @@ def tool_run_steric_tiling(
                 details={"run_dir": run_dir, "group_id": group_id},
             )
 
-        attempt = _next_stage_attempt(state, "steric_tiling")
+        attempt = run_state._next_stage_attempt(state, "steric_tiling")
         started = time.time()
         subprocess_env = os.environ.copy()
         subprocess_env["PATH"] = refresh_runtime_path() or subprocess_env.get("PATH") or ""
-        proc = run_local(snakemake_cmd, shell=True, cwd=str(_repo_root()), env=subprocess_env)
+        proc = run_local(snakemake_cmd, shell=True, cwd=str(runtime_services._repo_root()), env=subprocess_env)
         elapsed = round(time.time() - started, 3)
         result = {
             "returncode": proc.returncode,
@@ -48426,14 +45204,14 @@ def tool_run_steric_tiling(
             "stderr": proc.stderr or "",
             "elapsed_sec": elapsed,
         }
-        state_dir = _state_path_to_obj(state_path).parent
-        log_path = _write_stage_log(
+        state_dir = run_state._state_path_to_obj(state_path).parent
+        log_path = run_state._write_stage_log(
             state_dir,
             f"agentic_tool_steric_tiling.{group_id}.attempt{attempt:02d}.log",
             [snakemake_cmd],
             result,
         )
-        _record_replay_command(
+        run_state._record_replay_command(
             state,
             stage="steric_tiling",
             attempt=attempt,
@@ -48442,7 +45220,7 @@ def tool_run_steric_tiling(
             log_path=log_path,
         )
         state["last_stage_log"] = log_path
-        _event(state, "steric_tiling", f"Executed atomic steric tiling for {group_id} (rc={proc.returncode}).")
+        run_state._event(state, "steric_tiling", f"Executed atomic steric tiling for {group_id} (rc={proc.returncode}).")
         group_log_paths.append(log_path)
 
         if int(proc.returncode) != 0:
@@ -48461,7 +45239,7 @@ def tool_run_steric_tiling(
 
         try:
             tiling_results = collect_results_json(
-                output_dir=str(tiling_config.get("output_dir") or group_entry.get("output_dir") or str(_write_run_path(run_dir, "tiling", group_id))),
+                output_dir=str(tiling_config.get("output_dir") or group_entry.get("output_dir") or str(run_state._write_run_path(run_dir, "tiling", group_id))),
                 target_gene_symbol=target_gene_symbol,
                 species=species_hint,
             )
@@ -48516,9 +45294,9 @@ def tool_run_steric_tiling(
         for job in _get_design_jobs(final_payload, 'steric'):
             if job.get('job_id') not in (group_entry.get('job_ids') or []):
                 continue
-            mature_result = build_mature_steric_tiles(_goal_runtime_module(), structured_goal,
+            mature_result = build_mature_steric_tiles(runtime_services._goal_runtime_module(), structured_goal,
                 job, group_entry.get('chemistry') or {},
-                str(_write_run_path(run_dir, 'tiling', group_id, str(job['job_id']), 'mature_rna')))
+                str(run_state._write_run_path(run_dir, 'tiling', group_id, str(job['job_id']), 'mature_rna')))
             if mature_result:
                 mature_paths.append(mature_result['json_path'])
                 mature_job_ids.append(job['job_id'])
@@ -48526,7 +45304,7 @@ def tool_run_steric_tiling(
             genomic_paths = ([] if set(mature_job_ids) == set(group_entry.get('job_ids') or [])
                              else [source_json_path])
             combined = _merge_tiles_json_outputs(source_paths=[*genomic_paths, *mature_paths],
-                output_path=str(_write_run_path(run_dir, 'tiling', group_id, 'tiles.mature_and_genomic.json')),
+                output_path=str(run_state._write_run_path(run_dir, 'tiling', group_id, 'tiles.mature_and_genomic.json')),
                 notes='Genomic and mature-RNA steric tiles; each job retains its typed coordinate constraints.')
             if combined.get('error'):
                 raise ValueError(str(combined['error']))
@@ -48534,7 +45312,7 @@ def tool_run_steric_tiling(
 
         annotated = _annotate_tiles_json_rows(
             source_json_path=source_json_path,
-            output_path=os.path.join(str(tiling_config.get("output_dir") or group_entry.get("output_dir") or str(_write_run_path(run_dir, "tiling", group_id))), "tiles.annotated.json"),
+            output_path=os.path.join(str(tiling_config.get("output_dir") or group_entry.get("output_dir") or str(run_state._write_run_path(run_dir, "tiling", group_id))), "tiles.annotated.json"),
             annotations={
                 "chemistry_group_id": group_id,
                 "chemistry_label": group_entry.get("chemistry_label"),
@@ -48579,7 +45357,7 @@ def tool_run_steric_tiling(
 
     merge_result = _merge_tiles_json_outputs(
         source_paths=group_json_paths,
-        output_path=str(_write_run_path(run_dir, "tiling", "tiles.json")),
+        output_path=str(run_state._write_run_path(run_dir, "tiling", "tiles.json")),
         notes="Merged steric tiling outputs across chemistry groups.",
     )
     if merge_result.get("error"):
@@ -48594,7 +45372,7 @@ def tool_run_steric_tiling(
             details={"run_dir": run_dir},
         )
 
-    runtime = _goal_runtime_module()
+    runtime = runtime_services._goal_runtime_module()
     annotate_target_feature_overlaps = getattr(runtime, "_annotate_tiles_target_feature_overlaps", None)
     overlap_summary = None
     merged_json_path = str(merge_result.get("path") or "").strip()
@@ -48681,7 +45459,7 @@ def tool_run_steric_tiling(
     )
     tiling_results = {
         "json_path": merged_json_path,
-        "output_dir": str(_write_run_path(run_dir, "tiling")),
+        "output_dir": str(run_state._write_run_path(run_dir, "tiling")),
         "row_count": int(merge_result.get("row_count") or 0),
         "mode": "steric_genomic" if len(group_results) == 1 else "steric_genomic_grouped",
         "group_count": len(group_results),
@@ -48732,13 +45510,13 @@ def tool_run_steric_tiling(
     state["phase"] = "steric_tiling_ready"
     state["last_error"] = None
     state["pending_questions"] = []
-    state["artifacts"] = _discover_core_artifacts(run_dir)
-    _mark_last_tool(state, "tool_run_steric_tiling", "ok")
-    _event(state, "steric_tiling_ready", "Atomic steric tiling completed successfully.")
-    _save_state(state_path, state, snapshot_reason="tool_steric_tiling_complete")
+    state["artifacts"] = run_state._discover_core_artifacts(run_dir)
+    run_state._mark_last_tool(state, "tool_run_steric_tiling", "ok")
+    run_state._event(state, "steric_tiling_ready", "Atomic steric tiling completed successfully.")
+    run_state._save_state(state_path, state, snapshot_reason="tool_steric_tiling_complete")
     return {
         "status": "ok",
-        "state_path": str(_state_path_to_obj(state_path)),
+        "state_path": str(run_state._state_path_to_obj(state_path)),
         "run_dir": run_dir,
         "log_path": group_log_paths[-1] if group_log_paths else None,
         "tiling_json_path": tiling_results.get("json_path"),
@@ -48804,7 +45582,7 @@ def tool_collect_steric_results(
         )
 
     tiling_config = final_payload.get("tiling_config") if isinstance(final_payload.get("tiling_config"), dict) else {}
-    output_dir = str(tiling_config.get("output_dir") or _write_run_path(run_dir, "tiling")).strip()
+    output_dir = str(tiling_config.get("output_dir") or run_state._write_run_path(run_dir, "tiling")).strip()
     if not output_dir:
         return _tool_failure(
             state=state,
@@ -48821,7 +45599,7 @@ def tool_collect_steric_results(
         groups = final_payload.get('tiling_group_results')
         if isinstance(groups, list) and groups:
             collected = _collect_steric_group_results(groups,
-                str(_write_run_path(run_dir, 'tiling', 'tiles.json')))
+                str(run_state._write_run_path(run_dir, 'tiling', 'tiles.json')))
         else:
             collected = collect_results_json(
                 output_dir=output_dir,
@@ -48854,7 +45632,7 @@ def tool_collect_steric_results(
 
     merged_results = dict(tiling_results) if isinstance(tiling_results, dict) else {}
     merged_results.update(collected)
-    runtime = _goal_runtime_module()
+    runtime = runtime_services._goal_runtime_module()
     annotate_target_feature_overlaps = getattr(runtime, "_annotate_tiles_target_feature_overlaps", None)
     merged_json_path = str(merged_results.get("json_path") or "").strip()
     if merged_json_path:
@@ -48904,13 +45682,13 @@ def tool_collect_steric_results(
     state["phase"] = "steric_collect_ready"
     state["last_error"] = None
     state["pending_questions"] = []
-    state["artifacts"] = _discover_core_artifacts(run_dir)
-    _mark_last_tool(state, "tool_collect_steric_results", "ok")
-    _event(state, "steric_collect_ready", "Atomic steric result collection completed.")
-    _save_state(state_path, state, snapshot_reason="tool_collect_steric_complete")
+    state["artifacts"] = run_state._discover_core_artifacts(run_dir)
+    run_state._mark_last_tool(state, "tool_collect_steric_results", "ok")
+    run_state._event(state, "steric_collect_ready", "Atomic steric result collection completed.")
+    run_state._save_state(state_path, state, snapshot_reason="tool_collect_steric_complete")
     return {
         "status": "ok",
-        "state_path": str(_state_path_to_obj(state_path)),
+        "state_path": str(run_state._state_path_to_obj(state_path)),
         "run_dir": run_dir,
         "json_path": merged_results.get("json_path"),
     }
@@ -49009,7 +45787,7 @@ def tool_filter_steric_tiles(
         )
 
     try:
-        runtime = _goal_runtime_module()
+        runtime = runtime_services._goal_runtime_module()
         parameter_constraints = _merge_parameter_constraints(structured_goal)
         from .candidate_minimums import requested_region_minimums
         filter_summary = runtime._apply_initial_tiling_filters(
@@ -49128,13 +45906,13 @@ def tool_filter_steric_tiles(
     state["phase"] = "steric_filter_ready"
     state["last_error"] = None
     state["pending_questions"] = []
-    state["artifacts"] = _discover_core_artifacts(run_dir)
-    _mark_last_tool(state, "tool_filter_steric_tiles", "ok")
-    _event(state, "steric_filter_ready", "Initial steric filtering completed.")
-    _save_state(state_path, state, snapshot_reason="tool_filter_steric_complete")
+    state["artifacts"] = run_state._discover_core_artifacts(run_dir)
+    run_state._mark_last_tool(state, "tool_filter_steric_tiles", "ok")
+    run_state._event(state, "steric_filter_ready", "Initial steric filtering completed.")
+    run_state._save_state(state_path, state, snapshot_reason="tool_filter_steric_complete")
     return {
         "status": "ok",
-        "state_path": str(_state_path_to_obj(state_path)),
+        "state_path": str(run_state._state_path_to_obj(state_path)),
         "run_dir": run_dir,
         "filter_summary": filter_summary,
     }
@@ -49220,7 +45998,7 @@ def tool_annotate_offtarget_expression(
         )
 
     if cross_species_required and _tiles_json_row_count(initial_tiles_path) > 0:
-        runtime = _goal_runtime_module()
+        runtime = runtime_services._goal_runtime_module()
         annotate_offtargets = getattr(runtime, "_annotate_gapmer_off_targets", None)
         parameter_constraints = _merge_parameter_constraints(structured_goal)
         multi_species_summary = _annotate_gapmer_offtargets_by_species(
@@ -49301,8 +46079,8 @@ def tool_annotate_offtarget_expression(
     state["phase"] = "steric_expression_ready"
     state["last_error"] = None
     state["pending_questions"] = []
-    state["artifacts"] = _discover_core_artifacts(run_dir)
-    _mark_last_tool(state, "tool_annotate_offtarget_expression", "ok")
+    state["artifacts"] = run_state._discover_core_artifacts(run_dir)
+    run_state._mark_last_tool(state, "tool_annotate_offtarget_expression", "ok")
     error_text = str(expression_summary.get("error") or "").strip()
     level = "error" if error_text else "info"
     message = (
@@ -49310,11 +46088,11 @@ def tool_annotate_offtarget_expression(
         if error_text
         else "Off-target expression annotation completed."
     )
-    _event(state, "steric_expression_ready", message, level=level)
-    _save_state(state_path, state, snapshot_reason="tool_offtarget_expression_complete")
+    run_state._event(state, "steric_expression_ready", message, level=level)
+    run_state._save_state(state_path, state, snapshot_reason="tool_offtarget_expression_complete")
     return {
         "status": "ok",
-        "state_path": str(_state_path_to_obj(state_path)),
+        "state_path": str(run_state._state_path_to_obj(state_path)),
         "run_dir": run_dir,
         "off_target_expression": expression_summary,
     }
@@ -49513,7 +46291,7 @@ def tool_score_steric_uniqueness(
         lengths = [int(tiling_results.get("tile_len") or structured_goal.get("tile_len") or 20)]
 
     try:
-        runtime = _goal_runtime_module()
+        runtime = runtime_services._goal_runtime_module()
     except Exception as exc:
         return _tool_failure(
             state=state,
@@ -49809,13 +46587,13 @@ def tool_score_steric_uniqueness(
     state["phase"] = "steric_scoring_ready"
     state["last_error"] = None
     state["pending_questions"] = []
-    state["artifacts"] = _discover_core_artifacts(run_dir)
-    _mark_last_tool(state, "tool_score_steric_uniqueness", "ok")
-    _event(state, "steric_scoring_ready", "Steric uniqueness scoring completed.")
-    _save_state(state_path, state, snapshot_reason="tool_steric_uniqueness_complete")
+    state["artifacts"] = run_state._discover_core_artifacts(run_dir)
+    run_state._mark_last_tool(state, "tool_score_steric_uniqueness", "ok")
+    run_state._event(state, "steric_scoring_ready", "Steric uniqueness scoring completed.")
+    run_state._save_state(state_path, state, snapshot_reason="tool_steric_uniqueness_complete")
     return {
         "status": "ok",
-        "state_path": str(_state_path_to_obj(state_path)),
+        "state_path": str(run_state._state_path_to_obj(state_path)),
         "run_dir": run_dir,
         "uniqueness_scored_path": uniq_path,
     }
@@ -50360,7 +47138,7 @@ def tool_run_splice_eval(
         and _design_results_cover_for_jobs(final_payload, "steric", "scored_tiles_path", eligible_jobs)
     ):
         from .splice_coverage import measured_row
-        existing = _read_json(Path(tiling_results["scored_tiles_path"]))
+        existing = run_state._read_json(Path(tiling_results["scored_tiles_path"]))
         existing_rows = existing.get("rows", []) if isinstance(existing, dict) else []
         if existing_rows and not any(measured_row(row) for row in existing_rows if isinstance(row, dict)):
             return _tool_failure(state=state, state_path=state_path, tool_name="tool_run_splice_eval",
@@ -50379,7 +47157,7 @@ def tool_run_splice_eval(
         )
 
     try:
-        runtime = _goal_runtime_module()
+        runtime = runtime_services._goal_runtime_module()
     except Exception as exc:
         return _tool_failure(
             state=state,
@@ -50499,7 +47277,7 @@ def tool_run_splice_eval(
         job_result = steric_results_by_job.setdefault(job_id, {})
         job_result["job_id"] = job_id
         job_result["label"] = str(job.get("label") or job_id)
-        job_result["output_dir"] = str(job.get("output_dir") or job_result.get("output_dir") or str(_write_run_path(run_dir, "steric_jobs", job_id)))
+        job_result["output_dir"] = str(job.get("output_dir") or job_result.get("output_dir") or str(run_state._write_run_path(run_dir, "steric_jobs", job_id)))
         initial_job_tiles_path = str(job_result.get("filtered_tiles_path") or "").strip()
         if not initial_job_tiles_path or not Path(initial_job_tiles_path).exists():
             return _tool_failure(
@@ -50611,7 +47389,7 @@ def tool_run_splice_eval(
             details={"run_dir": run_dir},
         )
 
-    aggregate_scored_path = str(_write_run_path(run_dir, "tiling", "scored_tiles.json"))
+    aggregate_scored_path = str(run_state._write_run_path(run_dir, "tiling", "scored_tiles.json"))
     merge_result = _merge_tiles_json_outputs(
         source_paths=job_scored_paths,
         output_path=aggregate_scored_path,
@@ -50632,7 +47410,7 @@ def tool_run_splice_eval(
     tiling_results["scored_tiles_path"] = str(merge_result.get("path") or aggregate_scored_path)
     aggregate_repeat_risk_summary = summarize_repeat_risk_for_tiles_json(tiling_results["scored_tiles_path"])
     if job_scored_unfiltered_paths:
-        unfiltered_merge_path = str(_write_run_path(run_dir, "tiling", "scored_tiles.unfiltered.json"))
+        unfiltered_merge_path = str(run_state._write_run_path(run_dir, "tiling", "scored_tiles.unfiltered.json"))
         unfiltered_merge = _merge_tiles_json_outputs(
             source_paths=job_scored_unfiltered_paths,
             output_path=unfiltered_merge_path,
@@ -50685,17 +47463,17 @@ def tool_run_splice_eval(
     state["phase"] = "splice_eval_ready"
     state["last_error"] = None
     state["pending_questions"] = []
-    state["artifacts"] = _discover_core_artifacts(run_dir)
-    _mark_last_tool(state, "tool_run_splice_eval", "ok")
-    _event(
+    state["artifacts"] = run_state._discover_core_artifacts(run_dir)
+    run_state._mark_last_tool(state, "tool_run_splice_eval", "ok")
+    run_state._event(
         state,
         "splice_eval_ready",
         f"Atomic splice evaluation completed for {actual_evaluated} ASOs across {len(job_scored_paths)} steric jobs (reused {reused_job_count} duplicate job inputs).",
     )
-    _save_state(state_path, state, snapshot_reason="tool_splice_eval_complete")
+    run_state._save_state(state_path, state, snapshot_reason="tool_splice_eval_complete")
     return {
         "status": "ok",
-        "state_path": str(_state_path_to_obj(state_path)),
+        "state_path": str(run_state._state_path_to_obj(state_path)),
         "run_dir": run_dir,
         "scored_tiles_path": tiling_results.get("scored_tiles_path"),
         "splice_transformer": splice_eval_summary,
@@ -50715,7 +47493,7 @@ def _build_atomic_routing_plan(
     from .route_attribution import DECISION_FIELDS, attribution, decision_label
     from .splice_recommendations import resolve_routing_exon_objectives
     exon_objectives = resolve_routing_exon_objectives(structured_goal)
-    runtime = _goal_runtime_module()
+    runtime = runtime_services._goal_runtime_module()
     splice_plan = _effective_routing_splice_site_plan(structured_goal)
     if not isinstance(splice_plan, list) or not splice_plan:
         return {"error": "router_missing_splice_site_plan"}
@@ -50727,11 +47505,11 @@ def _build_atomic_routing_plan(
     if not routing_entries:
         return {"error": "router_missing_routing_candidates"}
 
-    output_dir = str(output_dir or str(_write_run_path(run_dir, "strategy_routes"))).strip()
+    output_dir = str(output_dir or str(run_state._write_run_path(run_dir, "strategy_routes"))).strip()
     os.makedirs(output_dir, exist_ok=True)
     debug_dir = str(debug_dir or flags.get("router_debug_dir") or "").strip()
     if not debug_dir:
-        debug_dir = str(_write_run_path(run_dir, "strategy_router_debug"))
+        debug_dir = str(run_state._write_run_path(run_dir, "strategy_router_debug"))
     os.makedirs(debug_dir, exist_ok=True)
 
     from .preservation import (partition_primary_routes, preservation_conflict_message,
@@ -50809,7 +47587,7 @@ def _build_atomic_routing_plan(
         structured_goal=structured_goal,
         measured_site_labels=coverage.labels or runtime._measured_safeguard_site_labels(scored_path),
         measurement_coverage=coverage,
-        review_checkpoint_directory=str(_write_run_path(run_dir, 'strategy_router_debug', 'safeguard_review')),
+        review_checkpoint_directory=str(run_state._write_run_path(run_dir, 'strategy_router_debug', 'safeguard_review')),
         review_primary_labels={label for _, label, _ in planned_targets},
     )
     steps: List[Dict[str, Any]] = []
@@ -51060,8 +47838,8 @@ def tool_build_routing_plan(
         )
 
     flags = state.get("flags") if isinstance(state.get("flags"), dict) else {}
-    aggregate_output_dir = str(_write_run_path(run_dir, "strategy_routes"))
-    aggregate_debug_dir = str(_write_run_path(run_dir, "strategy_router_debug"))
+    aggregate_output_dir = str(run_state._write_run_path(run_dir, "strategy_routes"))
+    aggregate_debug_dir = str(run_state._write_run_path(run_dir, "strategy_router_debug"))
     os.makedirs(aggregate_output_dir, exist_ok=True)
     os.makedirs(aggregate_debug_dir, exist_ok=True)
 
@@ -51195,7 +47973,7 @@ def tool_build_routing_plan(
             extra=deepcopy(skip_payload),
         )
 
-    totals = _routing_jobs_totals(routing_jobs)
+    totals = route_files._routing_jobs_totals(routing_jobs)
     routing_state = {
         "jobs": routing_jobs,
         "job_index": 0,
@@ -51203,7 +47981,7 @@ def tool_build_routing_plan(
         "completed_jobs": 0,
         "output_dir": aggregate_output_dir,
         "debug_dir": aggregate_debug_dir,
-        "summary_path": str(_write_run_path(run_dir, "strategy_router_summary.json")),
+        "summary_path": str(run_state._write_run_path(run_dir, "strategy_router_summary.json")),
         "total_steps": totals["total_steps"],
         "next_goal_index": 0,
         "goals": [],
@@ -51227,13 +48005,13 @@ def tool_build_routing_plan(
     state["phase"] = "routing_plan_ready"
     state["last_error"] = None
     state["pending_questions"] = []
-    state["artifacts"] = _discover_core_artifacts(run_dir)
-    _mark_last_tool(state, "tool_build_routing_plan", "ok")
-    _event(state, "routing_plan_ready", f"Atomic routing plan built across {routing_state['total_jobs']} steric jobs and {routing_state['total_steps']} route goals.")
-    _save_state(state_path, state, snapshot_reason="tool_routing_plan_complete")
+    state["artifacts"] = run_state._discover_core_artifacts(run_dir)
+    run_state._mark_last_tool(state, "tool_build_routing_plan", "ok")
+    run_state._event(state, "routing_plan_ready", f"Atomic routing plan built across {routing_state['total_jobs']} steric jobs and {routing_state['total_steps']} route goals.")
+    run_state._save_state(state_path, state, snapshot_reason="tool_routing_plan_complete")
     return {
         "status": "ok",
-        "state_path": str(_state_path_to_obj(state_path)),
+        "state_path": str(run_state._state_path_to_obj(state_path)),
         "run_dir": run_dir,
         "total_steps": routing_state["total_steps"],
         "total_jobs": routing_state["total_jobs"],
@@ -51268,10 +48046,10 @@ def tool_execute_route_goal(
     final_payload = context["final_payload"]
     structured_goal = context["structured_goal"]
     routing_state = state.get("routing") if isinstance(state.get("routing"), dict) else {}
-    routing_jobs = _routing_jobs_from_state(routing_state, run_dir)
-    totals = _routing_jobs_totals(routing_jobs)
+    routing_jobs = route_files._routing_jobs_from_state(routing_state, run_dir)
+    totals = route_files._routing_jobs_totals(routing_jobs)
     total_steps = totals["total_steps"]
-    pending_job_index = _next_pending_routing_job_index(
+    pending_job_index = route_files._next_pending_routing_job_index(
         routing_jobs,
         start_index=int(routing_state.get("job_index") or 0),
     )
@@ -51289,7 +48067,7 @@ def tool_execute_route_goal(
         )
 
     if pending_job_index is None:
-        flat_goals, flat_steps = _flatten_routing_jobs(routing_jobs)
+        flat_goals, flat_steps = route_files._flatten_routing_jobs(routing_jobs)
         routing_state["jobs"] = routing_jobs
         routing_state["job_index"] = len(routing_jobs)
         routing_state["completed_jobs"] = totals["completed_jobs"]
@@ -51302,13 +48080,13 @@ def tool_execute_route_goal(
         state["status"] = "routing_exec_ready"
         state["phase"] = "routing_exec_ready"
         state["last_error"] = None
-        state["artifacts"] = _discover_core_artifacts(run_dir)
-        _mark_last_tool(state, "tool_execute_route_goal", "ok")
-        _event(state, "routing_exec_ready", "All routing goals were already executed.")
-        _save_state(state_path, state, snapshot_reason="tool_routing_execute_idempotent")
+        state["artifacts"] = run_state._discover_core_artifacts(run_dir)
+        run_state._mark_last_tool(state, "tool_execute_route_goal", "ok")
+        run_state._event(state, "routing_exec_ready", "All routing goals were already executed.")
+        run_state._save_state(state_path, state, snapshot_reason="tool_routing_execute_idempotent")
         return {
             "status": "ok",
-            "state_path": str(_state_path_to_obj(state_path)),
+            "state_path": str(run_state._state_path_to_obj(state_path)),
             "run_dir": run_dir,
             "goal_index": totals["completed_steps"],
             "complete": True,
@@ -51333,7 +48111,7 @@ def tool_execute_route_goal(
         )
 
     step = steps[next_goal_index]
-    output_dir = str(job_state.get("output_dir") or str(_write_run_path(run_dir, "strategy_routes"))).strip()
+    output_dir = str(job_state.get("output_dir") or str(run_state._write_run_path(run_dir, "strategy_routes"))).strip()
     scored_tiles_path = str(job_state.get("scored_tiles_path") or "").strip()
     if not scored_tiles_path:
         tiling_results = final_payload.get("tiling_results") if isinstance(final_payload.get("tiling_results"), dict) else {}
@@ -51352,11 +48130,11 @@ def tool_execute_route_goal(
 
     runtime = None
     try:
-        runtime = _goal_runtime_module()
+        runtime = runtime_services._goal_runtime_module()
         label_aliases = runtime._build_strategy_label_aliases(structured_goal)
     except Exception:
         label_aliases = {}
-    debug_dir_base = str(job_state.get("debug_dir") or str(_write_run_path(run_dir, "strategy_router_debug"))).strip()
+    debug_dir_base = str(job_state.get("debug_dir") or str(run_state._write_run_path(run_dir, "strategy_router_debug"))).strip()
     debug_dir = os.path.join(debug_dir_base, f"goal_{next_goal_index+1:02d}")
     try:
         os.makedirs(debug_dir, exist_ok=True)
@@ -51403,7 +48181,7 @@ def tool_execute_route_goal(
                 json_path=output_path,
                 structured_goal=structured_goal,
             )
-        _attach_route_tabular_exports(runtime=runtime, goals=goal_entries)
+        route_files._attach_route_tabular_exports(runtime=runtime, goals=goal_entries)
     exec_steps = execution.get("steps") if isinstance(execution.get("steps"), list) else []
 
     job_id = str(job_state.get("job_id") or "").strip()
@@ -51449,9 +48227,9 @@ def tool_execute_route_goal(
     job_state["total_steps"] = job_total_steps
     routing_jobs[pending_job_index] = job_state
 
-    flat_goals, flat_steps = _flatten_routing_jobs(routing_jobs)
-    totals = _routing_jobs_totals(routing_jobs)
-    next_pending_idx = _next_pending_routing_job_index(routing_jobs, start_index=pending_job_index)
+    flat_goals, flat_steps = route_files._flatten_routing_jobs(routing_jobs)
+    totals = route_files._routing_jobs_totals(routing_jobs)
+    next_pending_idx = route_files._next_pending_routing_job_index(routing_jobs, start_index=pending_job_index)
     routing_state["jobs"] = routing_jobs
     routing_state["job_index"] = next_pending_idx if next_pending_idx is not None else len(routing_jobs)
     routing_state["completed_jobs"] = totals["completed_jobs"]
@@ -51474,17 +48252,17 @@ def tool_execute_route_goal(
     state["phase"] = "routing_exec_ready"
     state["last_error"] = None
     state["pending_questions"] = []
-    state["artifacts"] = _discover_core_artifacts(run_dir)
-    _mark_last_tool(state, "tool_execute_route_goal", "ok")
-    _event(
+    state["artifacts"] = run_state._discover_core_artifacts(run_dir)
+    run_state._mark_last_tool(state, "tool_execute_route_goal", "ok")
+    run_state._event(
         state,
         "routing_exec_ready",
         f"Executed routing goal {next_goal_index}/{job_total_steps} for {job_id or 'routing_job'} ({totals['completed_steps']}/{totals['total_steps']} total).",
     )
-    _save_state(state_path, state, snapshot_reason="tool_routing_execute_step")
+    run_state._save_state(state_path, state, snapshot_reason="tool_routing_execute_step")
     return {
         "status": "ok",
-        "state_path": str(_state_path_to_obj(state_path)),
+        "state_path": str(run_state._state_path_to_obj(state_path)),
         "run_dir": run_dir,
         "job_id": job_id,
         "goal_index": next_goal_index - 1,
@@ -51524,8 +48302,8 @@ def tool_summarize_routes(
     final_payload = context["final_payload"]
     structured_goal = context["structured_goal"]
     routing_state = state.get("routing") if isinstance(state.get("routing"), dict) else {}
-    routing_jobs = _routing_jobs_from_state(routing_state, run_dir)
-    totals = _routing_jobs_totals(routing_jobs)
+    routing_jobs = route_files._routing_jobs_from_state(routing_state, run_dir)
+    totals = route_files._routing_jobs_totals(routing_jobs)
     total_steps = totals["total_steps"]
     next_goal_index = totals["completed_steps"]
     if total_steps <= 0 or not routing_jobs:
@@ -51540,7 +48318,7 @@ def tool_summarize_routes(
             details={"run_dir": run_dir},
             fatal=True,
         )
-    if _next_pending_routing_job_index(routing_jobs, start_index=int(routing_state.get("job_index") or 0)) is not None:
+    if route_files._next_pending_routing_job_index(routing_jobs, start_index=int(routing_state.get("job_index") or 0)) is not None:
         return _tool_failure(
             state=state,
             state_path=state_path,
@@ -51558,8 +48336,8 @@ def tool_summarize_routes(
         final_payload=final_payload,
         modality="steric",
     )
-    aggregate_routes_dir = _run_path(run_dir, "strategy_routes")
-    aggregate_debug_dir = _run_path(run_dir, "strategy_router_debug")
+    aggregate_routes_dir = run_state._run_path(run_dir, "strategy_routes")
+    aggregate_debug_dir = run_state._run_path(run_dir, "strategy_router_debug")
     if aggregate_routes_dir.exists():
         shutil.rmtree(aggregate_routes_dir)
     aggregate_routes_dir.mkdir(parents=True, exist_ok=True)
@@ -51583,7 +48361,7 @@ def tool_summarize_routes(
         cached = copied_artifacts.get(source)
         if cached:
             return cached
-        copied = _copy_routing_artifact(
+        copied = route_files._copy_routing_artifact(
             source,
             aggregate_routes_dir,
             prefix,
@@ -51594,14 +48372,14 @@ def tool_summarize_routes(
         return copied
 
     for job_state in routing_jobs:
-        job_summary = _build_routing_job_summary(job_state=job_state, flags=flags)
+        job_summary = route_files._build_routing_job_summary(job_state=job_state, flags=flags)
         job_id = str(job_summary.get("job_id") or "").strip() or "routing_job"
         job_label = str(job_summary.get("job_label") or job_id).strip() or job_id
         job_modality = str(job_summary.get("modality") or "steric").strip().lower()
         job_summary["modality"] = job_modality
         summary_path = str(job_state.get("summary_path") or _routing_job_paths({"job_id": job_id, "output_dir": job_state.get("output_dir")}, run_dir)["summary_path"]).strip()
         try:
-            _write_json_artifact(summary_path, job_summary)
+            route_files._write_json_artifact(summary_path, job_summary)
         except Exception as exc:
             return _tool_failure(
                 state=state,
@@ -51754,16 +48532,16 @@ def tool_summarize_routes(
     routing_policy = _routing_policy_from_goal(structured_goal, aggregate_summary)
     if routing_policy:
         aggregate_summary["routing_policy"] = routing_policy
-    aggregate_errors = _routing_executor_errors(aggregate_steps)
+    aggregate_errors = route_files._routing_executor_errors(aggregate_steps)
     if aggregate_errors:
         aggregate_summary["executor_errors"] = aggregate_errors
         aggregate_summary["error"] = "executor_step_errors"
 
-    manifest_path = _write_json_artifact(str(aggregate_routes_dir / "job_route_dirs.json"), {"jobs": manifest_jobs})
+    manifest_path = route_files._write_json_artifact(str(aggregate_routes_dir / "job_route_dirs.json"), {"jobs": manifest_jobs})
     if manifest_path:
         aggregate_summary["manifest_path"] = manifest_path
 
-    summary_path = _run_path(run_dir, "strategy_router_summary.json")
+    summary_path = run_state._run_path(run_dir, "strategy_router_summary.json")
     try:
         summary_path.write_text(json.dumps(aggregate_summary, ensure_ascii=False, indent=2), encoding="utf-8")
     except Exception as exc:
@@ -51800,13 +48578,13 @@ def tool_summarize_routes(
     state["phase"] = "routing_ready"
     state["last_error"] = None
     state["pending_questions"] = []
-    state["artifacts"] = _discover_core_artifacts(run_dir)
-    _mark_last_tool(state, "tool_summarize_routes", "ok")
-    _event(state, "routing_ready", f"Atomic routing summary persisted for {len(manifest_jobs)} steric jobs and {len(aggregate_goals)} route goals.")
-    _save_state(state_path, state, snapshot_reason="tool_routing_summary_complete")
+    state["artifacts"] = run_state._discover_core_artifacts(run_dir)
+    run_state._mark_last_tool(state, "tool_summarize_routes", "ok")
+    run_state._event(state, "routing_ready", f"Atomic routing summary persisted for {len(manifest_jobs)} steric jobs and {len(aggregate_goals)} route goals.")
+    run_state._save_state(state_path, state, snapshot_reason="tool_routing_summary_complete")
     return {
         "status": "ok",
-        "state_path": str(_state_path_to_obj(state_path)),
+        "state_path": str(run_state._state_path_to_obj(state_path)),
         "run_dir": run_dir,
         "strategy_router_summary_json": str(summary_path),
         "goals_count": len(aggregate_goals),
@@ -51920,7 +48698,6 @@ _SPECIES_OFFTARGET_FIELDS: Tuple[str, ...] = (
     "Off_target_gene_ids_by_mismatch",
     "Off_target_genes_by_mismatch",
 )
-
 _SPECIES_EXPRESSION_FIELDS: Tuple[str, ...] = (
     "Off_target_expression_sum",
     "Off_target_expression_sum_0mm",
@@ -53384,7 +50161,7 @@ def tool_run_gapmer_tiling(
                 message="Gapmer tiling outputs already exist; skipping rerun.",
             )
 
-    runtime = _goal_runtime_module()
+    runtime = runtime_services._goal_runtime_module()
     gapmer_context = _resolve_gapmer_atomic_context(
         structured_goal=structured_goal,
         final_payload=final_payload,
@@ -53455,7 +50232,7 @@ def tool_run_gapmer_tiling(
         job_id = str(job.get("job_id") or "").strip()
         if not job_id:
             continue
-        job_output_dir = str(job.get("output_dir") or str(_write_run_path(run_dir, "gapmer_jobs", job_id))).strip()
+        job_output_dir = str(job.get("output_dir") or str(run_state._write_run_path(run_dir, "gapmer_jobs", job_id))).strip()
         job_region_rows = job.get("region_rows") if isinstance(job.get("region_rows"), list) else []
         if not job_region_rows:
             empty_subset = _write_empty_tiles_json(
@@ -53576,7 +50353,7 @@ def tool_run_gapmer_tiling(
         final_payload=final_payload,
         modality="gapmer",
         result_key="json_path",
-        output_path=str(_write_run_path(run_dir, "gapmer_tiling", "tiles.json")),
+        output_path=str(run_state._write_run_path(run_dir, "gapmer_tiling", "tiles.json")),
         notes="Merged gapmer tiles across design jobs.",
     )
     if merged_gapmer_json.get("error"):
@@ -53594,7 +50371,7 @@ def tool_run_gapmer_tiling(
     reference_summary = merged_executed_references(gapmer_jobs, gapmer_results_by_job)
     gapmer_results = {
         "json_path": str(merged_gapmer_json.get("path") or ""),
-        "output_dir": str(_write_run_path(run_dir, "gapmer_tiling")),
+        "output_dir": str(run_state._write_run_path(run_dir, "gapmer_tiling")),
         "row_count": int(merged_gapmer_json.get("row_count") or 0),
         "mode": "gapmer_cdna_merged",
         "job_count": len(gapmer_jobs),
@@ -53729,7 +50506,7 @@ def tool_score_gapmer_uniqueness(
             extra={"scored_tiles_path": existing_scored_path},
         )
 
-    runtime = _goal_runtime_module()
+    runtime = runtime_services._goal_runtime_module()
     gapmer_context = _resolve_gapmer_atomic_context(
         structured_goal=structured_goal,
         final_payload=final_payload,
@@ -53881,7 +50658,7 @@ def tool_score_gapmer_uniqueness(
         final_payload=final_payload,
         modality="gapmer",
         result_key="scored_tiles_path",
-        output_path=str(_write_run_path(run_dir, "gapmer_tiling", "gapmer_scored_uniqueness.json")),
+        output_path=str(run_state._write_run_path(run_dir, "gapmer_tiling", "gapmer_scored_uniqueness.json")),
         notes="Merged gapmer uniqueness-scored tiles across design jobs.",
     )
     if merged_scored.get("error"):
@@ -53901,7 +50678,7 @@ def tool_score_gapmer_uniqueness(
     if callable(export_uniqueness_csv) and gapmer_results.get("scored_tiles_path") and int(gapmer_results.get("row_count") or 0) > 0:
         merged_csv = export_uniqueness_csv(
             str(gapmer_results.get("scored_tiles_path") or ""),
-            str(_write_run_path(run_dir, "gapmer_tiling", "gapmer_uniqueness_ranked.csv")),
+            str(run_state._write_run_path(run_dir, "gapmer_tiling", "gapmer_uniqueness_ranked.csv")),
         )
         if merged_csv:
             gapmer_results["uniqueness_csv"] = merged_csv
@@ -54136,7 +50913,7 @@ def tool_apply_gapmer_constraints(
             details={"run_dir": run_dir},
         )
 
-    runtime = _goal_runtime_module()
+    runtime = runtime_services._goal_runtime_module()
     aggregate_constraint = _apply_gapmer_constraints_to_result(
         gapmer_results=gapmer_results,
         structured_goal=structured_goal,
@@ -54247,7 +51024,7 @@ def tool_apply_gapmer_constraints(
 
     export_uniqueness_csv = getattr(runtime, "_export_gapmer_uniqueness_csv", None)
     final_scored_path = str(gapmer_results.get("constraint_output_path") or "").strip()
-    final_csv_path = str(_write_run_path(run_dir, "gapmer_tiling", "gapmer_uniqueness_ranked.csv"))
+    final_csv_path = str(run_state._write_run_path(run_dir, "gapmer_tiling", "gapmer_uniqueness_ranked.csv"))
     if callable(export_uniqueness_csv) and final_scored_path:
         exported_csv = export_uniqueness_csv(final_scored_path, final_csv_path)
         if exported_csv:
@@ -54278,596 +51055,50 @@ def tool_apply_gapmer_constraints(
     )
 
 
-def _request_exon_identity_clarification(state_path, run_dir, payload, structured_goal, final_payload, exc):
-    from .exon_identity_clarification import pending_ordinal_choice
-    _save_goal_payload(run_dir, payload, structured_goal, final_payload)
-    # Register the execution blocker before deriving the next action. Otherwise
-    # a generic intake question can replace this question and its restart stage.
-    state = _load_state(state_path)
-    state["pending_exon_ordinal_choice"] = pending_ordinal_choice(exc)
-    state['pending_questions'] = list(exc.questions)
-    state['status'] = 'needs_user_input'
-    state['phase'] = 'awaiting_clarification'
-    request = {
-        'kind': 'goal_intake', 'restart_stage': 'intake', 'questions': exc.questions, 'reason': exc.reason,
-        'context': exc.context,
-        'why_this_matters': 'The location determines which sequences MODAL-ASO evaluates.',
-        'recommendation': 'Specify the transcript and exon number, or the genomic coordinates and assembly.',
-    }
-    _apply_clarification_request_to_state(state, request)
-    _save_state(state_path, state, snapshot_reason='exon_identity_clarification_pending')
-    request['clarification_kind'] = request.pop('kind')
-    return _record_clarification(state_path=state_path, from_execution=True, **request)
-
-
-def _prepare_exon_identity_for_execution(state_path, run_dir, payload, structured_goal, final_payload):
-    from .exon_nomenclature_context import prepare_goal_exon_nomenclature
-    from .exon_identity_clarification import ExonIdentityClarification, require_resolved_exon_identities
-    prepare_goal_exon_nomenclature(structured_goal)
-    try:
-        require_resolved_exon_identities(structured_goal)
-    except ExonIdentityClarification as exc:
-        return _request_exon_identity_clarification(state_path, run_dir, payload, structured_goal, final_payload, exc)
-    _save_goal_payload(run_dir, payload, structured_goal, final_payload)
-    return None
-
-
-@function_tool
-def tool_build_report_payload(
-    state_path: str,
-    force_rerun: bool = False,
-    issue_summary: str = "",
-) -> Dict[str, Any]:
-    """Atomic report tool: build normalized report payload from current run outputs."""
-    prepared = _prepare_execution_stage(
-        state_path=state_path,
-        tool_name="tool_build_report_payload",
-        stage_name="report",
-        force_rerun=force_rerun,
-        issue_summary=issue_summary,
-        invalidation_stage="report",
-        invalidation_default_summary="Report payload rerun requested; downstream outputs invalidated.",
-    )
-    if prepared.get("status") != "ok":
-        return prepared
-    state_path = str(prepared.get("state_path") or state_path)
-    state = prepared["state"]
-    run_dir = prepared["run_dir"]
-    force_stage = bool(prepared.get("force_stage"))
-    context = _load_goal_context_from_run_dir(run_dir)
-    payload = context["payload"]
-    final_payload = context["final_payload"]
-    structured_goal = context["structured_goal"]
-    clarification = _prepare_exon_identity_for_execution(state_path, run_dir, payload, structured_goal, final_payload)
-    if clarification:
-        return clarification
-    if (state.get("flags") or {}).get("skip_shortlist") is True:
-        final_payload.setdefault("execution_options", {})["skip_shortlist"] = True
-    _save_goal_payload(run_dir, payload, structured_goal, final_payload)
-    existing_payload = final_payload.get("report_payload") if isinstance(final_payload.get("report_payload"), dict) else {}
-    generated_artifacts = _emit_v2_generated_design_artifacts(run_dir, review_recommendations=True,
-                                                           retry_recommendations=force_stage)
-    if generated_artifacts:
-        _publish_generated_artifacts(structured_goal, final_payload, generated_artifacts)
-    report_payload = _build_report_payload_manifest(
-        structured_goal=structured_goal,
-        final_payload=final_payload,
-        run_dir=run_dir,
-    )
-    payload_changed = bool(generated_artifacts)
-    effective_constraints = report_payload.get("parameter_constraints")
-    if isinstance(effective_constraints, dict):
-        if final_payload.get("parameter_constraints") != effective_constraints:
-            final_payload["parameter_constraints"] = deepcopy(effective_constraints)
-            payload_changed = True
-        if structured_goal.get("parameter_constraints") != effective_constraints:
-            structured_goal["parameter_constraints"] = deepcopy(effective_constraints)
-            payload_changed = True
-    if existing_payload != report_payload or payload_changed:
-        final_payload["report_payload"] = report_payload
-        final_payload["report_payload_built_at"] = _timestamp()
-        _save_goal_payload(run_dir, payload, structured_goal, final_payload)
-
-    if existing_payload and not force_stage and "steric_jobs" in report_payload and "gapmer_jobs" in report_payload:
-        return _finish_stage_idempotent(
-            state=state,
-            state_path=state_path,
-            tool_name="tool_build_report_payload",
-            run_dir=run_dir,
-            status="report_payload_ready",
-            phase="report_payload_ready",
-            snapshot_reason="tool_report_payload_idempotent",
-            message="Report payload already exists; skipping rerun.",
-            extra={"report_payload_summary": _report_payload_tool_summary(report_payload)},
-        )
-
-    return _promote_atomic_status(
-        state_path=state_path,
-        tool_name="tool_build_report_payload",
-        status="report_payload_ready",
-        phase="report_payload_ready",
-        message="Report payload constructed.",
-        snapshot_reason="tool_report_payload_complete",
-        extra={"report_payload_summary": _report_payload_tool_summary(report_payload)},
-    )
-
-
-@function_tool
-def tool_write_markdown_report(
-    state_path: str,
-    force_rerun: bool = False,
-    issue_summary: str = "",
-) -> Dict[str, Any]:
-    """Atomic report tool: render and persist report markdown from report payload."""
-    prepared = _prepare_execution_stage(
-        state_path=state_path,
-        tool_name="tool_write_markdown_report",
-        stage_name="report",
-        force_rerun=force_rerun,
-        issue_summary=issue_summary,
-        invalidation_stage="report",
-        invalidation_default_summary="Markdown report rerun requested; downstream outputs invalidated.",
-        invalidate_on_force=False,
-    )
-    if prepared.get("status") != "ok":
-        return prepared
-    state_path = str(prepared.get("state_path") or state_path)
-    state = prepared["state"]
-    run_dir = prepared["run_dir"]
-    force_stage = bool(prepared.get("force_stage"))
-    report_md_path = _run_path(run_dir, "report.md")
-    report_explainer_path = _run_path(run_dir, "report_explainer.json")
-    if report_md_path.exists() and report_explainer_path.exists() and not force_stage:
-        return _finish_stage_idempotent(
-            state=state,
-            state_path=state_path,
-            tool_name="tool_write_markdown_report",
-            run_dir=run_dir,
-            status="report_markdown_ready",
-            phase="report_markdown_ready",
-            snapshot_reason="tool_markdown_report_idempotent",
-            message="Markdown report already exists; skipping rerun.",
-            extra={"report_md": str(report_md_path), "report_explainer": str(report_explainer_path)},
-        )
-
-    context = _load_goal_context_from_run_dir(run_dir)
-    payload = context["payload"]
-    final_payload = context["final_payload"]
-    structured_goal = context["structured_goal"]
-    if (state.get("flags") or {}).get("skip_shortlist") is True:
-        final_payload.setdefault("execution_options", {})["skip_shortlist"] = True
-        _save_goal_payload(run_dir, payload, structured_goal, final_payload)
-    generated_artifacts = _emit_v2_generated_design_artifacts(run_dir, review_recommendations=True)
-    if generated_artifacts:
-        _publish_generated_artifacts(structured_goal, final_payload, generated_artifacts)
-    report_payload = _build_report_payload_manifest(
-        structured_goal=structured_goal,
-        final_payload=final_payload,
-        run_dir=run_dir,
-    )
-    existing_payload = final_payload.get("report_payload") if isinstance(final_payload.get("report_payload"), dict) else {}
-    payload_changed = bool(generated_artifacts)
-    effective_constraints = report_payload.get("parameter_constraints")
-    if isinstance(effective_constraints, dict):
-        if final_payload.get("parameter_constraints") != effective_constraints:
-            final_payload["parameter_constraints"] = deepcopy(effective_constraints)
-            payload_changed = True
-        if structured_goal.get("parameter_constraints") != effective_constraints:
-            structured_goal["parameter_constraints"] = deepcopy(effective_constraints)
-            payload_changed = True
-    if existing_payload != report_payload or payload_changed:
-        final_payload["report_payload"] = report_payload
-        final_payload["report_payload_built_at"] = _timestamp()
-        _save_goal_payload(run_dir, payload, structured_goal, final_payload)
-    if not report_payload:
-        return _tool_failure(
-            state=state,
-            state_path=state_path,
-            tool_name="tool_write_markdown_report",
-            stage_name="report",
-            phase="tool_markdown_report_failed",
-            error_kind="tool_markdown_report_failed",
-            error_message="report_payload_missing",
-            details={"run_dir": run_dir},
-        )
-    explainer_result = _generate_report_explainer(
-        run_dir=run_dir,
-        payload=payload,
-        structured_goal=structured_goal,
-        final_payload=final_payload,
-        report_payload=report_payload,
-    )
-    explainer_payload = explainer_result.get("explainer") if isinstance(explainer_result.get("explainer"), dict) else {}
-    if not report_explainer_is_valid(explainer_payload):
-        return _tool_failure(
-            state=state,
-            state_path=state_path,
-            tool_name="tool_write_markdown_report",
-            stage_name="report",
-            phase="tool_markdown_report_failed",
-            error_kind="tool_markdown_report_failed",
-            error_message=explainer_result.get("generation_error") or "report_explainer_unavailable",
-            details={"run_dir": run_dir},
-        )
-    try:
-        _write_json(report_explainer_path, explainer_payload)
-    except Exception as exc:
-        return _tool_failure(
-            state=state,
-            state_path=state_path,
-            tool_name="tool_write_markdown_report",
-            stage_name="report",
-            phase="tool_markdown_report_failed",
-            error_kind="tool_markdown_report_failed",
-            error_message=f"report_explainer_write_failed: {exc}",
-            details={"run_dir": run_dir, "report_explainer": str(report_explainer_path)},
-        )
-
-    from .expression_report import with_expression_coverage
-    markdown_text = with_expression_coverage(
-        render_report_markdown(explainer_payload, report_payload, structured_goal).strip(),
-        structured_goal,
-        final_payload,
-    )
-    request_envelope = payload.get("request_envelope") if isinstance(payload, dict) else None
-    final_outputs = request_envelope.get("final_outputs") if isinstance(request_envelope, dict) else None
-    # A separately requested output may select, filter or reorder the native
-    # candidate set. Presenting the native panel as another "final" panel in
-    # report.md can contradict the actual delivered CSV/report. The native
-    # evidence remains in artifacts/candidates; the requested deliverables
-    # determine the final panel after their own source-bound validation.
-    separately_requested_panel = any(
-        isinstance(item, dict)
-        and str(item.get("path") or "").lower().endswith((".csv", ".tsv"))
-        and not item.get("source_artifact")
-        for item in final_outputs or []
-    )
-    panel_path = generated_artifacts.get("design_panel_md") if isinstance(generated_artifacts, dict) else None
-    if separately_requested_panel:
-        markdown_text += (
-            "\n\n## Final deliverables\n\nThe separately requested output files "
-            "define the delivered panel. The native design-stage candidate "
-            "set is retained under `artifacts/candidates/` as intermediate "
-            "evidence; its rows and ordering are not the final requested selection."
-        )
-    elif panel_path and Path(panel_path).is_file():
-        # The generic design report may summarize a search pool. A requested
-        # report must also identify the actual selected physical molecules.
-        # Carry the complete native selected-panel evidence into the named
-        # report. Truncating at the selection section loses the source-backed
-        # placement, chemistry and off-target scope that the CSV preserves.
-        from .report_presentation import read_markdown_fragment
-        panel = read_markdown_fragment(panel_path, run_dir).strip()
-        if panel:
-            panel = panel.replace("# Candidate panel", "## Selected physical panel", 1)
-            markdown_text += "\n\n" + panel
-    panel_csv = generated_artifacts.get("design_panel_csv") if isinstance(generated_artifacts, dict) else None
-    shortlist_path = generated_artifacts.get("recommended_shortlist_md") if isinstance(generated_artifacts, dict) else None
-    if shortlist_path and Path(shortlist_path).is_file() and not separately_requested_panel:
-        from .report_presentation import append_shortlist_section
-        markdown_text = append_shortlist_section(markdown_text, shortlist_path, run_dir)
-    if panel_csv and not separately_requested_panel:
-        from .design_delivery import translation_start_panel_evidence
-        start_evidence = translation_start_panel_evidence(structured_goal, panel_csv)
-        if start_evidence:
-            markdown_text += "\n\n" + start_evidence.strip()
-    from .oligoai import markdown_section
-    oligoai_markdown = markdown_section(generated_artifacts.get("oligoai_evaluation") or {}, report_dir=run_dir)
-    if oligoai_markdown:
-        markdown_text += "\n\n" + oligoai_markdown
-    from .report_presentation import append_requested_downloads
-    markdown_text = append_requested_downloads(markdown_text, run_dir)
-    if not markdown_text:
-        return _tool_failure(
-            state=state,
-            state_path=state_path,
-            tool_name="tool_write_markdown_report",
-            stage_name="report",
-            phase="tool_markdown_report_failed",
-            error_kind="tool_markdown_report_failed",
-            error_message="markdown_generation_empty",
-            details={"run_dir": run_dir},
-        )
-    try:
-        report_md_path.write_text(markdown_text + "\n", encoding="utf-8")
-    except Exception as exc:
-        return _tool_failure(
-            state=state,
-            state_path=state_path,
-            tool_name="tool_write_markdown_report",
-            stage_name="report",
-            phase="tool_markdown_report_failed",
-            error_kind="tool_markdown_report_failed",
-            error_message=f"report_md_write_failed: {exc}",
-            details={"run_dir": run_dir, "report_md": str(report_md_path)},
-        )
-
-    final_payload["report_md_path"] = str(report_md_path)
-    final_payload["report_explainer_path"] = str(report_explainer_path)
-    structured_goal["report_md_path"] = str(report_md_path)
-    structured_goal["report_explainer_path"] = str(report_explainer_path)
-    _save_goal_payload(run_dir, payload, structured_goal, final_payload)
-    return _promote_atomic_status(
-        state_path=state_path,
-        tool_name="tool_write_markdown_report",
-        status="report_markdown_ready",
-        phase="report_markdown_ready",
-        message="Markdown report generated.",
-        snapshot_reason="tool_markdown_report_complete",
-        extra={"report_md": str(report_md_path), "report_explainer": str(report_explainer_path)},
-    )
-
-
-@function_tool
-def tool_write_aux_exports(
-    state_path: str,
-    force_rerun: bool = False,
-    issue_summary: str = "",
-) -> Dict[str, Any]:
-    """Atomic report tool: generate HTML and auxiliary exports (Excel/GenBank)."""
-    prepared = _prepare_execution_stage(
-        state_path=state_path,
-        tool_name="tool_write_aux_exports",
-        stage_name="report",
-        force_rerun=force_rerun,
-        issue_summary=issue_summary,
-        invalidation_stage="report",
-        invalidation_default_summary="Auxiliary export rerun requested; downstream outputs invalidated.",
-        invalidate_on_force=False,
-    )
-    if prepared.get("status") != "ok":
-        return prepared
-    state_path = str(prepared.get("state_path") or state_path)
-    state = prepared["state"]
-    run_dir = prepared["run_dir"]
-    force_stage = bool(prepared.get("force_stage"))
-    html_path = _run_path(run_dir, "report.html")
-    report_explainer_path = _run_path(run_dir, "report_explainer.json")
-    if html_path.exists() and report_explainer_path.exists() and not force_stage:
-        return _finish_stage_idempotent(
-            state=state,
-            state_path=state_path,
-            tool_name="tool_write_aux_exports",
-            run_dir=run_dir,
-            status="report_exports_ready",
-            phase="report_exports_ready",
-            snapshot_reason="tool_aux_exports_idempotent",
-            message="HTML/auxiliary exports already exist; skipping rerun.",
-            extra={"report_html": str(html_path), "report_explainer": str(report_explainer_path)},
-        )
-
-    context = _load_goal_context_from_run_dir(run_dir)
-    payload = context["payload"]
-    final_payload = context["final_payload"]
-    structured_goal = context["structured_goal"]
-    runtime = _goal_runtime_module()
-
-    excel_outputs: Dict[str, str] = {}
-    write_excel = getattr(runtime, "_write_excel_for_results", None)
-    if callable(write_excel):
-        tiling_excel = write_excel(final_payload.get("tiling_results"))
-        gapmer_excel = write_excel(final_payload.get("gapmer_tiling_results"))
-        if isinstance(tiling_excel, dict):
-            excel_outputs.update(tiling_excel)
-        if isinstance(gapmer_excel, dict):
-            excel_outputs.update(gapmer_excel)
-    if excel_outputs:
-        final_payload["excel_outputs"] = excel_outputs
-
-    # Non-router steric and gapmer runs do not have a strategy summary. Emit
-    # their canonical generated candidate set before GenBank export so the
-    # exporter can consume it during this stage rather than only after the
-    # later persistence stage.
-    generated_artifacts = _emit_v2_generated_design_artifacts(run_dir)
-    if generated_artifacts:
-        _publish_generated_artifacts(structured_goal, final_payload, generated_artifacts)
-        _save_goal_payload(run_dir, payload, structured_goal, final_payload)
-
-    genbank_export_path = None
-    export_genbank = getattr(runtime, "_auto_export_genbank", None)
-    if callable(export_genbank):
-        try:
-            genbank_path_obj = export_genbank(run_dir)
-            if genbank_path_obj is not None:
-                genbank_export_path = str(genbank_path_obj)
-        except Exception:
-            genbank_export_path = None
-
-    generate_html = getattr(runtime, "_generate_goal_intake_html_report", None)
-    html_export_path = ""
-    if callable(generate_html):
-        try:
-            generated = generate_html(run_dir, structured_goal if isinstance(structured_goal, dict) else None)
-            if isinstance(generated, str) and generated.strip():
-                html_export_path = generated.strip()
-        except Exception as exc:
-            return _tool_failure(
-                state=state,
-                state_path=state_path,
-                tool_name="tool_write_aux_exports",
-                stage_name="report",
-                phase="tool_aux_exports_failed",
-                error_kind="tool_aux_exports_failed",
-                error_message=f"html_report_generation_failed: {exc}",
-                details={"run_dir": run_dir},
-            )
-    if not html_export_path and html_path.exists():
-        html_export_path = str(html_path)
-    if not html_export_path or not Path(html_export_path).exists():
-        return _tool_failure(
-            state=state,
-            state_path=state_path,
-            tool_name="tool_write_aux_exports",
-            stage_name="report",
-            phase="tool_aux_exports_failed",
-            error_kind="tool_aux_exports_failed",
-            error_message="html_report_missing",
-            details={"run_dir": run_dir},
-        )
-
-    final_payload["report_html_path"] = html_export_path
-    final_payload["report_aux_exports"] = {
-        "report_html_path": html_export_path,
-        "report_explainer_path": str(report_explainer_path) if report_explainer_path.exists() else "",
-        "excel_outputs": excel_outputs,
-        "genbank_export_path": genbank_export_path,
-    }
-    structured_goal["report_html_path"] = html_export_path
-    _save_goal_payload(run_dir, payload, structured_goal, final_payload)
-    return _promote_atomic_status(
-        state_path=state_path,
-        tool_name="tool_write_aux_exports",
-        status="report_exports_ready",
-        phase="report_exports_ready",
-        message="HTML and auxiliary exports generated.",
-        snapshot_reason="tool_aux_exports_complete",
-        extra={"report_html": html_export_path, "excel_outputs": excel_outputs, "genbank_export_path": genbank_export_path},
-    )
-
-
-@function_tool
-def tool_persist_run_outputs(
-    state_path: str,
-    force_rerun: bool = False,
-    issue_summary: str = "",
-) -> Dict[str, Any]:
-    """Atomic report tool: persist canonical run artifacts back to run directory."""
-    prepared = _prepare_execution_stage(
-        state_path=state_path,
-        tool_name="tool_persist_run_outputs",
-        stage_name="report",
-        force_rerun=force_rerun,
-        issue_summary=issue_summary,
-        invalidation_stage="report",
-        invalidation_default_summary="Output persistence rerun requested; downstream outputs invalidated.",
-        invalidate_on_force=False,
-    )
-    if prepared.get("status") != "ok":
-        return prepared
-    state_path = str(prepared.get("state_path") or state_path)
-    state = prepared["state"]
-    run_dir = prepared["run_dir"]
-    context = _load_goal_context_from_run_dir(run_dir)
-    payload = context["payload"]
-    final_payload = context["final_payload"]
-    structured_goal = context["structured_goal"]
-    report_md_path = _run_path(run_dir, "report.md")
-    report_html_path = _run_path(run_dir, "report.html")
-    if not report_md_path.exists() or not report_html_path.exists():
-        return _tool_failure(
-            state=state,
-            state_path=state_path,
-            tool_name="tool_persist_run_outputs",
-            stage_name="report",
-            phase="tool_persist_outputs_failed",
-            error_kind="tool_persist_outputs_failed",
-            error_message="report_artifacts_missing",
-            details={
-                "run_dir": run_dir,
-                "report_md_exists": report_md_path.exists(),
-                "report_html_exists": report_html_path.exists(),
-            },
-        )
-
-    runtime = _goal_runtime_module()
-    persist_outputs = getattr(runtime, "_persist_outputs", None)
-    if not callable(persist_outputs):
-        return _tool_failure(
-            state=state,
-            state_path=state_path,
-            tool_name="tool_persist_run_outputs",
-            stage_name="report",
-            phase="tool_persist_outputs_failed",
-            error_kind="tool_persist_outputs_failed",
-            error_message="persist_outputs_helper_missing",
-            details={"run_dir": run_dir},
-            fatal=True,
-        )
-
-    _save_goal_payload(run_dir, payload, structured_goal, final_payload)
-    request_text = str(state.get("request") or "")
-    qa_history = _clarification_qa_history(state)
-    try:
-        persist_outputs(run_dir, request_text, final_payload, qa_history)
-    except Exception as exc:
-        return _tool_failure(
-            state=state,
-            state_path=state_path,
-            tool_name="tool_persist_run_outputs",
-            stage_name="report",
-            phase="tool_persist_outputs_failed",
-            error_kind="tool_persist_outputs_failed",
-            error_message=f"persist_outputs_failed: {exc}",
-            details={"run_dir": run_dir},
-        )
-
-    # Native persistence normalizes and enriches a copy of the goal. Reload it
-    # so later artifact publication cannot overwrite its exon-source evidence.
-    persisted_context = _load_goal_context_from_run_dir(run_dir)
-    payload = persisted_context['payload']
-    structured_goal = persisted_context['structured_goal']
-    final_payload = persisted_context['final_payload']
-    generated_artifacts = _emit_v2_generated_design_artifacts(run_dir)
-    if generated_artifacts:
-        _publish_generated_artifacts(structured_goal, final_payload, generated_artifacts)
-        _save_goal_payload(run_dir, payload, structured_goal, final_payload)
-    write_layout_manifest(run_dir)
-
-    return _promote_atomic_status(
-        state_path=state_path,
-        tool_name="tool_persist_run_outputs",
-        status="report_ready",
-        phase="report_ready",
-        message="Run outputs persisted.",
-        snapshot_reason="tool_persist_outputs_complete",
-        extra={"report_md": str(report_md_path), "report_html": str(report_html_path), **generated_artifacts},
-    )
-
-
 @function_tool
 def finalize_run_state(state_path: str) -> Dict[str, Any]:
     """Finalize terminal run status from artifacts + integrity checks."""
     try:
-        state = _load_state(state_path)
+        state = run_state._load_state(state_path)
     except Exception as exc:
         return {"status": "fatal_error", "error": f"state_read_failed: {exc}"}
-    _mark_last_tool(state, "finalize_run_state", "started")
+    run_state._mark_last_tool(state, "finalize_run_state", "started")
     run_dir = state.get("run_dir")
     if not isinstance(run_dir, str) or not run_dir.strip():
-        _mark_last_tool(state, "finalize_run_state", "fatal_error")
-        _save_state(state_path, state, snapshot_reason="finalize_missing_run_dir")
+        run_state._mark_last_tool(state, "finalize_run_state", "fatal_error")
+        run_state._save_state(state_path, state, snapshot_reason="finalize_missing_run_dir")
         return {"status": "fatal_error", "error": "missing_run_dir_in_state"}
     run_dir = run_dir.strip()
     runnable_task_ids = _runnable_task_ids_for_state(state)
     if runnable_task_ids:
         state["last_error"] = None
-        _mark_last_tool(state, "finalize_run_state", "ok")
-        _event(
+        run_state._mark_last_tool(state, "finalize_run_state", "ok")
+        run_state._event(
             state,
             "finalization_deferred",
             f"Finalization deferred; {len(runnable_task_ids)} task(s) remain runnable.",
         )
-        _save_state(state_path, state, snapshot_reason="finalize_deferred")
+        run_state._save_state(state_path, state, snapshot_reason="finalize_deferred")
         return {
             "status": "ok",
             "terminal_status": "in_progress",
             "deferred": True,
             "reason": "runnable_tasks_remaining",
             "runnable_task_ids": runnable_task_ids,
-            "state_path": str(_state_path_to_obj(state_path)),
+            "state_path": str(run_state._state_path_to_obj(state_path)),
             "run_dir": run_dir,
         }
     _emit_v2_generated_design_artifacts(run_dir)
     flags = state.get("flags") if isinstance(state.get("flags"), dict) else {}
     skip_router = bool(flags.get("skip_router", False))
-    artifacts = _discover_core_artifacts(run_dir)
+    artifacts = run_state._discover_core_artifacts(run_dir)
     integrity = _extract_pipeline_integrity(run_dir, artifacts, skip_router=skip_router)
     blocking_outputs = integrity.get("blocking_errors") or []
-    requested_outputs = _requested_output_paths(
+    requested_outputs = report_exports._requested_output_paths(
         run_dir, (state.get("request_envelope") or {}).get("final_outputs"))
     if requested_outputs or any(error.startswith("requested_output_") for error in blocking_outputs):
         try:
-            delivery = _materialize_requested_final_outputs(state, run_dir)
+            delivery = report_exports._materialize_requested_final_outputs(state, run_dir)
         except Exception as exc:
             delivery = {"ok": False, "error": str(exc)}
         state["requested_output_delivery"] = delivery
@@ -54884,13 +51115,13 @@ def finalize_run_state(state_path: str) -> Dict[str, Any]:
         state["status"] = "completed"
         state["phase"] = "pipeline_complete"
         state["last_error"] = None
-        _mark_last_tool(state, "finalize_run_state", "ok")
-        _event(state, "pipeline_complete", "Finalization succeeded; integrity checks passed.")
-        _save_state(state_path, state, snapshot_reason="finalize_complete")
+        run_state._mark_last_tool(state, "finalize_run_state", "ok")
+        run_state._event(state, "pipeline_complete", "Finalization succeeded; integrity checks passed.")
+        run_state._save_state(state_path, state, snapshot_reason="finalize_complete")
         return {
             "status": "ok",
             "terminal_status": "run_complete",
-            "state_path": str(_state_path_to_obj(state_path)),
+            "state_path": str(run_state._state_path_to_obj(state_path)),
             "run_dir": run_dir,
             "integrity": integrity,
             "artifacts": artifacts,
@@ -54899,14 +51130,14 @@ def finalize_run_state(state_path: str) -> Dict[str, Any]:
     state["status"] = "failed"
     state["phase"] = "pipeline_failed"
     state["last_error"] = {"kind": "integrity_check_failed", "blocking_errors": blocking}
-    _mark_last_tool(state, "finalize_run_state", "retryable_error")
-    _event(state, "pipeline_failed", "Finalization failed; integrity checks did not pass.", level="error")
-    _save_state(state_path, state, snapshot_reason="finalize_failed")
+    run_state._mark_last_tool(state, "finalize_run_state", "retryable_error")
+    run_state._event(state, "pipeline_failed", "Finalization failed; integrity checks did not pass.", level="error")
+    run_state._save_state(state_path, state, snapshot_reason="finalize_failed")
     return {
         "status": "retryable_error",
         "terminal_status": "fatal",
         "error": "integrity_check_failed",
-        "state_path": str(_state_path_to_obj(state_path)),
+        "state_path": str(run_state._state_path_to_obj(state_path)),
         "run_dir": run_dir,
         "integrity": integrity,
         "artifacts": artifacts,
@@ -54921,7 +51152,7 @@ def restart_from_stage(
 ) -> Dict[str, Any]:
     """Restart execution from a selected stage and invalidate downstream artifacts after recording an issue summary."""
     try:
-        state = _load_state(state_path)
+        state = run_state._load_state(state_path)
     except Exception as exc:
         return {"status": "fatal_error", "error": f"state_read_failed: {exc}"}
     disallowed = _reject_disallowed_tool_call(
@@ -54963,7 +51194,7 @@ def restart_from_stage(
             "invalidated_task_ids": affected, "removed_paths": [],
             "missing_paths": [], "skipped_paths": [],
         }
-        state.setdefault("invalidated_artifacts", []).append({"ts": _timestamp(), **invalidation})
+        state.setdefault("invalidated_artifacts", []).append({"ts": run_state._timestamp(), **invalidation})
         state["last_issue_summary"] = summary
     else:
         invalidation = _invalidate_downstream_outputs(
@@ -54973,7 +51204,7 @@ def restart_from_stage(
             issue_summary=summary,
             reason="manual_restart",
         )
-    state["artifacts"] = _discover_core_artifacts(run_dir)
+    state["artifacts"] = run_state._discover_core_artifacts(run_dir)
     _append_unique_force_stage(state, restart_stage)
     stage_attempts = state.get("stage_attempts")
     if isinstance(stage_attempts, dict):
@@ -55039,7 +51270,7 @@ def restart_from_stage(
                     entry = {"task_type": "build_composite_report", "native": True}
                     task_statuses[task_id] = entry
                 entry["status"] = "pending"
-                entry["updated_at"] = _timestamp()
+                entry["updated_at"] = run_state._timestamp()
             state["current_task_id"] = composite_task_ids[0]
             state["status"] = "request_parsed_ready"
             state["phase"] = "restart_report_pending"
@@ -55055,16 +51286,16 @@ def restart_from_stage(
     state["pending_clarification_restart_stage"] = ""
     state["pending_clarification_issue_summary"] = ""
     state["last_error"] = None
-    _mark_last_tool(state, "restart_from_stage", "ok")
-    _event(
+    run_state._mark_last_tool(state, "restart_from_stage", "ok")
+    run_state._event(
         state,
         state["phase"],
         f"Restart from {restart_stage} requested; invalidated {len(invalidation.get('removed_paths') or [])} artifacts.",
     )
-    _save_state(state_path, state, snapshot_reason=f"restart_{restart_stage}")
+    run_state._save_state(state_path, state, snapshot_reason=f"restart_{restart_stage}")
     return {
         "status": "ok",
-        "state_path": str(_state_path_to_obj(state_path)),
+        "state_path": str(run_state._state_path_to_obj(state_path)),
         "run_dir": run_dir,
         "restart_stage": restart_stage,
         "invalidation": invalidation,
@@ -55075,7 +51306,7 @@ def restart_from_stage(
 def inspect_run_outputs(state_path: str) -> Dict[str, Any]:
     """Inspect and summarize key artifacts generated for the current run."""
     try:
-        state = _load_state(state_path)
+        state = run_state._load_state(state_path)
     except Exception as exc:
         return {"status": "fatal_error", "error": f"state_read_failed: {exc}"}
     disallowed = _reject_disallowed_tool_call(
@@ -55085,17 +51316,17 @@ def inspect_run_outputs(state_path: str) -> Dict[str, Any]:
     )
     if isinstance(disallowed, dict):
         return disallowed
-    _mark_last_tool(state, "inspect_run_outputs", "started")
+    run_state._mark_last_tool(state, "inspect_run_outputs", "started")
 
     run_dir = state.get("run_dir")
     if not isinstance(run_dir, str) or not run_dir.strip():
-        _mark_last_tool(state, "inspect_run_outputs", "fatal_error")
+        run_state._mark_last_tool(state, "inspect_run_outputs", "fatal_error")
         return {"status": "fatal_error", "error": "missing_run_dir_in_state"}
     run_dir = run_dir.strip()
 
     flags = state.get("flags") if isinstance(state.get("flags"), dict) else {}
     skip_router = bool(flags.get("skip_router", False))
-    artifact_summary = _discover_core_artifacts(run_dir)
+    artifact_summary = run_state._discover_core_artifacts(run_dir)
     integrity = _extract_pipeline_integrity(run_dir, artifact_summary, skip_router=skip_router)
     status_before = str(state.get("status") or "").strip().lower()
     phase_before = str(state.get("phase") or "").strip().lower()
@@ -55107,12 +51338,12 @@ def inspect_run_outputs(state_path: str) -> Dict[str, Any]:
         state["status"] = status_before or state.get("status")
         state["phase"] = phase_before or state.get("phase")
         state["last_error"] = None
-        _mark_last_tool(state, "inspect_run_outputs", "ok")
+        run_state._mark_last_tool(state, "inspect_run_outputs", "ok")
     elif completed:
         state["phase"] = "pipeline_complete"
         state["status"] = "completed"
         state["last_error"] = None
-        _mark_last_tool(state, "inspect_run_outputs", "ok")
+        run_state._mark_last_tool(state, "inspect_run_outputs", "ok")
     else:
         state["phase"] = "pipeline_failed"
         state["status"] = "failed"
@@ -55120,14 +51351,14 @@ def inspect_run_outputs(state_path: str) -> Dict[str, Any]:
             "kind": "integrity_check_failed",
             "blocking_errors": integrity.get("blocking_errors") or [],
         }
-        _mark_last_tool(state, "inspect_run_outputs", "retryable_error")
-    _event(state, "inspect", f"Artifact inspection complete (report_md={completed}).")
+        run_state._mark_last_tool(state, "inspect_run_outputs", "retryable_error")
+    run_state._event(state, "inspect", f"Artifact inspection complete (report_md={completed}).")
     planning = _derive_next_actions(state)
     state["planning"] = planning
-    _save_state(state_path, state, snapshot_reason="inspect")
+    run_state._save_state(state_path, state, snapshot_reason="inspect")
     return {
         "status": "ok",
-        "state_path": str(_state_path_to_obj(state_path)),
+        "state_path": str(run_state._state_path_to_obj(state_path)),
         "run_dir": run_dir,
         "artifacts": artifact_summary,
         "integrity": integrity,
@@ -55180,7 +51411,7 @@ def _record_clarification(
     private so the model cannot authorize its own questions through the schema.
     """
     try:
-        state = _load_state(state_path)
+        state = run_state._load_state(state_path)
     except Exception as exc:
         return {"status": "fatal_error", "error": f"state_read_failed: {exc}"}
 
@@ -55236,7 +51467,7 @@ def _record_clarification(
     clarification["kind"] = (clarification_kind or "general").strip().lower()
     clarification["reason"] = (reason or "").strip()
     clarification["restart_stage"] = (restart_stage or "resolution").strip().lower()
-    clarification["requested_at"] = _timestamp()
+    clarification["requested_at"] = run_state._timestamp()
     clarification["questions_count"] = len(normalized_questions)
     clarification_context = (context or "").strip()
     clarification_why = (why_this_matters or "").strip()
@@ -55262,12 +51493,12 @@ def _record_clarification(
     state["status"] = "needs_user_input"
     state["phase"] = "awaiting_clarification"
     state["last_error"] = None
-    _mark_last_tool(state, "request_clarification", "ok")
-    _event(state, "awaiting_clarification", f"Clarification requested ({clarification.get('kind')}).")
-    _save_state(state_path, state, snapshot_reason="clarification_requested")
+    run_state._mark_last_tool(state, "request_clarification", "ok")
+    run_state._event(state, "awaiting_clarification", f"Clarification requested ({clarification.get('kind')}).")
+    run_state._save_state(state_path, state, snapshot_reason="clarification_requested")
     return {
         "status": "ok",
-        "state_path": str(_state_path_to_obj(state_path)),
+        "state_path": str(run_state._state_path_to_obj(state_path)),
         "run_dir": run_dir,
         "needs_user_input": True,
         "questions": normalized_questions,
@@ -55289,7 +51520,7 @@ def submit_clarification_answers(
 ) -> Dict[str, Any]:
     """Save the replies and their source together before any application or restart."""
     try:
-        state = _load_state(state_path)
+        state = run_state._load_state(state_path)
     except Exception as exc:
         return {"status": "fatal_error", "error": f"state_read_failed: {exc}"}
 
@@ -55328,7 +51559,7 @@ def submit_clarification_answers(
         state["clarification_history"] = history
     history.append(
         {
-            "ts": _timestamp(),
+            "ts": run_state._timestamp(),
             "kind": clarification.get("kind") or "general",
             "reason": clarification.get("reason") or "",
             "answers": normalized_answers,
@@ -55344,7 +51575,7 @@ def submit_clarification_answers(
     clarification["pending_apply"] = True
     clarification["last_answers"] = normalized_answers
     clarification["last_answer_summary"] = (answer_summary or "").strip()
-    clarification["answered_at"] = _timestamp()
+    clarification["answered_at"] = run_state._timestamp()
 
     state["pending_questions"] = []
     restart_stage = _normalize_restart_stage(str(clarification.get("restart_stage") or "resolution")) or "resolution"
@@ -55355,12 +51586,12 @@ def submit_clarification_answers(
         (answer_summary or "Clarification answers received; apply before restart.").strip()
     )
     state["last_error"] = None
-    _mark_last_tool(state, "submit_clarification_answers", "ok")
-    _event(state, state["phase"], f"Clarification answers accepted; waiting for apply at stage {restart_stage}.")
-    _save_state(state_path, state, snapshot_reason="clarification_answers")
+    run_state._mark_last_tool(state, "submit_clarification_answers", "ok")
+    run_state._event(state, state["phase"], f"Clarification answers accepted; waiting for apply at stage {restart_stage}.")
+    run_state._save_state(state_path, state, snapshot_reason="clarification_answers")
     return {
         "status": "ok",
-        "state_path": str(_state_path_to_obj(state_path)),
+        "state_path": str(run_state._state_path_to_obj(state_path)),
         "run_dir": run_dir,
         "restart_stage": restart_stage,
         "answers_recorded": len(normalized_answers),
@@ -55395,16 +51626,16 @@ def _apply_provided_sequence_role_answers(state, state_path, answers):
         validation.update(status="runnable", issues=[], missing_fields=[], questions=[], reason="")
     status = (state.get("task_statuses") or {}).get(task_id)
     if isinstance(status, dict):
-        status.update(status="pending", updated_at=_timestamp())
+        status.update(status="pending", updated_at=run_state._timestamp())
     state["blocked_task_ids"] = [t for t in state.get("blocked_task_ids", []) if t != task_id]
     state["clarification_queue"] = [q for q in state.get("clarification_queue", []) if q.get("task_id") != task_id]
     state.pop("pending_sequence_role_confirmation", None)
     state.pop("pending_clarification_restart_stage", None)
     state.pop("pending_clarification_issue_summary", None)
-    state["clarification"].update(pending_apply=False, applied_at=_timestamp(), applied_restart_stage="")
+    state["clarification"].update(pending_apply=False, applied_at=run_state._timestamp(), applied_restart_stage="")
     state.update(status="request_parsed_ready", phase="request_parsed_ready", pending_questions=[], last_error=None)
-    _mark_last_tool(state, "apply_clarification_to_goal", "ok")
-    _save_state(state_path, state, snapshot_reason="provided_sequence_role_applied")
+    run_state._mark_last_tool(state, "apply_clarification_to_goal", "ok")
+    run_state._save_state(state_path, state, snapshot_reason="provided_sequence_role_applied")
     return {"status":"ok", "state_path":state_path, "run_dir":state.get("run_dir"), "restart_stage":"",
             "applied_answers":len(answers), "resumed_task_ids":[task_id]}
 
@@ -55417,7 +51648,7 @@ def apply_clarification_to_goal(
 ) -> Dict[str, Any]:
     """Apply accepted clarification answers into run state so a restart can deterministically recompute outputs."""
     try:
-        state = _load_state(state_path)
+        state = run_state._load_state(state_path)
     except Exception as exc:
         return {"status": "fatal_error", "error": f"state_read_failed: {exc}"}
 
@@ -55444,15 +51675,15 @@ def apply_clarification_to_goal(
         state.update(status="needs_user_input", phase="awaiting_clarification", pending_questions=questions)
         state.pop("pending_clarification_issue_summary", None)
         state.pop("pending_clarification_restart_stage", None)
-        _event(state, state["phase"], "The model supplied the saved answer. Waiting for a caller reply.")
-        _save_state(state_path, state, snapshot_reason="clarification_reopened")
-        return {"status": "needs_user_input", "state_path": str(_state_path_to_obj(state_path)),
+        run_state._event(state, state["phase"], "The model supplied the saved answer. Waiting for a caller reply.")
+        run_state._save_state(state_path, state, snapshot_reason="clarification_reopened")
+        return {"status": "needs_user_input", "state_path": str(run_state._state_path_to_obj(state_path)),
                 "needs_user_input": True, "pending_questions": questions}
     # Prior answers remain in the history for provenance. A new question
     # needs its own reply, including when tools arrive together in one turn.
     if not pending_apply and state.get("pending_questions"):
         return {
-            "status": "needs_user_input", "state_path": str(_state_path_to_obj(state_path)),
+            "status": "needs_user_input", "state_path": str(run_state._state_path_to_obj(state_path)),
             "needs_user_input": True, "pending_questions": state["pending_questions"],
         }
     if not normalized_answers:
@@ -55472,7 +51703,7 @@ def apply_clarification_to_goal(
             clarification["pending_apply"] = False
             state["pending_questions"] = [str(exc)]
             state["status"], state["phase"] = "needs_user_input", "awaiting_clarification"
-            _save_state(state_path, state, snapshot_reason="shortlist_size_unresolved")
+            run_state._save_state(state_path, state, snapshot_reason="shortlist_size_unresolved")
             return {"status":"needs_user_input", "needs_user_input":True,
                     "state_path":state_path,"questions":state["pending_questions"]}
         child = _child_task_clarification_request_from_state(
@@ -55487,20 +51718,20 @@ def apply_clarification_to_goal(
                 child_pending_questions=[], child_status="resume_requested")
             validation = state.setdefault("task_validation", {}).setdefault(task_id, {})
             validation.update(status="runnable", issues=[], questions=[], reason="")
-            state.setdefault("task_statuses", {}).setdefault(task_id, {}).update(status="pending", updated_at=_timestamp())
+            state.setdefault("task_statuses", {}).setdefault(task_id, {}).update(status="pending", updated_at=run_state._timestamp())
             state["blocked_task_ids"] = [item for item in state.get("blocked_task_ids", []) if item != task_id]
             state["clarification_queue"] = [item for item in state.get("clarification_queue", []) if item.get("task_id") != task_id]
             state.setdefault("clarification_qa_history", []).extend({**deepcopy(item),
                 "kind":selection_kind, "task_id":task_id, "request_effect":"augment",
-                "ts":_timestamp(), "answer_source":clarification.get("answer_source", "controller")}
+                "ts":run_state._timestamp(), "answer_source":clarification.get("answer_source", "controller")}
                 for item in normalized_answers)
-            clarification.update(pending_apply=False, applied_at=_timestamp(), applied_restart_stage="")
+            clarification.update(pending_apply=False, applied_at=run_state._timestamp(), applied_restart_stage="")
             state.pop("pending_clarification_restart_stage", None)
             state.pop("pending_clarification_issue_summary", None)
             state.update(pending_questions=[], status="request_parsed_ready",
                 phase="clarification_applied_task_resume", last_error=None)
-            _mark_last_tool(state, "apply_clarification_to_goal", "ok")
-            _save_state(state_path, state, snapshot_reason=f"{selection_kind}_child_resume")
+            run_state._mark_last_tool(state, "apply_clarification_to_goal", "ok")
+            run_state._save_state(state_path, state, snapshot_reason=f"{selection_kind}_child_resume")
             return {"status":"ok", "state_path":state_path, "run_dir":run_dir,
                     "restart_stage":"", "scientific_recomputation":selection_kind != "shortlist_size",
                     "applied_answers":len(normalized_answers), "resumed_child_task_ids":[task_id]}
@@ -55515,7 +51746,7 @@ def apply_clarification_to_goal(
                 clarification["reason"] = str(exc)
                 state["pending_questions"] = [p["question"] for p in goal.get("pending_supplied_reference_roles") or []]
                 state.update(status="needs_user_input", phase="awaiting_clarification")
-                _save_state(state_path, state, snapshot_reason="supplied_reference_background_unresolved")
+                run_state._save_state(state_path, state, snapshot_reason="supplied_reference_background_unresolved")
                 return {"status": "needs_user_input", "needs_user_input": True,
                         "state_path": state_path, "questions": state["pending_questions"], "reason": str(exc)}
             final["supplied_sequence_roles"] = deepcopy(goal["supplied_sequence_roles"])
@@ -55525,12 +51756,12 @@ def apply_clarification_to_goal(
         final.pop("report_payload", None)
         for item in normalized_answers:
             state.setdefault("clarification_qa_history", []).append({
-                **deepcopy(item), "kind":selection_kind, "ts":_timestamp(),
+                **deepcopy(item), "kind":selection_kind, "ts":run_state._timestamp(),
                 "request_effect":"augment",
                 "answer_source":clarification.get("answer_source", "controller")})
         context["payload"]["qa_history"] = _clarification_qa_history(state)
         _save_goal_payload(run_dir, context["payload"], goal, final)
-        clarification.update(pending_apply=False, applied_at=_timestamp(), applied_restart_stage=resume_stage)
+        clarification.update(pending_apply=False, applied_at=run_state._timestamp(), applied_restart_stage=resume_stage)
         state.pop("pending_clarification_restart_stage", None)
         state.pop("pending_clarification_issue_summary", None)
         state["pending_questions"] = []
@@ -55541,8 +51772,8 @@ def apply_clarification_to_goal(
             state["pending_clarification_restart_stage"] = "resolution"
             _append_unique_force_stage(state, "resolution")
         state["last_error"] = None
-        _mark_last_tool(state, "apply_clarification_to_goal", "ok")
-        _save_state(state_path, state, snapshot_reason=f"{selection_kind}_applied")
+        run_state._mark_last_tool(state, "apply_clarification_to_goal", "ok")
+        run_state._save_state(state_path, state, snapshot_reason=f"{selection_kind}_applied")
         return {"status":"ok", "state_path":state_path, "run_dir":run_dir,
                 "restart_stage":resume_stage, "scientific_recomputation":selection_kind != "shortlist_size",
                 "applied_answers":len(normalized_answers)}
@@ -55708,16 +51939,16 @@ def apply_clarification_to_goal(
                 "kind": "cross_species_ortholog_selection_not_applied",
                 "message": "The clarification answer did not identify a valid requested-species ortholog.",
             }
-            _mark_last_tool(state, "apply_clarification_to_goal", "ok")
-            _event(
+            run_state._mark_last_tool(state, "apply_clarification_to_goal", "ok")
+            run_state._event(
                 state,
                 state["phase"],
                 "Cross-species ortholog clarification could not be applied; asking again.",
             )
-            _save_state(state_path, state, snapshot_reason="cross_species_ortholog_clarification_retry")
+            run_state._save_state(state_path, state, snapshot_reason="cross_species_ortholog_clarification_retry")
             return {
                 "status": "ok",
-                "state_path": str(_state_path_to_obj(state_path)),
+                "state_path": str(run_state._state_path_to_obj(state_path)),
                 "run_dir": run_dir,
                 "needs_user_input": True,
                 "pending_questions": retry_payload["questions"],
@@ -55766,7 +51997,7 @@ def apply_clarification_to_goal(
                 status_entry = task_statuses.get(task_id)
                 if isinstance(status_entry, dict):
                     status_entry["status"] = "pending"
-                    status_entry["updated_at"] = _timestamp()
+                    status_entry["updated_at"] = run_state._timestamp()
                 artifact_entry = task_artifacts.get(task_id)
                 if isinstance(artifact_entry, dict):
                     artifact_entry["cross_species_ortholog_selection"] = "resolved"
@@ -55810,7 +52041,7 @@ def apply_clarification_to_goal(
             status_entry = task_statuses.get(task_id)
             if isinstance(status_entry, dict):
                 status_entry["status"] = "pending"
-                status_entry["updated_at"] = _timestamp()
+                status_entry["updated_at"] = run_state._timestamp()
             artifact_entry = task_artifacts.get(task_id)
             if isinstance(artifact_entry, dict):
                 artifact_entry["child_resume_answers"] = deepcopy(normalized_answers)
@@ -55832,7 +52063,7 @@ def apply_clarification_to_goal(
         ]
         state["pending_questions"] = []
         clarification["pending_apply"] = False
-        clarification["applied_at"] = _timestamp()
+        clarification["applied_at"] = run_state._timestamp()
         clarification["applied_restart_stage"] = ""
         clarification["applied_issue_summary"] = "Clarification answers were attached to blocked child design tasks."
         state["pending_clarification_restart_stage"] = ""
@@ -55840,16 +52071,16 @@ def apply_clarification_to_goal(
         state["status"] = "request_parsed_ready"
         state["phase"] = "clarification_applied_task_resume"
         state["last_error"] = None
-        _mark_last_tool(state, "apply_clarification_to_goal", "ok")
-        _event(
+        run_state._mark_last_tool(state, "apply_clarification_to_goal", "ok")
+        run_state._event(
             state,
             state["phase"],
             f"Clarification applied; {len(child_blocked_task_ids)} blocked child design task(s) are ready to resume.",
         )
-        _save_state(state_path, state, snapshot_reason="clarification_applied_child_tasks")
+        run_state._save_state(state_path, state, snapshot_reason="clarification_applied_child_tasks")
         return {
             "status": "ok",
-            "state_path": str(_state_path_to_obj(state_path)),
+            "state_path": str(run_state._state_path_to_obj(state_path)),
             "run_dir": run_dir,
             "restart_stage": "",
             "issue_summary": "",
@@ -56021,7 +52252,7 @@ def apply_clarification_to_goal(
         summary = "Clarification answers were applied and require recomputation from checkpoint."
 
     clarification["pending_apply"] = False
-    clarification["applied_at"] = _timestamp()
+    clarification["applied_at"] = run_state._timestamp()
     clarification["applied_restart_stage"] = requested_restart
     clarification["applied_issue_summary"] = summary
     state["pending_clarification_restart_stage"] = requested_restart
@@ -56038,16 +52269,16 @@ def apply_clarification_to_goal(
         state["status"] = "resolution_ready"
         state["phase"] = f"restart_{requested_restart}_pending"
     state["last_error"] = None
-    _mark_last_tool(state, "apply_clarification_to_goal", "ok")
-    _event(
+    run_state._mark_last_tool(state, "apply_clarification_to_goal", "ok")
+    run_state._event(
         state,
         state["phase"],
         f"Clarification applied. Next step: restart from {requested_restart}.",
     )
-    _save_state(state_path, state, snapshot_reason="clarification_applied")
+    run_state._save_state(state_path, state, snapshot_reason="clarification_applied")
     return {
         "status": "ok",
-        "state_path": str(_state_path_to_obj(state_path)),
+        "state_path": str(run_state._state_path_to_obj(state_path)),
         "run_dir": run_dir,
         "restart_stage": requested_restart,
         "issue_summary": summary,

@@ -7,6 +7,8 @@ import pytest
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.requested_artifacts import requested_artifact_errors
 
+from aso_agents.pipeline import exports as pipeline_exports
+
 
 def envelope(outputs):
     return {"schema_version": "v3", "request_mode": "composite", "request_summary": "Analyze two supplied panels",
@@ -151,7 +153,7 @@ def test_failed_delivery_reports_current_files_and_retains_content_blocker(
             raise ValueError(receipt["error"])
         return receipt
 
-    monkeypatch.setattr(pipeline, "_materialize_requested_final_outputs", failed_delivery)
+    monkeypatch.setattr(pipeline_exports, "_materialize_requested_final_outputs", failed_delivery)
     result = pipeline.finalize_run_state(str(state_path))
     assert result["terminal_status"] == "fatal"
     errors = result["integrity"]["blocking_errors"]
@@ -183,7 +185,7 @@ def test_failed_delivery_keeps_independent_scientific_blockers(tmp_path, monkeyp
         return {"ok": False, "error": "Content validation failed"}
 
     monkeypatch.setattr(pipeline, "_extract_pipeline_integrity", with_scientific_blocker)
-    monkeypatch.setattr(pipeline, "_materialize_requested_final_outputs", failed_delivery)
+    monkeypatch.setattr(pipeline_exports, "_materialize_requested_final_outputs", failed_delivery)
     result = pipeline.finalize_run_state(str(state_path))
     assert result["terminal_status"] == "fatal"
     assert set(result["integrity"]["blocking_errors"]) == {
@@ -301,7 +303,7 @@ def test_generated_writer_reads_same_scoped_catalog_as_model(tmp_path, monkeypat
         {"task_id": producer, "task_type": "analyze_artifact"}
         for producer in producer_ids]
     state["request_envelope"]["final_outputs"] = outputs
-    monkeypatch.setattr(pipeline, "_native_export_catalog",
+    monkeypatch.setattr(pipeline_exports, "_native_export_catalog",
                         lambda _state, _run, producer: catalogs[producer])
     calls = []
 
@@ -343,7 +345,7 @@ def test_failed_custom_design_writer_delivers_only_same_producer_native_files(tm
         {"kind": "file", "task_id": "a", "path": str(csv_out)},
         {"kind": "file", "task_id": "a", "path": str(md_out)},
     ]
-    monkeypatch.setattr(pipeline, "_native_export_catalog", lambda *args: {
+    monkeypatch.setattr(pipeline_exports, "_native_export_catalog", lambda *args: {
         "design_panel_csv": str(panel), "report_md": str(report)})
     calls = []
 

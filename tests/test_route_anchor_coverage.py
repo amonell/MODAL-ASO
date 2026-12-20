@@ -3,6 +3,8 @@ from types import SimpleNamespace
 
 from aso_agents import pipeline_tools as pipeline
 
+from aso_agents.pipeline import runtime as pipeline_runtime
+
 
 def site(position, direction='decrease', **extra):
     return {'site': 'acceptor', 'position': position, 'delta_direction': direction, **extra}
@@ -10,7 +12,7 @@ def site(position, direction='decrease', **extra):
 
 def runtime(monkeypatch):
     value = SimpleNamespace(_canonical_site_label=lambda e: f"{e['site']}@{e['position']}")
-    monkeypatch.setattr(pipeline, '_goal_runtime_module', lambda: value)
+    monkeypatch.setattr(pipeline_runtime, '_goal_runtime_module', lambda: value)
     return value
 
 

@@ -7,6 +7,8 @@ from io import StringIO
 from pathlib import Path
 from typing import Any
 
+from aso_agents.pipeline import runtime as pipeline_runtime
+
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -153,7 +155,7 @@ def test_initialize_run_state_ignores_external_run_dir_override(monkeypatch, tmp
 
     from aso_agents import pipeline_tools
 
-    monkeypatch.setattr(pipeline_tools, "_repo_root", lambda: tmp_path)
+    monkeypatch.setattr(pipeline_runtime, "_repo_root", lambda: tmp_path)
     monkeypatch.setenv("ASO_RUNS_DIR", str(tmp_path / "runs"))
     external_artifact_path = tmp_path.parent / "user_artifact_path"
 
@@ -179,7 +181,7 @@ def test_initialize_run_state_accepts_managed_run_dir_override(monkeypatch, tmp_
 
     from aso_agents import pipeline_tools
 
-    monkeypatch.setattr(pipeline_tools, "_repo_root", lambda: tmp_path)
+    monkeypatch.setattr(pipeline_runtime, "_repo_root", lambda: tmp_path)
     monkeypatch.setenv("ASO_RUNS_DIR", str(tmp_path / "runs"))
     managed_run_dir = tmp_path / "runs" / "goal_managed"
 
@@ -201,7 +203,7 @@ def test_initialize_run_state_does_not_activate_artifact_analysis_input_run(monk
 
     from aso_agents import pipeline_tools
 
-    monkeypatch.setattr(pipeline_tools, "_repo_root", lambda: tmp_path)
+    monkeypatch.setattr(pipeline_runtime, "_repo_root", lambda: tmp_path)
     monkeypatch.setenv("ASO_RUNS_DIR", str(tmp_path / "runs"))
     source_run_dir = tmp_path / "runs" / "goal_source_ttn"
     source_run_dir.mkdir(parents=True)
@@ -235,7 +237,7 @@ def test_initialize_run_state_does_not_activate_artifact_analysis_input_run(monk
 def test_relocate_agentic_state_moves_sibling_folder_into_run_dir(monkeypatch, tmp_path: Path) -> None:
     from aso_agents import pipeline_tools
 
-    monkeypatch.setattr(pipeline_tools, "_repo_root", lambda: tmp_path)
+    monkeypatch.setattr(pipeline_runtime, "_repo_root", lambda: tmp_path)
     monkeypatch.setenv("ASO_RUNS_DIR", str(tmp_path / "runs"))
     monkeypatch.setattr(pipeline_tools, "_derive_next_actions", lambda _state: {})
     run_dir = tmp_path / "runs" / "goal_123_MAPT"

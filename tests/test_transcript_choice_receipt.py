@@ -8,6 +8,8 @@ import pytest
 import run_goal_intake as intake
 from aso_agents import report_explainer, pipeline_tools, transcript_rules
 
+from aso_agents.pipeline import runtime as pipeline_runtime
+
 
 A = "ENST00000000112"
 B = "ENST00000000113"
@@ -619,7 +621,7 @@ def test_missing_id_requests_a_correction_instead_of_silently_selecting_alternat
         ),
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_runtime,
         "_goal_runtime_module",
         lambda: SimpleNamespace(
             _resolve_isoform_transcripts=lambda *a, **kw: {},

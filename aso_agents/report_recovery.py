@@ -150,6 +150,7 @@ async def recover_existing_aso_report(*, response_input_path, computed_evaluatio
                                       previous_history, output_run_dir, assembly_only=False,
                                       retain_drafts=True):
     """Native report continuation; previous artifacts remain untouched."""
+    from .pipeline import exports
     from . import pipeline_tools as p
     from .evaluation_evidence import bind_assessment_measurements
     if assembly_only and not retain_drafts:
@@ -209,7 +210,7 @@ async def recover_existing_aso_report(*, response_input_path, computed_evaluatio
                 'scientific_analysis_recomputed': False, 'retained_drafts_reaudited': retain_drafts and not assembly_only,
                 'components_regenerated': not retain_drafts,
                 'accepted_scientific_reviews_reused': assembly_only}}
-    artifacts = p._write_v2_response_outputs(run_dir=str(output), markdown_text=markdown,
+    artifacts = exports._write_v2_response_outputs(run_dir=str(output), markdown_text=markdown,
         response_payload=final, response_basename='existing_aso_evaluation', title='ASO Evaluation',
         requested_outputs=(source.get('request_envelope') or {}).get('final_outputs'))
     artifacts['response_history'] = str(history)

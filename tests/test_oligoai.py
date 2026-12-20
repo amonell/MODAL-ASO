@@ -14,6 +14,8 @@ from aso_agents.oligoai import (MODEL_SHA256, SOURCE_REVISION, evaluate_candidat
     append_report_evaluations)
 from aso_agents.response_artifacts import digest
 
+from aso_agents.pipeline import exports as pipeline_exports
+
 
 SEQ = "ACGTCAGACTTAGCACTGCA"
 
@@ -303,9 +305,9 @@ def test_explicit_prediction_conditions_cross_canonical_intake_boundaries():
 def test_final_supplied_report_contains_computed_prediction(tmp_path,monkeypatch):
     from aso_agents import pipeline_tools as p
     result=evaluate_candidates([row()],{},tmp_path,references=[reference()],predictor=predictor)
-    monkeypatch.setattr(p,"_write_v2_excel_outputs",lambda *a:{})
-    monkeypatch.setattr(p,"_write_requested_evaluation_exports",lambda *a:{})
-    monkeypatch.setattr(p,"_chooser_focused_v2_markdown",lambda **k:"")
+    monkeypatch.setattr(pipeline_exports,"_write_v2_excel_outputs",lambda *a:{})
+    monkeypatch.setattr(pipeline_exports,"_write_requested_evaluation_exports",lambda *a:{})
+    monkeypatch.setattr(pipeline_exports,"_chooser_focused_v2_markdown",lambda **k:"")
     artifacts=p._write_v2_response_outputs(run_dir=str(tmp_path),markdown_text="# ASO report",title="ASO report",
                                          response_payload={"evaluation_summary":{"oligoai_evaluation":result}},response_basename="existing_aso_evaluation")
     md=Path(artifacts["report_md"]).read_text();ht=Path(artifacts["report_html"]).read_text()

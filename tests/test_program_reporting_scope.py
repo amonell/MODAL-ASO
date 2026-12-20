@@ -7,6 +7,8 @@ import pytest
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.design_delivery import unexecuted_design_branches
 
+from aso_agents.pipeline import state as pipeline_state
+
 PRIMARY = {"program_id": "first", "modality": "steric", "intent": "knockdown"}
 OPTION = {"program_id": "second", "modality": "gapmer", "execution_policy": {
     "role": "fallback", "activation_condition": "no_viable_primary_routes"}}
@@ -44,9 +46,9 @@ def test_modality_overrides_intent_and_keeps_unconditional_work(tmp_path, progra
 @pytest.mark.parametrize("tool", ["tool_build_report_payload", "tool_write_markdown_report"])
 def test_report_opens_when_only_explicit_work_is_complete(monkeypatch, tmp_path, tool):
     plan(tmp_path, [PRIMARY])
-    monkeypatch.setattr(pipeline, "_load_state", lambda _: {"run_dir": str(tmp_path)})
+    monkeypatch.setattr(pipeline_state, "_load_state", lambda _: {"run_dir": str(tmp_path)})
     monkeypatch.setattr(pipeline, "_reject_disallowed_tool_call", lambda **_: None)
-    monkeypatch.setattr(pipeline, "_mark_last_tool", lambda *_: None)
+    monkeypatch.setattr(pipeline_state, "_mark_last_tool", lambda *_: None)
     monkeypatch.setattr(pipeline, "_relocate_agentic_state_into_run_dir", lambda state, path, run: path)
     result = pipeline._prepare_execution_stage(
         state_path=str(tmp_path / "state.json"), tool_name=tool, stage_name="report", force_rerun=False,

@@ -13,6 +13,8 @@ from aso_agents.preservation_window import (
 )
 from aso_agents.route_checks import RouteChecks
 
+from aso_agents.pipeline import runtime as pipeline_runtime
+
 splicing_agent = import_module("aso_agents.splicing_agent")
 
 
@@ -155,7 +157,7 @@ def test_current_job_warns_before_work_and_refreshes_obsolete_warning(tmp_path, 
     monkeypatch.setattr(pipeline, "_materialize_atomic_homopolymer_constraints", lambda **kw: None)
     monkeypatch.setattr(pipeline, "_goal_for_routing_job", kw["scope_job"])
     monkeypatch.setattr(pipeline, "_effective_routing_splice_site_plan", kw["effective_plan"])
-    monkeypatch.setattr(pipeline, "_goal_runtime_module", lambda: kw["runtime"])
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: kw["runtime"])
     path = tmp_path / "artifacts/design/preservation_windows.json"
 
     class ReachedTiling(Exception):

@@ -5,6 +5,8 @@ import pytest
 
 from aso_agents import pipeline_tools as pipeline
 
+from aso_agents.pipeline import report_payload as pipeline_report_payload
+
 
 def test_late_answer_preserves_science_history_and_resumes_only_report(tmp_path,monkeypatch):
     run = tmp_path / "run"
@@ -61,7 +63,7 @@ def test_new_report_reviews_candidates_without_a_size_question(tmp_path, monkeyp
         'status': 'ok', 'state': state, 'run_dir': str(tmp_path)})
     monkeypatch.setattr(pipeline, '_load_goal_context_from_run_dir', lambda _: context)
     monkeypatch.setattr(pipeline, '_emit_v2_generated_design_artifacts', lambda *a, **kw: seen.append(kw) or {})
-    monkeypatch.setattr(pipeline, '_build_report_payload_manifest', lambda **kw: {'report': True})
+    monkeypatch.setattr(pipeline_report_payload, '_build_report_payload_manifest', lambda **kw: {'report': True})
     monkeypatch.setattr(pipeline, '_save_goal_payload', lambda *a: None)
     monkeypatch.setattr(pipeline, '_promote_atomic_status', lambda **kw: kw)
     result = pipeline.tool_build_report_payload(str(state_path))

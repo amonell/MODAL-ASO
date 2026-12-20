@@ -10,6 +10,8 @@ from aso_agents.design_delivery import design_delivery
 from aso_agents.analysis_runtime import describe
 from scripts import encode_rbp_peaks as encode
 
+from aso_agents.pipeline import state as pipeline_state
+
 
 def goal():
     return {'species': 'human', 'gene_symbol': 'GENE', 'species_targets': [
@@ -344,9 +346,9 @@ def test_empty_executed_search_exports_inventory_and_visible_provenance(tmp_path
 
 
 def test_report_stage_cannot_skip_unexecuted_design(tmp_path, monkeypatch):
-    monkeypatch.setattr(pipeline, '_load_state', lambda _: {'run_dir': str(tmp_path)})
+    monkeypatch.setattr(pipeline_state, '_load_state', lambda _: {'run_dir': str(tmp_path)})
     monkeypatch.setattr(pipeline, '_reject_disallowed_tool_call', lambda **_: None)
-    monkeypatch.setattr(pipeline, '_mark_last_tool', lambda *_: None)
+    monkeypatch.setattr(pipeline_state, '_mark_last_tool', lambda *_: None)
     monkeypatch.setattr(pipeline, '_relocate_agentic_state_into_run_dir', lambda state, path, run: path)
     monkeypatch.setattr(pipeline, '_load_goal_context_from_run_dir', lambda _: {
         'structured_goal': {'intent': 'binding'}, 'final_payload': {}})

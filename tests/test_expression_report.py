@@ -7,6 +7,10 @@ import pytest
 from aso_agents import html_report
 from run_goal_intake import _build_pipeline_decisions
 
+from aso_agents.pipeline import report_payload as pipeline_report_payload
+from aso_agents.pipeline import report_tools as pipeline_report_tools
+from aso_agents.pipeline import state as pipeline_state
+
 
 def record(expression, branch="tiling_results"):
     return {branch: {"initial_filtering": {"off_target_expression": expression}}}
@@ -127,16 +131,16 @@ def test_markdown_writer_includes_the_same_limit_without_changing_calls_or_exist
     data = record({"error": "census_query_failed: PRIVATE"})
     monkeypatch.setattr(tools, "_prepare_execution_stage", lambda **kw: {
         "status": "ok", "state": {}, "run_dir": str(tmp_path)})
-    monkeypatch.setattr(tools, "_run_path", lambda root, name: tmp_path / name)
+    monkeypatch.setattr(pipeline_state, "_run_path", lambda root, name: tmp_path / name)
     monkeypatch.setattr(tools, "_load_goal_context_from_run_dir", lambda root: {
         "payload": {}, "final_payload": data, "structured_goal": {}})
     monkeypatch.setattr(tools, "_emit_v2_generated_design_artifacts", lambda *a, **kw: {})
-    monkeypatch.setattr(tools, "_build_report_payload_manifest", lambda **kw: {"payload_kind": "report_manifest"})
+    monkeypatch.setattr(pipeline_report_payload, "_build_report_payload_manifest", lambda **kw: {"payload_kind": "report_manifest"})
     monkeypatch.setattr(tools, "_save_goal_payload", lambda *a: None)
     monkeypatch.setattr(tools, "_promote_atomic_status", lambda **kw: kw)
-    monkeypatch.setattr(tools, "_generate_report_explainer", lambda **kw: {"explainer": {
+    monkeypatch.setattr(pipeline_report_payload, "_generate_report_explainer", lambda **kw: {"explainer": {
         "summary": {"headline": "Example"}, "key_decisions": [{"title": "Decision"}]}})
-    monkeypatch.setattr(tools, "render_report_markdown", lambda *a: "# Results\n\nKeep this exact line.")
+    monkeypatch.setattr(pipeline_report_tools, "render_report_markdown", lambda *a: "# Results\n\nKeep this exact line.")
     result = tools.tool_write_markdown_report(str(tmp_path / "state.json"))
     assert result["status"] == "report_markdown_ready"
     md = (tmp_path / "report.md").read_text()

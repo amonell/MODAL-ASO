@@ -42,12 +42,13 @@ def test_all_instantiated_production_agents_export_their_declared_tools():
     import importlib
     from pathlib import Path
     checked=[]
-    for path in sorted((Path(__file__).resolve().parents[1]/'aso_agents').glob('*.py')):
+    root = Path(__file__).resolve().parents[1]
+    for path in sorted((root / 'aso_agents').rglob('*.py')):
         tree=ast.parse(path.read_text())
         if not any(isinstance(node,ast.Call) and isinstance(node.func,ast.Name)
                    and node.func.id=='Agent' for node in ast.walk(tree)):
             continue
-        module=importlib.import_module('aso_agents.'+path.stem)
+        module = importlib.import_module('.'.join(path.relative_to(root).with_suffix('').parts))
         for value in vars(module).values():
             if not isinstance(value,Agent) or not value.tools:continue
             names=[]

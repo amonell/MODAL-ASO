@@ -8,6 +8,8 @@ from aso_agents import pipeline_tools as pipeline
 from aso_agents.route_request import ranker_context, response_evidence, saved_request
 from aso_agents.report_explainer import _build_design_output_summary_markdown
 
+from aso_agents.pipeline import runtime as pipeline_runtime
+
 
 @pytest.mark.parametrize("source", ["saved_request", "child_task", "unavailable"])
 def test_guard_review_uses_the_same_request_boundaries_and_rechecks_on_resume(
@@ -177,7 +179,7 @@ def test_do_not_guess_who_selected_a_site(attribution):
 @pytest.mark.parametrize("options", [1, 2])
 def test_route_evidence_and_heading_keep_recorded_order_and_raw_result(tmp_path, monkeypatch, options):
     runtime = SimpleNamespace(_canonical_site_label=lambda e: f"{e['site']}@{e['position']}")
-    monkeypatch.setattr(pipeline, "_goal_runtime_module", lambda: runtime)
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: runtime)
     raw = "Matches the requested intronic donor region."
     entries = [
         {

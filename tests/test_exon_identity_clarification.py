@@ -16,6 +16,8 @@ from aso_agents.goal_contract import canonical_structured_goal_schema
 from test_curated_exon_nomenclature import fixture, mock_sources
 from test_exon_nomenclature_lifecycle import goal_for
 
+from aso_agents.pipeline import runtime as pipeline_runtime
+
 
 def unavailable(monkeypatch):
     monkeypatch.setattr(naming, '_read', lambda *_: (_ for _ in ()).throw(OSError('source unavailable')))
@@ -289,7 +291,7 @@ def test_resolution_tool_converts_identity_blocker_into_a_user_question(monkeypa
     monkeypatch.setattr(pipeline, '_prepare_execution_stage', lambda **_: {'status': 'ok', 'state': state, 'run_dir': str(run_dir)})
     monkeypatch.setattr(pipeline, '_load_goal_context_from_run_dir', lambda _: context)
     def resolve(*_, **__): require_resolved_exon_identities(goal)
-    monkeypatch.setattr(pipeline, '_goal_runtime_module', lambda: SimpleNamespace(_resolve_isoform_transcripts=resolve))
+    monkeypatch.setattr(pipeline_runtime, '_goal_runtime_module', lambda: SimpleNamespace(_resolve_isoform_transcripts=resolve))
     result = pipeline.tool_resolve_isoforms_and_sites(str(state_path))
     assert result['needs_user_input'] and 'exon 2' in result['questions'][0]
     assert result['clarification_kind'] == 'goal_intake'

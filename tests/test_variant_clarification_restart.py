@@ -8,6 +8,8 @@ import pytest
 
 from aso_agents import pipeline_tools
 
+from aso_agents.pipeline import runtime as pipeline_runtime
+
 
 @pytest.mark.parametrize(
     ("status", "reason", "answer"),
@@ -49,7 +51,7 @@ def test_variant_answer_restarts_intake_and_preserves_request(
     )
     monkeypatch.setattr(pipeline_tools, "_load_goal_context_from_run_dir", lambda _: context)
     monkeypatch.setattr(
-        pipeline_tools, "_goal_runtime_module",
+        pipeline_runtime, "_goal_runtime_module",
         lambda: SimpleNamespace(_resolve_patient_variant_context=lambda *args: {"status": status, "reason": reason}),
     )
 

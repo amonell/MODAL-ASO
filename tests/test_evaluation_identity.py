@@ -11,6 +11,8 @@ from aso_agents.evaluation_identity import (
     bind_primary_evaluation_identity, declared_evaluation_context, screening_catalog_labels,
 )
 
+from aso_agents.pipeline import runtime as pipeline_runtime
+
 
 def entry(species, gene, transcript='TX_BETA'):
     return {'transcript_id': transcript, 'chrom': 'chrA', 'strand': '+',
@@ -149,7 +151,7 @@ def test_evaluator_uses_reference_for_screening_and_preserves_foreign_mapping(
         references, tmp_path, monkeypatch, conflict):
     catalog = deepcopy(references)
     earlier = {'species': 'human', 'gene_id': 'GENE_ALPHA', 'gene_symbol': 'EarlierGene'}
-    monkeypatch.setattr(pipeline, '_goal_runtime_module', lambda: runtime)
+    monkeypatch.setattr(pipeline_runtime, '_goal_runtime_module', lambda: runtime)
     monkeypatch.setattr(pipeline, '_candidate_run_dirs_for_task', lambda *_: [])
     monkeypatch.setattr(pipeline, '_reference_goal_context_for_request', lambda *_: {'structured_goal': earlier})
     monkeypatch.setattr(pipeline, '_ensure_eval_transcript_catalog', lambda *_: (catalog, catalog, []))
