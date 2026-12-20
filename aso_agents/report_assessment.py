@@ -138,7 +138,10 @@ def render_shortlist_markdown(shortlist, pool_molecule_count, *, include_rationa
                              explanation, '']
         if include_rationale and item and reviewed:
             introduction += [f"## {record['recommendation_order']}. {record['antisense_5to3']}", '',
-                item['why_chosen'], '', '**Tradeoff:** ' + item['tradeoff'], '',
+                item['why_chosen'], '']
+            if item.get('report_comparison'):
+                introduction += [item['report_comparison'], '']
+            introduction += ['**Tradeoff:** ' + item['tradeoff'], '',
                 '**Panel role:** ' + item['panel_role'], '']
             if item.get('report_checks'):
                 introduction += ['**Recorded checks**', '', *('- ' + note for note in item['report_checks']), '']

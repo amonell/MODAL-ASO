@@ -32,6 +32,15 @@ The corresponding evidence records identify the source rows in
 cannot supply a verified paired score. Rebuilding a report makes no new
 predictions and leaves the original order intact.
 
+For a panel with the same verified objective, window, prediction method and
+genome search, each entry shows its paired score alongside the panel range.
+It also compares the number of other genomic loci at each mismatch count
+where the entries differ. These are separate measures. A lower count in one
+group does not establish selectivity or safety. The numbers come from each
+entry's own cited records. The comparison is saved as `report_comparison`.
+When the source explicitly says that the repeat inventory was unavailable,
+the report cites that limitation separately from the genomic search.
+
 To run candidate generation, screening and reporting without the model-based
 shortlist review, add `--skip-shortlist`:
 

@@ -53,6 +53,7 @@ def recommendations_html(data):
                 '<span class="report-sub">' + esc(row['chemistry']['label']) + '</span></div>',
                 '<p>' + esc(item.get('why_chosen') if completed else row.get('provisional_order_note') or
                     'Provisional ASO selected using the saved analysis ranking and panel constraints.') + '</p>',
+                *(['<p>' + esc(item['report_comparison']) + '</p>'] if item.get('report_comparison') else []),
                 '<details><summary>' + ('Why this ASO belongs in the panel' if completed else 'Recorded evidence') + '</summary>',
                 '<p><strong>Panel role:</strong> ' + esc(item.get('panel_role') if completed else 'Awaiting recommendation review') + '</p>',
                 '<p><strong>Tradeoff:</strong> ' + esc(item.get('tradeoff') if completed else (row.get('guard') or {}).get('summary')) + '</p>',

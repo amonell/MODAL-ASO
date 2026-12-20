@@ -1,5 +1,5 @@
 """Attach reproducible checks to a delivered shortlist, independently of model prose."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 import math
 import re
 
@@ -95,7 +95,85 @@ def _screen(row, entry, root):
     return text, paths
 
 
-def _attach(item, row, group):
+def _missing_repeat_inventory(row, root):
+    """Distinguish search counts from the separate record of repeated placements."""
+    src = row.get("source_annotations") or {}
+    detail = src.get("repeat_inventory_evidence")
+    if (not isinstance(detail, dict) or detail.get("complete") is not False
+            or detail.get("status") != "unavailable" or src.get("repeat_inventory_status") != "unavailable"
+            or any(k in row and row[k] != src[k] for k in ("repeat_inventory_status", "repeat_inventory_evidence"))):
+        return []
+    return [root + "source_annotations/" + field for field in (
+        "repeat_inventory_status", "repeat_inventory_evidence/status", "repeat_inventory_evidence/complete")]
+
+
+def _comparable(row, root):
+    """Return one fully checked objective, simulation protocol and genomic search."""
+    pairs = row["exon_objective_evidence"]
+    if len(pairs) != 1 or len(pairs[0]["measurements"]) != 1:
+        return None
+    objective, = pairs
+    outcome, = objective["measurements"]
+    src = row.get("source_annotations") or {}
+    method = src.get("perturbation_model")
+    model = src.get("splice_eval_model")
+    if (not isinstance(model, str) or not model.strip() or len(model) > 100 or model.startswith("/")
+            or not isinstance(method, dict) or not all(isinstance(method.get(k), str) and method[k].strip()
+                                                       for k in ("first", "second"))
+            or type(method.get("context_len")) is not int or method["context_len"] < 1
+            or any(row.get(k, src[k]) != src[k] for k in ("splice_eval_model", "perturbation_model"))):
+        return None
+    screen = row["candidate_assessment"]["off_target"]
+    scope = {k: objective[k] for k in ("objective_id", "desired_effect", "reference_transcript_id",
+             "exon_index", "chrom", "strand", "acceptor_position", "donor_position")}
+    scope.update(model=model, method=method, job=row.get("job_id"), program=row.get("program_id"),
+                 window=outcome["window_bp"], budget=screen["mismatch_budget"], refs=screen["references_by_species"])
+    counts = tuple(int(v) for v in screen["counts_by_mismatch"][:scope["budget"] + 1])
+    paths = [root + "source_annotations/" + k for k in (
+        "splice_eval_model", "perturbation_model/first", "perturbation_model/second", "perturbation_model/context_len")]
+    return (digest(scope), scope["desired_effect"], outcome["prediction"]["directional_mean"], counts), paths
+
+
+def _extent(values, value, *, labels, render=str):
+    low, high, frequencies = values
+    if low == high:
+        return f"{render(value)} (same across the panel)"
+    if render(low) == render(high):
+        return f"{render(value)} (same at this precision)"
+    label = labels[0] if value == low else labels[1] if value == high else ""
+    # Avoid an apparent rank difference caused solely by rounding.
+    if label and any(v != value and render(v) == render(value) for v in frequencies):
+        label = ""
+    if label and frequencies[value] > 1:
+        label = "tied for " + label
+    qualifier = label + ", " if label else ""
+    return f"{render(value)} ({qualifier}panel range {render(low)} to {render(high)})"
+
+
+def _compare_panel(result, comparisons):
+    """Use every panel entry and every measured bin. Never infer missing values."""
+    if len(comparisons) < 2 or len({row[0] for row in comparisons.values()}) != 1:
+        return
+    def extent(values):
+        counts = Counter(values)
+        return min(counts), max(counts), counts
+
+    scores = extent(row[2] for row in comparisons.values())
+    ranges = [extent(values) for values in zip(*(row[3] for row in comparisons.values()), strict=True)]
+    for owner, (_, effect, score, counts) in comparisons.items():
+        position = _extent(scores, score, labels=("lowest", "highest"), render=_number)
+        labels = ("an exact match", "one mismatch", "two mismatches", "three mismatches")
+        bins = []
+        for label, measure, count in zip(labels, ranges, counts):
+            if measure[0] == measure[1]:
+                continue
+            quantity = _extent(measure, count, labels=("fewest", "most"))
+            bins.append(f"With {label}, the number of other genomic loci was {quantity}.")
+        text = " ".join([f"The paired score toward {effect} was {position}.", *bins])
+        result[owner] = {**result[owner], "report_comparison": text}
+
+
+def _attach(item, row, group, comparisons):
     """Use the selected context only. A second placement may have different measurements."""
     notes, sources, additional = [], [], []
     selected = candidate_context_key(row)
@@ -115,6 +193,7 @@ def _attach(item, row, group):
         entry = evidence_catalog([peer for _, peer in group])[item["candidate_id"]]
         entry["row_indices"] = [index for index, _ in group]
         root = f"/contexts/{context}/"
+        scoped = None
         if original.get("candidate_assessment") == row.get("candidate_assessment"):
             scoped = _screen(original, entry, root)
             if scoped:
@@ -125,6 +204,18 @@ def _attach(item, row, group):
                 notes.append(note)
                 sources.extend(paths)
                 reported += 1
+        if (reported == expected == 1 and scoped
+                and original.get("source_annotations") == row.get("source_annotations")
+                and all(original.get(k) == row.get(k) for k in ("job_id", "program_id"))):
+            comparison = _comparable(original, root)
+            if comparison:
+                values, paths = comparison
+                comparisons[item["candidate_id"]] = values
+                sources.extend(paths)
+        missing = _missing_repeat_inventory(original, root)
+        if missing and original.get("source_annotations") == row.get("source_annotations"):
+            notes.append("The repeat inventory was unavailable. The risk from repeated sequences remains unresolved.")
+            sources.extend(missing)
         additional = [citation(entry, p) for p in dict.fromkeys(sources) if p not in original_paths]
     if reported:
         notes.append("The score averages the two changes and reverses the sign for skipping. "
@@ -150,10 +241,13 @@ def report_recommendations(pool, selected, review):
         if key in wanted:
             groups[key].append((index, row))
     result = dict(reviewed)
+    comparisons = {}
     for row in selected:
         owner = molecule_id(row)
         item = reviewed.get(owner)
         if (item and item.get("candidate_id") == owner and item.get("evidence")
                 and item.get("evidence_paths") == [ref.get("path") for ref in item["evidence"]]):
-            result[owner] = _attach(item, row, groups[molecule_key(row)])
+            result[owner] = _attach(item, row, groups[molecule_key(row)], comparisons)
+    if len(comparisons) == len(selected):
+        _compare_panel(result, comparisons)
     return result
