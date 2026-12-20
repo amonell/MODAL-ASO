@@ -140,6 +140,8 @@ def render_shortlist_markdown(shortlist, pool_molecule_count, *, include_rationa
             introduction += [f"## {record['recommendation_order']}. {record['antisense_5to3']}", '',
                 item['why_chosen'], '', '**Tradeoff:** ' + item['tradeoff'], '',
                 '**Panel role:** ' + item['panel_role'], '']
+            if item.get('report_checks'):
+                introduction += ['**Recorded checks**', '', *('- ' + note for note in item['report_checks']), '']
     title = '# Provisional panel' if not reviewed else '# Exploratory panel' if limit else '# Recommended shortlist'
     scope = 'exploratory' if limit else 'recommended' if reviewed else 'provisional'
     lines = [title if include_rationale else '## Selection checks', '', *introduction,

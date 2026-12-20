@@ -367,6 +367,8 @@ def write_assessment_artifacts(pool, selected, goal, directory, *, review=None):
         "rows":pool}
     write_json(pool_path, payload)
     from .provisional_order import provisional_order
+    from .shortlist_report_sources import report_recommendations
+    recommendations = report_recommendations(pool, shortlisted, review)
     order_notes = provisional_order(pool, shortlisted, review.get("status"))
     records = []
     for rank, row in enumerate(shortlisted, 1):
@@ -389,7 +391,7 @@ def write_assessment_artifacts(pool, selected, goal, directory, *, review=None):
         if a.get("unavailable_evidence"):
             reasons.append("Unavailable evidence: " + ", ".join(a["unavailable_evidence"]) + ".")
         from .shortlist_evidence import molecule_id
-        recommendation = (review.get("recommendations") or {}).get(molecule_id(row)) or {}
+        recommendation = recommendations.get(molecule_id(row)) or {}
         order_note = order_notes.get(candidate_context_key(row))
         if order_note:
             reasons.insert(0, order_note["explanation"])

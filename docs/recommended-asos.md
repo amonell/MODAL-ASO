@@ -7,6 +7,31 @@ to inspect the saved evidence behind those statements.
 Adding the recommended panel keeps its order in the basket and downloads. PMO
 recommendations retain their physical chemistry even without supplier notation.
 
+### Reading the recorded checks
+
+Each reviewed recommendation can also show checks taken directly from the
+selected assessment row. These details appear in the shortlist and the browser
+even if the model did not mention them in its explanation.
+
+- A complete, single-reference genomic search shows the count in each measured
+  mismatch bin, the assembly, the excluded placement and whether the search
+  covered exon junctions. A zero describes only that search. Gene annotations
+  describe the exact matches. One locus can overlap several genes.
+- A paired exon score describes the two boundaries of one exon. Compare scores
+  for the same transcript, objective, method and window. The report gives the
+  two simulated changes in the inclusion proxy. It averages them for inclusion
+  and reverses the sign for skipping. A positive score favors the request.
+  Opposing signs remain visible. These predictions do not establish activity
+  in cells. A change at one splice site cannot replace a missing paired score.
+
+The original model review stays in `recommendation_review.json`. For each
+entry in `recommended_shortlist.json`, `recommendation_review.report_checks`
+holds the added text and `report_evidence_paths` lists its supporting fields.
+The corresponding evidence records identify the source rows in
+`candidate_assessments.json`. Ambiguous placements and incomplete measurements
+cannot supply a verified paired score. Rebuilding a report makes no new
+predictions and leaves the original order intact.
+
 To run candidate generation, screening and reporting without the model-based
 shortlist review, add `--skip-shortlist`:
 

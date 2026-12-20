@@ -57,6 +57,10 @@ def recommendations_html(data):
                 '<p><strong>Panel role:</strong> ' + esc(item.get('panel_role') if completed else 'Awaiting recommendation review') + '</p>',
                 '<p><strong>Tradeoff:</strong> ' + esc(item.get('tradeoff') if completed else (row.get('guard') or {}).get('summary')) + '</p>',
                 '<p class="report-sub">' + esc(row.get('location')) + '</p>'])
+            if item.get('report_checks'):
+                parts.append('<p><strong>Recorded checks</strong></p><ul>')
+                parts.extend('<li>' + esc(note) + '</li>' for note in item['report_checks'])
+                parts.append('</ul>')
             citations = (item.get('evidence') or []) + (item.get('comparison_evidence') or [])
             if citations:
                 parts.append('<details><summary>Evidence behind this choice</summary><dl>')
