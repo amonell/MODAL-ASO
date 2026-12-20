@@ -62,6 +62,10 @@ def recommendations_html(data):
                 parts.append('<p><strong>Recorded checks</strong></p><ul>')
                 parts.extend('<li>' + esc(note) + '</li>' for note in item['report_checks'])
                 parts.append('</ul>')
+            if item.get('rank_checks'):
+                parts.append('<p><strong>Values behind the rankings</strong></p><ul>')
+                parts.extend('<li>' + esc(note) + '</li>' for note in item['rank_checks'])
+                parts.append('</ul>')
             citations = (item.get('evidence') or []) + (item.get('comparison_evidence') or [])
             if citations:
                 parts.append('<details><summary>Evidence behind this choice</summary><dl>')

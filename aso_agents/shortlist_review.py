@@ -23,10 +23,10 @@ from .shortlist_workers import REVIEW_WORKERS as MAX_WORKERS, review_entries
 from .shortlist_paging import MAX_PACKET_CHARACTERS
 from .shortlist_timing import ReviewTiming, timed_component
 from .shortlist_reference_review import ReferenceConflict, check_empty_comparison, empty_selection, unresolved_review
-from .shortlist_comparisons import check_numeric_claim
+from .shortlist_comparisons import check_numeric_claim, cited_recommendation
 from . import shortlist_endings
 from .shortlist_citation_repair import INSTRUCTIONS as CITATION_INSTRUCTIONS, SourceCheck, apply_sources, focus_explanation
-from .shortlist_prose import UNCHANGED, prose_issue as _prose_issue, style_notes
+from .shortlist_prose import UNCHANGED, needs_panel_rank, needs_rank_check, prose_issue as _prose_issue, style_notes
 from .overview_sources import attach_overview_sources
 from .shortlist_facts import (apply_mismatch_findings, audit_reference_errors, count_edit_requirements,
     display_site_labels, focus_repair, has_fact_marker, screening_context, merge_repair, missing_count_handles,
@@ -35,7 +35,7 @@ from .shortlist_facts import (apply_mismatch_findings, audit_reference_errors, c
     mismatch_citation_findings, render_phrases, repair_scope, resolve_citations, sourced_audit_edit, verified_phrases)
 from .candidate_presentation import molecule_key
 from .splice_recommendations import finite_number
-from .shortlist_evidence import (citation, clean, compact_packet, compact_screening_rows, digest,
+from .shortlist_evidence import (clean, compact_packet, compact_screening_rows, digest,
     evidence_catalog, fact_value, indexed_packet, molecule_id, nested_packet, panel_binding_geometry, review_context,
     review_digests, screening_packet)
 
@@ -233,6 +233,9 @@ strongest or that the entry is biologically preferable. Name which ASO has each
 value. Explain the actual tradeoff if a different entry has a stronger prediction.
 Name the comparison group for a numerical superlative and cite the supporting
 measurements. Give the recorded values directly if the order is uncertain.
+Use the selected panel as the comparison group. Name a smaller group by
+its panel numbers. The alternatives in this draft can be a subset of the
+assessed library. Do not imply a rank across all screened entries.
 """ + _EXPLAIN_PANEL + """ Put individual ASO comparisons in
 their own entries. Name an expression-weighted off-target score as the recorded
 expression of matching RNAs, with its tissue and units when available. Describe
@@ -307,7 +310,9 @@ Extract EVERY lowest/highest or ordinal numerical comparison in candidate prose
 into quantitative_comparisons, including claims you consider correct. Record the
 field containing the claim, the cited metric path, ascending or descending order,
 and claimed_rank (1 for lowest/highest). Use the full selected panel as scope unless
-the sentence explicitly names a narrower group; list that scope's candidate IDs.
+the sentence explicitly names a different group. List that scope's candidate IDs.
+Flag a comparison extending beyond the supplied evidence. A rank within a
+subset cannot establish a rank among all evaluated or eligible entries.
 For claims about the magnitude or size of a signed change, use absolute_ascending
 or absolute_descending. A change nearest zero has the smallest magnitude; retain
 its recorded sign when describing the direction. numeric_comparisons includes
@@ -2260,6 +2265,21 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
                 if include_panel:
                     expected_fields.update({('panel', 'summary'), ('panel', 'size_reason')})
                 fields = audit['field_reviews']
+                quantified = {}
+                for c in audit['quantitative_comparisons']:
+                    quantified.setdefault((c['candidate_id'], c['field']), []).append(set(c['scope_ids']))
+                for item in fields:
+                    key, field = item['candidate_id'], item['field']
+                    if not item['supported'] or key not in review_ids or field not in ('why_chosen', 'tradeoff', 'panel_role'):
+                        continue
+                    text = recommendations[key][field]
+                    scopes = quantified.get((key, field), [])
+                    if needs_panel_rank(text) and set(panel_orders) not in scopes:
+                        errors.append(f'{key}/{field} compares the full selection. Check all selected IDs '
+                                      'in quantitative_comparisons or flag the unsupported scope.')
+                    elif not scopes and needs_rank_check(text):
+                        errors.append(f'{key}/{field} states a numerical rank. Supply its metric and scope in '
+                                      'quantitative_comparisons or flag the unsupported claim.')
                 if len(fields) != len(expected_fields) or {
                         (item['candidate_id'], item['field']) for item in fields} != expected_fields:
                     errors.append('Review every candidate field in your assignment exactly once. ' + (
@@ -2369,11 +2389,8 @@ def _explain(catalog, selected_ids, ranked_ids, context, selection, directory, c
                 continue
             if not audit['issues']:
                 for item in response['recommendations']:
-                    entry = catalog[item['candidate_id']]
-                    result[item['candidate_id']] = {**item,
-                        'evidence': [citation(entry, p) for p in item['evidence_paths']],
-                        'comparison_evidence': [citation(catalog[r['candidate_id']], r['path'])
-                                               for r in item['comparison_evidence']]}
+                    result[item['candidate_id']] = cited_recommendation(
+                        item, audit['quantitative_comparisons'], catalog, panel_orders)
                 summaries.append(response['summary'])
                 size_reasons.append(response['size_reason'])
                 checked_notes.append({'reviewed_ids': ids, 'summary': response['summary'],

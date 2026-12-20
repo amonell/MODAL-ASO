@@ -41,6 +41,22 @@ entry's own cited records. The comparison is saved as `report_comparison`.
 When the source explicitly says that the repeat inventory was unavailable,
 the report cites that limitation separately from the genomic search.
 
+### Checking a ranking
+
+Open **Values behind the rankings** in the report or the shortlist. For each
+numerical comparison the reviewer recorded against a source measurement, this
+section shows the group, the values and the direction of the ranking. ASO
+numbers identify members of the selected panel. Other row numbers refer to
+the zero-based `rows` array in `candidate_assessments.json`. A subset of the
+screen can appear in a comparison. A rank applies only to the entries named
+there. The first ASO on the list can have a lower score on one measure.
+
+The JSON shortlist retains each original value and its `source_pointer` in
+`evidence` or `comparison_evidence`. Follow those pointers to check the
+unrounded numbers. Tied values share a rank. Magnitude rankings use absolute
+values and display the original signs. The software checks comparisons of
+derived positions and panel order separately.
+
 To run candidate generation, screening and reporting without the model-based
 shortlist review, add `--skip-shortlist`:
 
