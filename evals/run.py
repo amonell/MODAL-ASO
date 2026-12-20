@@ -2,7 +2,7 @@
 
 import argparse
 from collections import Counter
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from datetime import datetime, timezone
 import fcntl
 import json
@@ -16,6 +16,8 @@ import sys
 from tempfile import TemporaryDirectory
 import threading
 import time
+
+import psutil
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
@@ -130,6 +132,42 @@ def latest_attempt(trial):
     return attempts[-1] if attempts else None
 
 
+def _stop_worker(process):
+    """Stop the whole trial, including analysis tools in separate sessions."""
+    if process.returncode is not None:
+        return
+
+    def signal_group(sig):
+        with suppress(ProcessLookupError):
+            os.killpg(process.pid, sig)
+
+    def stop_child(child):
+        with suppress(psutil.NoSuchProcess):
+            child.kill()
+
+    # Freeze parents before inspecting their children. Killing the root first
+    # would reparent tools outside the visible trial tree. Retain the process
+    # identities for PID reuse checks and unwind leaf-first even on errors.
+    try:
+        with ExitStack() as cleanup:
+            cleanup.callback(process.wait)
+            cleanup.callback(signal_group, signal.SIGKILL)
+            signal_group(signal.SIGSTOP)
+            pending = [psutil.Process(process.pid)]
+            while pending:
+                parent = pending.pop()
+                with suppress(psutil.NoSuchProcess):
+                    for child in parent.children():
+                        with suppress(psutil.NoSuchProcess):
+                            cleanup.callback(stop_child, child)
+                            child.suspend()
+                            pending.append(child)
+    except psutil.NoSuchProcess:
+        pass
+    except psutil.AccessDenied as exc:
+        raise RuntimeError("Could not stop all trial helpers. Check them before resuming.") from exc
+
+
 def run_process(command, directory, timeout):
     scratch = directory / "tmp"
     scratch.mkdir()
@@ -157,11 +195,7 @@ def run_process(command, directory, timeout):
         try:
             return process.wait(timeout=timeout), False
         except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            process.wait()
+            _stop_worker(process)
             if isinstance(exc, KeyboardInterrupt):
                 raise
             return process.returncode, True
@@ -247,6 +281,8 @@ def run_attempt(trial, case, repeat, data_dir, timeout, hashes, expected_checkou
         timeout,
     )
     receipt = {}
+    if expired and (directory / "result.json").exists():
+        receipt["result_on_timeout"] = True
     if code == 75 and (directory / "result.json").is_file():
         result = read_object(directory / "result.json")
         if result.get("status") == "interrupted":

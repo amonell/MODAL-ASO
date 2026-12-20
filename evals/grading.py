@@ -314,6 +314,13 @@ def grade_attempt(case, directory, hashes):
                 issues.append(f"Fixture changed: {name}")
         inputs_verified = not issues
         if inputs_verified and capture.get("timed_out") is True:
+            if capture.get("result_on_timeout") or (directory / "result.json").exists():
+                return {
+                    "status": "error",
+                    "issues": ["Trial reached its wall time after writing result.json. "
+                               "Inspect the saved answer and exit record before proceeding."],
+                    "evidence": evidence, "inputs_verified": True,
+                }
             return {
                 "status": "interrupted", "reason": "trial_timeout",
                 "issues": ["Trial reached its configured wall time"],
