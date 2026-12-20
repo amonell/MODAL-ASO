@@ -256,14 +256,14 @@ def bundle_fragments(records, limit=FRAGMENT_CHARACTERS):
     return [{'id': index, **record} for index, record in enumerate(result)]
 
 
-def _paired_slices(array, text, values, total, max_id):
+def _paired_slices(array, text, values, total, max_id, *, limit=FRAGMENT_CHARACTERS):
     """Fit both original ranges on the page without splitting a list element."""
     n = len(values)
     # Budget the largest possible indices, including the final record number.
     header = {'id': max_id, 'path': array, 'value': [], 'kind': 'array_slice',
               'start': n, 'stop': n, 'total': n,
               'comma_joined_text': {'path': text, 'start': total, 'stop': total, 'total': total}}
-    capacity = FRAGMENT_CHARACTERS - encoded_size(header)
+    capacity = limit - encoded_size(header)
     start = position = char_start = used = 0
     slices = []
 
@@ -285,10 +285,71 @@ def _paired_slices(array, text, values, total, max_id):
     return slices
 
 
+def _combined_source(array, text, facts):
+    """Identify only the explicit, same-context list combining mismatch bins."""
+    match = re.fullmatch(
+        r'(/contexts/[0-9]+/)source_annotations/Off_target_(genes|gene_ids)_by_mismatch/([0-9]+mm)',
+        array)
+    if not match:
+        return None
+    root, kind, label = match.groups()
+    if text != f'{root}source_annotations/Off_target_{label}_{kind}':
+        return None
+    path = f'{root}Off_target_{kind}'
+    return path if isinstance(facts.get(path), str) else None
+
+
+def _combined_slices(array, text, path, facts, max_id):
+    """Encode a shared suffix only if every item, delimiter and offset agrees.
+
+    A combined list may start with entries from other bins. An entry already
+    in the prefix is absent from the suffix. Explicitly mark such offsets in
+    each slice. Always keep the original bin array and its original order.
+    """
+    original = facts[path]
+    items = original.split(',')
+    values = facts[array]
+    if not all(items) or len(set(items)) != len(items) or len(set(values)) != len(values):
+        return []
+    # Find the longest suffix appearing in the same order in this bin.
+    cut = len(items)
+    for value in reversed(values):
+        if cut and items[cut - 1] == value:
+            cut -= 1
+    prefix = set(items[:cut])
+    if cut == len(items) or [x for x in values if x not in prefix] != items[cut:]:
+        return []
+    start = sum(len(s) + 1 for s in items[:cut])
+    result = []
+    if start:
+        # A large prefix might itself span several source pages.
+        head = evidence_fragments({path: original[:start]}, limit=FRAGMENT_CHARACTERS - 100)
+        for r in head:
+            result.append({**r, 'kind': 'string_slice', 'start': r.get('start', 0),
+                           'stop': r.get('stop', start), 'total': len(original)})
+    paired = _paired_slices(array, text, values, len(facts[text]), max_id,
+                            limit=FRAGMENT_CHARACTERS - 240)
+    for record in paired:
+        skip = [i for i, item in enumerate(record['value']) if item in prefix]
+        kept = [item for item in record['value'] if item not in prefix]
+        if kept:
+            stop = min(len(original), start + sum(len(item) + 1 for item in kept))
+            part = ','.join(kept) + (',' if stop < len(original) else '')
+            if original[start:stop] != part:
+                return []
+            record['combined_text'] = {'path': path, 'start': start, 'stop': stop,
+                                       'total': len(original), 'skip': skip}
+            start = stop
+        result.append(record)
+    if start != len(original) or any(encoded_size(dict(r, id=max_id)) > FRAGMENT_CHARACTERS for r in result):
+        return []
+    return result
+
+
 def review_fragments(facts):
     """Share a long array with its exact comma-separated copy in the same context.
 
-    Each shared record names both source paths. No normalization, sorting,
+    Each shared record names all source paths. No normalization, sorting,
     fuzzy matching or implicit equivalence across contexts is allowed.
     """
     records = bundle_fragments(evidence_fragments(facts))
@@ -318,6 +379,27 @@ def review_fragments(facts):
         if shared and len(shared) <= len(original) and encoded_size(shared) < encoded_size(original):
             replace[paths[0]] = shared
             replace[paths[1]] = []
+    # Test each bin against its combined string. Adopt at most one exact
+    # rendering per combined field and only when it reduces the total size.
+    choices = {}
+    for first, shared in replace.items():
+        if not shared:
+            continue
+        array = shared[0]['path']
+        text = shared[0]['comma_joined_text']['path']
+        path = _combined_source(array, text, facts)
+        if path not in slices or path in replace:
+            continue
+        proposal = _combined_slices(array, text, path, facts, len(records))
+        if not proposal:
+            continue
+        before = shared + slices[path]
+        saving = encoded_size(before) - encoded_size(proposal)
+        if len(proposal) <= len(before) and saving > choices.get(path, (0,))[0]:
+            choices[path] = saving, first, proposal
+    for path, (_, first, proposal) in choices.items():
+        replace[first] = proposal
+        replace[path] = []
     if not replace:
         return records
     result = []
@@ -334,10 +416,16 @@ def review_fragments(facts):
 def _record_guide(records):
     if not any('comma_joined_text' in r for r in records):
         return {}
-    return {'record_guide': 'For comma_joined_text, read the array slice and the same items at the '
+    guide = ('For comma_joined_text, read the array slice and the same items at the '
             'second source path as one record. The text slice joins the items with commas and includes '
             'a final comma when its stop is below its total. Its offsets count characters. '
-            'Check both paths. A partial list cannot establish absence.'}
+            'Check both paths. A partial list cannot establish absence.')
+    if any('combined_text' in r for r in records):
+        guide += (' For combined_text, check a third source path. Only for that text, skip the '
+                  'listed zero-based positions within this slice before joining with commas. '
+                  'Those items already appear earlier in the combined list. The same final '
+                  'comma and character offset rules apply.')
+    return {'record_guide': guide}
 
 
 def source_coordinate_guide(entry, records):
@@ -397,6 +485,24 @@ def projected_facts(records, original_facts):
                     or original_facts[record['path']][record['start']:record['stop']] != record['value']):
                 raise EvidencePagingError('joined_text_source_mismatch')
             by_path[text['path']].append({**text, 'kind': 'string_slice', 'value': value})
+        if 'combined_text' in record:
+            meta = record['combined_text']
+            path = _combined_source(record['path'], record.get('comma_joined_text', {}).get('path'),
+                                    original_facts)
+            skip = meta.get('skip') if isinstance(meta, dict) else None
+            size = len(record['value'])
+            if (not path or not isinstance(skip, list) or meta.get('path') != path
+                    or any(type(i) is not int or not 0 <= i < size for i in skip)
+                    or skip != sorted(set(skip)) or len(skip) >= size
+                    or any(type(meta.get(k)) is not int for k in ('start', 'stop', 'total'))
+                    or not 0 <= meta['start'] < meta['stop'] <= meta['total'] == len(original_facts[path])):
+                raise EvidencePagingError('combined_text_source_mismatch')
+            omit = set(skip)
+            value = ','.join(x for i, x in enumerate(record['value']) if i not in omit)
+            value += ',' if meta['stop'] < meta['total'] else ''
+            if original_facts[path][meta['start']:meta['stop']] != value:
+                raise EvidencePagingError('combined_text_source_mismatch')
+            by_path[path].append({**meta, 'kind': 'string_slice', 'value': value})
     for path, parts in by_path.items():
         whole = next((part for part in parts if 'kind' not in part), None)
         if whole is not None:

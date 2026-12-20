@@ -148,6 +148,14 @@ the table as the model will receive it before splitting a batch. For example,
 several records can share a set of column names. The saved review keeps the
 original field names and source paths for every record.
 
+The same off-target names or IDs can appear as a list for one mismatch
+count, a text copy of that list, and part of a combined list. When all
+three agree, a review page can show those entries once. It records the
+positions of entries that occurred earlier in the combined list. The
+program verifies the resulting text against each original field. It keeps
+different or ambiguous values separate. A partial list cannot establish
+that a name or ID is absent.
+
 A separate model pass checks each explanation against the evidence, including
 comparisons, biological interpretation, uncertainty and clarity. Candidate identity,
 review coverage, structured responses and cited source paths are checked in code.
