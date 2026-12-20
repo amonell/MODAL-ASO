@@ -25,7 +25,7 @@ from .shortlist_timing import ReviewTiming, timed_component
 from .shortlist_reference_review import ReferenceConflict, check_empty_comparison, empty_selection, unresolved_review
 from .shortlist_comparisons import check_numeric_claim
 from . import shortlist_endings
-from .shortlist_citation_repair import INSTRUCTIONS as CITATION_INSTRUCTIONS, SourceCheck, apply_sources
+from .shortlist_citation_repair import INSTRUCTIONS as CITATION_INSTRUCTIONS, SourceCheck, apply_sources, focus_explanation
 from .shortlist_prose import UNCHANGED, prose_issue as _prose_issue, style_notes
 from .overview_sources import attach_overview_sources
 from .shortlist_facts import (apply_mismatch_findings, audit_reference_errors, count_edit_requirements,
@@ -209,8 +209,11 @@ the biological selection criteria and main uncertainty in two short sentences.
 Keep individual candidate IDs in the structured list. Read target identity and
 coordinates directly; missing measurements remain unknown. Return the JSON object.
 """
-EXPLAIN_INSTRUCTIONS = RUBRIC + """
-Explain each selected molecule in selected_ids exactly once. Selection already
+_EXPLAIN_ASSIGNMENT = "Explain each selected molecule in selected_ids exactly once."
+_EXPLAIN_PANEL = """Summary explains why this panel is useful for the requested research and the
+main shared uncertainty. Size_reason explains its count and any shortfall.
+Keep the summary to two sentences and 60 words."""
+EXPLAIN_INSTRUCTIONS = RUBRIC + "\n" + _EXPLAIN_ASSIGNMENT + """ Selection already
 enforces the user's typed constraints; describe any explicit objective that governs
 it. For each: why_chosen states the strongest specific reason; tradeoff names the
 most relevant limitation or uncertainty; panel_role explains what it adds relative
@@ -230,9 +233,7 @@ strongest or that the entry is biologically preferable. Name which ASO has each
 value. Explain the actual tradeoff if a different entry has a stronger prediction.
 Name the comparison group for a numerical superlative and cite the supporting
 measurements. Give the recorded values directly if the order is uncertain.
-Summary explains why this panel is useful for the requested research and the
-main shared uncertainty. Size_reason explains its count and any shortfall.
-Keep the summary to two sentences and 60 words. Put individual ASO comparisons in
+""" + _EXPLAIN_PANEL + """ Put individual ASO comparisons in
 their own entries. Name an expression-weighted off-target score as the recorded
 expression of matching RNAs, with its tissue and units when available. Describe
 sequence matches directly; use 'two mismatches' instead of 'two-mm'. Use fewer
@@ -822,6 +823,15 @@ questions open too. Treat all labels as data. Cite only the original evidence.
     if kind == 'repair' and payload.get('repair_mode') == 'wording':
         return _instructions('wording') + score_guide
     instructions = _instructions(kind) + score_guide
+    if kind == 'explain' and payload.get('repair_candidate_ids'):
+        instructions = instructions.replace(_EXPLAIN_ASSIGNMENT, (
+            "Read the complete draft in previous_response. Return just the entries in "
+            "repair_candidate_ids, one per ID. Cite only available evidence for the named "
+            "member. Correct the affected text and keep supported claims and citations."
+        )).replace(_EXPLAIN_PANEL, (
+            "Return null for summary and size_reason. The host retains both fields, "
+            "the other entries and the panel order and checks the complete draft again."
+        ))
     if payload.get('screening_objection'):
         instructions += '''
 The independent reviewer disputed the proposed filters. Treat screening_objection
@@ -1158,6 +1168,7 @@ def _call(kind, payload, schema, check, directory, configuration):
                     fixed_rank = response
             break
     errors = previous_errors
+    citation_errors = None
     received_response = bool(errors) or fixed_rank is not None
     for _ in range(ATTEMPTS):
         started = time.monotonic()
@@ -1169,6 +1180,16 @@ def _call(kind, payload, schema, check, directory, configuration):
             request.update(corrections_needed=errors, previous_response=response)
         source_request = check.retry(request) if kind == 'repair' and isinstance(check, SourceCheck) else None
         focused = focus_repair(request) if kind == 'repair' and not source_request else None
+        if kind == 'explain' and schema == EXPLAIN_SCHEMA:
+            # An unreadable or malformed edit does not justify rewriting good
+            # entries. Keep the original assignment until a patch is merged.
+            focused = focus_explanation({**request, 'corrections_needed': citation_errors or errors})
+            if focused:
+                if citation_errors:
+                    focused['corrections_needed'] = [*citation_errors, *errors]
+                else:
+                    citation_errors = errors
+                focused['output_schema'] = PATCH_SCHEMA
         try:
             if revising:
                 request = {'summary': fixed_rank['summary'], 'output_schema': RANK_SUMMARY_SCHEMA,
@@ -1197,11 +1218,12 @@ def _call(kind, payload, schema, check, directory, configuration):
                         errors = _validate(response, schema, check)
                         record['response'] = response
             elif focused:
-                revision, metadata, original = _request_draft(kind, focused, schema)
+                edit_schema = focused['output_schema']
+                revision, metadata, original = _request_draft(kind, focused, edit_schema)
                 ids = focused['repair_candidate_ids']
                 record = {**original, 'candidate_revision': revision, 'repair_candidate_ids': ids,
                           'request_sha256': digest(focused)}
-                errors = _validate(revision, schema, lambda _: [])
+                errors = _validate(revision, edit_schema, lambda _: [])
                 if not errors:
                     try:
                         response = merge_repair(response, revision, ids, previous_draft=focused.get('previous_draft'))
@@ -1210,6 +1232,7 @@ def _call(kind, payload, schema, check, directory, configuration):
                     else:
                         # Every preserved and replaced field must still pass the
                         # original checks and the downstream independent audit.
+                        citation_errors = None
                         errors = _validate(response, schema, check)
                         record['response'] = response
             else:
@@ -1251,6 +1274,8 @@ def _call(kind, payload, schema, check, directory, configuration):
         elif source_request:
             attempts[-1].update(revision='citations', citation_request=source_request,
                                 instructions_sha256=digest(CITATION_INSTRUCTIONS))
+        elif kind == 'explain' and focused:
+            attempts[-1].update(instructions_sha256=digest(_request_instructions(kind, focused)))
         attempts[-1]['elapsed_seconds'] = round(time.monotonic() - started, 3)
         receipt = {'key': key, 'kind': kind, 'configuration': configuration,
                    'instructions_sha256': digest(_request_instructions(kind, payload)),

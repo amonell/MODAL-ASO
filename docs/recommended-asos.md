@@ -80,6 +80,13 @@ can repair the explanation directly. A finding that disputes the choice
 or leaves it uncertain still goes back for selection review. The revised
 explanation must pass the full audit, including the original source pages.
 
+If the first draft cites a measurement that is missing for one candidate,
+the writer sees the full panel but revises only entries that relied on the
+missing value. Selection, order, panel text and the other entries stay
+fixed. The software checks the merged draft against the original evidence
+before sending it for independent review. Other errors, including an
+unknown source or a discrepancy in panel membership, require a fresh draft.
+
 ## When automatic review pauses
 
 By default each automatic shortlist review can start up to 64 model requests
