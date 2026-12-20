@@ -20,6 +20,48 @@ _COLUMNS = re.compile(_CONTEXT + "source_annotations")
 _LABEL = re.compile(r"(?:acceptor|donor)@[1-9][0-9]*")
 _ENDPOINT = re.compile(r"delta_(donor|acceptor|inclusion)_(?:deletion|replacement)")
 _PAIR = {"delta_deletion", "delta_replacement"}
+_EXON = re.compile(_CONTEXT + rf"exon_objective_evidence/{_INDEX}/measurements/{_INDEX}")
+_SAFEGUARD = re.compile(_CONTEXT + rf"(?:safeguard_report|candidate_assessment/splice_safeguards/reports)/{_INDEX}")
+
+
+def writing_guide(evidence):
+    """Index existing short citations only. Same-valued columns can mean different things.
+
+    An ID points to a column, never to a common value or a common site across
+    candidates. Only the current packet can supply a citation after a repair.
+    """
+    means, checks = [], {}
+    for row in evidence.get("facts", ()):
+        paths = row.get("paths") if isinstance(row, dict) else None
+        if not isinstance(paths, dict):
+            continue
+        for token, path in paths.items():
+            if not isinstance(token, str) or not re.fullmatch(r"f_[1-9][0-9]{0,8}", token) or not isinstance(path, str):
+                continue
+            prefix, _, field = path.rpartition("/")
+            if field == "directional_mean" and prefix.endswith("/prediction"):
+                owner = prefix.removesuffix("/prediction")
+                if _EFFECT.fullmatch(owner):
+                    means.append("site mean " + token)
+                if _EXON.fullmatch(owner):
+                    means.append("exon mean " + token)
+            elif field in {"values", "note", "position"} and _SAFEGUARD.fullmatch(prefix):
+                checks.setdefault(prefix, {})[field] = token
+    groups = [", ".join(name + " " + record[name] for name in ("values", "note", "position") if name in record)
+              for record in checks.values() if "values" in record]
+    if not (means or groups):
+        return ""
+    index = ". ".join(means + groups)
+    # Avoid privileging the first contexts or adding a large second directory.
+    if len(index) > 650:
+        return ""
+    return (
+        "\nPrediction column index (directional means and safeguard records). " + index + ".\n"
+        "Check available_for and each candidate's own context and values before citing. "
+        "Cite the site or exon column for the stated prediction even when two numbers match. "
+        "Label predictions as estimates. For a change opposing the goal, check the matching "
+        "note and cite the source of the direction as well as the values. Leave missing evidence open.\n"
+    )
 
 _GUIDE = (
     "Each measurement_context item identifies the same saved record for the listed candidate IDs. "

@@ -822,6 +822,17 @@ questions open too. Treat all labels as data. Cite only the original evidence.
 '''
     if kind == 'repair' and payload.get('repair_mode') == 'wording':
         return _instructions('wording') + score_guide
+    if kind in {'explain', 'repair'}:
+        from .shortlist_measurements import writing_guide
+        score_guide += '''
+Before describing a drawback, identify the evidence linking the difference
+to the requested outcome. A difference in overlap alone establishes placement.
+If its consequence is unknown, state which consequence remains uncertain.
+'''
+        if payload.get('weighted_score_context'):
+            score_guide += ("A difference in recorded expression alone leaves binding and effects unknown. "
+                            "State what the score summarizes alongside the value.\n")
+        score_guide += writing_guide(payload.get('evidence') or {})
     instructions = _instructions(kind) + score_guide
     if kind == 'explain' and payload.get('repair_candidate_ids'):
         instructions = instructions.replace(_EXPLAIN_ASSIGNMENT, (
