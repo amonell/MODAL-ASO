@@ -84,10 +84,27 @@ def _junction_edges(tx, blocks):
 def binding_context(row, reference, context=None):
     """Compare declared blocks only, without scanning for other occurrences."""
     blocks = [(b["start1"], b["end1"]) for b in row["blocks"]]
+    n = sum(right - left + 1 for left, right in blocks)
     names = []
+    partial, other, none, outside = {}, [], [], []
     for name, tx in reference.catalog.items():
         if contiguous_on_transcript(tx, blocks):
             names.append(name)
+            continue
+        # Both lists contain disjoint one-based intervals. A split site
+        # excludes the gaps even if another transcript has an exon there.
+        covered = sum(max(0, min(b, right) - max(a, left) + 1)
+                      for a, b in blocks for left, right in tx.exons)
+        if covered == n:
+            other.append(name)
+        elif covered:
+            partial[name] = covered
+        else:
+            none.append(name)
+            start = min(tx.exons[0][0], tx.exons[-1][0])
+            stop = max(tx.exons[0][1], tx.exons[-1][1])
+            if all(b < start or a > stop for a, b in blocks):
+                outside.append(name)
     products = dict.fromkeys([row["transcript_id"], *(context or {}).get("products", {})])
     return {"rank": row["rank"], "transcript_id": row["transcript_id"],
             "junction_edges": {name: _junction_edges(reference.catalog[name], blocks) for name in products},
@@ -95,7 +112,35 @@ def binding_context(row, reference, context=None):
                                if (edges := intron_edges(reference.catalog[name], blocks))},
             "intron": intron_location(row, reference),
             "mature_transcripts_with_exact_blocks": names,
+            "exon_overlap": {"submitted_bases": n, "partial_bases": partial,
+                             "all_bases_other_structure": other, "no_exonic_bases": none,
+                             "outside_span": outside},
             "catalog_size": len(reference.catalog)}
+
+
+def exon_overlap_summary(coverage):
+    """Give the writer the counts, and details for the transcripts under review."""
+    record = coverage["exon_overlap"]
+    exact = set(coverage["mature_transcripts_with_exact_blocks"])
+    other = set(record["all_bases_other_structure"])
+    partial = record["partial_bases"]
+    outside = set(record["outside_span"])
+    n = record["submitted_bases"]
+    checked = {
+        name: {"exonic_bases": n if name in exact or name in other else partial.get(name, 0),
+               "exact": name in exact, "outside_span": name in outside}
+        for name in coverage["junction_edges"]}
+    return {"catalog_size": coverage["catalog_size"], "submitted_bases": n,
+            "exact": len(exact), "partial": len(partial), "other_structure": len(other),
+            "none": len(record["no_exonic_bases"]), "outside_span": len(outside),
+            "checked_transcripts": checked}
+
+
+def exon_overlap_text(coverage):
+    data = exon_overlap_summary(coverage)
+    return (f"Across {data['catalog_size']} annotated transcripts we found {data['exact']} with the "
+            f"exact blocks, {data['partial']} with partial exon overlap, {data['other_structure']} "
+            f"with all bases in another arrangement and {data['none']} with no exon overlap.")
 
 
 def junction_report(coverage):

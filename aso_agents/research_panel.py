@@ -7,7 +7,7 @@ from pathlib import Path
 from jsonschema import Draft7Validator
 
 from .artifact_io import atomic_text, file_sha256, write_json
-from .research_context import binding_context, intron_location, junction_report, product_report
+from .research_context import binding_context, exon_overlap_text, intron_location, junction_report, product_report
 from .research_evidence import (boundary_note, boundary_role_check, coverage_report, lead_junction_report,
                                 prediction_report, trace_intervals)
 
@@ -196,6 +196,7 @@ def publish(directory, draft, reference, proofs, *, context=None, observations=(
             for row, proof, item in zip(draft["entries"], proofs, coverage, strict=True)]
     for row, item, trace in zip(rows, coverage, predictions["ranked"], strict=True):
         row["boundary_check"] = boundary_note(boundary_role_check(item, trace["observations"]))
+        row["exon_overlap"] = exon_overlap_text(item)
     with atomic_text(table) as handle:
         writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
         writer.writeheader()
@@ -223,12 +224,13 @@ def publish(directory, draft, reference, proofs, *, context=None, observations=(
                 handle.write(f"**Boundary check.** {row['boundary_check']}\n\n")
         handle.write(product_report(context))
         handle.write("## Where the submitted blocks occur\n\n"
-                     "These counts refer to the exact genomic blocks in mature transcripts. "
-                     "An intronic interval can occur in precursor RNA even if the count is zero. "
-                     "The [accession lists](evidence.json) describe the supplied catalog only.\n\n")
-        for item in coverage:
-            names = item["mature_transcripts_with_exact_blocks"]
-            handle.write(f"* Rank {item['rank']} · {len(names)} of {item['catalog_size']} transcripts\n")
+                     "An exact match requires the same genomic blocks to form one continuous "
+                     "segment after splicing. Other transcripts can include some of those bases "
+                     "or arrange the same bases differently. Intronic sites may occur in precursor RNA. "
+                     "These counts describe the [supplied annotation](evidence.json). They cannot "
+                     "show which products a tissue expresses or how much RNA remains.\n\n")
+        for row in rows:
+            handle.write(f"* Rank {row['rank']} · {row['exon_overlap']}\n")
         handle.write("\n" + prediction_report(predictions))
         handle.write(lead_junction_report(coverage, predictions))
         handle.write(junction_report(coverage))

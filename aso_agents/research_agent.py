@@ -43,6 +43,12 @@ from the exon edge itself. Avoid restating numeric coordinates and offsets.
 Check each window's channel against the transcript annotation. A prediction
 for an acceptor at an annotated donor does not measure that donor. The same
 applies in reverse. Do not use a combined pair score to fill either gap.
+The report computes the number of transcripts with exact, partial or no
+exon overlap, including alternative arrangements of the submitted blocks.
+Leave those counts to the report. Explain the evidence for each named
+product separately. A block outside a transcript's span differs from an
+intronic block, which may occur in the precursor. Neither a catalog entry
+nor a prediction shows how much of that RNA the cells produce.
 
 Locate resources using the supplied guide, registered tools and environment.
 Never search the entire filesystem. Group related calculations into a few

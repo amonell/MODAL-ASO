@@ -221,6 +221,24 @@ could account for it. A number alone cannot identify its source. This check
 can miss paraphrases, ambiguous numbers and predictions made outside the
 registered tools. Read the original record before interpreting the claim.
 
+## Read the exon counts
+
+The report and the table's `exon_overlap` column divide the supplied
+transcripts into four groups. The groups count transcripts.
+
+* **Exact** means the submitted blocks form one continuous segment
+  after splicing, with the same genomic endpoints and junctions.
+* **Partial** means some of the submitted bases occur in exons.
+* **Another arrangement** means all submitted bases occur in exons
+  but the blocks do not form the same continuous segment.
+* **No exon overlap** includes intronic sites as well as sites outside the
+  transcript's span. The evidence file lists accessions outside the span
+  separately as a subset. It also gives the number of overlapping bases
+  for every partial match.
+
+These are coordinate checks within the catalog. They say nothing about
+RNA abundance, binding or whether the intervention spares other products.
+
 ## Check a splice prediction
 
 When a registered tool calls `evaluate_splice_shifts_on_tiles` in the same
