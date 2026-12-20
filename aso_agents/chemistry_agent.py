@@ -1,5 +1,4 @@
 from aso_agents.model_defaults import DEFAULT_SMALL_MODEL
-from typing import Dict, Any
 from agents import Agent
 from aso_chemistry import MIN_NATIVE_GAPMER_DNA_GAP_NT
 from .chemistry_mechanism import CHEMISTRY_MECHANISM_SCOPE

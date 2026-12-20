@@ -15,7 +15,7 @@ import sys
 from . import __version__
 from .model_defaults import DEFAULT_MODEL
 from .paths import (data_root, reference_root, cache_root, oligoai_root,
-                    resource_root, save_settings, splice_root)
+                    resource_root, save_settings)
 
 
 def _configure(args, *, persist=False):

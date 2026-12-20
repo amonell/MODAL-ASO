@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import os
 import re
 import tempfile
 from copy import deepcopy
@@ -116,30 +115,6 @@ def _safe_int(value: Any) -> Optional[int]:
         return int(float(str(value).strip()))
     except Exception:
         return None
-
-
-def _row_locus(row: Dict[str, Any]) -> Optional[Tuple[str, int, int]]:
-    chrom = row.get("Chrom") if row.get("Chrom") is not None else row.get("chrom")
-    start = row.get("Start") if row.get("Start") is not None else row.get("start")
-    end = row.get("End") if row.get("End") is not None else row.get("end")
-    start_i = _safe_int(start)
-    end_i = _safe_int(end)
-    if chrom is None or start_i is None or end_i is None:
-        return None
-    return str(chrom), start_i + 1, end_i
-
-
-def _same_locus(row_loc: Optional[Tuple[str, int, int]], hit: Dict[str, Any]) -> bool:
-    if not row_loc:
-        return False
-    row_chrom, row_start, row_end = row_loc
-    hit_start = _safe_int(hit.get("start"))
-    hit_end = _safe_int(hit.get("end"))
-    if hit_start is None or hit_end is None:
-        return False
-    if _norm_chrom(row_chrom) != _norm_chrom(hit.get("chrom")):
-        return False
-    return row_start == hit_start and row_end == hit_end
 
 
 def _strand_to_int(value: Any, default: int = 1) -> int:

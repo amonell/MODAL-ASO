@@ -1667,28 +1667,6 @@ def get_max_binding_sites(constraints: Dict[str, Any]) -> Optional[int]:
     return _word_to_int(value)
 
 
-def _count_list_field(value: Any) -> Optional[int]:
-    if value is None:
-        return None
-    if isinstance(value, list):
-        return len([v for v in value if str(v).strip()]) if value else 0
-    if isinstance(value, (int, float)):
-        try:
-            return int(round(float(value)))
-        except Exception:
-            return None
-    text = str(value).strip()
-    if not text:
-        return 0
-    if text in {"[]", "{}"}:
-        return 0
-    text = text.strip("[]")
-    if not text:
-        return 0
-    parts = [p.strip() for p in re.split(r"[;,]+", text) if p.strip()]
-    return len(parts)
-
-
 def get_binding_count_from_row(row: Dict[str, Any]) -> Optional[int]:
     """Return the binding count used for hard off-target constraints.
 

@@ -2234,13 +2234,6 @@ def _write_stage_log(state_dir: Path, filename: str, command: List[str], result:
     return str(path)
 
 
-def _extract_run_dir(text: str) -> Optional[str]:
-    matches = re.findall(r"GOAL_INTAKE_RUN_DIR:\s*(.+)", text)
-    if matches:
-        return matches[-1].strip()
-    return None
-
-
 def _core_artifact_paths(run_dir: str) -> Dict[str, str]:
     """Resolve the current layout without reading the analysis inputs."""
     run_path = Path(run_dir).expanduser()
@@ -5755,23 +5748,6 @@ def _tile_row_intervals(row: Dict[str, Any]) -> List[Tuple[str, int, int]]:
     return intervals
 
 
-def _region_index_with_aliases(rows: List[List[Any]]) -> Dict[str, List[Tuple[int, int]]]:
-    regions: Dict[str, List[Tuple[int, int]]] = {}
-    for row in _normalize_region_rows(rows):
-        chrom = str(row[0]) if row[0] is not None else ""
-        if not chrom:
-            continue
-        start0 = int(row[1])
-        end = int(row[2])
-        regions.setdefault(chrom, []).append((start0, end))
-        if chrom.startswith("chr"):
-            alt = chrom[3:]
-        else:
-            alt = f"chr{chrom}"
-        regions.setdefault(alt, []).append((start0, end))
-    return regions
-
-
 def _tile_row_dedupe_key(row: Dict[str, Any]) -> str:
     sequence = str(
         row.get("Sequence")
@@ -6011,18 +5987,6 @@ def _merge_tiles_json_outputs(
     output_obj.parent.mkdir(parents=True, exist_ok=True)
     write_tile_table(output_obj, merged_payload)
     return {"path": str(output_obj), "row_count": len(merged_rows)}
-
-
-def _file_sha256(path: str) -> str:
-    file_path = Path(str(path or "")).expanduser()
-    digest = hashlib.sha256()
-    with file_path.open("rb") as handle:
-        while True:
-            chunk = handle.read(1024 * 1024)
-            if not chunk:
-                break
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def _clone_splice_eval_result_for_job(job_eval: Dict[str, Any], job_output_dir: str) -> Dict[str, Any]:
@@ -6349,21 +6313,6 @@ def _design_results_cover_for_jobs(
         if not result_path or not Path(result_path).exists():
             return False
     return True
-
-
-def _collect_design_job_bundles(final_payload: Dict[str, Any], modality: str) -> List[Dict[str, Any]]:
-    jobs = _get_design_jobs(final_payload, modality)
-    results = final_payload.get(_design_results_key(modality))
-    results_by_job = results if isinstance(results, dict) else {}
-    bundles: List[Dict[str, Any]] = []
-    for job in jobs:
-        bundle = dict(job)
-        job_id = str(job.get("job_id") or "").strip()
-        job_result = results_by_job.get(job_id)
-        if isinstance(job_result, dict):
-            bundle["results"] = dict(job_result)
-        bundles.append(bundle)
-    return bundles
 
 
 def _truncate_report_text(value: Any, max_chars: int = 12000) -> Optional[str]:
@@ -8270,34 +8219,6 @@ def _routing_catalog_entries(structured_goal: Dict[str, Any]) -> List[Dict[str, 
     return merged
 
 
-def _parse_route_delta_labels(value: Any) -> List[str]:
-    if isinstance(value, list):
-        return [str(item).strip() for item in value if str(item).strip()]
-    if not isinstance(value, str):
-        return []
-    return [part.strip() for part in value.split(",") if part.strip()]
-
-
-def _parse_route_delta_floats(value: Any) -> List[Optional[float]]:
-    items: List[Any]
-    if isinstance(value, list):
-        items = value
-    elif isinstance(value, str):
-        items = [part.strip() for part in value.split(",")]
-    else:
-        return []
-    parsed: List[Optional[float]] = []
-    for item in items:
-        if item in (None, "", "NA", "nan", "NaN"):
-            parsed.append(None)
-            continue
-        try:
-            parsed.append(float(item))
-        except Exception:
-            parsed.append(None)
-    return parsed
-
-
 def _route_site_effect_value(del_val: Optional[float], rep_val: Optional[float]) -> Optional[float]:
     from .splice_prediction_records import numeric_prediction
     candidates = [float(value) for value in (del_val, rep_val) if numeric_prediction(value)]
@@ -9705,51 +9626,6 @@ def _omitted_objective_route_entries(
         {key: value for key, value in entry.items() if not str(key).startswith("_sort_")}
         for entry in rescued
     ]
-
-
-def _routing_entry_observed_strength(entry: Dict[str, Any]) -> float:
-    for key in ("observed_directional_max_delta", "observed_max_abs_delta"):
-        try:
-            value = float(entry.get(key) or 0.0)
-        except Exception:
-            value = 0.0
-        if value > 0:
-            return value
-    return 0.0
-
-
-def _strategy_priority_reorder_is_metric_consistent(
-    *,
-    current_entries: List[Dict[str, Any]],
-    proposed_entries: List[Dict[str, Any]],
-    runtime: Any,
-) -> bool:
-    current_index: Dict[str, int] = {}
-    for idx, entry in enumerate(current_entries):
-        label = str(_routing_candidate_label(entry, runtime) or "").strip().lower()
-        direction = str(_routing_candidate_direction(entry) or "").strip().lower()
-        if label and direction:
-            current_index[f"{label}|{direction}"] = idx
-
-    for proposed_idx, earlier_entry in enumerate(proposed_entries):
-        earlier_label = str(_routing_candidate_label(earlier_entry, runtime) or "").strip().lower()
-        earlier_direction = str(_routing_candidate_direction(earlier_entry) or "").strip().lower()
-        earlier_key = f"{earlier_label}|{earlier_direction}"
-        if earlier_key not in current_index:
-            continue
-        earlier_strength = _routing_entry_observed_strength(earlier_entry)
-        for later_entry in proposed_entries[proposed_idx + 1 :]:
-            later_label = str(_routing_candidate_label(later_entry, runtime) or "").strip().lower()
-            later_direction = str(_routing_candidate_direction(later_entry) or "").strip().lower()
-            later_key = f"{later_label}|{later_direction}"
-            if later_key not in current_index:
-                continue
-            if current_index[later_key] >= current_index[earlier_key]:
-                continue
-            later_strength = _routing_entry_observed_strength(later_entry)
-            if later_strength > max(earlier_strength * 1.25, earlier_strength + 0.05):
-                return False
-    return True
 
 
 def _rank_routing_entries_with_llm(
@@ -22329,10 +22205,6 @@ def _provided_aso_reference_metrics_markdown(payload: Dict[str, Any]) -> str:
     return "\n".join(["## Supplied-Molecule Reference Checks", *lines]).strip() if lines else ""
 
 
-def _request_envelope_task_types(request_envelope: Dict[str, Any]) -> Set[str]:
-    return _request_task_type_set(request_envelope.get("tasks"))
-
-
 def _task_context_from_request_envelope(
     request_envelope: Dict[str, Any],
     task: Dict[str, Any],
@@ -31352,14 +31224,6 @@ def _basic_html_document(title: str, body_markdown: str, *, run_dir=None) -> str
     return basic_document(title, body_markdown, run_dir)
 
 
-def _short_design_program_label(program_key: str) -> str:
-    if program_key == "splice_switching":
-        return "Splice-Switching Design"
-    if program_key == "gapmer_knockdown":
-        return "Gapmer Knockdown Design"
-    return "Design Run"
-
-
 def _iter_completed_design_payloads(response_payload: Dict[str, Any]) -> List[Dict[str, Any]]:
     payloads: List[Dict[str, Any]] = []
     seen: Set[Tuple[str, str]] = set()
@@ -32489,23 +32353,6 @@ def _design_program_key_from_structured_goal(
     return ""
 
 
-def _design_chemistry_summary(structured_goal: Optional[Dict[str, Any]]) -> str:
-    goal = structured_goal if isinstance(structured_goal, dict) else {}
-    chemistry = goal.get("chemistry") if isinstance(goal.get("chemistry"), dict) else {}
-    recommendation = chemistry.get("recommendation") if isinstance(chemistry.get("recommendation"), dict) else {}
-    chemistry_name = str(recommendation.get("CHEMISTRY") or "").strip()
-    platform = str(recommendation.get("platform") or "").strip()
-    length = recommendation.get("length")
-    parts: List[str] = []
-    if platform:
-        parts.append(platform)
-    if chemistry_name and chemistry_name.lower() not in {part.lower() for part in parts}:
-        parts.append(chemistry_name)
-    if isinstance(length, int) and length > 0:
-        parts.append(f"{length} nt")
-    return ", ".join(parts)
-
-
 def _child_design_task_completed(artifact_entry: Dict[str, Any]) -> bool:
     if not isinstance(artifact_entry, dict):
         return False
@@ -32685,28 +32532,6 @@ def _task_payloads_by_type(completed_tasks: List[Dict[str, Any]], task_type: str
     return payloads
 
 
-def _design_program_key_from_run_dir(run_dir: str) -> str:
-    run_dir_text = str(run_dir or "").strip()
-    if not run_dir_text:
-        return ""
-    context = _goal_payload_context(run_dir_text)
-    structured_goal = context.get("structured_goal") if isinstance(context.get("structured_goal"), dict) else {}
-    return _design_program_key_from_structured_goal(structured_goal)
-
-
-def _sequence_row_lookup(rows: Any) -> Dict[str, Dict[str, Any]]:
-    lookup: Dict[str, Dict[str, Any]] = {}
-    if not isinstance(rows, list):
-        return lookup
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        key = str(row.get("sequence") or row.get("comparison_sequence") or row.get("raw_sequence") or "").strip().upper()
-        if key and key not in lookup:
-            lookup[key] = row
-    return lookup
-
-
 def _build_deterministic_question_response(
     request_text: str,
     request_summary: str,
@@ -32741,103 +32566,6 @@ def _design_outputs_are_partial(design_payloads: List[Dict[str, Any]]) -> bool:
         if str(outcome.get("outcome_status") or "").strip() not in complete_statuses:
             return True
     return False
-
-
-def _comparison_payload_is_generated_set_overlap(payload: Dict[str, Any]) -> bool:
-    if not isinstance(payload, dict):
-        return False
-    mode = str(payload.get("comparison_mode") or "").strip().lower()
-    if mode not in {"generated_set_exact_sequence_overlap", "multi_set_exact_sequence_overlap"}:
-        return False
-    sets = payload.get("sets") if isinstance(payload.get("sets"), list) else []
-    if sets:
-        return all(str(item.get("source_type") or "").strip().lower() == "generated" for item in sets if isinstance(item, dict))
-    for key in ("set_a", "set_b"):
-        set_payload = payload.get(key) if isinstance(payload.get(key), dict) else {}
-        if set_payload and str(set_payload.get("source_type") or "").strip().lower() != "generated":
-            return False
-    return not bool(payload.get("provided_count"))
-
-
-def _comparison_payload_is_sequence_set_overlap(payload: Dict[str, Any]) -> bool:
-    if not isinstance(payload, dict):
-        return False
-    mode = str(payload.get("comparison_mode") or "").strip().lower()
-    if mode == "comparison_unavailable":
-        return True
-    if mode not in {"generated_set_exact_sequence_overlap", "multi_set_exact_sequence_overlap"}:
-        return False
-    if isinstance(payload.get("sets"), list) and payload.get("sets"):
-        return True
-    return isinstance(payload.get("set_a"), dict) and isinstance(payload.get("set_b"), dict)
-
-
-def _generated_set_comparison_overlap_count(payload: Dict[str, Any]) -> int:
-    if not isinstance(payload, dict):
-        return 0
-    mode = str(payload.get("comparison_mode") or "").strip().lower()
-    if mode == "generated_set_exact_sequence_overlap":
-        return int(payload.get("overlap_count") or payload.get("shared_count") or 0)
-    pairwise = payload.get("pairwise_overlaps") if isinstance(payload.get("pairwise_overlaps"), list) else []
-    total = 0
-    for item in pairwise:
-        if isinstance(item, dict):
-            total += int(item.get("shared_count") or 0)
-    return total
-
-
-def _generated_set_comparison_summary_lines(payload: Dict[str, Any]) -> List[str]:
-    label = str(payload.get("task_label") or payload.get("task_id") or "comparison task").strip()
-    prefix = f"- {label}: " if label else "- "
-    mode = str(payload.get("comparison_mode") or "").strip().lower()
-    if mode == "comparison_unavailable":
-        reason = str(payload.get("reason") or "fewer than two sequence-bearing ASO sets were available").strip()
-        loaded = payload.get("loaded_sources") if isinstance(payload.get("loaded_sources"), list) else []
-        unavailable = payload.get("unavailable_sources") if isinstance(payload.get("unavailable_sources"), list) else []
-        loaded_bits = [
-            f"{item.get('label') or item.get('set_id')} ({int(item.get('count') or 0)} sequence(s))"
-            for item in loaded
-            if isinstance(item, dict)
-        ]
-        unavailable_bits = [
-            f"{item.get('label') or item.get('source_task_id')}: {item.get('reason') or item.get('outcome_status') or 'unavailable'}"
-            for item in unavailable
-            if isinstance(item, dict)
-        ]
-        line = f"{prefix}comparison unavailable because {reason}."
-        if loaded_bits:
-            line += " Loaded: " + "; ".join(loaded_bits) + "."
-        if unavailable_bits:
-            line += " Unavailable: " + "; ".join(unavailable_bits) + "."
-        return [line]
-    if mode == "generated_set_exact_sequence_overlap":
-        set_a = payload.get("set_a") if isinstance(payload.get("set_a"), dict) else {}
-        set_b = payload.get("set_b") if isinstance(payload.get("set_b"), dict) else {}
-        set_a_label = str(set_a.get("label") or set_a.get("set_id") or "set A").strip()
-        set_b_label = str(set_b.get("label") or set_b.get("set_id") or "set B").strip()
-        set_a_count = int(set_a.get("count") or 0)
-        set_b_count = int(set_b.get("count") or 0)
-        overlap_count = int(payload.get("overlap_count") or 0)
-        set_a_specific_count = int(payload.get("set_a_specific_count") or 0)
-        set_b_specific_count = int(payload.get("set_b_specific_count") or 0)
-        return [
-            (
-                f"{prefix}compared `{set_a_label}` ({set_a_count} sequence(s)) vs "
-                f"`{set_b_label}` ({set_b_count} sequence(s)); exact shared sequences: "
-                f"**{overlap_count}**; set-specific counts: {set_a_specific_count} and {set_b_specific_count}."
-            )
-        ]
-    pairwise = payload.get("pairwise_overlaps") if isinstance(payload.get("pairwise_overlaps"), list) else []
-    lines = [f"{prefix}compared {int(payload.get('set_count') or 0)} ASO set(s)."]
-    for item in pairwise[:12]:
-        if not isinstance(item, dict):
-            continue
-        lines.append(
-            f"- {item.get('set_a_label') or item.get('set_a_id')} vs "
-            f"{item.get('set_b_label') or item.get('set_b_id')}: "
-            f"**{int(item.get('shared_count') or 0)}** exact shared sequence(s)."
-        )
-    return lines
 
 
 def _build_deterministic_composite_response(
@@ -33216,11 +32944,6 @@ def _task_graph_tasks(state: Dict[str, Any]) -> List[Dict[str, Any]]:
     task_graph = state.get("task_graph") if isinstance(state.get("task_graph"), dict) else {}
     tasks = task_graph.get("tasks") if isinstance(task_graph.get("tasks"), list) else []
     return [task for task in tasks if isinstance(task, dict)]
-
-
-def _has_task_type(state: Dict[str, Any], task_type: str) -> bool:
-    normalized = str(task_type or "").strip().lower()
-    return any(str(task.get("task_type") or "").strip().lower() == normalized for task in _task_graph_tasks(state))
 
 
 def _incomplete_task_ids(state: Dict[str, Any]) -> List[str]:
@@ -35141,14 +34864,6 @@ def _fetch_transcript_locus_sequence(
     descriptor["transcript_oriented_sequence"] = seq
     descriptor["transcript_oriented_length"] = len(seq)
     return descriptor
-
-
-def _span_distance(start: int, end: int, position: int) -> int:
-    if position < start:
-        return start - position
-    if position > end:
-        return position - end
-    return 0
 
 
 def _build_sequence_mapping_hits(
@@ -39074,19 +38789,6 @@ def _strand_from_clarification_text(text: str) -> str:
     return ""
 
 
-def _transcript_ids_from_text(text: str) -> List[str]:
-    seen: Set[str] = set()
-    ids: List[str] = []
-    for match in re.finditer(r"\b(?:ENS[A-Z]*T\d+(?:\.\d+)?|[NX][MR]_\d+(?:\.\d+)?)\b", str(text or ""), flags=re.IGNORECASE):
-        transcript_id = match.group(0).strip()
-        key = transcript_id.split(".", 1)[0].upper()
-        if key in seen:
-            continue
-        seen.add(key)
-        ids.append(transcript_id)
-    return ids
-
-
 def _first_splice_objective_from_context(context: Any) -> Dict[str, Any]:
     if not isinstance(context, dict):
         return {}
@@ -39794,27 +39496,6 @@ def _site_program_has_scope(program: Dict[str, Any]) -> bool:
     return False
 
 
-def _program_has_site_specific_region_scope(program: Dict[str, Any]) -> bool:
-    if not isinstance(program, dict):
-        return False
-    for key in ("region_rows", "explicit_splice_targets", "candidate_sites", "routing_candidate_sites", "window_summaries"):
-        value = program.get(key)
-        if isinstance(value, list) and value:
-            return True
-        if isinstance(value, dict) and value:
-            return True
-    constraints = program.get("region_constraints") if isinstance(program.get("region_constraints"), list) else []
-    for constraint in constraints:
-        if not isinstance(constraint, dict):
-            continue
-        source_type = str(constraint.get("source_type") or constraint.get("type") or "").strip().lower()
-        if source_type in {"splice_relative_window", "acceptor", "donor", "splice_site"}:
-            return True
-        if isinstance(constraint.get("splice_relative_window"), dict):
-            return True
-    return False
-
-
 def _splice_relative_program_spec(
     *,
     exon_label: int,
@@ -40078,44 +39759,6 @@ def _request_splice_relative_window_programs_from_text(
         seen.add(key)
         deduped.append(program)
     return deduped
-
-
-def _looks_like_exon_focus_region_constraint(entry: Any) -> bool:
-    if not isinstance(entry, dict):
-        return False
-    source_type = str(
-        entry.get("source_type")
-        or entry.get("constraint_type")
-        or entry.get("constraint_kind")
-        or entry.get("source")
-        or entry.get("type")
-        or entry.get("kind")
-        or ""
-    ).strip().lower().replace("-", "_").replace(" ", "_")
-    has_exon_label = any(entry.get(key) not in (None, "", [], {}) for key in ("exon_label", "target_exon", "exon_number"))
-    if source_type not in {"", "exon", "target_exon", "exon_region", "transcript_region"} and not has_exon_label:
-        return False
-    hard_region_fields = (
-        "intervals_bed0_half_open",
-        "bed_intervals",
-        "bed0_intervals",
-        "genomic_intervals",
-        "intervals",
-        "genomic_rows",
-        "cdna_rows",
-        "rows",
-        "bed_rows",
-        "splice_relative_window",
-        "rbp_binding",
-        "mirna_binding",
-        "miRNA_binding",
-        "motif_tiling",
-        "rbp",
-        "mirnas",
-        "miRNAs",
-        "motifs",
-    )
-    return not any(entry.get(key) not in (None, "", [], {}) for key in hard_region_fields)
 
 
 def _apply_request_splice_relative_window_programs(

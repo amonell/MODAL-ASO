@@ -1,5 +1,4 @@
 """Steric binding designs on mature RNA, using typed reference geometry."""
-from copy import deepcopy
 import json
 from pathlib import Path
 

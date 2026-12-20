@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import platform
-import shutil
 import subprocess
 
 from .asset_store import download, file_lock, asset_lock, atomic_json, sha256, attest, verify

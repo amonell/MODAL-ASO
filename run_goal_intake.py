@@ -919,24 +919,6 @@ def _normalize_prompt_items(raw_items: Any) -> List[str]:
     return []
 
 
-def _answer_looks_uncertain(answer: str) -> bool:
-    text = (answer or "").strip().lower()
-    if not text:
-        return False
-    uncertain_markers = (
-        "i don't know",
-        "i dont know",
-        "do not know",
-        "not sure",
-        "unsure",
-        "idk",
-        "no idea",
-        "see previous",
-        "same as above",
-    )
-    return any(marker in text for marker in uncertain_markers)
-
-
 def _agentic_progress_signature(state_path: Optional[str]) -> Optional[Tuple[Any, ...]]:
     from aso_agents.pipeline_tools import _agentic_progress_signature as _impl
 
@@ -1741,20 +1723,6 @@ def _structured_goal_requests_gapmer_knockdown(structured_goal: Optional[Dict[st
             normalized = value.strip().lower().replace("-", "_").replace(" ", "_")
             if normalized in {"gapmer", "rnaseh", "rnase_h", "rnase_h_gapmer"}:
                 return True
-    return False
-
-
-def _gapmer_goal_has_explicit_region_scope(structured_goal: Dict[str, Any]) -> bool:
-    if _normalize_target_region(structured_goal.get("target_region")):
-        return True
-    for key in ("explicit_splice_targets", "patient_variant", "region_constraints", "materialized_region_constraints"):
-        value = structured_goal.get(key)
-        if value not in (None, "", [], {}):
-            return True
-    for key in ("rbp_binding", "motif_tiling", "mirna_binding"):
-        value = structured_goal.get(key)
-        if isinstance(value, dict) and value:
-            return True
     return False
 
 
@@ -4881,33 +4849,6 @@ def _derive_tile_length_from_goal(goal: Optional[Dict[str, Any]], chemistry: Any
     return None
 
 
-def _chemistry_mentions_steric(value: Any) -> bool:
-    def _iter_strings(obj: Any) -> List[str]:
-        if isinstance(obj, str):
-            return [obj]
-        if isinstance(obj, dict):
-            strings: List[str] = []
-            for key in ("chemistry", "CHEMISTRY", "platform", "mode", "name"):
-                val = obj.get(key)
-                if isinstance(val, str):
-                    strings.append(val)
-            recommendation = obj.get("recommendation")
-            if isinstance(recommendation, dict):
-                strings.extend(_iter_strings(recommendation))
-            return strings
-        if isinstance(obj, list):
-            strings = []
-            for item in obj:
-                strings.extend(_iter_strings(item))
-            return strings
-        return []
-
-    for text in _iter_strings(value):
-        if "steric" in text.lower():
-            return True
-    return False
-
-
 def _extract_chemistry_label(value: Any) -> Optional[str]:
     from aso_chemistry import require_native_linkage_identity
     require_native_linkage_identity(value)
@@ -4999,14 +4940,6 @@ def _variant_in_chemistry_gap(chemistry: str, position_1based: int) -> bool:
     return bool(architecture and architecture.in_gap(position_1based))
 
 
-def _apply_modification(n: str, mod_type: str = "2MOEr", p: int = 0, linker: str = "") -> str:
-    if mod_type == "2MOEr":
-        return f"/i2MOEr{n}/{linker}" if p == 0 else f"/{p}2MOEr{n}/{linker}"
-    if mod_type == "iMe-dC":
-        return f"/iMe-d{n}/{linker}" if p == 0 else f"/{p}iMe-d{n}/{linker}"
-    raise ValueError(f"Modification type not recognized: {mod_type}")
-
-
 def _apply_idt_configuration(aso: str, chemistry: str) -> str:
     """Encode the supported fully phosphorothioate MOE/DNA architectures."""
     if not aso:
@@ -5024,22 +4957,6 @@ def _format_idt_and_synthesis(seq: str, chemistry: str) -> Tuple[str, str, Optio
         return idt, synthesis, None
     except Exception as exc:
         return "", synthesis, f"chemistry_failed:{chemistry}:{exc}"
-
-
-def _should_skip_gapmer_tiling(structured_goal: Optional[Dict[str, Any]]) -> Tuple[bool, Optional[str]]:
-    if not isinstance(structured_goal, dict):
-        return False, None
-    constraints = structured_goal.get("constraints")
-    if isinstance(constraints, dict):
-        if constraints.get("disallow_gapmers") is True:
-            return True, "constraints.disallow_gapmers=true"
-        if constraints.get("avoid_gapmers") is True:
-            return True, "constraints.avoid_gapmers=true"
-    if structured_goal.get("disallow_gapmers") is True:
-        return True, "disallow_gapmers=true"
-    if structured_goal.get("avoid_gapmers") is True:
-        return True, "avoid_gapmers=true"
-    return False, None
 
 
 def _coerce_non_negative_int(value: Any) -> Optional[int]:
@@ -5267,254 +5184,6 @@ def _ensure_homopolymer_constraint(structured_goal: Optional[Dict[str, Any]], us
     sources = homo_param.setdefault("sources", [])
     if "inferred_default" not in sources:
         sources.append("inferred_default")
-
-
-def _ensure_off_target_expression_defaults(structured_goal: Optional[Dict[str, Any]]) -> None:
-    if not isinstance(structured_goal, dict):
-        return
-    settings = structured_goal.get("off_target_expression")
-    if not isinstance(settings, dict):
-        settings = structured_goal.get("cellxgene")
-        if not isinstance(settings, dict):
-            settings = {}
-            structured_goal["off_target_expression"] = settings
-    if not any(key in settings for key in ("sample_mode", "sample_strategy", "cell_sample_mode")):
-        settings["sample_mode"] = "first"
-
-
-def _apply_patient_reference_from_variant(
-    structured_goal: Optional[Dict[str, Any]],
-    final_payload: Optional[Dict[str, Any]],
-    run_dir: str,
-) -> Optional[Dict[str, Any]]:
-    if not isinstance(structured_goal, dict):
-        return None
-    if structured_goal.get("patient_reference"):
-        return structured_goal.get("patient_reference")
-    patient_variant = structured_goal.get("patient_variant")
-    if not isinstance(patient_variant, dict):
-        return None
-
-    chrom_raw = patient_variant.get("chr") or patient_variant.get("chrom") or patient_variant.get("chromosome")
-    pos = _coerce_positive_int(patient_variant.get("pos"))
-    ref = patient_variant.get("ref")
-    alt = patient_variant.get("alt")
-
-    if not chrom_raw or pos is None or not ref or not alt:
-        if isinstance(patient_variant, dict) and patient_variant.get("target_is_reference"):
-            print("[info] Target allele matches reference; skipping patient reference generation.")
-        else:
-            print("[warn] patient_variant missing chr/pos/ref/alt; skipping patient reference generation.")
-        return None
-
-    species_key = normalize_species(structured_goal.get("species"))
-    structured_goal["species"] = species_key
-    species_cfg = get_species_config(species_key)
-    reference_path = Path(species_cfg.genome_fasta)
-    if not reference_path.exists():
-        print(f"[warn] Reference FASTA not found at {reference_path}; skipping patient reference generation.")
-        return None
-
-    chrom_short, chrom_pref = _normalize_chromosome_label(chrom_raw)
-    chrom_use = chrom_pref or chrom_short or str(chrom_raw)
-    try:
-        fasta = Fasta(str(reference_path), rebuild=False)
-        if chrom_pref and chrom_pref in fasta:
-            chrom_use = chrom_pref
-        elif chrom_short and chrom_short in fasta:
-            chrom_use = chrom_short
-    except Exception:
-        pass
-
-    patient_base_dir = canonical_run_path(run_dir, "patient_reference")
-    aggregated_vcf_path = patient_base_dir / "patient_variants.vcf"
-    aggregated_fasta_path = patient_base_dir / "patient_reference.fa"
-    patient_base_dir.mkdir(parents=True, exist_ok=True)
-
-    sample_name = str(structured_goal.get("gene_symbol") or "patient")
-    variant_list = [{
-        "chrom": str(chrom_use),
-        "pos": int(pos),
-        "ref": str(ref).upper(),
-        "alt": str(alt).upper(),
-    }]
-
-    _write_patient_vcf(variant_list, reference_path, aggregated_vcf_path, sample_name=sample_name)
-    _write_patient_reference(reference_path, variant_list, aggregated_fasta_path, sample_name=sample_name)
-
-    patient_reference = {
-        "vcf_path": str(aggregated_vcf_path),
-        "fasta_path": str(aggregated_fasta_path),
-        "variant_count": len(variant_list),
-        "matches_reference": False,
-    }
-    structured_goal["patient_reference"] = patient_reference
-    if isinstance(final_payload, dict):
-        final_payload["patient_reference"] = patient_reference
-    return patient_reference
-
-
-def _fetch_reference_base(reference_path: Path, chrom: str, pos: int) -> Optional[str]:
-    try:
-        fasta = Fasta(str(reference_path), rebuild=False)
-        seq = str(fasta[chrom][pos - 1 : pos])
-        return seq.upper() if seq else None
-    except Exception:
-        return None
-
-
-def _resolve_patient_variant_rsid(
-    structured_goal: Optional[Dict[str, Any]],
-    final_payload: Optional[Dict[str, Any]],
-) -> None:
-    if not isinstance(structured_goal, dict):
-        return
-    patient_variant = structured_goal.get("patient_variant")
-    if not isinstance(patient_variant, dict):
-        return
-
-    if patient_variant.get("chr") and patient_variant.get("pos") and patient_variant.get("ref") and patient_variant.get("alt"):
-        return
-
-    rsid = patient_variant.get("rsid")
-    if not rsid:
-        return
-    rsid = str(rsid).strip()
-    if not rsid:
-        return
-
-    species_key = normalize_species(structured_goal.get("species"))
-    structured_goal["species"] = species_key
-    species_cfg = get_species_config(species_key)
-    ensembl_species = species_cfg.ensembl_species
-
-    url = f"https://rest.ensembl.org/variation/{ensembl_species}/{rsid}"
-    try:
-        response = requests.get(
-            url,
-            headers={"Content-Type": "application/json", "Accept": "application/json"},
-            timeout=15,
-        )
-    except Exception as exc:
-        print(f"[warn] Failed to resolve {rsid}: {exc}")
-        return
-    if not response.ok:
-        print(f"[warn] Failed to resolve {rsid}: HTTP {response.status_code}")
-        return
-    try:
-        payload = response.json()
-    except Exception:
-        print(f"[warn] Failed to parse rsID response for {rsid}.")
-        return
-
-    mappings = payload.get("mappings") or []
-    if not mappings:
-        print(f"[warn] No mappings found for {rsid}.")
-        return
-
-    preferred_assembly = None
-    if species_key == "human":
-        preferred_assembly = "GRCh38"
-    elif species_key == "mouse":
-        preferred_assembly = "GRCm39"
-
-    mapping = None
-    if preferred_assembly:
-        for entry in mappings:
-            if entry.get("assembly_name") == preferred_assembly:
-                mapping = entry
-                break
-    if mapping is None:
-        mapping = mappings[0]
-
-    chrom_raw = mapping.get("seq_region_name")
-    start = _coerce_positive_int(mapping.get("start"))
-    allele_string = mapping.get("allele_string") or payload.get("allele_string")
-    if not chrom_raw or start is None or not allele_string:
-        print(f"[warn] rsID {rsid} missing mapping details; skipping VCF resolution.")
-        return
-
-    reference_path = Path(species_cfg.genome_fasta)
-    if not reference_path.exists():
-        print(f"[warn] Reference FASTA not found at {reference_path}; skipping rsID resolution.")
-        return
-
-    chrom_short, chrom_pref = _normalize_chromosome_label(chrom_raw)
-    chrom_use = chrom_pref or chrom_short or str(chrom_raw)
-    try:
-        fasta = Fasta(str(reference_path), rebuild=False)
-        if chrom_pref and chrom_pref in fasta:
-            chrom_use = chrom_pref
-        elif chrom_short and chrom_short in fasta:
-            chrom_use = chrom_short
-    except Exception:
-        pass
-
-    ref_base = _fetch_reference_base(reference_path, chrom_use, int(start))
-    alleles = [a.strip().upper() for a in re.split(r"[\\/|]", str(allele_string)) if a and a != "-"]
-    target_allele = patient_variant.get("target_allele")
-    constraints = structured_goal.get("constraints")
-    if not target_allele and isinstance(constraints, dict):
-        allele_specific = constraints.get("allele_specific")
-        if isinstance(allele_specific, dict):
-            target_allele = allele_specific.get("target_allele")
-        if not target_allele:
-            targets = constraints.get("allele_specific_targets")
-            if isinstance(targets, list) and targets:
-                for item in targets:
-                    if isinstance(item, dict) and item.get("target_allele"):
-                        target_allele = item.get("target_allele")
-                        break
-    target_allele = str(target_allele).strip().upper() if target_allele else None
-
-    alt = None
-    if target_allele:
-        if target_allele not in alleles:
-            print(
-                f"[warn] rsID {rsid} target allele {target_allele} not found in alleles {alleles}; skipping VCF."
-            )
-            return
-        if ref_base and target_allele != ref_base:
-            alt = target_allele
-        elif ref_base and target_allele == ref_base:
-            alt = None
-    if alt is None:
-        for allele in alleles:
-            if not ref_base or allele != ref_base:
-                alt = allele
-                break
-
-    if target_allele and ref_base and target_allele == ref_base:
-        patient_variant["chr"] = chrom_use
-        patient_variant["pos"] = int(start)
-        patient_variant["ref"] = ref_base
-        patient_variant["rsid"] = rsid
-        patient_variant["rsid_source"] = "ensembl_variation"
-        patient_variant["target_is_reference"] = True
-        if mapping.get("assembly_name"):
-            patient_variant["assembly"] = mapping.get("assembly_name")
-        structured_goal["patient_variant"] = patient_variant
-        if isinstance(final_payload, dict):
-            final_payload["patient_variant"] = patient_variant
-        print(f"[info] rsID {rsid} target allele matches reference; no VCF entry needed.")
-        return
-
-    if not ref_base or not alt or alt == ref_base:
-        print(f"[warn] rsID {rsid} resolution failed (ref={ref_base}, alt={alt}); skipping.")
-        return
-
-    patient_variant["chr"] = chrom_use
-    patient_variant["pos"] = int(start)
-    patient_variant["ref"] = ref_base
-    patient_variant["alt"] = alt
-    patient_variant["rsid"] = rsid
-    patient_variant["rsid_source"] = "ensembl_variation"
-    if mapping.get("assembly_name"):
-        patient_variant["assembly"] = mapping.get("assembly_name")
-
-    structured_goal["patient_variant"] = patient_variant
-    if isinstance(final_payload, dict):
-        final_payload["patient_variant"] = patient_variant
 
 
 def _ensembl_variant_json(url: str) -> Any:
@@ -6074,29 +5743,6 @@ def _resolve_patient_variant_context(
     return deepcopy(resolution)
 
 
-def _infer_num_mismatches(structured_goal: Dict[str, Any], user_request: str) -> Optional[int]:
-    try:
-        payload = json.dumps(
-            {"user_request": user_request, "structured_goal": structured_goal},
-            ensure_ascii=False,
-        )
-        result = asyncio.run(Runner.run(num_mismatch_agent, input=payload, max_steps=4))
-        output: Any = result.final_output
-        if isinstance(output, str):
-            try:
-                output = json.loads(output)
-            except Exception:
-                return None
-        if isinstance(output, dict):
-            value = output.get("num_mismatches")
-            mismatch_val = _coerce_non_negative_int(value)
-            if mismatch_val is not None:
-                return mismatch_val
-    except Exception as exc:
-        print(f"[warn] Failed to interpret mismatch constraint: {exc}")
-    return None
-
-
 def _confidence_requires_confirmation(confidence: Optional[str]) -> bool:
     if confidence is None:
         return True
@@ -6410,84 +6056,6 @@ def _make_run_dir(structured_goal: Optional[Dict[str, Any]]) -> str:
     run_dir = str(runs_root() / run_id)
     os.makedirs(run_dir, exist_ok=True)
     return run_dir
-
-
-def _format_goal_intake_summary(final_payload: Any) -> str:
-    if not isinstance(final_payload, dict):
-        return "GOAL INTAKE SUMMARY\n(no structured goal output)"
-    structured_goal = final_payload.get("structured_goal")
-    status = final_payload.get("status")
-    lines = ["GOAL INTAKE SUMMARY"]
-    if status:
-        lines.append(f"Status: {status}")
-    if not isinstance(structured_goal, dict):
-        lines.append("No structured goal output.")
-        return "\n".join(lines)
-
-    def _add(label: str, value: Any) -> None:
-        if value is None:
-            return
-        text = str(value).strip()
-        if not text:
-            return
-        lines.append(f"{label}: {text}")
-
-    _add("Gene", structured_goal.get("gene_symbol"))
-    _add("Gene ID", structured_goal.get("gene_id"))
-    _add("Species", structured_goal.get("species"))
-    _add("Intent", structured_goal.get("intent"))
-    _add("Isoform scope source", structured_goal.get("isoform_scope_source"))
-    _add("Target region", structured_goal.get("target_region"))
-    _add("Mechanism", structured_goal.get("mechanism"))
-    _add("Chemistry", structured_goal.get("chemistry"))
-
-    isoform_objectives = structured_goal.get("splice_isoform_objectives") or []
-    if isinstance(isoform_objectives, list) and isoform_objectives:
-        iso_lines = []
-        for obj in isoform_objectives:
-            if not isinstance(obj, dict):
-                continue
-            label = obj.get("isoform_label") or obj.get("label") or "isoform"
-            direction = obj.get("direction") or obj.get("goal") or obj.get("intent")
-            if direction:
-                iso_lines.append(f"{label} ({direction})")
-            else:
-                iso_lines.append(str(label))
-        if iso_lines:
-            lines.append("Isoform objectives: " + ", ".join(iso_lines))
-
-    design_programs = structured_goal.get("design_programs") or []
-    if isinstance(design_programs, list) and design_programs:
-        program_lines = []
-        for program in design_programs:
-            if not isinstance(program, dict):
-                continue
-            label = program.get("label") or program.get("program_id") or "program"
-            modality = program.get("modality")
-            objective = program.get("objective")
-            parts = [str(label)]
-            if modality:
-                parts.append(str(modality))
-            if objective:
-                parts.append(str(objective))
-            program_lines.append(" / ".join(parts))
-        if program_lines:
-            lines.append("Design programs: " + "; ".join(program_lines))
-
-    constraints = structured_goal.get("constraints")
-    if isinstance(constraints, dict) and constraints:
-        summary = []
-        for key in ("tile_len", "length", "length_nt", "gc_min", "gc_max"):
-            if key in constraints:
-                summary.append(f"{key}={constraints.get(key)}")
-        if summary:
-            lines.append("Constraints: " + ", ".join(summary))
-
-    assumptions = structured_goal.get("assumptions")
-    if assumptions:
-        lines.append(f"Assumptions: {assumptions}")
-
-    return "\n".join(lines)
 
 
 def _write_steric_bed(rows: List[List[Any]], run_dir: str) -> Optional[str]:
@@ -7207,10 +6775,6 @@ def _collect_ranked_asos(
     return []
 
 
-def _overlaps(start_a: int, end_a: int, start_b: int, end_b: int) -> bool:
-    return start_a <= end_b and end_a >= start_b
-
-
 def _build_bed_targets_from_rows(
     rows: Optional[List[List[Any]]],
     ranked_asos: List[Dict[str, Any]],
@@ -7669,11 +7233,6 @@ def _build_targets(
                               _map_cdna_range_to_genomic_segments, map_chrom)
 
     return sorted(targets.values(), key=_target_sort_key)
-
-
-def _serialize_report_json(payload: Dict[str, Any]) -> str:
-    raw = json.dumps(payload, ensure_ascii=True, indent=2)
-    return raw.replace("</", "<\\/")
 
 
 def _strip_request_preface(request_text: str) -> str:
@@ -12497,15 +12056,6 @@ def _ensure_default_splice_context(
     return result
 
 
-def _apply_request_preface(request_text: str) -> str:
-    text = (request_text or "").strip()
-    if not text:
-        return ASO_REQUEST_PREFACE
-    if text.startswith(ASO_REQUEST_PREFACE):
-        return text
-    return f"{ASO_REQUEST_PREFACE} {text}".strip()
-
-
 def _normalize_target_region(value: Optional[Any]) -> Optional[str]:
     if value is None:
         return None
@@ -13988,64 +13538,6 @@ def _generate_splice_strategy_analysis(
         "context_prompt": analysis_prompt,
         "agent_trace": agent_trace,
     }
-
-
-def _export_splice_strategy_context(run_dir: str, strategy_analysis: Dict[str, Any]) -> None:
-    """Persist splice strategy input artifacts alongside the run directory."""
-    if not isinstance(strategy_analysis, dict):
-        return
-
-    analysis_text = strategy_analysis.get("analysis")
-    if isinstance(analysis_text, str) and analysis_text.strip():
-        analysis_path = canonical_run_path(run_dir, "splice_strategy_analysis.md")
-        ensure_run_parent(analysis_path)
-        try:
-            with open(analysis_path, "w", encoding="utf-8") as handle:
-                handle.write(analysis_text.strip() + "\n")
-        except Exception as exc:
-            print(f"[warn] Failed to export splice strategy analysis: {exc}")
-        else:
-            strategy_analysis["analysis_path"] = str(analysis_path)
-
-    context_payload = strategy_analysis.get("context_payload")
-    if context_payload is not None:
-        payload_path = canonical_run_path(run_dir, "splice_strategy_input.json")
-        ensure_run_parent(payload_path)
-        try:
-            with open(payload_path, "w", encoding="utf-8") as handle:
-                json.dump(context_payload, handle, ensure_ascii=False, indent=2)
-        except Exception as exc:
-            print(f"[warn] Failed to export splice strategy input: {exc}")
-        else:
-            strategy_analysis["context_payload_path"] = str(payload_path)
-
-    context_prompt = strategy_analysis.get("context_prompt")
-    if isinstance(context_prompt, str) and context_prompt.strip():
-        prompt_path = canonical_run_path(run_dir, "splice_strategy_prompt.txt")
-        ensure_run_parent(prompt_path)
-        try:
-            with open(prompt_path, "w", encoding="utf-8") as handle:
-                handle.write(context_prompt.strip() + "\n")
-        except Exception as exc:
-            print(f"[warn] Failed to export splice strategy prompt: {exc}")
-        else:
-            strategy_analysis["context_prompt_path"] = str(prompt_path)
-
-    agent_trace = strategy_analysis.get("agent_trace")
-    if isinstance(agent_trace, list):
-        trace_path = canonical_run_path(run_dir, "splice_strategy_agent_trace.json")
-        ensure_run_parent(trace_path)
-        try:
-            with open(trace_path, "w", encoding="utf-8") as handle:
-                json.dump(agent_trace, handle, ensure_ascii=False, indent=2)
-        except Exception as exc:
-            print(f"[warn] Failed to export splice strategy agent trace: {exc}")
-        else:
-            strategy_analysis["agent_trace_path"] = str(trace_path)
-
-    strategy_analysis.pop("context_payload", None)
-    strategy_analysis.pop("context_prompt", None)
-    strategy_analysis.pop("agent_trace", None)
 
 
 def _extract_requested_binding_limit(structured_goal: Optional[Dict[str, Any]]) -> Optional[int]:
@@ -18110,24 +17602,6 @@ def _materialize_mirna_binding_rows(
     return genomic_rows, cdna_rows, summary
 
 
-def _populate_rbp_binding_sites(
-    structured_goal: Dict[str, Any],
-    run_dir: str,
-) -> Optional[Dict[str, Any]]:
-    if not isinstance(structured_goal, dict):
-        return None
-    if structured_goal.get("rbp_binding_result"):
-        return structured_goal.get("rbp_binding_result")
-    rbp_request = _extract_rbp_binding_request(structured_goal)
-    if not rbp_request:
-        return None
-    rows, summary = _materialize_rbp_binding_rows(rbp_request, structured_goal, run_dir)
-    if rows:
-        structured_goal["rbp_bed_rows"] = rows
-    structured_goal["rbp_binding_result"] = summary
-    return summary
-
-
 def _constraint_transcript_id_key(value: Any) -> str:
     text = str(value or "").strip().lower()
     if not text:
@@ -20092,42 +19566,6 @@ def _find_snapgene_isoform_label(
     return next(iter(labels)) if len(labels) == 1 else None
 
 
-def _snapgene_sequence_signature(annotation: Dict[str, Any]) -> Optional[str]:
-    if not isinstance(annotation, dict):
-        return None
-
-    sequence_hash = annotation.get("sequence_sha256")
-    if isinstance(sequence_hash, str) and sequence_hash:
-        seq_len = annotation.get("sequence_length")
-        if isinstance(seq_len, int) and seq_len > 0:
-            return f"{seq_len}:{sequence_hash}"
-        return sequence_hash
-
-    path = annotation.get("snapgene_path")
-    if isinstance(path, str) and path and _snapgene_file_to_seqrecord:
-        try:
-            sequence = str(_snapgene_file_to_seqrecord(str(path)).seq).upper()
-            digest = hashlib.sha256(sequence.encode("utf-8")).hexdigest()
-            return f"{len(sequence)}:{digest}"
-        except Exception:
-            pass
-
-    exons = annotation.get("exons")
-    if not isinstance(exons, list) or not exons:
-        return None
-    ordered = sorted(
-        (exon for exon in exons if isinstance(exon, dict)),
-        key=lambda item: int(item.get("order") or 0),
-    )
-    pieces: List[str] = []
-    for entry in ordered:
-        seq = entry.get("sequence")
-        if not isinstance(seq, str) or not seq:
-            return None
-        pieces.append(seq.upper())
-    return "".join(pieces)
-
-
 def _build_snapgene_transcript_entry(annotation: Dict[str, Any], isoform_label: str) -> Optional[Dict[str, Any]]:
     exons = annotation.get("exons") or []
     if not exons:
@@ -20731,25 +20169,6 @@ def _resolve_chrom_bins(
     return chrom_bins.get(alt)
 
 
-def _parse_off_target_list(value: Any) -> List[str]:
-    if not value:
-        return []
-    if isinstance(value, (list, tuple, set)):
-        tokens = value
-    else:
-        tokens = re.split(r"[;,]", str(value))
-    out: List[str] = []
-    seen: Set[str] = set()
-    for token in tokens:
-        text = str(token).strip()
-        if not text or text.lower() in {"none", "nan", "null"}:
-            continue
-        if text not in seen:
-            seen.add(text)
-            out.append(text)
-    return out
-
-
 def _fetch_genome_slice(
     genome: Fasta,
     chrom: str,
@@ -20771,33 +20190,6 @@ def _fetch_genome_slice(
         except Exception:
             continue
     return None
-
-
-def _fetch_exon_head_tail(
-    genome: Fasta,
-    chrom: str,
-    start0: int,
-    end0: int,
-    strand: str,
-    max_len: int,
-) -> Tuple[str, str]:
-    if end0 <= start0 or max_len <= 0:
-        return "", ""
-    exon_len = end0 - start0
-    fetch_len = min(max_len, exon_len)
-    if fetch_len <= 0:
-        return "", ""
-    reverse = str(strand) in {"-", "-1"}
-    if not reverse:
-        head = _fetch_genome_slice(genome, chrom, start0, start0 + fetch_len) or ""
-        tail = _fetch_genome_slice(genome, chrom, end0 - fetch_len, end0) or ""
-        return head, tail
-    # Reverse-strand: transcript orientation is reverse-complemented.
-    head_raw = _fetch_genome_slice(genome, chrom, end0 - fetch_len, end0) or ""
-    tail_raw = _fetch_genome_slice(genome, chrom, start0, start0 + fetch_len) or ""
-    head = str(Seq(head_raw).reverse_complement()) if head_raw else ""
-    tail = str(Seq(tail_raw).reverse_complement()) if tail_raw else ""
-    return head, tail
 
 
 def _collect_junction_off_targets(
@@ -21266,34 +20658,6 @@ def _annotate_gapmer_off_targets(
             "target_gene_excluded_from_off_target_counts": bool(target_gene_id),
         },
     }
-
-
-def _resolve_junction_gapmer_settings(structured_goal: Optional[Dict[str, Any]]) -> Dict[str, Any]:
-    """Normalize junction gapmer settings from structured_goal."""
-    if not isinstance(structured_goal, dict):
-        return {"enabled": False}
-    raw = structured_goal.get("junction_gapmers")
-    if not isinstance(raw, dict):
-        return {"enabled": False}
-    enabled = _coerce_bool(raw.get("enabled")) or False
-    if not enabled:
-        return {"enabled": False}
-    scope_raw = raw.get("scope") or raw.get("junction_scope")
-    scope = str(scope_raw).strip().lower() if scope_raw else ""
-    allowed = {"focused_exons", "splice_plan", "all_exons"}
-    if scope not in allowed:
-        scope = ""
-    span_min = _coerce_positive_int(raw.get("span_min_each_side")) or 1
-    if span_min < 1:
-        span_min = 1
-    if not scope:
-        if isinstance(structured_goal.get("exon_label"), int):
-            scope = "focused_exons"
-        elif isinstance(structured_goal.get("splice_site_plan"), list):
-            scope = "splice_plan"
-        else:
-            scope = "all_exons"
-    return {"enabled": True, "scope": scope, "span_min_each_side": span_min}
 
 
 def _select_design_program_isoform_label(
@@ -21957,51 +21321,6 @@ def _build_gapmer_program_region_rows(
         return full_transcript_rows, meta
 
     return [], meta
-
-
-def _collect_focus_exon_indices(structured_goal: Dict[str, Any]) -> Set[int]:
-    indices: Set[int] = set()
-    if isinstance(structured_goal.get("exon_label"), int):
-        indices.add(int(structured_goal["exon_label"]))
-    hints = structured_goal.get("site_direction_hints")
-    if isinstance(hints, list):
-        for entry in hints:
-            if not isinstance(entry, dict):
-                continue
-            exon_val = entry.get("exon_label")
-            if isinstance(exon_val, int):
-                indices.add(int(exon_val))
-    explicit_targets = structured_goal.get("explicit_splice_targets")
-    if isinstance(explicit_targets, list):
-        for entry in explicit_targets:
-            if not isinstance(entry, dict):
-                continue
-            exon_val = entry.get("exon_label")
-            if isinstance(exon_val, int):
-                indices.add(int(exon_val))
-    return indices
-
-
-def _collect_plan_exon_indices(structured_goal: Dict[str, Any], iso_label: Optional[str]) -> Set[int]:
-    indices: Set[int] = set()
-    plan_entries = structured_goal.get("splice_site_plan")
-    if not isinstance(plan_entries, list):
-        return indices
-    for entry in plan_entries:
-        if not isinstance(entry, dict):
-            continue
-        exon_idx_map = entry.get("exon_indices") or {}
-        exon_val = None
-        if isinstance(exon_idx_map, dict) and exon_idx_map:
-            if iso_label and iso_label in exon_idx_map:
-                exon_val = exon_idx_map.get(iso_label)
-            elif len(exon_idx_map) == 1:
-                exon_val = next(iter(exon_idx_map.values()))
-        if exon_val is None:
-            exon_val = entry.get("exon_index")
-        if isinstance(exon_val, int):
-            indices.add(int(exon_val))
-    return indices
 
 
 def _ensure_cdna_positions(exons_tx: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -23627,185 +22946,6 @@ def _ensure_tiles_json_rnafold_annotations(tiles_json_path: str) -> Dict[str, An
     }
 
 
-def _build_junction_gapmer_tiles(
-    structured_goal: Dict[str, Any],
-    isoform_transcripts: Dict[str, Dict[str, Any]],
-    iso_label_primary: Optional[str],
-    all_transcripts_full: Optional[Dict[str, Dict[str, Any]]],
-    run_dir: str,
-) -> Dict[str, Any]:
-    settings = _resolve_junction_gapmer_settings(structured_goal)
-    if not settings.get("enabled"):
-        return {"error": "junction_gapmers_not_enabled"}
-
-    if not isoform_transcripts:
-        return {"error": "isoform_transcripts_missing"}
-
-    iso_label = iso_label_primary
-    if not iso_label or iso_label not in isoform_transcripts:
-        iso_label = next(iter(isoform_transcripts.keys()), None)
-    if not iso_label or iso_label not in isoform_transcripts:
-        return {"error": "primary_isoform_missing"}
-
-    entry = isoform_transcripts.get(iso_label) or {}
-    exons_tx = entry.get("exons_tx") or []
-    if not exons_tx:
-        return {"error": "exons_tx_missing"}
-
-    exons_tx = _ensure_cdna_positions(exons_tx)
-    sorted_indices: List[int] = []
-    exon_map: Dict[int, Dict[str, Any]] = {}
-    for ex in exons_tx:
-        if not isinstance(ex, dict):
-            continue
-        idx_raw = ex.get("index")
-        try:
-            idx_val = int(idx_raw)
-        except Exception:
-            continue
-        sorted_indices.append(idx_val)
-        exon_map[idx_val] = ex
-    if not sorted_indices:
-        return {"error": "exon_indices_missing"}
-    sorted_indices = sorted(sorted_indices)
-
-    tile_len = _derive_tile_length_from_goal(structured_goal, structured_goal.get("chemistry")) or 20
-    span_min = _coerce_positive_int(settings.get("span_min_each_side")) or 1
-    if tile_len < span_min * 2:
-        return {"error": f"tile_len_too_short_for_span: {tile_len}"}
-    chemistry = _resolve_gapmer_chemistry(structured_goal, tile_len=tile_len)
-
-    species = structured_goal.get("species") or "human"
-    patient_fasta = _resolve_patient_reference_fasta(structured_goal)
-    cdna_map = _build_isoform_cdna_sequences({iso_label: entry}, species, reference_fasta=patient_fasta)
-    cdna_seq = cdna_map.get(iso_label)
-    if not cdna_seq:
-        return {"error": "cdna_sequence_missing"}
-    seq_len = len(cdna_seq)
-
-    # Transcriptome kmer index for binding counts
-    cdna_source = all_transcripts_full if isinstance(all_transcripts_full, dict) and all_transcripts_full else isoform_transcripts
-    cdna_map_all = _build_isoform_cdna_sequences(cdna_source, species, reference_fasta=patient_fasta)
-    kmer_index_by_len = _build_gapmer_kmer_index_by_len(cdna_map_all, [tile_len])
-    k_index = kmer_index_by_len.get(tile_len, {})
-
-    # Determine junction pairs
-    scope = settings.get("scope")
-    pairs: Set[Tuple[int, int]] = set()
-    if scope == "all_exons":
-        for left, right in zip(sorted_indices[:-1], sorted_indices[1:]):
-            pairs.add((left, right))
-    else:
-        if scope == "splice_plan":
-            target_exons = _collect_plan_exon_indices(structured_goal, iso_label)
-        else:
-            target_exons = _collect_focus_exon_indices(structured_goal)
-        if not target_exons:
-            for left, right in zip(sorted_indices[:-1], sorted_indices[1:]):
-                pairs.add((left, right))
-        else:
-            index_positions = {idx: pos for pos, idx in enumerate(sorted_indices)}
-            for idx in sorted(target_exons):
-                pos = index_positions.get(idx)
-                if pos is None:
-                    continue
-                if pos > 0:
-                    pairs.add((sorted_indices[pos - 1], sorted_indices[pos]))
-                if pos < len(sorted_indices) - 1:
-                    pairs.add((sorted_indices[pos], sorted_indices[pos + 1]))
-
-    if not pairs:
-        return {"error": "junction_pairs_missing"}
-
-    homopolymer_limits = _resolve_homopolymer_per_base_limits(structured_goal)
-    chrom_val = entry.get("transcript_id") or entry.get("id") or iso_label
-    strand_val = entry.get("strand")
-    strand_char = "+" if str(strand_val) not in {"-", "-1"} else "-"
-
-    rows: List[Dict[str, Any]] = []
-    tile_idx = 0
-    for left_idx, right_idx in sorted(pairs):
-        left_ex = exon_map.get(left_idx)
-        right_ex = exon_map.get(right_idx)
-        if not left_ex or not right_ex:
-            continue
-        boundary = left_ex.get("cdna_end")
-        if not isinstance(boundary, int):
-            continue
-        start_min = boundary - tile_len + span_min + 1
-        start_max = boundary - span_min + 1
-        if start_max < start_min:
-            continue
-        start_min = max(1, start_min)
-        start_max = min(start_max, seq_len - tile_len + 1)
-        if start_max < start_min:
-            continue
-        label_base = f"junction_exon{left_idx}_exon{right_idx}"
-        for start in range(start_min, start_max + 1):
-            end = start + tile_len - 1
-            if end > seq_len:
-                continue
-            seq = cdna_seq[start - 1 : end]
-            if len(seq) != tile_len:
-                continue
-            tile_idx += 1
-            gc_fraction = (seq.count("G") + seq.count("C")) / float(tile_len) if tile_len else 0.0
-            homo_ok = True
-            idt, synthesis, chem_warning = _format_idt_and_synthesis(seq, chemistry)
-            if homopolymer_limits:
-                homo_ok = sequence_passes_homopolymer_limits(synthesis, homopolymer_limits)
-            iso_labels = set()
-            if k_index:
-                iso_labels.update(k_index.get(seq, set()))
-                rc_seq = str(Seq(seq).reverse_complement())
-                iso_labels.update(k_index.get(rc_seq, set()))
-            times_mapped = len(iso_labels) if k_index else None
-            row = {
-                "id": f"tile_{tile_idx}",
-                "Name": f"{label_base}_cdna{start}-{end}",
-                "junction_label": label_base,
-                "exon_left": left_idx,
-                "exon_right": right_idx,
-                "Chrom": str(chrom_val),
-                "Start": int(start),
-                "End": int(end),
-                "Strand": strand_char,
-                "Sequence": seq,
-                "IDT": idt,
-                "Synthesis": synthesis,
-                "GC": round(gc_fraction, 4),
-                "No_homopolymer": bool(homo_ok),
-                "isoform_hit_count": times_mapped,
-                "Times_mapped": times_mapped,
-                "junction_pos": int(boundary),
-                "span_left": int(boundary - start + 1),
-                "span_right": int(end - boundary),
-                "source": "junction_gapmer",
-                "coordinate_system": "1based_inclusive",
-            }
-            if chem_warning:
-                row["chemistry_warning"] = chem_warning
-            rows.append(row)
-
-    if not rows:
-        return {"error": "junction_gapmer_tiles_empty"}
-    _annotate_tile_rows_with_rnafold(rows)
-
-    output_dir = str(canonical_run_path(run_dir, "junction_gapmer_tiling"))
-    notes = f"Junction-spanning gapmer tiles for {iso_label} ({len(pairs)} junctions)."
-    json_payload = _write_tiles_json_payload(rows, output_dir, "junction_gapmer_tiles", notes)
-    result = {
-        "json_path": json_payload.get("json_path"),
-        "output_dir": output_dir,
-        "tile_len": tile_len,
-        "junction_pairs": sorted(list(pairs)),
-        "junction_count": len(pairs),
-        "row_count": len(rows),
-        "mode": "junction_gapmer_cdna",
-    }
-    return result
-
-
 def _patient_variant_cdna_projection(
     structured_goal: Dict[str, Any],
     transcript_entry: Dict[str, Any],
@@ -24540,274 +23680,6 @@ def _collect_gapmer_region_rows(
     combined_cdna_rows = _dedupe_region_rows(mapped_cdna_rows)
     meta["cdna_rows"] = len(combined_cdna_rows)
     return combined_cdna_rows, meta
-
-
-def _postprocess_gapmer_tiles(
-    gapmer_results: Dict[str, Any],
-    structured_goal: Dict[str, Any],
-    parameter_constraints: Optional[Dict[str, Any]],
-    isoform_transcripts: Dict[str, Dict[str, Any]],
-    all_transcripts_full: Optional[Dict[str, Dict[str, Any]]],
-    iso_label_primary: Optional[str],
-    gapmer_region_rows: Optional[List[List[Any]]] = None,
-    gapmer_region_required: bool = False,
-) -> None:
-    json_path = gapmer_results.get("json_path")
-    if not json_path or not os.path.exists(json_path):
-        return
-
-    if gapmer_region_required and not gapmer_region_rows:
-        gapmer_results["error"] = "gapmer_region_mapping_empty"
-        _register_pipeline_alert(
-            structured_goal,
-            None,
-            "Gapmer region filters were requested but no cDNA overlaps were available for the primary transcript.",
-        )
-        return
-
-    if gapmer_region_rows:
-        regions = _build_region_index(gapmer_region_rows)
-        filtered_path = _filter_tiles_json_by_regions(
-            json_path,
-            regions,
-            "tiles_region_filtered.json",
-        )
-        if not filtered_path:
-            gapmer_results["error"] = "gapmer_region_intersection_empty"
-            _register_pipeline_alert(
-                structured_goal,
-                None,
-                "Gapmer region intersection returned zero tiles; check requested RBP/coordinate/SNP regions.",
-            )
-            return
-        gapmer_results["json_path_unfiltered"] = json_path
-        gapmer_results["json_path"] = filtered_path
-        gapmer_results["region_filtering"] = {
-            "regions": len(gapmer_region_rows),
-            "filtered_path": filtered_path,
-        }
-        json_path = filtered_path
-
-    base_json_path = gapmer_results.get("json_path_unfiltered") or json_path
-    if base_json_path and base_json_path != json_path:
-        raw_summary = _annotate_gapmer_genomic_coords(
-            base_json_path,
-            isoform_transcripts,
-            iso_label_primary,
-        )
-        if isinstance(raw_summary, dict):
-            gapmer_results["genomic_annotation_raw"] = raw_summary
-        raw_overlap_summary = _annotate_tiles_target_feature_overlaps(
-            base_json_path,
-            structured_goal,
-            output_space="genomic",
-        )
-        if isinstance(raw_overlap_summary, dict):
-            gapmer_results["target_feature_overlap_annotation_raw"] = raw_overlap_summary
-    genomic_summary = _annotate_gapmer_genomic_coords(
-        json_path,
-        isoform_transcripts,
-        iso_label_primary,
-    )
-    if isinstance(genomic_summary, dict):
-        gapmer_results["genomic_annotation"] = genomic_summary
-    overlap_summary = _annotate_tiles_target_feature_overlaps(
-        json_path,
-        structured_goal,
-        output_space="genomic",
-    )
-    if isinstance(overlap_summary, dict):
-        gapmer_results["target_feature_overlap_annotation"] = overlap_summary
-
-    conservation_summary = _annotate_gapmer_conservation(
-        json_path,
-        structured_goal,
-        isoform_transcripts,
-        iso_label_primary,
-    )
-    if isinstance(conservation_summary, dict):
-        gapmer_results["conservation_annotation"] = conservation_summary
-
-    cross_species_summary = _annotate_gapmer_cross_species_matches(
-        json_path,
-        structured_goal,
-    )
-    if isinstance(cross_species_summary, dict):
-        gapmer_results["cross_species_annotation"] = cross_species_summary
-
-    if base_json_path and base_json_path != json_path:
-        stripped_raw = _strip_cdna_location_columns(base_json_path)
-        if isinstance(stripped_raw, dict):
-            gapmer_results["cdna_columns_removed_raw"] = stripped_raw
-    stripped_filtered = _strip_cdna_location_columns(json_path)
-    if isinstance(stripped_filtered, dict):
-        gapmer_results["cdna_columns_removed"] = stripped_filtered
-
-    filter_summary = _apply_initial_tiling_filters(json_path, parameter_constraints)
-    if isinstance(filter_summary, dict):
-        gapmer_results["initial_filtering"] = filter_summary
-    initial_tiles_info = gapmer_results.get("initial_filtering", {}).get("passed") if isinstance(gapmer_results.get("initial_filtering"), dict) else None
-    initial_tiles_path = initial_tiles_info.get("path") if isinstance(initial_tiles_info, dict) else None
-    if not initial_tiles_path:
-        return
-
-    off_target_summary = _annotate_gapmer_off_targets(
-        initial_tiles_path,
-        structured_goal,
-        parameter_constraints,
-    )
-    if isinstance(off_target_summary, dict):
-        gapmer_results["off_target_mapping"] = off_target_summary
-
-    try:
-        expression_summary = annotate_off_target_expression(
-            initial_filter_json_path=initial_tiles_path,
-            structured_goal_json=json.dumps(structured_goal, ensure_ascii=False),
-        )
-    except ProviderInterruption:
-        raise
-    except Exception as exc:
-        expression_summary = {"error": f"off_target_expression_failed: {type(exc).__name__}"}
-    if isinstance(expression_summary, dict):
-        gapmer_results.setdefault("initial_filtering", {})["off_target_expression"] = expression_summary
-
-    lengths: List[int] = []
-    try:
-        with open(initial_tiles_path, "r", encoding="utf-8") as th:
-            tiles = json.load(th)
-        for row in tiles.get("rows") or []:
-            if isinstance(row, dict):
-                seq_val = str(row.get("Sequence") or row.get("sequence") or row.get("Seq") or "")
-                if seq_val:
-                    lengths.append(len(seq_val))
-    except Exception:
-        lengths = []
-    if not lengths:
-        lengths = [
-            _coerce_positive_int(gapmer_results.get("tile_len"))
-            or _coerce_positive_int(structured_goal.get("tile_len"))
-            or 20
-        ]
-
-    cdna_source = all_transcripts_full or isoform_transcripts or {}
-    patient_fasta = _resolve_patient_reference_fasta(structured_goal)
-    cdna_map = _build_isoform_cdna_sequences(
-        cdna_source,
-        structured_goal.get("species") or "human",
-        reference_fasta=patient_fasta,
-    )
-    kmer_index_by_len = _build_gapmer_kmer_index_by_len(cdna_map, lengths)
-    uniqueness_context = _resolve_gapmer_uniqueness_context(structured_goal, iso_label_primary)
-    target_label_for_uniqueness = uniqueness_context.get("target_label")
-    uniq_path = _annotate_gapmer_uniqueness(
-        initial_tiles_path,
-        kmer_index_by_len,
-        target_label_for_uniqueness,
-        total_isoforms=len(cdna_map),
-        beneficial_isoform_labels=uniqueness_context.get("beneficial_labels"),
-        pathogenic_isoform_labels=uniqueness_context.get("pathogenic_labels"),
-        transcript_catalog={label: cdna_source[label] for label in cdna_map if label in cdna_source},
-        resolved_transcripts=isoform_transcripts,
-        structured_goal=structured_goal,
-    )
-    if uniq_path:
-        gapmer_results["scored_tiles_path"] = uniq_path
-        csv_path = os.path.join(os.path.dirname(uniq_path), "gapmer_uniqueness_ranked.csv")
-        csv_out = _export_gapmer_uniqueness_csv(uniq_path, csv_path)
-        if csv_out:
-            gapmer_results["uniqueness_csv"] = csv_out
-            print(f"[info] Gapmer uniqueness CSV saved to {csv_out}")
-
-    if parameter_constraints and uniq_path:
-        filter_report = filter_tiles_json(uniq_path, parameter_constraints)
-        gapmer_results["constraint_filtering"] = filter_report
-        filtered_path = filter_report.get("output_path")
-        if filter_report.get("applied") and filtered_path and filtered_path != uniq_path:
-            gapmer_results["scored_tiles_path_unfiltered"] = uniq_path
-            gapmer_results["scored_tiles_path"] = filtered_path
-            print(
-                f"[info] Gapmer constraint filtering removed {filter_report.get('removed_count', 0)} rows "
-                f"(kept {filter_report.get('kept_count')}) -> {filtered_path}"
-            )
-
-
-def _build_region_index(rows: List[List[Any]]) -> Dict[str, List[Tuple[int, int]]]:
-    regions: Dict[str, List[Tuple[int, int]]] = {}
-    for row in rows:
-        if not row or len(row) < 3:
-            continue
-        chrom = str(row[0]) if row[0] is not None else ""
-        try:
-            start0 = int(row[1])
-            end = int(row[2])
-        except Exception:
-            continue
-        if not chrom:
-            continue
-        regions.setdefault(chrom, []).append((start0, end))
-        if chrom.startswith("chr"):
-            alt = chrom[3:]
-        else:
-            alt = f"chr{chrom}"
-        regions.setdefault(alt, []).append((start0, end))
-    return regions
-
-
-def _filter_tiles_json_by_regions(
-    tiles_json_path: str,
-    regions: Dict[str, List[Tuple[int, int]]],
-    output_name: str,
-) -> Optional[str]:
-    if not tiles_json_path or not os.path.exists(tiles_json_path):
-        return None
-    try:
-        with open(tiles_json_path, "r", encoding="utf-8") as handle:
-            tiles = json.load(handle)
-    except Exception:
-        return None
-
-    rows = tiles.get("rows") or []
-    if not isinstance(rows, list) or not rows:
-        return None
-
-    filtered: List[Dict[str, Any]] = []
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        chrom = row.get("Chrom") if row.get("Chrom") is not None else row.get("chrom")
-        if chrom is None:
-            continue
-        chrom = str(chrom)
-        start_raw = row.get("Start") if row.get("Start") is not None else row.get("start")
-        end_raw = row.get("End") if row.get("End") is not None else row.get("end")
-        try:
-            start_bp = int(start_raw)
-            end_bp = int(end_raw)
-        except Exception:
-            continue
-        if end_bp <= start_bp:
-            continue
-        start0 = max(0, start_bp - 1)
-        end0 = end_bp
-        intervals = regions.get(chrom) or []
-        matched = False
-        for reg_start, reg_end in intervals:
-            if start0 < reg_end and end0 > reg_start:
-                matched = True
-                break
-        if matched:
-            filtered.append(row)
-
-    if not filtered:
-        return None
-
-    tiles["rows"] = filtered
-    out_path = os.path.join(os.path.dirname(tiles_json_path), output_name)
-    try:
-        write_tile_table(out_path, tiles)
-    except Exception:
-        return None
-    return out_path
 
 
 def _annotate_gapmer_uniqueness(
