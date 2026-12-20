@@ -1,6 +1,15 @@
 #!/usr/bin/env python3
 """Lightweight CLI to run the goal intake agent and persist outputs under runs/."""
 
+from aso_agents.goal_values import (
+    normalize_design_program_site_kind as _normalize_design_program_site_kind,
+    normalize_design_program_site_context as _normalize_design_program_site_context,
+    has_splice_objective_signal as _has_splice_objective_signal,
+    normalize_isoform_transcript_confirmation_items as _normalize_isoform_transcript_confirmation_items,
+    register_pipeline_alert as _register_pipeline_alert,
+    parse_bool as _parse_bool,
+    parse_bool as _coerce_bool,
+)
 from aso_agents.model_defaults import DEFAULT_MODEL, DEFAULT_SMALL_MODEL
 from aso_agents.tile_table import write_tile_table
 
@@ -1256,39 +1265,41 @@ def _apply_nonstandard_splice_exon_coordinate_guard(intake_out: Dict[str, Any]) 
     }
 
 
+def _scope_requirement(constraints: List[Dict[str, Any]]) -> Tuple[Set[str], bool]:
+    requirements: Set[str] = set()
+    missing_requirement = False
+    for constraint in constraints:
+        if not isinstance(constraint, dict):
+            continue
+        overlap_requirement = _normalize_aso_overlap_requirement(
+            constraint.get("aso_overlap_requirement")
+        )
+        if not overlap_requirement:
+            missing_requirement = True
+            continue
+        requirements.add(overlap_requirement)
+    return requirements, missing_requirement
+
+
+def _apply_requirement(container: Dict[str, Any], overlap_requirement: str) -> None:
+    container["aso_overlap_requirement"] = overlap_requirement
+    if isinstance(container.get("rbp_binding"), dict):
+        container["rbp_binding"] = dict(container["rbp_binding"])
+        container["rbp_binding"]["aso_overlap_requirement"] = overlap_requirement
+    if isinstance(container.get("motif_tiling"), dict):
+        container["motif_tiling"] = dict(container["motif_tiling"])
+        container["motif_tiling"]["aso_overlap_requirement"] = overlap_requirement
+    if isinstance(container.get("mirna_binding"), dict):
+        container["mirna_binding"] = dict(container["mirna_binding"])
+        container["mirna_binding"]["aso_overlap_requirement"] = overlap_requirement
+
+
 def _apply_region_overlap_requirement_guard(intake_out: Dict[str, Any]) -> Dict[str, Any]:
     if intake_out.get("status") != "ready":
         return intake_out
     structured_goal = intake_out.get("structured_goal") if isinstance(intake_out, dict) else None
     if not isinstance(structured_goal, dict):
         return intake_out
-
-    def _scope_requirement(constraints: List[Dict[str, Any]]) -> Tuple[Set[str], bool]:
-        requirements: Set[str] = set()
-        missing_requirement = False
-        for constraint in constraints:
-            if not isinstance(constraint, dict):
-                continue
-            overlap_requirement = _normalize_aso_overlap_requirement(
-                constraint.get("aso_overlap_requirement")
-            )
-            if not overlap_requirement:
-                missing_requirement = True
-                continue
-            requirements.add(overlap_requirement)
-        return requirements, missing_requirement
-
-    def _apply_requirement(container: Dict[str, Any], overlap_requirement: str) -> None:
-        container["aso_overlap_requirement"] = overlap_requirement
-        if isinstance(container.get("rbp_binding"), dict):
-            container["rbp_binding"] = dict(container["rbp_binding"])
-            container["rbp_binding"]["aso_overlap_requirement"] = overlap_requirement
-        if isinstance(container.get("motif_tiling"), dict):
-            container["motif_tiling"] = dict(container["motif_tiling"])
-            container["motif_tiling"]["aso_overlap_requirement"] = overlap_requirement
-        if isinstance(container.get("mirna_binding"), dict):
-            container["mirna_binding"] = dict(container["mirna_binding"])
-            container["mirna_binding"]["aso_overlap_requirement"] = overlap_requirement
 
     _normalize_region_constraints_in_goal(structured_goal)
     scope_items: List[Tuple[Dict[str, Any], List[Dict[str, Any]]]] = [
@@ -1373,33 +1384,6 @@ def _enforce_region_constraint_overlap_requirement(
 ) -> None:
     if not isinstance(structured_goal, dict):
         return
-    def _scope_requirement(constraints: List[Dict[str, Any]]) -> Tuple[Set[str], bool]:
-        requirements: Set[str] = set()
-        missing_requirement = False
-        for constraint in constraints:
-            if not isinstance(constraint, dict):
-                continue
-            overlap_requirement = _normalize_aso_overlap_requirement(
-                constraint.get("aso_overlap_requirement")
-            )
-            if not overlap_requirement:
-                missing_requirement = True
-                continue
-            requirements.add(overlap_requirement)
-        return requirements, missing_requirement
-
-    def _apply_requirement(container: Dict[str, Any], overlap_requirement: str) -> None:
-        container["aso_overlap_requirement"] = overlap_requirement
-        if isinstance(container.get("rbp_binding"), dict):
-            container["rbp_binding"] = dict(container["rbp_binding"])
-            container["rbp_binding"]["aso_overlap_requirement"] = overlap_requirement
-        if isinstance(container.get("motif_tiling"), dict):
-            container["motif_tiling"] = dict(container["motif_tiling"])
-            container["motif_tiling"]["aso_overlap_requirement"] = overlap_requirement
-        if isinstance(container.get("mirna_binding"), dict):
-            container["mirna_binding"] = dict(container["mirna_binding"])
-            container["mirna_binding"]["aso_overlap_requirement"] = overlap_requirement
-
     _apply_region_overlap_hints_from_request_text(structured_goal, request_text)
     _normalize_region_constraints_in_goal(structured_goal)
     scope_items: List[Tuple[Dict[str, Any], List[Dict[str, Any]]]] = [
@@ -2013,68 +1997,6 @@ def _design_program_text(program: Any) -> str:
         program.get("site_context"),
     ]
     return " ".join(str(part).strip() for part in parts if str(part or "").strip()).lower()
-
-
-def _normalize_design_program_site_kind(value: Any) -> str:
-    if value is None:
-        return ""
-    text = str(value).strip().lower().replace("-", "_").replace(" ", "_")
-    aliases = {
-        "3ss": "acceptor",
-        "acceptor_site": "acceptor",
-        "splice_acceptor": "acceptor",
-        "5ss": "donor",
-        "donor_site": "donor",
-        "splice_donor": "donor",
-        "splice_site": "both",
-        "junction": "both",
-        "both_sites": "both",
-    }
-    normalized = aliases.get(text, text)
-    return normalized if normalized in {"acceptor", "donor", "both"} else ""
-
-
-def _normalize_design_program_site_context(value: Any) -> str:
-    if value is None:
-        return ""
-    text = str(value).strip().lower().replace("-", "_").replace(" ", "_")
-    aliases = {
-        "site": "site_window",
-        "window": "site_window",
-        "splice_site": "site_window",
-        "splice_window": "site_window",
-        "junction_window": "site_window",
-        "upstream_intronic": "upstream_intron",
-        "intronic_upstream": "upstream_intron",
-        "upstream_intron_window": "upstream_intron",
-        "downstream_intronic": "downstream_intron",
-        "intronic_downstream": "downstream_intron",
-        "downstream_intron_window": "downstream_intron",
-        "exonic": "exon_body",
-        "exonic_side": "exon_body",
-        "exon": "exon_body",
-        "exon_window": "exon_body",
-    }
-    normalized = aliases.get(text, text)
-    return normalized if normalized in {"site_window", "upstream_intron", "downstream_intron", "exon_body"} else ""
-
-
-def _has_splice_objective_signal(payload: Any) -> bool:
-    if not isinstance(payload, dict):
-        return False
-    splice_objective = payload.get("splice_objective")
-    if isinstance(splice_objective, dict) and any(value not in (None, "", [], {}) for value in splice_objective.values()):
-        return True
-    for key in (
-        "splice_isoform_objectives",
-        "splice_site_plan",
-        "site_direction_hints",
-        "explicit_splice_targets",
-    ):
-        value = payload.get(key)
-        if isinstance(value, list) and value:
-            return True
-    return False
 
 
 def _design_program_requires_splice_eval(program: Any) -> bool:
@@ -6231,19 +6153,6 @@ def _safe_float(value: Any) -> Optional[float]:
         return None
 
 
-def _parse_bool(value: Any) -> Optional[bool]:
-    if isinstance(value, bool):
-        return value
-    if value is None:
-        return None
-    text = str(value).strip().lower()
-    if text in {"true", "1", "yes", "y"}:
-        return True
-    if text in {"false", "0", "no", "n"}:
-        return False
-    return None
-
-
 def _normalize_strand(value: Any) -> Optional[str]:
     if value in {"+", "-"}:
         return value
@@ -6366,38 +6275,11 @@ def _route_goal_primary_labels(goal: Dict[str, Any]) -> List[str]:
 
 
 def _compact_route_goal_for_html(goal: Any) -> Optional[Dict[str, Any]]:
-    from aso_agents.route_attribution import DECISION_FIELDS, decision_label
-    from aso_agents.route_measurements import measured_fields
+    from aso_agents.route_attribution import decision_label
+    from aso_agents.route_measurements import route_report_fields
     if not isinstance(goal, dict):
         return None
-    compact: Dict[str, Any] = {}
-    for key in (
-        "rank",
-        "goal_label",
-        "primary_effect",
-        "rationale",
-        "ranking_confidence",
-        "ranking_model",
-        *DECISION_FIELDS,
-        "routing_selection_source",
-        "count",
-        "threshold_used",
-        "output_path",
-        "csv_path",
-        "excel_path",
-        "job_id",
-        "job_label",
-        "notes",
-        "selection_mode",
-        "threshold_pass_count",
-        "fallback_selection_used",
-        "fallback_positive_count",
-        "warning",
-    ):
-        value = goal.get(key)
-        if value not in (None, "", [], {}):
-            compact[key] = value
-    compact.update(measured_fields(goal))
+    compact = route_report_fields(goal, include_details=False)
     if decision_label(goal):
         compact["decision_label"] = decision_label(goal)
     primary_labels = _route_goal_primary_labels(goal)
@@ -12135,21 +12017,6 @@ def _coerce_nonnegative_int(value: Any) -> Optional[int]:
     return number if number >= 0 else None
 
 
-def _coerce_bool(value: Any) -> Optional[bool]:
-    if isinstance(value, bool):
-        return value
-    if value is None:
-        return None
-    text = str(value).strip().lower()
-    if not text:
-        return None
-    if text in {"true", "yes", "y", "1"}:
-        return True
-    if text in {"false", "no", "n", "0"}:
-        return False
-    return None
-
-
 def _summarize_steric_program_modes(structured_goal: Dict[str, Any]) -> Dict[str, bool]:
     programs = _iter_design_programs(structured_goal, "steric")
     has_splice_objective = _has_splice_objective_signal(structured_goal)
@@ -16742,23 +16609,6 @@ def _normalize_bed_operator(value: Any) -> Optional[str]:
     if text in {"union", "intersect"}:
         return text
     return None
-
-
-def _register_pipeline_alert(
-    structured_goal: Optional[Dict[str, Any]],
-    final_payload: Optional[Dict[str, Any]],
-    message: str,
-) -> None:
-    if not message:
-        return
-    if isinstance(structured_goal, dict):
-        alerts = structured_goal.setdefault("pipeline_alerts", [])
-        if message not in alerts:
-            alerts.append(message)
-    if isinstance(final_payload, dict):
-        alerts = final_payload.setdefault("pipeline_alerts", [])
-        if message not in alerts:
-            alerts.append(message)
 
 
 def _combine_bed_rows(
@@ -25841,58 +25691,6 @@ def _build_strategy_label_aliases(structured_goal: Dict[str, Any]) -> Dict[str, 
                 break
 
     return aliases
-
-
-def _normalize_isoform_transcript_confirmation_items(raw: Any) -> List[Dict[str, Any]]:
-    if isinstance(raw, dict):
-        items = list(raw.values())
-    elif isinstance(raw, list):
-        items = raw
-    else:
-        return []
-
-    normalized: List[Dict[str, Any]] = []
-    for entry in items:
-        if not isinstance(entry, dict):
-            continue
-        isoform_label = str(entry.get("isoform_label") or "").strip()
-        if not isoform_label:
-            continue
-        item: Dict[str, Any] = {"isoform_label": isoform_label}
-        for field in (
-            "decision",
-            "transcript_id",
-            "suggested_transcript_id",
-            "method",
-            "confidence",
-            "rationale",
-            "evidence_summary",
-            "display_name",
-            "description",
-            "note",
-            "raw_answer",
-            "delegation_quote",
-            "error",
-        ):
-            value = entry.get(field)
-            if value is None:
-                continue
-            text = str(value).strip()
-            if text:
-                item[field] = text
-        evidence_refs = entry.get("evidence_refs")
-        if isinstance(evidence_refs, list):
-            refs = list(
-                dict.fromkeys(
-                    str(value).strip()
-                    for value in evidence_refs
-                    if str(value).strip()
-                )
-            )
-            if refs:
-                item["evidence_refs"] = refs
-        normalized.append(item)
-    return normalized
 
 
 def _reconcile_inferred_mane_reference(

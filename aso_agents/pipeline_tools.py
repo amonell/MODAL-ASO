@@ -1,3 +1,10 @@
+from aso_agents.goal_values import (
+    normalize_design_program_site_kind as _normalize_design_program_site_kind,
+    normalize_design_program_site_context as _normalize_design_program_site_context,
+    has_splice_objective_signal as _has_splice_objective_signal,
+    normalize_isoform_transcript_confirmation_items as _normalize_isoform_transcript_confirmation_items,
+    register_pipeline_alert as _register_pipeline_alert,
+)
 from aso_agents.clarification_identity import match_caller_replies, preserve_reply_sources, request_replies
 from aso_agents.tile_table import write_tile_table
 from aso_agents.artifact_io import controller_json, write_intake_records
@@ -641,6 +648,53 @@ cross_species_ortholog_selection_agent = Agent(
     model_settings=request_workbench_agent.model_settings,
 )
 
+_DEFAULT_ALLOWED_NEXT_TOOLS: List[str] = [
+    "tool_parse_goal_request",
+    "tool_validate_goal_schema",
+    "tool_resolve_isoforms_and_sites",
+    "tool_reference_preflight",
+    "tool_download_reference_assets",
+    "tool_materialize_region_constraints",
+    "tool_derive_exploratory_steric_regions",
+    "tool_build_steric_regions",
+    "tool_build_gapmer_regions",
+    "tool_emit_tiling_config",
+    "tool_run_steric_tiling",
+    "tool_collect_steric_results",
+    "tool_filter_steric_tiles",
+    "tool_annotate_offtarget_expression",
+    "tool_score_steric_uniqueness",
+    "tool_run_splice_eval",
+    "tool_build_routing_plan",
+    "tool_execute_route_goal",
+    "tool_summarize_routes",
+    "tool_run_gapmer_tiling",
+    "tool_score_gapmer_uniqueness",
+    "tool_apply_gapmer_constraints",
+    "tool_build_report_payload",
+    "tool_write_markdown_report",
+    "tool_write_aux_exports",
+    "tool_execute_design_task",
+    "tool_answer_question",
+    "tool_analyze_artifact",
+    "tool_evaluate_existing_aso_set",
+    "tool_compare_aso_sets",
+    "tool_trace_filter_decisions",
+    "tool_run_sandbox_analysis",
+    "tool_build_composite_report",
+    "tool_persist_run_outputs",
+    "finalize_run_state",
+    "inspect_run_outputs",
+    "evaluate_step_output",
+    "request_clarification",
+    "apply_clarification_to_goal",
+    "restart_from_stage",
+]
+
+def _available_except(*excluded: str) -> List[str]:
+    return [tool for tool in _DEFAULT_ALLOWED_NEXT_TOOLS if tool not in excluded]
+
+
 _TOOL_TRANSITIONS: Dict[str, List[str]] = {
     "initialize_run_state": ["tool_parse_goal_request", "request_clarification", "inspect_run_outputs"],
     "tool_parse_goal_request": [
@@ -688,85 +742,12 @@ _TOOL_TRANSITIONS: Dict[str, List[str]] = {
     "tool_build_composite_report": ["finalize_run_state", "inspect_run_outputs", "restart_from_stage"],
     "tool_persist_run_outputs": ["finalize_run_state", "inspect_run_outputs", "restart_from_stage"],
     "finalize_run_state": ["inspect_run_outputs", "restart_from_stage"],
-    "evaluate_step_output": [
-        "tool_parse_goal_request",
-        "tool_validate_goal_schema",
-        "tool_resolve_isoforms_and_sites",
-        "tool_reference_preflight",
-        "tool_download_reference_assets",
-        "tool_materialize_region_constraints",
-        "tool_derive_exploratory_steric_regions",
-        "tool_build_steric_regions",
-        "tool_build_gapmer_regions",
-        "tool_emit_tiling_config",
-        "tool_run_steric_tiling",
-        "tool_collect_steric_results",
-        "tool_filter_steric_tiles",
-        "tool_annotate_offtarget_expression",
-        "tool_score_steric_uniqueness",
-        "tool_run_splice_eval",
-        "tool_build_routing_plan",
-        "tool_execute_route_goal",
-        "tool_summarize_routes",
-        "tool_run_gapmer_tiling",
-        "tool_score_gapmer_uniqueness",
-        "tool_apply_gapmer_constraints",
-        "tool_build_report_payload",
-        "tool_write_markdown_report",
-        "tool_write_aux_exports",
-        "tool_execute_design_task",
-        "tool_answer_question",
-        "tool_analyze_artifact",
-        "tool_evaluate_existing_aso_set",
-        "tool_compare_aso_sets",
-        "tool_trace_filter_decisions",
-        "tool_run_sandbox_analysis",
-        "tool_build_composite_report",
-        "tool_persist_run_outputs",
-        "finalize_run_state",
-        "inspect_run_outputs",
-        "request_clarification",
-        "restart_from_stage",
-    ],
-    "inspect_run_outputs": [
-        "tool_parse_goal_request",
-        "tool_validate_goal_schema",
-        "tool_resolve_isoforms_and_sites",
-        "tool_reference_preflight",
-        "tool_download_reference_assets",
-        "tool_materialize_region_constraints",
-        "tool_derive_exploratory_steric_regions",
-        "tool_build_steric_regions",
-        "tool_build_gapmer_regions",
-        "tool_emit_tiling_config",
-        "tool_run_steric_tiling",
-        "tool_collect_steric_results",
-        "tool_filter_steric_tiles",
-        "tool_annotate_offtarget_expression",
-        "tool_score_steric_uniqueness",
-        "tool_run_splice_eval",
-        "tool_build_routing_plan",
-        "tool_execute_route_goal",
-        "tool_summarize_routes",
-        "tool_run_gapmer_tiling",
-        "tool_score_gapmer_uniqueness",
-        "tool_apply_gapmer_constraints",
-        "tool_build_report_payload",
-        "tool_write_markdown_report",
-        "tool_write_aux_exports",
-        "tool_execute_design_task",
-        "tool_answer_question",
-        "tool_analyze_artifact",
-        "tool_evaluate_existing_aso_set",
-        "tool_compare_aso_sets",
-        "tool_trace_filter_decisions",
-        "tool_run_sandbox_analysis",
-        "tool_build_composite_report",
-        "tool_persist_run_outputs",
-        "finalize_run_state",
-        "request_clarification",
-        "restart_from_stage",
-    ],
+    "evaluate_step_output": _available_except(
+        "evaluate_step_output", "apply_clarification_to_goal",
+    ),
+    "inspect_run_outputs": _available_except(
+        "inspect_run_outputs", "evaluate_step_output", "apply_clarification_to_goal",
+    ),
     "request_clarification": [],
     "submit_clarification_answers": ["apply_clarification_to_goal"],
     "apply_clarification_to_goal": [
@@ -781,86 +762,12 @@ _TOOL_TRANSITIONS: Dict[str, List[str]] = {
         "tool_run_sandbox_analysis",
         "tool_build_composite_report",
     ],
-    "restart_from_stage": [
-        "tool_parse_goal_request",
-        "tool_validate_goal_schema",
-        "tool_resolve_isoforms_and_sites",
-        "tool_reference_preflight",
-        "tool_download_reference_assets",
-        "tool_derive_exploratory_steric_regions",
-        "tool_build_steric_regions",
-        "tool_build_gapmer_regions",
-        "tool_emit_tiling_config",
-        "tool_run_steric_tiling",
-        "tool_collect_steric_results",
-        "tool_filter_steric_tiles",
-        "tool_annotate_offtarget_expression",
-        "tool_score_steric_uniqueness",
-        "tool_run_splice_eval",
-        "tool_build_routing_plan",
-        "tool_execute_route_goal",
-        "tool_summarize_routes",
-        "tool_run_gapmer_tiling",
-        "tool_score_gapmer_uniqueness",
-        "tool_apply_gapmer_constraints",
-        "tool_build_report_payload",
-        "tool_write_markdown_report",
-        "tool_write_aux_exports",
-        "tool_execute_design_task",
-        "tool_answer_question",
-        "tool_analyze_artifact",
-        "tool_evaluate_existing_aso_set",
-        "tool_compare_aso_sets",
-        "tool_trace_filter_decisions",
-        "tool_build_composite_report",
-        "tool_persist_run_outputs",
-        "finalize_run_state",
-        "inspect_run_outputs",
-    ],
+    "restart_from_stage": _available_except(
+        "tool_materialize_region_constraints", "tool_run_sandbox_analysis", "evaluate_step_output",
+        "request_clarification", "apply_clarification_to_goal", "restart_from_stage",
+    ),
 }
 
-_DEFAULT_ALLOWED_NEXT_TOOLS: List[str] = [
-    "tool_parse_goal_request",
-    "tool_validate_goal_schema",
-    "tool_resolve_isoforms_and_sites",
-    "tool_reference_preflight",
-    "tool_download_reference_assets",
-    "tool_materialize_region_constraints",
-    "tool_derive_exploratory_steric_regions",
-    "tool_build_steric_regions",
-    "tool_build_gapmer_regions",
-    "tool_emit_tiling_config",
-    "tool_run_steric_tiling",
-    "tool_collect_steric_results",
-    "tool_filter_steric_tiles",
-    "tool_annotate_offtarget_expression",
-    "tool_score_steric_uniqueness",
-    "tool_run_splice_eval",
-    "tool_build_routing_plan",
-    "tool_execute_route_goal",
-    "tool_summarize_routes",
-    "tool_run_gapmer_tiling",
-    "tool_score_gapmer_uniqueness",
-    "tool_apply_gapmer_constraints",
-    "tool_build_report_payload",
-    "tool_write_markdown_report",
-    "tool_write_aux_exports",
-    "tool_execute_design_task",
-    "tool_answer_question",
-    "tool_analyze_artifact",
-    "tool_evaluate_existing_aso_set",
-    "tool_compare_aso_sets",
-    "tool_trace_filter_decisions",
-    "tool_run_sandbox_analysis",
-    "tool_build_composite_report",
-    "tool_persist_run_outputs",
-    "finalize_run_state",
-    "inspect_run_outputs",
-    "evaluate_step_output",
-    "request_clarification",
-    "apply_clarification_to_goal",
-    "restart_from_stage",
-]
 
 
 def _repo_root() -> Path:
@@ -2450,24 +2357,6 @@ def _design_programs_are_gapmer_only(structured_goal: Optional[Dict[str, Any]]) 
     return bool(modalities) and "gapmer" in modalities and "steric" not in modalities
 
 
-def _has_splice_objective_signal(payload: Any) -> bool:
-    if not isinstance(payload, dict):
-        return False
-    splice_objective = payload.get("splice_objective")
-    if isinstance(splice_objective, dict) and any(value not in (None, "", [], {}) for value in splice_objective.values()):
-        return True
-    for key in (
-        "splice_isoform_objectives",
-        "splice_site_plan",
-        "site_direction_hints",
-        "explicit_splice_targets",
-    ):
-        value = payload.get(key)
-        if isinstance(value, list) and value:
-            return True
-    return False
-
-
 def _isoform_objective_label(objective: Optional[Dict[str, Any]]) -> str:
     if not isinstance(objective, dict):
         return ""
@@ -2517,25 +2406,6 @@ def _normalize_steric_targeting_policy(value: Any) -> str:
     return normalized if normalized in {"explicit_user_region", "default_exploratory", "exploratory_derived"} else ""
 
 
-def _normalize_design_program_site_kind(value: Any) -> str:
-    if value is None:
-        return ""
-    text = str(value).strip().lower().replace("-", "_").replace(" ", "_")
-    aliases = {
-        "3ss": "acceptor",
-        "acceptor_site": "acceptor",
-        "splice_acceptor": "acceptor",
-        "5ss": "donor",
-        "donor_site": "donor",
-        "splice_donor": "donor",
-        "splice_site": "both",
-        "junction": "both",
-        "both_sites": "both",
-    }
-    normalized = aliases.get(text, text)
-    return normalized if normalized in {"acceptor", "donor", "both"} else ""
-
-
 def _infer_design_program_site_kind(program: Any) -> str:
     if not isinstance(program, dict):
         return ""
@@ -2571,31 +2441,6 @@ def _infer_design_program_site_kind(program: Any) -> str:
     if donor_signal:
         return "donor"
     return ""
-
-
-def _normalize_design_program_site_context(value: Any) -> str:
-    if value is None:
-        return ""
-    text = str(value).strip().lower().replace("-", "_").replace(" ", "_")
-    aliases = {
-        "site": "site_window",
-        "window": "site_window",
-        "splice_site": "site_window",
-        "splice_window": "site_window",
-        "junction_window": "site_window",
-        "upstream_intronic": "upstream_intron",
-        "intronic_upstream": "upstream_intron",
-        "upstream_intron_window": "upstream_intron",
-        "downstream_intronic": "downstream_intron",
-        "intronic_downstream": "downstream_intron",
-        "downstream_intron_window": "downstream_intron",
-        "exonic": "exon_body",
-        "exonic_side": "exon_body",
-        "exon": "exon_body",
-        "exon_window": "exon_body",
-    }
-    normalized = aliases.get(text, text)
-    return normalized if normalized in {"site_window", "upstream_intron", "downstream_intron", "exon_body"} else ""
 
 
 def _steric_targeting_policy(
@@ -6526,43 +6371,10 @@ def _compact_splicing_for_report(splicing: Any) -> Dict[str, Any]:
 
 
 def _compact_route_goal_for_report(goal: Any) -> Optional[Dict[str, Any]]:
-    from .route_attribution import DECISION_FIELDS
+    from .route_measurements import route_report_fields
     if not isinstance(goal, dict):
         return None
-    compact: Dict[str, Any] = {}
-    for key in (
-        "rank",
-        "goal_label",
-        "primary_effect",
-        "rationale",
-        "ranking_confidence",
-        "ranking_option_count",
-        "ranking_evidence_basis",
-        "ranking_model",
-        *DECISION_FIELDS,
-        "routing_selection_source",
-        "count",
-        "threshold_used",
-        "output_path",
-        "csv_path",
-        "excel_path",
-        "job_id",
-        "job_label",
-        "job_output_dir",
-        "job_summary_path",
-        "notes",
-        "csv_error",
-        "selection_mode",
-        "threshold_pass_count",
-        "threshold_checks",
-        "fallback_selection_used",
-        "fallback_positive_count",
-        "warning",
-    ):
-        value = goal.get(key)
-        if value not in (None, "", [], {}):
-            compact[key] = value
-    compact.update(measured_fields(goal))
+    compact = route_report_fields(goal, include_details=True)
     primary_targets = goal.get("primary_targets")
     if isinstance(primary_targets, list) and primary_targets:
         compact["primary_targets"] = [
@@ -6660,23 +6472,6 @@ def _compact_strategy_routing_for_report(strategy_routing: Any) -> Dict[str, Any
     if isinstance(output_dir, str) and output_dir.strip():
         compact["output_dir"] = output_dir.strip()
     return compact
-
-
-def _register_pipeline_alert(
-    structured_goal: Optional[Dict[str, Any]],
-    final_payload: Optional[Dict[str, Any]],
-    message: str,
-) -> None:
-    if not message:
-        return
-    if isinstance(structured_goal, dict):
-        alerts = structured_goal.setdefault("pipeline_alerts", [])
-        if message not in alerts:
-            alerts.append(message)
-    if isinstance(final_payload, dict):
-        alerts = final_payload.setdefault("pipeline_alerts", [])
-        if message not in alerts:
-            alerts.append(message)
 
 
 def _collect_report_pipeline_alerts(structured_goal: Dict[str, Any], final_payload: Dict[str, Any]) -> List[str]:
@@ -18881,6 +18676,21 @@ def _recover_resolved_target_consistency_clarification(
     return recovered
 
 
+def _record_findings(payload, record_count, errors, stage):
+    """Check complete, unique record coverage for both review stages."""
+    findings = payload.get("record_findings")
+    findings = findings if isinstance(findings, list) else []
+    finding_indexes = [
+        item.get("record_index")
+        for item in findings
+        if isinstance(item, dict)
+    ]
+    expected_indexes = list(range(max(0, int(record_count))))
+    if sorted(finding_indexes) != expected_indexes:
+        errors.append(f"{stage} must return exactly one finding for every supplied record")
+    return findings
+
+
 def _resolved_target_consistency_contract_errors(
     payload: Dict[str, Any],
     *,
@@ -18892,16 +18702,7 @@ def _resolved_target_consistency_contract_errors(
     if errors:
         return errors
     status = str(payload.get("status") or "").strip().lower()
-    findings = payload.get("record_findings")
-    findings = findings if isinstance(findings, list) else []
-    finding_indexes = [
-        item.get("record_index")
-        for item in findings
-        if isinstance(item, dict)
-    ]
-    expected_indexes = list(range(max(0, int(record_count))))
-    if sorted(finding_indexes) != expected_indexes:
-        errors.append("review must return exactly one finding for every supplied record")
+    findings = _record_findings(payload, record_count, errors, "review")
     non_satisfied_indexes = sorted(
         int(item.get("record_index"))
         for item in findings
@@ -19034,16 +18835,7 @@ def _resolved_target_consistency_verification_contract_errors(
     if errors:
         return errors
     status = str(payload.get("status") or "").strip().lower()
-    findings = payload.get("record_findings")
-    findings = findings if isinstance(findings, list) else []
-    finding_indexes = [
-        item.get("record_index")
-        for item in findings
-        if isinstance(item, dict)
-    ]
-    expected_indexes = list(range(max(0, int(record_count))))
-    if sorted(finding_indexes) != expected_indexes:
-        errors.append("verification must return exactly one finding for every supplied record")
+    findings = _record_findings(payload, record_count, errors, "verification")
     not_verified_indexes = sorted(
         int(item.get("record_index"))
         for item in findings
@@ -37140,58 +36932,6 @@ def _normalize_isoform_scope_source(value: Any) -> str:
     return normalized if normalized in {"user_specified", "resolver_inferred"} else ""
 
 
-def _normalize_isoform_transcript_confirmation_items(raw: Any) -> List[Dict[str, Any]]:
-    if isinstance(raw, dict):
-        items = list(raw.values())
-    elif isinstance(raw, list):
-        items = raw
-    else:
-        return []
-
-    normalized: List[Dict[str, Any]] = []
-    for entry in items:
-        if not isinstance(entry, dict):
-            continue
-        isoform_label = str(entry.get("isoform_label") or "").strip()
-        if not isoform_label:
-            continue
-        item: Dict[str, Any] = {"isoform_label": isoform_label}
-        for field in (
-            "decision",
-            "transcript_id",
-            "suggested_transcript_id",
-            "method",
-            "confidence",
-            "rationale",
-            "evidence_summary",
-            "display_name",
-            "description",
-            "note",
-            "raw_answer",
-            "delegation_quote",
-            "error",
-        ):
-            value = entry.get(field)
-            if value is None:
-                continue
-            text = str(value).strip()
-            if text:
-                item[field] = text
-        evidence_refs = entry.get("evidence_refs")
-        if isinstance(evidence_refs, list):
-            refs = list(
-                dict.fromkeys(
-                    str(value).strip()
-                    for value in evidence_refs
-                    if str(value).strip()
-                )
-            )
-            if refs:
-                item["evidence_refs"] = refs
-        normalized.append(item)
-    return normalized
-
-
 def _load_transcript_confirmation_candidates(structured_goal: Dict[str, Any]) -> List[Dict[str, Any]]:
     if not isinstance(structured_goal, dict):
         return []
@@ -53543,6 +53283,30 @@ def _aggregate_cross_species_job_evidence(
         gapmer_results["off_target_mapping_by_job"] = deepcopy(off_targets)
 
 
+def _ensure_gapmer_region_jobs(run_dir, structured_goal, final_payload, iso_label_primary, transcript_id):
+    gapmer_region_bed = (
+        final_payload.get("gapmer_region_bed")
+        if isinstance(final_payload.get("gapmer_region_bed"), dict)
+        else {}
+    )
+    gapmer_region_rows = (
+        gapmer_region_bed.get("rows")
+        if isinstance(gapmer_region_bed.get("rows"), list)
+        else []
+    )
+    if not _get_design_jobs(final_payload, "gapmer"):
+        _ensure_design_jobs_metadata(
+            run_dir=run_dir,
+            structured_goal=structured_goal,
+            final_payload=final_payload,
+            modality="gapmer",
+            rows=gapmer_region_rows,
+            allow_empty=True,
+            empty_label=str(iso_label_primary or transcript_id or "full_transcript"),
+        )
+    return gapmer_region_rows
+
+
 @function_tool
 def tool_run_gapmer_tiling(
     state_path: str,
@@ -53657,26 +53421,9 @@ def tool_run_gapmer_tiling(
             details={"run_dir": run_dir},
             fatal=True,
         )
-    gapmer_region_bed = (
-        final_payload.get("gapmer_region_bed")
-        if isinstance(final_payload.get("gapmer_region_bed"), dict)
-        else {}
+    gapmer_region_rows = _ensure_gapmer_region_jobs(
+        run_dir, structured_goal, final_payload, iso_label_primary, transcript_id,
     )
-    gapmer_region_rows = (
-        gapmer_region_bed.get("rows")
-        if isinstance(gapmer_region_bed.get("rows"), list)
-        else []
-    )
-    if not _get_design_jobs(final_payload, "gapmer"):
-        _ensure_design_jobs_metadata(
-            run_dir=run_dir,
-            structured_goal=structured_goal,
-            final_payload=final_payload,
-            modality="gapmer",
-            rows=gapmer_region_rows,
-            allow_empty=True,
-            empty_label=str(iso_label_primary or transcript_id or "full_transcript"),
-        )
     gapmer_jobs = _active_design_jobs(final_payload, "gapmer")
     if not gapmer_jobs:
         _save_goal_payload(run_dir, payload, structured_goal, final_payload)
@@ -54005,26 +53752,9 @@ def tool_score_gapmer_uniqueness(
     iso_label_primary = gapmer_context["iso_label_primary"]
     transcript_id = gapmer_context.get("transcript_id")
 
-    gapmer_region_bed = (
-        final_payload.get("gapmer_region_bed")
-        if isinstance(final_payload.get("gapmer_region_bed"), dict)
-        else {}
+    _ensure_gapmer_region_jobs(
+        run_dir, structured_goal, final_payload, iso_label_primary, transcript_id,
     )
-    gapmer_region_rows = (
-        gapmer_region_bed.get("rows")
-        if isinstance(gapmer_region_bed.get("rows"), list)
-        else []
-    )
-    if not _get_design_jobs(final_payload, "gapmer"):
-        _ensure_design_jobs_metadata(
-            run_dir=run_dir,
-            structured_goal=structured_goal,
-            final_payload=final_payload,
-            modality="gapmer",
-            rows=gapmer_region_rows,
-            allow_empty=True,
-            empty_label=str(iso_label_primary or transcript_id or "full_transcript"),
-        )
     active_gapmer_jobs = _active_design_jobs(final_payload, "gapmer")
     if not active_gapmer_jobs:
         _save_goal_payload(run_dir, payload, structured_goal, final_payload)

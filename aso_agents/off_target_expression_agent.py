@@ -1,3 +1,4 @@
+from aso_agents.goal_values import parse_bool as _coerce_bool
 from aso_agents.model_defaults import DEFAULT_SMALL_MODEL
 from aso_agents.tile_table import write_tile_table
 import json
@@ -67,19 +68,6 @@ def _coerce_positive_int(value: Any) -> Optional[int]:
     if candidate is None:
         return None
     return candidate if candidate > 0 else None
-
-
-def _coerce_bool(value: Any) -> Optional[bool]:
-    if isinstance(value, bool):
-        return value
-    if value is None:
-        return None
-    text = str(value).strip().lower()
-    if text in {"true", "1", "yes", "y"}:
-        return True
-    if text in {"false", "0", "no", "n"}:
-        return False
-    return None
 
 
 CELLXGENE_API_BASE = os.environ.get("CELLXGENE_API_BASE", "https://api.cellxgene.cziscience.com")
