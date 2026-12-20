@@ -210,7 +210,7 @@ def test_correct_after_check_preserves_failed_draft_and_uses_registered_tools(
     second = json.loads((dest / "proposal-002.json").read_text())
     assert second["sha256"] == result["proposal_sha256"]
     copied = json.loads((dest / "delivery/delivery.json").read_text())
-    for field in ("table", "report", "evidence"):
+    for field in ("table", "report", "evidence", "measurements"):
         assert not Path(copied[field]).is_absolute()
         assert file_sha256(dest / "delivery" / copied[field]) == result[field + "_sha256"]
     assert second["checks"][1]["coordinate_basis"] == "annotated_junction"

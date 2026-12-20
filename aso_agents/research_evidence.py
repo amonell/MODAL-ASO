@@ -13,6 +13,7 @@ import re
 
 from .artifact_io import json_sha256
 from .research_context import boundary_context, exon_overlap_summary
+from .research_measurements import end_pairs
 from .splice_coverage import align_results, measured_site
 from .splice_inputs import tile_coordinates
 from .splice_method_report import explorer_method
@@ -363,7 +364,9 @@ def lead_review(lead, evidence):
         edges.append({"transcript": transcript, "boundary": kind, **edge,
                       "recorded": recorded, "examples": samples})
     role_check = boundary_role_check(lead, items)
+    terminal = end_pairs(entry)
     return {**({"boundary_role_check": role_check} if role_check else {}),
+            **({"pairs_at_transcript_ends": terminal} if terminal else {}),
             "exon_overlap": exon_overlap_summary(lead),
             "boundaries": edges[:16], "additional_boundaries": max(0, len(edges) - 16),
             "calls_with_site_values": sorted({item["call"] for item in items

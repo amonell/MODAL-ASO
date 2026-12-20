@@ -100,6 +100,22 @@ directory. The original request and saved proposals may contain sensitive data.
   the minus strand, that count increases as genomic coordinates decrease.
   `delivery/delivery.json` contains file hashes and paths
   relative to the delivery folder so the files can move together.
+* Open `delivery/splice_measurements.csv` to compare the evidence for each
+  rank. Filter by rank, then compare the prediction transcript, reference,
+  strand, span, window centers, radii and method before comparing values.
+  Each site has one row per call and input row. A missing site or unmatched
+  footprint has an explanatory row with blank values. Blank means unmeasured.
+  Repeated observations stay separate. The shortlist counts scored and
+  unscored site records, including repeats. An explanatory row without a
+  site contributes to neither count.
+* Each `delta_*_deletion` column gives the first simulation, which may be
+  an N mask. The `delta_*_replacement` columns give the second simulation.
+  The table names the simulations for each call. Use `pair_scope` to check
+  whether the two centers refer to one exon, different exons or a transcript
+  end. A combined score that uses a transcript end cannot establish what
+  happens at two splice junctions. Check each internal boundary separately.
+  An unresolved annotation leaves the scope uncertain. The original numbers
+  remain available at full precision in the table and the evidence file.
 * `delivery/evidence.json` records the catalog comparison, the accessions
   containing each exact set of binding blocks as a continuous segment of
   mature RNA, and any predictions captured in the current process. Zero

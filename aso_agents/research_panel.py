@@ -1,5 +1,6 @@
 """A research shortlist is a verified table plus the model's separate interpretation."""
 import csv
+from itertools import chain
 import json
 import re
 from pathlib import Path
@@ -10,6 +11,7 @@ from .artifact_io import atomic_text, file_sha256, write_json
 from .research_context import binding_context, exon_overlap_text, intron_location, junction_report, product_report
 from .research_evidence import (boundary_note, boundary_role_check, coverage_report, lead_junction_report,
                                 prediction_report, trace_intervals)
+from .research_measurements import measurement_rows, summary as measurement_summary
 
 
 def _object(**fields):
@@ -188,6 +190,7 @@ def publish(directory, draft, reference, proofs, *, context=None, observations=(
     table.parent.mkdir()
     report = root / "report.md"
     evidence = root / "evidence.json"
+    measurements = root / "splice_measurements.csv"
     coverage = [binding_context(entry, reference, context) for entry in draft["entries"]]
     predictions = trace_intervals(draft["entries"], observations, reference=reference)
     write_json(evidence, {"reference": reference.context(), "transcript_comparison": context or {},
@@ -197,11 +200,14 @@ def publish(directory, draft, reference, proofs, *, context=None, observations=(
     for row, item, trace in zip(rows, coverage, predictions["ranked"], strict=True):
         row["boundary_check"] = boundary_note(boundary_role_check(item, trace["observations"]))
         row["exon_overlap"] = exon_overlap_text(item)
-    with atomic_text(table) as handle:
-        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
-        writer.writeheader()
-        for row in rows:
-            writer.writerow({k: _csv_cell(v) for k, v in row.items()})
+        row.update(measurement_summary(trace))
+    for path, records in ((table, iter(rows)), (measurements, measurement_rows(draft["entries"], predictions))):
+        first = next(records)
+        with atomic_text(path) as handle:
+            writer = csv.DictWriter(handle, fieldnames=list(first))
+            writer.writeheader()
+            for record in chain((first,), records):
+                writer.writerow({k: _csv_cell(v) for k, v in record.items()})
     with atomic_text(report) as handle:
         warning = ""
         if rows[0]["boundary_check"]:
@@ -232,6 +238,16 @@ def publish(directory, draft, reference, proofs, *, context=None, observations=(
         for row in rows:
             handle.write(f"* Rank {row['rank']} · {row['exon_overlap']}\n")
         handle.write("\n" + prediction_report(predictions))
+        handle.write("The [measurement table](splice_measurements.csv) lists each call, input row and site "
+                     "for each rank. Blank measurements mean no value was recorded. "
+                     "A zero is a recorded prediction.\n\n")
+        for row in rows:
+            count = row["pairs_at_transcript_ends"]
+            if count:
+                handle.write(f"**Rank {row['rank']}** has {count} paired "
+                             + ("score" if count == 1 else "scores")
+                             + " involving a transcript end. Such a pair cannot show whether two splice junctions "
+                             "are preserved. Check the individual boundary values in the measurement table.\n\n")
         handle.write(lead_junction_report(coverage, predictions))
         handle.write(junction_report(coverage))
         handle.write("## Checks performed\n\n"
@@ -243,8 +259,10 @@ def publish(directory, draft, reference, proofs, *, context=None, observations=(
                      "cannot establish activity, product preservation or selectivity. "
                      "This research mode does not run the full pipeline's independent review.\n")
     receipt = {"table": str(table), "report": str(report),
+               "measurements": str(measurements), "measurements_sha256": file_sha256(measurements),
                "evidence": str(evidence), "evidence_sha256": file_sha256(evidence),
                "table_sha256": file_sha256(table), "report_sha256": file_sha256(report)}
     write_json(root / "delivery.json", {**receipt, "table": table.relative_to(root).as_posix(),
-                                        "report": report.name, "evidence": evidence.name})
+                                        "report": report.name, "evidence": evidence.name,
+                                        "measurements": measurements.name})
     return receipt

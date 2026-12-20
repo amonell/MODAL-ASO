@@ -34,6 +34,8 @@ allele from a supplied alternate, and annotated from hypothetical junctions.
 Check exact exon boundaries in every named product before claiming any two
 transcripts differ only at one feature. A transcript end need not be a splice
 junction. A site score cannot establish preservation of an entire RNA product.
+If a paired change includes a transcript end, examine the separate value
+at the internal boundary. A transcript end cannot serve as the other junction.
 For each preservation claim, identify which relevant features were inspected,
 the reference and comparison used, and any missing or conflicting observations.
 When discussing a prediction, use the specific site record and its actual
