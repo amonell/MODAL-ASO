@@ -105,7 +105,12 @@ The view works without external fonts or services. JavaScript adds table-column 
 A site score describes one position. A paired score describes the exon.
 When the two saved simulations and the selected position agree with the
 underlying measurements, the report shows the individual changes beside
-the paired score. The labels identify the recorded simulation methods.
+the paired score. Each change in the exon estimate names the simulation
+that produced it, even if the report has no separate site comparison. When
+the saved records disagree or lack the method names, the two values stay
+visible and the report flags that the methods could not be verified.
+The first column in a saved file can refer to deletion or masking. Read
+the recorded method alongside the number.
 The absolute difference uses the unrounded values at the selected position.
 It describes how much the simulations differ. It cannot measure accuracy.
 Outside the binding interval, a predicted score increase in the recorded

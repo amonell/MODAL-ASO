@@ -177,3 +177,48 @@ def test_escape_report_checks_in_browser():
     page = recommendations_html(data)
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in page
     assert "<script>" not in page
+
+
+@pytest.mark.parametrize("first, phrase", [
+    ("span_deletion_with_output_zero_padding", "span deletion with zero padding of the prediction"),
+    ("length_preserving_N_mask", "N mask with unchanged sequence length"),
+])
+@pytest.mark.parametrize("effect,values", [("inclusion", (.05, .01)), ("skipping", (-.05, -.01))])
+def test_exon_changes_name_their_methods_without_a_site_or_panel_comparison(tmp_path, effect, values, first, phrase):
+    method = {"first": first, "second": "same_length_repeat_replacement"}
+    row = fixture(effect, values, perturbation_model=method)
+    text, page, facts = export(tmp_path, row)
+    for document in (text, page):
+        assert f"{values[0]:.4f} after {phrase}" in document
+        assert f"{values[1]:.4f} after replacement with an equal-length repeat" in document
+        assert "0.0300" in document
+    for field in ("first", "second"):
+        assert facts["/rows/0/source_annotations/perturbation_model/" + field] == method[field]
+
+
+@pytest.mark.parametrize("change", ["missing", "partial", "unexpected", "reversed", "disagree", "stale", "alternate"])
+def test_unverified_methods_keep_both_numbers_without_guessing_the_labels(tmp_path, change):
+    method = {"first": "span_deletion_with_output_zero_padding", "second": "same_length_repeat_replacement"}
+    row = fixture(perturbation_model=method)
+    original = deepcopy(row)
+    if change == "missing":
+        row["source_annotations"].pop("perturbation_model")
+    elif change == "partial":
+        method.pop("second")
+    elif change == "unexpected":
+        method["first"] = "unknown"
+    elif change == "reversed":
+        method["first"], method["second"] = method["second"], method["first"]
+    elif change == "disagree":
+        row["perturbation_model"] = {**method, "first": "length_preserving_N_mask"}
+    elif change == "stale":
+        row["source_annotations"]["perturbation_model"]["first"] = "length_preserving_N_mask"
+    elif change == "alternate":
+        row["source_annotations"]["splice_eval_summary"] = {
+            "perturbation_model": {**method, "first": "length_preserving_N_mask"}}
+    text, page, facts = export(tmp_path, row, rows=[original] if change == "stale" else None)
+    for document in (text, page):
+        assert "0.0500" in document and "0.0100" in document and "0.0300" in document
+        assert "simulation methods could not be verified" in document
+        assert "0.0500 after" not in document and "0.0100 after" not in document
+    assert not any("/perturbation_model/" in k for k in facts)

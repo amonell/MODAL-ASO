@@ -17,7 +17,7 @@ def _number(value):
     return format(value, ".4g" if 0 < abs(value) < .0001 else ".4f")
 
 
-def _paired_changes(row, root):
+def _paired_changes(row, root, labels=None):
     """Reconcile both estimates with the same transcript, boundaries and window."""
     pairs = row.get("exon_objective_evidence")
     if not isinstance(pairs, list):
@@ -60,16 +60,39 @@ def _paired_changes(row, root):
                      "exon_index", "chrom", "strand", "acceptor_position", "donor_position", "status")]
             paths.extend(path + k for k in ("window_bp", "values", "source_site_indices",
                          "prediction/direction", "prediction/directional_mean", "prediction/state"))
-            values = " and ".join(_number(v) for v in item["values"])
+            first, second = map(_number, item["values"])
             text = (f"For {ref} (exon ordinal {ordinal}, {window} bp window), the paired score "
-                    f"toward {effect} was {_number(prediction['directional_mean'])}. "
-                    f"The two simulations gave changes of {values} in the inclusion proxy.")
+                    f"toward {effect} was {_number(prediction['directional_mean'])}. ")
+            if labels:
+                paths.extend(root + "source_annotations/perturbation_model/" + k for k in ("first", "second"))
+                left, right = _inline_labels(labels)
+                text += f"The inclusion proxy changed by {first} after {left} and {second} after {right}."
+            else:
+                text += (f"The two changes in the inclusion proxy were {first} and {second}. "
+                         "The simulation methods could not be verified.")
             if prediction["state"] == "discordant":
                 text += " The simulations point in opposite directions."
             yield text, paths
 
 
-def _simulation_labels(source):
+def _inline_labels(labels):
+    return (name if name.startswith("N ") else name.lower() for name in labels)
+
+
+def _simulation_labels(original, selected):
+    """Only name simulations when their saved order agrees across both records."""
+    source = original.get("source_annotations") or {}
+    operations = source.get("perturbation_model") if isinstance(source, dict) else None
+    if not isinstance(operations, dict):
+        return
+    for row in (original, selected):
+        recorded = row.get("source_annotations") or {}
+        if (not isinstance(recorded, dict) or recorded.get("perturbation_model") != operations
+                or row.get("perturbation_model", operations) != operations):
+            return
+        summary = recorded.get("splice_eval_summary")
+        if isinstance(summary, dict) and summary.get("perturbation_model", operations) != operations:
+            return
     method = explorer_method(source)
     first, second = method["operations"]
     if (first in ("span_deletion_with_output_zero_padding", "length_preserving_N_mask")
@@ -107,7 +130,7 @@ def _site_changes(row, root, labels):
     if (site.get("site_kind") != kind or site.get("delta_direction") != direction or None in values
             or prediction != expected or digest(prediction) != digest(expected)):
         return
-    first, second = (name if name.startswith("N ") else name.lower() for name in labels)
+    first, second = _inline_labels(labels)
     paths = [root + k for k in ("selected_site_kind", "selected_site_position", "route_label",
              "selected_effect_evidence/0/label", "selected_effect_evidence/0/prediction/values",
              "selected_effect_evidence/0/prediction/direction")]
@@ -375,8 +398,9 @@ def _attach(item, row, group, comparisons):
             if scoped:
                 notes.append(scoped[0])
                 sources.extend(scoped[1])
+        labels = _simulation_labels(original, row)
         if original.get("exon_objective_evidence") == pairs:
-            for note, paths in _paired_changes(original, root):
+            for note, paths in _paired_changes(original, root, labels):
                 notes.append(note)
                 sources.extend(paths)
                 reported += 1
@@ -387,7 +411,6 @@ def _attach(item, row, group, comparisons):
             if comparison:
                 values, paths = comparison
                 sources.extend(paths)
-                labels = _simulation_labels(original["source_annotations"])
                 scans = list(_scan_notes(original, root, labels)) if labels else []
                 if scans:
                     notes.append("Outside the binding interval, the largest predicted score increases "
