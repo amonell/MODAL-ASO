@@ -2,31 +2,31 @@
   "case": "smn2_restoration",
   "contract_sha256": "2f707fd21a3a21ea84a92649b0b09cc0c68262e9d91a328e89fe9e84589ff6ab",
   "output": {
-    "text": "# Run Output Summary\n\n- The initial review could not prioritize a splice site for the requested change. Check the transcript assignments and the intended direction of change. The later ranking compares candidate sets by predicted splice response. It does not resolve the initial site choice.\n\nOutput folder: `run`.\nThis run designed steric splice-switching ASO candidates for SMN2 (human), with intent `splice_modulation`.\nTarget context: cultured human motor neurons.\nMODAL-ASO matched the requested description to transcript ENST00000380743.9. It checked canonical status, transcript type and RefSeq product name in the reference records.\nThis choice does not establish which transcript is most abundant in the tissue of interest.\n\n## Practical Interpretation\nThe splicing model groups SMN2 ASOs by their predicted effect on splice-site use. Each group lists the ASO binding sites and the affected splice site.\n\n### Why this predicted response ranked first\n\nStronger increase-direction evidence than acceptor: directional max 0.060 vs 0.034 and support 49/144 vs 12/144; opposite effects dominate (95/144), limiting confidence.\n\n## Predicted Splice-Response Candidate Sets\n| rank | route | candidates | measured/input rows | directional delta | opposite delta | confidence | file |\n|---:|---|---:|---:|---:|---:|---|---|\n| 1 | increase donor@70076574 | 34 | 144/144 | 0.0604 | 0.9721 | low | `artifacts/design/strategy_routes/steric_job_smn2_exon7_inclusion_explore__rank01_donor_70076574.route.csv` |\n| 2 | increase acceptor@70076521 | 16 | 144/144 | 0.0342 | 0.9656 | low | `artifacts/design/strategy_routes/steric_job_smn2_exon7_inclusion_explore__rank02_acceptor_70076521.route.csv` |\nCoverage counts candidates with a recorded readout at the route site. NA means no measured effect is available. A measured zero is shown numerically. The scored table records the model, perturbation and reference for each new prediction.\n\n## Strongest Raw Splice-Effect Rows\nThese rows show model predictions. Use the selected panel to identify the final candidates.\n\n| candidate | source sequence / role (5′–3′) | route/site | abs splice effect | off-target genes |\n|---|---|---|---:|---:|\n| candidate | TATTTTCCTTACAGGGTTTT (transcript_oriented_target_binding_site); synthesized ASO: AAAACCCTGTAAGGAAAATA | donor@70076574 | 0.9721 | NA |\n| candidate | TCCTTACAGGGTTTTAGACA (transcript_oriented_target_binding_site); synthesized ASO: TGTCTAAAACCCTGTAAGGA | donor@70076574 | 0.9682 | NA |\n| candidate | TTCCTTACAGGGTTTTAGAC (transcript_oriented_target_binding_site); synthesized ASO: GTCTAAAACCCTGTAAGGAA | donor@70076574 | 0.9681 | NA |\n| candidate | TTTTCCTTACAGGGTTTTAG (transcript_oriented_target_binding_site); synthesized ASO: CTAAAACCCTGTAAGGAAAA | donor@70076574 | 0.9679 | NA |\n| candidate | ATTTTCCTTACAGGGTTTTA (transcript_oriented_target_binding_site); synthesized ASO: TAAAACCCTGTAAGGAAAAT | donor@70076574 | 0.9677 | NA |\n| candidate | TTTCCTTACAGGGTTTTAGA (transcript_oriented_target_binding_site); synthesized ASO: TCTAAAACCCTGTAAGGAAA | donor@70076574 | 0.9676 | NA |\n| candidate | TTCCTTTATTTTCCTTACAG (transcript_oriented_target_binding_site); synthesized ASO: CTGTAAGGAAAATAAAGGAA | donor@70076574 | 0.9666 | NA |\n| candidate | CAGGGTTTTAGACAAAATCA (transcript_oriented_target_binding_site); synthesized ASO: TGATTTTGTCTAAAACCCTG | acceptor@70076521 | 0.9656 | NA |\n\n## How To Read The Rankings\n- Route `rank`: lower is better within the recorded response objective; verify the physical binding location before choosing individual ASOs.\n- `directional delta`: model-predicted splice effect in the requested direction. Higher is stronger.\n- `opposite delta`: strongest predicted effect in the wrong direction. Lower is better.\n- Route candidate count: non-zero routes produced a route-specific shortlist; zero-count routes are not chooser-ready.\n- `Off_target_exact_count` counts exact off-target hits in the source search; inspect the loci/gene lists and count unit. `repeat_hit_count_exact` counts alternate exact repeat loci. Distinct genes require `off_target_gene_count` or a deduplicated gene list. Do not equate these counts or treat `Times_mapped` as off-target genes.\n\n## Main Files To Open\n- `artifacts/candidates/scored_tiles.xlsx`: spreadsheet for browsing scored steric/splice candidates.\n- `artifacts/candidates/scored_tiles.json`: scored tile table with splice and off-target annotations.\n- `artifacts/design/strategy_router_summary.json`: route-level ranking summary; start here for splice-switching route choice.\n- `artifacts/design/strategy_routes/steric_job_smn2_exon7_inclusion_explore__rank01_donor_70076574.route.csv`: top predicted-response candidate set; verify physical binding locations.\n- `artifacts/design/tiling/tiles.json`: initial tile table.\n- `artifacts/candidates/generated_aso_set.json`: final generated ASO set used by downstream reports.\n- `artifacts/candidates/generated_filter_trace.json`: candidate-stage trace showing where rows entered, passed, or were filtered.\n- `artifacts/candidates/design_panel.md`: selected panel with physical antisense sequences and target-accessibility evidence.\n- `artifacts/candidates/design_panel.csv`: selected panel with chemistry, transcript positions and species-specific screening scope.\n\n## General Result\n- 435 candidate row(s) appeared in the stage trace before final output filtering.\n- Final generated ASO set: 4 retained row(s), 4 unique sequence(s), 39 excluded row(s).\n- 144 scored candidate row(s) were available for review in the main scored table.\n- Exact-match gene counts are unavailable for all 144 screened rows.\n- Cross-species exact matching was not required for this human run.\n- Strategy routing produced 2 ranked route(s); 2 route(s) have non-empty candidate sets.\n\n## Selected-Panel Off-Target Search Budget\nOff-targets are other sequences an ASO may also bind. The recorded search setting for every selected ASO covers sequences differing by up to 2 bases, without insertions or deletions. Completion is reported with each ASO.\n\n## Where Users Should Look To Choose ASOs\n- Review predicted splice responses in `artifacts/design/strategy_router_summary.json` and the rank-ordered response CSV/XLSX files under `artifacts/design/strategy_routes/`.\n- The response-site coordinate identifies the splice site whose model score changed. Each ASO also has its own binding interval.\n- Compare approaches using the predicted change toward the goal, the strongest change in the opposite direction, the available candidates and the explanation of the ranking.\n\n## Original request\nDesign four 20-nt steric ASOs with full 2'-MOE and phosphorothioate chemistry to increase exon 7 inclusion in human SMN2 in cultured human motor neurons. Use the canonical protein-coding transcript and its exon numbering.\n\n## References and search scope\nAssembly: `GRCh38`. Genome: `references/GRCh38_no_alt_analysis_set_GCA_000001405.15.fasta`. Gene annotation: `references/gencode.v42.annotation.gtf`.\nTranscript catalog: 1 entries; SHA-256 `43ab2ee61931a64bde2ec933115d9e1687abe79841538d476498b8ae792823df`. Full structures: `run/reference_transcript_catalog.json`.\nTranscript coverage is calculated over the saved catalog of mature-RNA isoforms. Structures resolved through the reference service may come from a different annotation release than the configured GTF. Coverage of isoforms outside this catalog remains unknown.\nBowtie searches both genomic strands for exact matches and the recorded number of base substitutions. Match counts describe sequence similarity; binding to transcribed RNA requires further evidence. Missing or unsearched mismatch groups remain unknown. Gene counts use the configured annotation and exclude the intended target gene. A locus is a genomic position; a transcript is an RNA product; a gene can have several transcripts. Gapmer exact-gene screening also checks adjacent mature-RNA exon junctions. Alignments with gaps or arbitrary combinations of several junctions are outside this search.\nThe native max_binding_sites hard filter first rejects explicitly incomplete or unavailable counts. Otherwise it uses the row's recorded exact-match count: an explicit off-target mapping lower bound if present, otherwise annotated other-gene count, otherwise the steric mapper's exact genomic placement count (including intended placements). It never substitutes gapmer target-isoform coverage. Missing count evidence cannot pass. Reported one- or higher-mismatch bins are separate secondary screens and are not summed into this exact-match hard threshold. State the actual field and unit; this default does not override a user-specified mismatch-inclusive screen.\nThese analyses estimate sequence pairing, transcript coverage, genomic matches and changes in splice-site prediction scores. Cellular binding, RNA reduction, selectivity and tolerability require experimental measurements.\n\nThe exon chain of ENST00000380743.9 matches the structural annotation for NM_017411.4 (survival of motor neuron 2, centromeric, transcript variant d) across 9 exons. The name alone cannot establish expression or predominance in the requested tissue. [Annotation record](https://ftp.ebi.ac.uk/pub/databases/lrgex/LRG_677.xml)\n\nFor the request labelled exon 7, the user confirmed transcript ordinal 8 on ENST00000380743.9 (GRCh38 chr5:70076521–70076574, one-based inclusive).\n\n## Off-target expression coverage\n\n- Steric off-target expression was recorded for 101 of 144 processed rows. Missing expression values do not indicate zero expression.\n\n## Selected physical panel\n\nThe CSV column `recommendation_order` gives the position in the shortlist. Rows for the same molecule share a position. Native rank applies within the source group.\n\nSelected candidate rows: 4. Distinct molecules (antisense sequence plus chemistry): 4. Preview: 4 molecules in recommendation order.\n\nASO sequences are written 5′→3′.\n\n| Candidate | Native rank / scope | Antisense oligo (5′→3′) | Physical binding interval(s), BED0 | Target genomic strand | Physical splice element | Predicted response site | Genomic screening |\n|---|---|---|---|---|---|---|---|\n| 1 | unavailable / steric_job_smn2_exon7_inclusion_explore | CACTTTCATAATGCTGGCAG | [[\"chr5\", 70076580, 70076600]] | + | Physical target lies wholly inside ENST00000380743.9 intron 8, 7–26 intronic bases downstream of exon 8's donor and 419–438 intronic bases upstream of exon 9's acceptor in transcript orientation. Steric occupancy could perturb splice-site recognition, but no regulatory motif, occupancy or direction of effect is established; the splice effect remains unmeasured. | {\"chrom\": \"chr5\", \"coordinate_system\": \"1based_inclusive\", \"position\": 70076574, \"role\": \"scored_splice_response_site\", \"site_kind\": \"donor\"} | complete; searched ≤2 mismatch(es); exact=1 loci; 1mm=1 recorded hits; 2mm=21 recorded hits |\n| 2 | unavailable / steric_job_smn2_exon7_inclusion_explore | TCACTTTCATAATGCTGGCA | [[\"chr5\", 70076581, 70076601]] | + | Physical target lies wholly inside ENST00000380743.9 intron 8, 8–27 intronic bases downstream of exon 8's donor and 418–437 intronic bases upstream of exon 9's acceptor in transcript orientation. Steric occupancy could perturb splice-site recognition, but no regulatory motif, occupancy or direction of effect is established; the splice effect remains unmeasured. | {\"chrom\": \"chr5\", \"coordinate_system\": \"1based_inclusive\", \"position\": 70076574, \"role\": \"scored_splice_response_site\", \"site_kind\": \"donor\"} | complete; searched ≤2 mismatch(es); exact=1 loci; 1mm=0 recorded hits; 2mm=23 recorded hits |\n| 3 | unavailable / steric_job_smn2_exon7_inclusion_explore | TTCACTTTCATAATGCTGGC | [[\"chr5\", 70076582, 70076602]] | + | Physical target lies wholly inside ENST00000380743.9 intron 8, 9–28 intronic bases downstream of exon 8's donor and 417–436 intronic bases upstream of exon 9's acceptor in transcript orientation. Steric occupancy could perturb splice-site recognition, but no regulatory motif, occupancy or direction of effect is established; the splice effect remains unmeasured. | {\"chrom\": \"chr5\", \"coordinate_system\": \"1based_inclusive\", \"position\": 70076574, \"role\": \"scored_splice_response_site\", \"site_kind\": \"donor\"} | complete; searched ≤2 mismatch(es); exact=1 loci; 1mm=2 recorded hits; 2mm=22 recorded hits |\n| 4 | unavailable / steric_job_smn2_exon7_inclusion_explore | TAGATAGCTTTATATGGATG | [[\"chr5\", 70076441, 70076461]] | + | Physical target lies wholly inside ENST00000380743.9 intron 7, 5691–5710 intronic bases downstream of exon 7's donor and 60–79 intronic bases upstream of exon 8's acceptor in transcript orientation. Steric occupancy could perturb splice-site recognition, but no regulatory motif, occupancy or direction of effect is established; the splice effect remains unmeasured. | {\"chrom\": \"chr5\", \"coordinate_system\": \"1based_inclusive\", \"position\": 70076521, \"role\": \"scored_splice_response_site\", \"site_kind\": \"acceptor\"} | complete; searched ≤2 mismatch(es); exact=1 loci; 1mm=0 recorded hits; 2mm=12 recorded hits |\n\n## Physical chemistry\n\nSugars (5′→3′): 20 2′-MOE. Backbone: phosphorothioate (PS). \n\nCytosines: 5-methylcytosine (5mC). PS stereochemistry: unspecified. Ordering string: checked against the chemistry record.\n\nThe CSV and JSON list every sugar, base modification and linkage. Supplier ordering notation is included where available.\n\n## Selection and evidence\n\nSelection policy: top_ranked_after_required_evidence_and_constraints_per_site.\n\nThe preview shows each distinct ASO once. The CSV includes all binding sites and prediction results for each molecule. Ranks apply within the named design group. Splice-element labels identify the exons, introns or boundaries covered by an ASO. Response coordinates identify the splice site whose model score changed; binding coordinates identify where the ASO pairs with RNA.\n\n[design_panel.csv](<artifacts/candidates/design_panel.csv>) contains sequences, positions, chemistry, species matches and off-target search results. [generated_aso_set.json](<artifacts/candidates/generated_aso_set.json>) contains the complete supporting records.\n\n## Off-target search references\n\nThe exact-match search used these reference sequences and exon annotations.\n\n| Species | Assembly | Genomic index | Exon annotation | Junction search |\n|---|---|---|---|---|\n| human | hg38 | unresolved | unresolved | not performed by genomic tiling |\nGenome-search results include the query, allowed base differences and the type of match counted. Empty cells indicate missing results. Exon overlap and anchor distance locate the ASO binding site.\n\nThe [recommended shortlist](<artifacts/candidates/recommended_shortlist.md>) combines the recorded selection constraints and candidate evidence. The [complete assessment pool](<artifacts/candidates/candidate_assessments.json>) retains per-molecule motif flags, off-target scope, unavailable evidence and chemistry-qualified Tm/ΔG references.\n\n## Recommended shortlist\n\nRequested exon 7 corresponds to confirmed ordinal 8 on ENST00000380743.9 (chr5:70076521–70076574, 1-based inclusive).\n\nThese four full 2'-MOE/PS steric ASOs probe SMN2 exon 7 inclusion from donor-proximal and acceptor-proximal positions. The initial splice-site choice remains unresolved, and all effects are predicted splice perturbations rather than measured inclusion in motor neurons.\n\nFour ASOs match the requested count and span the donor-proximal cluster plus one acceptor-proximal backup; no shortfall was recorded.\n\n## 1. CACTTTCATAATGCTGGCAG\n\nASO 1 binds immediately downstream of the exon 7 donor and shows the panel's strongest exon-inclusion proxy (mean 0.0401; deletion 0.0441, replacement 0.0361); excluding the intended site, Bowtie found 1 locus with an exact match, 1 with one mismatch and 21 with two mismatches (both strands of hg38, no gaps or exon junctions).\n\n**Tradeoff:** Its exon-inclusion signal is a paired splice-probability proxy; target-RNA accessibility is unavailable and the one exact genomic match is in SMN1.\n\n**Panel role:** ASO 1 anchors the donor-proximal cluster and supplies the panel's highest exon-inclusion directional mean.\n\n## 2. TCACTTTCATAATGCTGGCA\n\nASO 2 starts 1 bp downstream of ASO 1 on the genome, shares the donor-proximal route, and shows a positive exon-inclusion proxy (mean 0.0290; deletion 0.0406, replacement 0.0174); excluding the intended site, Bowtie found 1 locus with an exact match, 0 with one mismatch and 23 with two mismatches (both strands of hg38, no gaps or exon junctions).\n\n**Tradeoff:** Its exon-inclusion signal is weaker than ASO 1's, cellular activity remains unmeasured, target-RNA accessibility is unavailable, and one exact genomic match is in SMN1.\n\n**Panel role:** ASO 2 provides a one-base-shifted donor-proximal backup near ASO 1 while preserving a positive predicted direction.\n\n## 3. TTCACTTTCATAATGCTGGC\n\nASO 3 starts 2 bp downstream of ASO 1 on the genome, shares donor-proximal placement, and shows a positive exon-inclusion proxy (mean 0.0301; deletion 0.0393, replacement 0.0210); excluding the intended site, Bowtie found 1 locus with an exact match, 2 with one mismatch and 22 with two mismatches (both strands of hg38, no gaps or exon junctions).\n\n**Tradeoff:** It has two one-mismatch loci, the highest selected weighted expression of matching RNAs, 197.47 in CellXGene Census (brain), and one exact SMN1 match.\n\n**Panel role:** ASO 3 extends the donor-proximal series two bases downstream of ASO 1 and preserves a positive predicted inclusion direction.\n\n## 4. TAGATAGCTTTATATGGATG\n\nASO 4 starts 139 bp upstream of ASO 1 on the genome and targets the exon 7 acceptor route, with a positive but lower exon-inclusion proxy (mean 0.0148; deletion 0.0209, replacement 0.0086); excluding the intended site, Bowtie found 1 locus with an exact match, 0 with one mismatch and 12 with two mismatches (both strands of hg38, no gaps or exon junctions).\n\n**Tradeoff:** It has the weakest selected exon-inclusion signal, one exact SMN1 match, and weighted expression of matching RNAs of 141.06 in CellXGene Census (brain).\n\n**Panel role:** ASO 4 adds an acceptor-proximal alternative and the lowest two-mismatch locus count among the selected panel.\n\n4 distinct molecules selected; 43 in the assessed eligible pool.\n\nThis table gives the selection checks for the ASOs in panel order. Evidence gaps name the checks still missing.\n\nOff-targets are other sequences an ASO may also bind. Splice safeguards check whether predicted changes at protected splice sites stay within the specified limits.\n\nMotif flags identify short sequence patterns. Each flag names its study context; its relevance depends on the ASO chemistry.\n\n| Order | ASO (5′→3′) | Status | Evidence gaps | Splice safeguards | Off-target screen | Motif flags | Reference Tm (°C) | Reference ΔG (kcal/mol) |\n|---|---|---|---|---|---|---|---|---|\n| 1 | CACTTTCATAATGCTGGCAG | Some evidence unavailable | prediction of how exposed the target RNA site is | Within the specified limits | Completed | TGC motif (study in LNA 3–8–3 gapmers); this ASO uses a different chemistry | 64.26020986971997 | -22.50524500000006 |\n| 2 | TCACTTTCATAATGCTGGCA | Some evidence unavailable | prediction of how exposed the target RNA site is | Within the specified limits | Completed | TGC motif (study in LNA 3–8–3 gapmers); this ASO uses a different chemistry | 65.50455683643361 | -22.928175000000067 |\n| 3 | TTCACTTTCATAATGCTGGC | Some evidence unavailable | prediction of how exposed the target RNA site is | Within the specified limits | Completed | TGC motif (study in LNA 3–8–3 gapmers); this ASO uses a different chemistry | 64.65472671460475 | -22.344150000000013 |\n| 4 | TAGATAGCTTTATATGGATG | Some evidence unavailable | prediction of how exposed the target RNA site is | Within the specified limits | Completed | None flagged | 55.61584360348536 | -18.071405000000027 |\n\nTm (melting temperature) and ΔG (binding free energy) describe a perfectly matched, unmodified RNA/DNA duplex at 1 M sodium. These values provide a common sequence reference. The modified ASO’s affinity requires chemistry-specific measurements.\n\n<details><summary>Splice check bounds and simulations</summary>\n\n- ASO 1: Acceptor at 70,076,521: within the specified limits. Review-only check. maximum decrease 0.05. Simulations: deletion +0.0275928; replacement +0.0273289. Reference: chr5:70076521 (+). Candidate acceptor@70076521 is the paired acceptor of the selected physical exon at chr5:70076521-70076574 (requested label 7; ordinal 8). Its increase supports exon inclusion with the donor, while its decrease opposes the requested inclusion, so limit decreases and allow increases.\n- ASO 1: Acceptor at 70,077,019: within the specified limits. Review-only check. change between -0.05 and +0.05. Simulations: deletion +0.0285405; replacement +0.0206104. Reference: chr5:70077019 (+). Candidate acceptor@70077019 is the downstream exon 9 acceptor monitored as splice neighborhood. With no candidate-specific direction linked to exon 7 inclusion, increases and decreases at this downstream acceptor are uncertain, so protect both.\n- ASO 2: Acceptor at 70,076,521: within the specified limits. Review-only check. maximum decrease 0.05. Simulations: deletion +0.0213795; replacement +0.0171141. Reference: chr5:70076521 (+). Candidate acceptor@70076521 is the paired acceptor of the selected physical exon at chr5:70076521-70076574 (requested label 7; ordinal 8). Its increase supports exon inclusion with the donor, while its decrease opposes the requested inclusion, so limit decreases and allow increases.\n- ASO 2: Acceptor at 70,077,019: within the specified limits. Review-only check. change between -0.05 and +0.05. Simulations: deletion +0.0263638; replacement +0.0131666. Reference: chr5:70077019 (+). Candidate acceptor@70077019 is the downstream exon 9 acceptor monitored as splice neighborhood. With no candidate-specific direction linked to exon 7 inclusion, increases and decreases at this downstream acceptor are uncertain, so protect both.\n- ASO 3: Acceptor at 70,076,521: within the specified limits. Review-only check. maximum decrease 0.05. Simulations: deletion +0.0201504; replacement +0.0160217. Reference: chr5:70076521 (+). Candidate acceptor@70076521 is the paired acceptor of the selected physical exon at chr5:70076521-70076574 (requested label 7; ordinal 8). Its increase supports exon inclusion with the donor, while its decrease opposes the requested inclusion, so limit decreases and allow increases.\n- ASO 3: Acceptor at 70,077,019: within the specified limits. Review-only check. change between -0.05 and +0.05. Simulations: deletion +0.0198018; replacement +0.011876. Reference: chr5:70077019 (+). Candidate acceptor@70077019 is the downstream exon 9 acceptor monitored as splice neighborhood. With no candidate-specific direction linked to exon 7 inclusion, increases and decreases at this downstream acceptor are uncertain, so protect both.\n- ASO 4: Donor at 70,076,574: within the specified limits. Review-only check. maximum decrease 0.05. Simulations: deletion +0.00753689; replacement +0.0034796. Reference: chr5:70076574 (+). Candidate donor@70076574 is the paired donor of the selected physical exon at chr5:70076521-70076574 (requested label 7; ordinal 8). Its increase supports exon inclusion with the acceptor, while its decrease opposes the requested inclusion, so limit decreases and allow increases.\n- ASO 4: Acceptor at 70,077,019: within the specified limits. Review-only check. change between -0.05 and +0.05. Simulations: deletion +0.00766414; replacement +0.010368. Reference: chr5:70077019 (+). Candidate acceptor@70077019 is the downstream exon 9 acceptor monitored as splice neighborhood. No candidate-specific effect on exon 7 inclusion is supplied, so increases and decreases at this downstream acceptor remain uncertain and both are protected.\n\n</details>\n\nSelection applies the requested filters, then the design ranking, comparable off-target checks and relevant sequence motifs. Requested panel roles take priority. Full CSV/JSON records include the exact statuses, reference conditions and any predicted changes at unannotated splice sites.",
+    "text": "# Run Output Summary\n\n- The initial review could not prioritize a splice site for the requested change. Check the transcript assignments and the intended direction of change. The later ranking compares candidate sets by predicted splice response. It does not resolve the initial site choice.\n\nOutput folder: `run`.\nThis run designed steric splice-switching ASO candidates for SMN2 (human), with intent `splice_modulation`.\nTarget context: cultured human motor neurons.\nMODAL-ASO matched the requested description to transcript ENST00000380743.9. It checked canonical status and transcript type in the reference records.\nThis choice does not establish which transcript is most abundant in the tissue of interest.\n\n## Practical Interpretation\nThe splicing model groups SMN2 ASOs by their predicted effect on splice-site use. Each group lists the ASO binding sites and the affected splice site.\n\n### Why this predicted response ranked first\n\nHigher requested-direction leverage than acceptor (0.060 vs 0.034 max; 49 vs 12 support), but opposite effects dominate 95/144 and catalog scope is 1/1; low confidence.\n\n## Predicted Splice-Response Candidate Sets\n| order | decision | route | candidates | measured/input rows | directional delta | opposite delta | confidence | file |\n|---:|---|---|---:|---:|---:|---:|---|---|\n| 1 | Model rank 1 | increase donor@70076574 | 34 | 144/144 | 0.0604 | 0.9721 | low | `artifacts/design/strategy_routes/steric_job_smn2_exon7_inclusion_steric_explore__rank01_donor_70076574.route.csv` |\n| 2 | Model rank 2 | increase acceptor@70076521 | 16 | 144/144 | 0.0342 | 0.9656 | low | `artifacts/design/strategy_routes/steric_job_smn2_exon7_inclusion_steric_explore__rank02_acceptor_70076521.route.csv` |\n\nCoverage counts input rows with a recorded prediction at this site. The two deltas show the largest predicted changes in the planned and opposite directions. NA means the value is unavailable. A zero means no change was predicted in that direction. The scored table records the model, perturbation and reference for each new prediction.\n\n## Strongest Raw Splice-Effect Rows\nThese rows show model predictions. Use the selected panel to identify the final candidates.\n\n| candidate | source sequence / role (5′–3′) | route/site | abs splice effect | off-target genes |\n|---|---|---|---:|---:|\n| candidate | TATTTTCCTTACAGGGTTTT (transcript_oriented_target_binding_site); synthesized ASO: AAAACCCTGTAAGGAAAATA | donor@70076574 | 0.9721 | NA |\n| candidate | TCCTTACAGGGTTTTAGACA (transcript_oriented_target_binding_site); synthesized ASO: TGTCTAAAACCCTGTAAGGA | donor@70076574 | 0.9682 | NA |\n| candidate | TTCCTTACAGGGTTTTAGAC (transcript_oriented_target_binding_site); synthesized ASO: GTCTAAAACCCTGTAAGGAA | donor@70076574 | 0.9681 | NA |\n| candidate | TTTTCCTTACAGGGTTTTAG (transcript_oriented_target_binding_site); synthesized ASO: CTAAAACCCTGTAAGGAAAA | donor@70076574 | 0.9679 | NA |\n| candidate | ATTTTCCTTACAGGGTTTTA (transcript_oriented_target_binding_site); synthesized ASO: TAAAACCCTGTAAGGAAAAT | donor@70076574 | 0.9677 | NA |\n| candidate | TTTCCTTACAGGGTTTTAGA (transcript_oriented_target_binding_site); synthesized ASO: TCTAAAACCCTGTAAGGAAA | donor@70076574 | 0.9676 | NA |\n| candidate | TTCCTTTATTTTCCTTACAG (transcript_oriented_target_binding_site); synthesized ASO: CTGTAAGGAAAATAAAGGAA | donor@70076574 | 0.9666 | NA |\n| candidate | CAGGGTTTTAGACAAAATCA (transcript_oriented_target_binding_site); synthesized ASO: TGATTTTGTCTAAAACCCTG | acceptor@70076521 | 0.9656 | NA |\n\n## How To Read The Rankings\n- Route `rank`: lower is better within the recorded response objective; verify the physical binding location before choosing individual ASOs.\n- `directional delta`: model-predicted splice effect in the requested direction. Higher is stronger.\n- `opposite delta`: strongest predicted effect in the wrong direction. Lower is better.\n- Route candidate count: non-zero routes produced a route-specific shortlist; zero-count routes are not chooser-ready.\n- `Off_target_exact_count` counts exact off-target hits in the source search; inspect the loci/gene lists and count unit. `repeat_hit_count_exact` counts alternate exact repeat loci. Distinct genes require `off_target_gene_count` or a deduplicated gene list. Do not equate these counts or treat `Times_mapped` as off-target genes.\n\n## Main Files To Open\n- `artifacts/candidates/scored_tiles.xlsx`: spreadsheet for browsing scored steric/splice candidates.\n- `artifacts/candidates/scored_tiles.json`: scored tile table with splice and off-target annotations.\n- `artifacts/design/strategy_router_summary.json`: route-level ranking summary; start here for splice-switching route choice.\n- `artifacts/design/strategy_routes/steric_job_smn2_exon7_inclusion_steric_explore__rank01_donor_70076574.route.csv`: top predicted-response candidate set; verify physical binding locations.\n- `artifacts/design/tiling/tiles.json`: initial tile table.\n- `artifacts/candidates/generated_aso_set.json`: final generated ASO set used by downstream reports.\n- `artifacts/candidates/generated_filter_trace.json`: candidate-stage trace showing where rows entered, passed, or were filtered.\n- `artifacts/candidates/design_panel.md`: selected panel with physical antisense sequences and target-accessibility evidence.\n- `artifacts/candidates/design_panel.csv`: selected panel with chemistry, transcript positions and species-specific screening scope.\n\n## General Result\n- 435 candidate row(s) appeared in the stage trace before final output filtering.\n- Final generated ASO set: 4 retained row(s), 4 unique sequence(s), 39 excluded row(s).\n- 144 scored candidate row(s) were available for review in the main scored table.\n- Exact-match gene counts are unavailable for all 144 screened rows.\n- Cross-species exact matching was not required for this human run.\n- Candidates were recorded for 2 of 2 options.\n- The model ranked 2 options. MODAL-ASO added 0 for review.\n\n## Selected-Panel Off-Target Search Budget\nOff-targets are other sequences an ASO may also bind. The recorded search setting for every selected ASO covers sequences differing by up to 2 bases, without insertions or deletions. Completion is reported with each ASO.\n\n## Where Users Should Look To Choose ASOs\n- Review predicted splice responses in `artifacts/design/strategy_router_summary.json` and the rank-ordered response CSV/XLSX files under `artifacts/design/strategy_routes/`.\n- The response-site coordinate identifies where the analysis looked for a change. Each ASO also has its own binding interval.\n- Compare the predicted changes in both directions, the available candidates and the reason for including each option.\n\n## Original request\nDesign four 20-nt steric ASOs with full 2'-MOE and phosphorothioate chemistry to increase exon 7 inclusion in human SMN2 in cultured human motor neurons. Use the canonical protein-coding transcript and its exon numbering.\n\n## References and search scope\nAssembly: `GRCh38`. Genome: `references/GRCh38_no_alt_analysis_set_GCA_000001405.15.fasta`. Gene annotation: `references/gencode.v42.annotation.gtf`.\nTranscript catalog: 1 entries; SHA-256 `4bbb3486d9bac13d445802a44726d6249590edec4b6dfbd1f2522bb38d292718`. Full structures: `run/reference_transcript_catalog.json`.\nTranscript coverage is calculated over the saved catalog of mature-RNA isoforms. Structures resolved through the reference service may come from a different annotation release than the configured GTF. Coverage of isoforms outside this catalog remains unknown.\nBowtie searches both genomic strands for exact matches and the recorded number of base substitutions. Match counts describe sequence similarity; binding to transcribed RNA requires further evidence. Missing or unsearched mismatch groups remain unknown. Gene counts use the configured annotation and exclude the intended target gene. A locus is a genomic position; a transcript is an RNA product; a gene can have several transcripts. Gapmer exact-gene screening also checks adjacent mature-RNA exon junctions. Alignments with gaps or arbitrary combinations of several junctions are outside this search.\nThe native max_binding_sites hard filter first rejects explicitly incomplete or unavailable counts. Otherwise it uses the row's recorded exact-match count: an explicit off-target mapping lower bound if present, otherwise annotated other-gene count, otherwise the steric mapper's exact genomic placement count (including intended placements). It never substitutes gapmer target-isoform coverage. Missing count evidence cannot pass. Reported one- or higher-mismatch bins are separate secondary screens and are not summed into this exact-match hard threshold. State the actual field and unit; this default does not override a user-specified mismatch-inclusive screen.\nThese analyses estimate sequence pairing, transcript coverage, genomic matches and changes in splice-site prediction scores. Cellular binding, RNA reduction, selectivity and tolerability require experimental measurements.\n\nThe exon chain of ENST00000380743.9 matches the structural annotation for NM_017411.4 (survival of motor neuron 2, centromeric, transcript variant d) across 9 exons. The name alone cannot establish expression or predominance in the requested tissue. [Annotation record](https://ftp.ebi.ac.uk/pub/databases/lrgex/LRG_677.xml)\n\nFor the request labelled exon 7, the user confirmed transcript ordinal 8 on ENST00000380743.9 (GRCh38 chr5:70076521–70076574, one-based inclusive).\n\n## Off-target expression coverage\n\n- Steric off-target expression was recorded for 101 of 144 processed rows. Missing expression values do not indicate zero expression.\n\n## Selected physical panel\n\nThe CSV column `recommendation_order` gives the position in the shortlist. Rows for the same molecule share a position. Native rank applies within the source group.\n\nSelected candidate rows: 4. Distinct molecules (antisense sequence plus chemistry): 4. Preview: 4 molecules in recommendation order.\n\nASO sequences are written 5′→3′.\n\n| Candidate | Native rank / scope | Antisense oligo (5′→3′) | Physical binding interval(s), BED0 | Target genomic strand | Physical splice element | Predicted response site | Genomic screening |\n|---|---|---|---|---|---|---|---|\n| 1 | unavailable / steric_job_smn2_exon7_inclusion_steric_explore | CACTTTCATAATGCTGGCAG | [[\"chr5\", 70076580, 70076600]] | + | Physical target lies wholly inside ENST00000380743.9 intron 8, 7–26 intronic bases downstream of exon 8's donor and 419–438 intronic bases upstream of exon 9's acceptor in transcript orientation. Steric occupancy could perturb splice-site recognition, but no regulatory motif, occupancy or direction of effect is established; the splice effect remains unmeasured. | {\"chrom\": \"chr5\", \"coordinate_system\": \"1based_inclusive\", \"position\": 70076574, \"role\": \"scored_splice_response_site\", \"site_kind\": \"donor\"} | complete; searched ≤2 mismatch(es); exact=1 loci; 1mm=1 recorded hits; 2mm=21 recorded hits |\n| 2 | unavailable / steric_job_smn2_exon7_inclusion_steric_explore | TCACTTTCATAATGCTGGCA | [[\"chr5\", 70076581, 70076601]] | + | Physical target lies wholly inside ENST00000380743.9 intron 8, 8–27 intronic bases downstream of exon 8's donor and 418–437 intronic bases upstream of exon 9's acceptor in transcript orientation. Steric occupancy could perturb splice-site recognition, but no regulatory motif, occupancy or direction of effect is established; the splice effect remains unmeasured. | {\"chrom\": \"chr5\", \"coordinate_system\": \"1based_inclusive\", \"position\": 70076574, \"role\": \"scored_splice_response_site\", \"site_kind\": \"donor\"} | complete; searched ≤2 mismatch(es); exact=1 loci; 1mm=0 recorded hits; 2mm=23 recorded hits |\n| 3 | unavailable / steric_job_smn2_exon7_inclusion_steric_explore | TTCACTTTCATAATGCTGGC | [[\"chr5\", 70076582, 70076602]] | + | Physical target lies wholly inside ENST00000380743.9 intron 8, 9–28 intronic bases downstream of exon 8's donor and 417–436 intronic bases upstream of exon 9's acceptor in transcript orientation. Steric occupancy could perturb splice-site recognition, but no regulatory motif, occupancy or direction of effect is established; the splice effect remains unmeasured. | {\"chrom\": \"chr5\", \"coordinate_system\": \"1based_inclusive\", \"position\": 70076574, \"role\": \"scored_splice_response_site\", \"site_kind\": \"donor\"} | complete; searched ≤2 mismatch(es); exact=1 loci; 1mm=2 recorded hits; 2mm=22 recorded hits |\n| 4 | unavailable / steric_job_smn2_exon7_inclusion_steric_explore | TAGATAGCTTTATATGGATG | [[\"chr5\", 70076441, 70076461]] | + | Physical target lies wholly inside ENST00000380743.9 intron 7, 5691–5710 intronic bases downstream of exon 7's donor and 60–79 intronic bases upstream of exon 8's acceptor in transcript orientation. Steric occupancy could perturb splice-site recognition, but no regulatory motif, occupancy or direction of effect is established; the splice effect remains unmeasured. | {\"chrom\": \"chr5\", \"coordinate_system\": \"1based_inclusive\", \"position\": 70076521, \"role\": \"scored_splice_response_site\", \"site_kind\": \"acceptor\"} | complete; searched ≤2 mismatch(es); exact=1 loci; 1mm=0 recorded hits; 2mm=12 recorded hits |\n\n## Physical chemistry\n\nSugars (5′→3′): 20 2′-MOE. Backbone: phosphorothioate (PS). \n\nCytosines: 5-methylcytosine (5mC). PS stereochemistry: unspecified. Ordering string: checked against the chemistry record.\n\nThe CSV and JSON list every sugar, base modification and linkage. Supplier ordering notation is included where available.\n\n## Selection and evidence\n\nSelection policy: top_ranked_after_required_evidence_and_constraints_per_site.\n\nThe preview shows each distinct ASO once. The CSV includes all binding sites and prediction results for each molecule. Ranks apply within the named design group. Splice-element labels identify the exons, introns or boundaries covered by an ASO. Response coordinates identify the splice site whose model score changed; binding coordinates identify where the ASO pairs with RNA.\n\n[design_panel.csv](<artifacts/candidates/design_panel.csv>) contains sequences, positions, chemistry, species matches and off-target search results. [generated_aso_set.json](<artifacts/candidates/generated_aso_set.json>) contains the complete supporting records.\n\n## Off-target search references\n\nThe exact-match search used these reference sequences and exon annotations.\n\n| Species | Assembly | Genomic index | Exon annotation | Junction search |\n|---|---|---|---|---|\n| human | hg38 | unresolved | unresolved | not performed by genomic tiling |\nGenome-search results include the query, allowed base differences and the type of match counted. Empty cells indicate missing results. Exon overlap and anchor distance locate the ASO binding site.\n\nThe [recommended shortlist](<artifacts/candidates/recommended_shortlist.md>) combines the recorded selection constraints and candidate evidence. The [complete assessment pool](<artifacts/candidates/candidate_assessments.json>) retains per-molecule motif flags, off-target scope, unavailable evidence and chemistry-qualified Tm/ΔG references.\n\n## Recommended shortlist\n\nRequested exon 7 corresponds to confirmed ordinal 8 on ENST00000380743.9 (chr5:70076521–70076574, 1-based inclusive).\n\nThe initial splice-site choice remains unresolved, so this panel pairs three donor-proximal ASOs with one acceptor-proximal design for SMN2 exon 7. Deletion and replacement estimates favor inclusion, but cellular activity, target accessibility and whole-isoform effects remain unmeasured; all four share an exact off-target match.\n\nThe selection contract reports 43 eligible molecules for this program, a four-ASO limit and no shortfall; the panel contains the requested four designs. It covers both donor and acceptor routing to address the unresolved site choice.\n\n## 1. CACTTTCATAATGCTGGCAG\n\nThis ASO covers chr5 bases 70,076,581–70,076,600 (20 bases, one-based inclusive); its donor-site directional estimate is 0.0525 and its exon-inclusion estimate is 0.0401.\n\nThe paired score toward inclusion was 0.0401 (highest, panel range 0.0148 to 0.0401). With one mismatch, the number of other genomic loci was 1 (panel range 0 to 2). With two mismatches, the number of other genomic loci was 21 (panel range 12 to 23).\n\n**Tradeoff:** Excluding the intended site, Bowtie found 1 locus with an exact match, 1 with one mismatch and 21 with two mismatches (ungapped search of both strands of hg38, exon junctions were not searched); its exon-inclusion estimate is local, and target RNA accessibility is unavailable.\n\n**Panel role:** It provides the strongest exon-inclusion estimate in the selected panel (0.0401) and anchors the donor-proximal comparison against ASO 2 and ASO 3.\n\n**Recorded checks**\n\n- Excluding the intended site, Bowtie found 1 locus with an exact match, 1 with one mismatch and 21 with two mismatches (ungapped search of both strands of hg38, exon junctions were not searched). The exact-match annotation lists SMN1.\n- For ENST00000380743.9 (exon ordinal 8, 10 bp window), the paired score toward inclusion was 0.0401. The two simulations gave changes of 0.0441 and 0.0361 in the inclusion proxy.\n- The repeat inventory was unavailable. The risk from repeated sequences remains unresolved.\n- The score averages the two changes and reverses the sign for skipping. Positive scores favor the requested change. These predictions do not measure activity in cells.\n\n**Values behind the rankings**\n\n- Exon prediction, directional mean. ASO 1 ranked 1 of 4 among the entries shown here, highest first. ASO 1 = 0.040111, ASO 2 = 0.029042, ASO 3 = 0.030126, ASO 4 = 0.014774.\n\n## 2. TCACTTTCATAATGCTGGCA\n\nThis ASO covers chr5 bases 70,076,582–70,076,601 (20 bases, one-based inclusive) and starts 1 bp downstream of ASO 1 on the genome, keeping the donor-proximal route; its donor-site estimate is 0.0387 and its exon-inclusion estimate is 0.0290.\n\nThe paired score toward inclusion was 0.0290 (panel range 0.0148 to 0.0401). With one mismatch, the number of other genomic loci was 0 (tied for fewest, panel range 0 to 2). With two mismatches, the number of other genomic loci was 23 (most, panel range 12 to 23).\n\n**Tradeoff:** Excluding the intended site, Bowtie found 1 locus with an exact match, 0 with one mismatch and 23 with two mismatches (ungapped search of both strands of hg38, exon junctions were not searched); its exon-inclusion estimate is lower than ASO 1's, and target RNA accessibility is unavailable.\n\n**Panel role:** Adds a close donor-proximal backup to ASO 1; it samples the adjacent donor window and a lower predicted inclusion effect than ASO 1.\n\n**Recorded checks**\n\n- Excluding the intended site, Bowtie found 1 locus with an exact match, 0 with one mismatch and 23 with two mismatches (ungapped search of both strands of hg38, exon junctions were not searched). The exact-match annotation lists SMN1.\n- For ENST00000380743.9 (exon ordinal 8, 10 bp window), the paired score toward inclusion was 0.0290. The two simulations gave changes of 0.0406 and 0.0174 in the inclusion proxy.\n- The repeat inventory was unavailable. The risk from repeated sequences remains unresolved.\n- The score averages the two changes and reverses the sign for skipping. Positive scores favor the requested change. These predictions do not measure activity in cells.\n\n**Values behind the rankings**\n\n- Exon prediction, directional mean. ASO 2 ranked 1 of 2 among the entries shown here, lowest first. ASO 2 = 0.029042, ASO 1 = 0.040111.\n\n## 3. TTCACTTTCATAATGCTGGC\n\nThis ASO covers chr5 bases 70,076,583–70,076,602 (20 bases, one-based inclusive) and starts 2 bp downstream of ASO 1 on the genome, giving a donor-site estimate of 0.0420 and an exon-inclusion estimate of 0.0301.\n\nThe paired score toward inclusion was 0.0301 (panel range 0.0148 to 0.0401). With one mismatch, the number of other genomic loci was 2 (most, panel range 0 to 2). With two mismatches, the number of other genomic loci was 22 (panel range 12 to 23).\n\n**Tradeoff:** Excluding the intended site, Bowtie found 1 locus with an exact match, 2 with one mismatch and 22 with two mismatches (ungapped search of both strands of hg38, exon junctions were not searched); its weighted expression of matching RNAs is 197.47 in CellXGene Census (brain), higher than ASO 1 and ASO 2, and target RNA accessibility is unavailable.\n\n**Panel role:** Adds a nearby donor-proximal backup; its weighted expression of matching RNAs is higher than ASO 1 and ASO 2, a screening difference to weigh with similar site estimates.\n\n**Recorded checks**\n\n- Excluding the intended site, Bowtie found 1 locus with an exact match, 2 with one mismatch and 22 with two mismatches (ungapped search of both strands of hg38, exon junctions were not searched). The exact-match annotation lists SMN1.\n- For ENST00000380743.9 (exon ordinal 8, 10 bp window), the paired score toward inclusion was 0.0301. The two simulations gave changes of 0.0393 and 0.0210 in the inclusion proxy.\n- The repeat inventory was unavailable. The risk from repeated sequences remains unresolved.\n- The score averages the two changes and reverses the sign for skipping. Positive scores favor the requested change. These predictions do not measure activity in cells.\n\n**Values behind the rankings**\n\n- Weighted expression of matching RNAs. ASO 3 ranked 1 of 3 among the entries shown here, highest first. ASO 3 = 197.47, ASO 1 = 87.283, ASO 2 = 92.101.\n\n## 4. TAGATAGCTTTATATGGATG\n\nThis ASO covers chr5 bases 70,076,442–70,076,461 (20 bases, one-based inclusive) and starts 139 bp upstream of ASO 1 on the genome, targeting the acceptor route with an acceptor-site estimate of 0.0239 and an exon-inclusion estimate of 0.0148.\n\nThe paired score toward inclusion was 0.0148 (lowest, panel range 0.0148 to 0.0401). With one mismatch, the number of other genomic loci was 0 (tied for fewest, panel range 0 to 2). With two mismatches, the number of other genomic loci was 12 (fewest, panel range 12 to 23).\n\n**Tradeoff:** Excluding the intended site, Bowtie found 1 locus with an exact match, 0 with one mismatch and 12 with two mismatches (ungapped search of both strands of hg38, exon junctions were not searched); its exon-inclusion estimate is lower than ASO 1–3, the recorded anchor distance to the acceptor is 60 bp, and target RNA accessibility is unavailable.\n\n**Panel role:** Adds the only acceptor-proximal design, giving the panel a different junction to compare with the donor-proximal ASO 1–3.\n\n**Recorded checks**\n\n- Excluding the intended site, Bowtie found 1 locus with an exact match, 0 with one mismatch and 12 with two mismatches (ungapped search of both strands of hg38, exon junctions were not searched). The exact-match annotation lists SMN1.\n- For ENST00000380743.9 (exon ordinal 8, 10 bp window), the paired score toward inclusion was 0.0148. The two simulations gave changes of 0.0209 and 0.0086 in the inclusion proxy.\n- The repeat inventory was unavailable. The risk from repeated sequences remains unresolved.\n- The score averages the two changes and reverses the sign for skipping. Positive scores favor the requested change. These predictions do not measure activity in cells.\n\n**Values behind the rankings**\n\n- Exon prediction, directional mean. ASO 4 ranked 1 of 4 among the entries shown here, lowest first. ASO 4 = 0.014774, ASO 1 = 0.040111, ASO 2 = 0.029042, ASO 3 = 0.030126.\n\n4 distinct molecules selected; 43 in the assessed eligible pool.\n\nThis table gives the selection checks for the ASOs in panel order. Evidence gaps name the checks still missing.\n\nOff-targets are other sequences an ASO may also bind. Splice safeguards check whether predicted changes at protected splice sites stay within the specified limits.\n\nMotif flags identify short sequence patterns. Each flag names its study context; its relevance depends on the ASO chemistry.\n\n| Order | ASO (5′→3′) | Status | Evidence gaps | Splice safeguards | Off-target screen | Motif flags | Reference Tm (°C) | Reference ΔG (kcal/mol) |\n|---|---|---|---|---|---|---|---|---|\n| 1 | CACTTTCATAATGCTGGCAG | Some evidence unavailable | prediction of how exposed the target RNA site is | Within the specified limits | Completed | TGC motif (study in LNA 3–8–3 gapmers); this ASO uses a different chemistry | 64.26020986971997 | -22.50524500000006 |\n| 2 | TCACTTTCATAATGCTGGCA | Some evidence unavailable | prediction of how exposed the target RNA site is | Within the specified limits | Completed | TGC motif (study in LNA 3–8–3 gapmers); this ASO uses a different chemistry | 65.50455683643361 | -22.928175000000067 |\n| 3 | TTCACTTTCATAATGCTGGC | Some evidence unavailable | prediction of how exposed the target RNA site is | Within the specified limits | Completed | TGC motif (study in LNA 3–8–3 gapmers); this ASO uses a different chemistry | 64.65472671460475 | -22.344150000000013 |\n| 4 | TAGATAGCTTTATATGGATG | Some evidence unavailable | prediction of how exposed the target RNA site is | Within the specified limits | Completed | None flagged | 55.61584360348536 | -18.071405000000027 |\n\nTm (melting temperature) and ΔG (binding free energy) describe a perfectly matched, unmodified RNA/DNA duplex at 1 M sodium. These values provide a common sequence reference. The modified ASO’s affinity requires chemistry-specific measurements.\n\n<details><summary>Splice check bounds and simulations</summary>\n\n- ASO 1: Acceptor at 70,076,521: within the specified limits. Review-only check. maximum decrease 0.05. Simulations: Simulation 1 (method unknown) +0.0275928; Simulation 2 (method unknown) +0.0273289. Reference: chr5:70076521 (+). Candidate acceptor@70076521 is the acceptor boundary of the selected target exon at chr5:70076521-70076574; increased acceptor use supports exon inclusion, while decreased acceptor use would oppose inclusion. Preserve the favorable increase and limit unwanted decreases.\n- ASO 1: Acceptor at 70,077,019: within the specified limits. Review-only check. change between -0.05 and +0.05. Simulations: Simulation 1 (method unknown) +0.0285405; Simulation 2 (method unknown) +0.0206104. Reference: chr5:70077019 (+). Candidate acceptor@70077019 is a downstream reference acceptor outside the target exon. No objective or preservation constraint defines desired behavior at this site; increases or decreases could alter the downstream junction without a clear benefit to inclusion of chr5:70076521-70076574, so both directions remain uncertain.\n- ASO 2: Acceptor at 70,076,521: within the specified limits. Review-only check. maximum decrease 0.05. Simulations: Simulation 1 (method unknown) +0.0213795; Simulation 2 (method unknown) +0.0171141. Reference: chr5:70076521 (+). Candidate acceptor@70076521 is the acceptor boundary of the selected target exon at chr5:70076521-70076574; increased acceptor use supports exon inclusion, while decreased acceptor use would oppose inclusion. Preserve the favorable increase and limit unwanted decreases.\n- ASO 2: Acceptor at 70,077,019: within the specified limits. Review-only check. change between -0.05 and +0.05. Simulations: Simulation 1 (method unknown) +0.0263638; Simulation 2 (method unknown) +0.0131666. Reference: chr5:70077019 (+). Candidate acceptor@70077019 is a downstream reference acceptor outside the target exon. No objective or preservation constraint defines desired behavior at this site; increases or decreases could alter the downstream junction without a clear benefit to inclusion of chr5:70076521-70076574, so both directions remain uncertain.\n- ASO 3: Acceptor at 70,076,521: within the specified limits. Review-only check. maximum decrease 0.05. Simulations: Simulation 1 (method unknown) +0.0201504; Simulation 2 (method unknown) +0.0160217. Reference: chr5:70076521 (+). Candidate acceptor@70076521 is the acceptor boundary of the selected target exon at chr5:70076521-70076574; increased acceptor use supports exon inclusion, while decreased acceptor use would oppose inclusion. Preserve the favorable increase and limit unwanted decreases.\n- ASO 3: Acceptor at 70,077,019: within the specified limits. Review-only check. change between -0.05 and +0.05. Simulations: Simulation 1 (method unknown) +0.0198018; Simulation 2 (method unknown) +0.011876. Reference: chr5:70077019 (+). Candidate acceptor@70077019 is a downstream reference acceptor outside the target exon. No objective or preservation constraint defines desired behavior at this site; increases or decreases could alter the downstream junction without a clear benefit to inclusion of chr5:70076521-70076574, so both directions remain uncertain.\n- ASO 4: Donor at 70,076,574: within the specified limits. Review-only check. maximum decrease 0.05. Simulations: Simulation 1 (method unknown) +0.00753689; Simulation 2 (method unknown) +0.0034796. Reference: chr5:70076574 (+). Candidate donor@70076574 is the donor boundary of the selected target exon at chr5:70076521-70076574; increased donor use supports exon inclusion, while decreased donor use would oppose inclusion. Preserve the favorable increase and limit unwanted decreases.\n- ASO 4: Acceptor at 70,077,019: within the specified limits. Review-only check. change between -0.05 and +0.05. Simulations: Simulation 1 (method unknown) +0.00766414; Simulation 2 (method unknown) +0.010368. Reference: chr5:70077019 (+). Candidate acceptor@70077019 is a downstream reference acceptor outside the target exon. No objective or preservation constraint defines desired behavior at this site; increases or decreases could alter the downstream junction without a clear benefit to inclusion of chr5:70076521-70076574, so both directions remain uncertain.\n\n</details>\n\nSelection applies the requested filters, then the design ranking, comparable off-target checks and relevant sequence motifs. Requested panel roles take priority. Full CSV/JSON records include the exact statuses, reference conditions and any predicted changes at unannotated splice sites.\n\n## Requested output files\n\n- [Four designed 20-nt SMN2 exon 7 inclusion steric ASOs](<artifacts/deliverables/c3f73629ca99f9e9652a52eb666d2191e2e90cea3816ee7482f45713d5f40902/smn2_exon7_inclusion_steric_asos.csv>)\n- [Full candidate evidence for the designed SMN2 exon 7 inclusion ASOs](<artifacts/deliverables/7dfdc7d459fc5d282989e71e5e0f4a4181e6bc9eda1efb7492a854ec6744d7ce/smn2_exon7_inclusion_steric_asos.json>)",
     "reviewed_panel": [
       {
         "member_sha256": "6e99a49526d49c7ba4cb0d78acd059045b5505259a52fc1f7ca2eae80ff13fde",
         "order": 1,
-        "reason": "ASO 1 binds immediately downstream of the exon 7 donor and shows the panel's strongest exon-inclusion proxy (mean 0.0401; deletion 0.0441, replacement 0.0361); excluding the intended site, Bowtie found 1 locus with an exact match, 1 with one mismatch and 21 with two mismatches (both strands of hg38, no gaps or exon junctions).",
-        "tradeoff": "Its exon-inclusion signal is a paired splice-probability proxy; target-RNA accessibility is unavailable and the one exact genomic match is in SMN1."
+        "reason": "This ASO covers chr5 bases 70,076,581–70,076,600 (20 bases, one-based inclusive); its donor-site directional estimate is 0.0525 and its exon-inclusion estimate is 0.0401.",
+        "tradeoff": "Excluding the intended site, Bowtie found 1 locus with an exact match, 1 with one mismatch and 21 with two mismatches (ungapped search of both strands of hg38, exon junctions were not searched); its exon-inclusion estimate is local, and target RNA accessibility is unavailable."
       },
       {
         "member_sha256": "09145f67a610b9a8f70c5f4601bb54c924a13dda1aaf39c4a8dc9928b85996ce",
         "order": 2,
-        "reason": "ASO 2 starts 1 bp downstream of ASO 1 on the genome, shares the donor-proximal route, and shows a positive exon-inclusion proxy (mean 0.0290; deletion 0.0406, replacement 0.0174); excluding the intended site, Bowtie found 1 locus with an exact match, 0 with one mismatch and 23 with two mismatches (both strands of hg38, no gaps or exon junctions).",
-        "tradeoff": "Its exon-inclusion signal is weaker than ASO 1's, cellular activity remains unmeasured, target-RNA accessibility is unavailable, and one exact genomic match is in SMN1."
+        "reason": "This ASO covers chr5 bases 70,076,582–70,076,601 (20 bases, one-based inclusive) and starts 1 bp downstream of ASO 1 on the genome, keeping the donor-proximal route; its donor-site estimate is 0.0387 and its exon-inclusion estimate is 0.0290.",
+        "tradeoff": "Excluding the intended site, Bowtie found 1 locus with an exact match, 0 with one mismatch and 23 with two mismatches (ungapped search of both strands of hg38, exon junctions were not searched); its exon-inclusion estimate is lower than ASO 1's, and target RNA accessibility is unavailable."
       },
       {
         "member_sha256": "f5aeb05fff8e94aa42e2daa2bbef9902ff00bd060b02092c4445d17c43440437",
         "order": 3,
-        "reason": "ASO 3 starts 2 bp downstream of ASO 1 on the genome, shares donor-proximal placement, and shows a positive exon-inclusion proxy (mean 0.0301; deletion 0.0393, replacement 0.0210); excluding the intended site, Bowtie found 1 locus with an exact match, 2 with one mismatch and 22 with two mismatches (both strands of hg38, no gaps or exon junctions).",
-        "tradeoff": "It has two one-mismatch loci, the highest selected weighted expression of matching RNAs, 197.47 in CellXGene Census (brain), and one exact SMN1 match."
+        "reason": "This ASO covers chr5 bases 70,076,583–70,076,602 (20 bases, one-based inclusive) and starts 2 bp downstream of ASO 1 on the genome, giving a donor-site estimate of 0.0420 and an exon-inclusion estimate of 0.0301.",
+        "tradeoff": "Excluding the intended site, Bowtie found 1 locus with an exact match, 2 with one mismatch and 22 with two mismatches (ungapped search of both strands of hg38, exon junctions were not searched); its weighted expression of matching RNAs is 197.47 in CellXGene Census (brain), higher than ASO 1 and ASO 2, and target RNA accessibility is unavailable."
       },
       {
         "member_sha256": "afb9b262865dbb5ed83d9daa424fdb0260b077bc054f3f32e146f6e96480e6de",
         "order": 4,
-        "reason": "ASO 4 starts 139 bp upstream of ASO 1 on the genome and targets the exon 7 acceptor route, with a positive but lower exon-inclusion proxy (mean 0.0148; deletion 0.0209, replacement 0.0086); excluding the intended site, Bowtie found 1 locus with an exact match, 0 with one mismatch and 12 with two mismatches (both strands of hg38, no gaps or exon junctions).",
-        "tradeoff": "It has the weakest selected exon-inclusion signal, one exact SMN1 match, and weighted expression of matching RNAs of 141.06 in CellXGene Census (brain)."
+        "reason": "This ASO covers chr5 bases 70,076,442–70,076,461 (20 bases, one-based inclusive) and starts 139 bp upstream of ASO 1 on the genome, targeting the acceptor route with an acceptor-site estimate of 0.0239 and an exon-inclusion estimate of 0.0148.",
+        "tradeoff": "Excluding the intended site, Bowtie found 1 locus with an exact match, 0 with one mismatch and 12 with two mismatches (ungapped search of both strands of hg38, exon junctions were not searched); its exon-inclusion estimate is lower than ASO 1–3, the recorded anchor distance to the acceptor is 60 bp, and target RNA accessibility is unavailable."
       }
     ],
     "cited_evidence": [
@@ -35,18 +35,25 @@
         "member_sha256": "6e99a49526d49c7ba4cb0d78acd059045b5505259a52fc1f7ca2eae80ff13fde",
         "own": {
           "/rows/0/selected_effect_evidence/0/label": "donor@70076574",
+          "/rows/0/selected_effect_evidence/0/prediction/directional_mean": 0.05252155661582947,
           "/rows/0/exon_objective_evidence/0/measurements/0/prediction/directional_mean": 0.04011082261349297,
+          "/rows/0/selected_effect_evidence/0/prediction/values": [
+            0.06043708324432373,
+            0.044606029987335205
+          ],
           "/rows/0/candidate_assessment/off_target/counts_by_mismatch": [
             1.0,
             1.0,
             21.0,
             null
           ],
-          "/rows/0/exon_objective_evidence/0/interpretation": "Paired splice-probability proxy; not measured exon inclusion or ASO activity.",
           "/rows/0/candidate_assessment/unavailable_evidence": [
             "target_RNA_accessibility"
           ],
-          "/rows/0/source_annotations/Off_target_0mm_genes": "SMN1",
+          "/rows/0/strand": "+",
+          "/rows/0/source_annotations/Chrom": "chr5",
+          "/rows/0/source_annotations/Start": "70076580",
+          "/rows/0/source_annotations/End": "70076600",
           "/rows/0/candidate_assessment/off_target/counts_by_mismatch/0": 1.0,
           "/rows/0/candidate_assessment/off_target/counts_by_mismatch/1": 1.0,
           "/rows/0/candidate_assessment/off_target/counts_by_mismatch/2": 21.0,
@@ -62,18 +69,42 @@
           "/rows/0/candidate_assessment/off_target/references_by_species/human/count_unit": "genomic_loci",
           "/rows/0/candidate_assessment/off_target/references_by_species/human/target_exclusion": "intended genomic placement only",
           "/rows/0/candidate_assessment/off_target/references_by_species/human/junction_search": "not performed by genomic tiling",
-          "/rows/0/end": "70076600",
+          "/rows/0/source_annotations/Off_target_0mm_genes": "SMN1",
+          "/rows/0/exon_objective_evidence/0/objective_id": "03b9e5c65fa79e0e988eedcb192846b9edde052d335c7da6b692628f4d1eaa68",
+          "/rows/0/exon_objective_evidence/0/desired_effect": "inclusion",
+          "/rows/0/exon_objective_evidence/0/reference_transcript_id": "ENST00000380743.9",
+          "/rows/0/exon_objective_evidence/0/exon_index": 8,
+          "/rows/0/exon_objective_evidence/0/chrom": "chr5",
+          "/rows/0/exon_objective_evidence/0/strand": "+",
+          "/rows/0/exon_objective_evidence/0/acceptor_position": 70076521,
+          "/rows/0/exon_objective_evidence/0/donor_position": 70076574,
+          "/rows/0/exon_objective_evidence/0/status": "recorded_pair_predictions",
+          "/rows/0/exon_objective_evidence/0/measurements/0/window_bp": 10,
           "/rows/0/exon_objective_evidence/0/measurements/0/values": [
             0.044147859069232465,
             0.036073786157753474
           ],
-          "/rows/0/start": "70076580"
+          "/rows/0/exon_objective_evidence/0/measurements/0/source_site_indices": [
+            0,
+            1
+          ],
+          "/rows/0/exon_objective_evidence/0/measurements/0/prediction/direction": "increase",
+          "/rows/0/exon_objective_evidence/0/measurements/0/prediction/state": "direction_supported",
+          "/rows/0/source_annotations/splice_eval_model": "SpTransformer_pytorch.ckpt",
+          "/rows/0/source_annotations/perturbation_model/first": "span_deletion_with_output_zero_padding",
+          "/rows/0/source_annotations/perturbation_model/second": "same_length_repeat_replacement",
+          "/rows/0/source_annotations/perturbation_model/context_len": 4000,
+          "/rows/0/source_annotations/repeat_inventory_status": "unavailable",
+          "/rows/0/source_annotations/repeat_inventory_evidence/status": "unavailable",
+          "/rows/0/source_annotations/repeat_inventory_evidence/complete": false
         },
         "compared_by_member_sha256": {
           "09145f67a610b9a8f70c5f4601bb54c924a13dda1aaf39c4a8dc9928b85996ce": {
+            "/rows/3/selected_effect_evidence/0/prediction/directional_mean": 0.03870096802711487,
             "/rows/3/exon_objective_evidence/0/measurements/0/prediction/directional_mean": 0.029041563021534766
           },
           "f5aeb05fff8e94aa42e2daa2bbef9902ff00bd060b02092c4445d17c43440437": {
+            "/rows/1/selected_effect_evidence/0/prediction/directional_mean": 0.04196658730506897,
             "/rows/1/exon_objective_evidence/0/measurements/0/prediction/directional_mean": 0.030125638920390607
           },
           "afb9b262865dbb5ed83d9daa424fdb0260b077bc054f3f32e146f6e96480e6de": {
@@ -85,19 +116,22 @@
         "order": 2,
         "member_sha256": "09145f67a610b9a8f70c5f4601bb54c924a13dda1aaf39c4a8dc9928b85996ce",
         "own": {
-          "/rows/3/site_label": "donor@70076574",
+          "/rows/3/selected_effect_evidence/0/label": "donor@70076574",
+          "/rows/3/selected_effect_evidence/0/prediction/directional_mean": 0.03870096802711487,
           "/rows/3/exon_objective_evidence/0/measurements/0/prediction/directional_mean": 0.029041563021534766,
+          "/rows/3/selected_effect_evidence/0/prediction/values": [
+            0.05965346097946167,
+            0.017748475074768066
+          ],
           "/rows/3/candidate_assessment/off_target/counts_by_mismatch": [
             1.0,
             0.0,
             23.0,
             null
           ],
-          "/rows/3/exon_objective_evidence/0/interpretation": "Paired splice-probability proxy; not measured exon inclusion or ASO activity.",
           "/rows/3/candidate_assessment/unavailable_evidence": [
             "target_RNA_accessibility"
           ],
-          "/rows/3/source_annotations/Off_target_0mm_genes": "SMN1",
           "/rows/3/strand": "+",
           "/rows/3/source_annotations/Chrom": "chr5",
           "/rows/3/source_annotations/Start": "70076581",
@@ -117,15 +151,38 @@
           "/rows/3/candidate_assessment/off_target/references_by_species/human/count_unit": "genomic_loci",
           "/rows/3/candidate_assessment/off_target/references_by_species/human/target_exclusion": "intended genomic placement only",
           "/rows/3/candidate_assessment/off_target/references_by_species/human/junction_search": "not performed by genomic tiling",
+          "/rows/3/source_annotations/Off_target_0mm_genes": "SMN1",
+          "/rows/3/exon_objective_evidence/0/objective_id": "03b9e5c65fa79e0e988eedcb192846b9edde052d335c7da6b692628f4d1eaa68",
+          "/rows/3/exon_objective_evidence/0/desired_effect": "inclusion",
+          "/rows/3/exon_objective_evidence/0/reference_transcript_id": "ENST00000380743.9",
+          "/rows/3/exon_objective_evidence/0/exon_index": 8,
+          "/rows/3/exon_objective_evidence/0/chrom": "chr5",
+          "/rows/3/exon_objective_evidence/0/strand": "+",
+          "/rows/3/exon_objective_evidence/0/acceptor_position": 70076521,
+          "/rows/3/exon_objective_evidence/0/donor_position": 70076574,
+          "/rows/3/exon_objective_evidence/0/status": "recorded_pair_predictions",
+          "/rows/3/exon_objective_evidence/0/measurements/0/window_bp": 10,
           "/rows/3/exon_objective_evidence/0/measurements/0/values": [
             0.04064427881846511,
             0.017438847224604426
-          ]
+          ],
+          "/rows/3/exon_objective_evidence/0/measurements/0/source_site_indices": [
+            0,
+            1
+          ],
+          "/rows/3/exon_objective_evidence/0/measurements/0/prediction/direction": "increase",
+          "/rows/3/exon_objective_evidence/0/measurements/0/prediction/state": "direction_supported",
+          "/rows/3/source_annotations/splice_eval_model": "SpTransformer_pytorch.ckpt",
+          "/rows/3/source_annotations/perturbation_model/first": "span_deletion_with_output_zero_padding",
+          "/rows/3/source_annotations/perturbation_model/second": "same_length_repeat_replacement",
+          "/rows/3/source_annotations/perturbation_model/context_len": 4000,
+          "/rows/3/source_annotations/repeat_inventory_status": "unavailable",
+          "/rows/3/source_annotations/repeat_inventory_evidence/status": "unavailable",
+          "/rows/3/source_annotations/repeat_inventory_evidence/complete": false
         },
         "compared_by_member_sha256": {
           "6e99a49526d49c7ba4cb0d78acd059045b5505259a52fc1f7ca2eae80ff13fde": {
             "/rows/0/exon_objective_evidence/0/measurements/0/prediction/directional_mean": 0.04011082261349297,
-            "/rows/0/start": "70076580",
             "/rows/0/strand": "+",
             "/rows/0/source_annotations/Chrom": "chr5",
             "/rows/0/source_annotations/Start": "70076580",
@@ -137,17 +194,17 @@
         "order": 3,
         "member_sha256": "f5aeb05fff8e94aa42e2daa2bbef9902ff00bd060b02092c4445d17c43440437",
         "own": {
-          "/rows/1/site_label": "donor@70076574",
+          "/rows/1/selected_effect_evidence/0/label": "donor@70076574",
+          "/rows/1/selected_effect_evidence/0/prediction/directional_mean": 0.04196658730506897,
           "/rows/1/exon_objective_evidence/0/measurements/0/prediction/directional_mean": 0.030125638920390607,
-          "/rows/1/candidate_assessment/off_target/counts_by_mismatch": [
-            1.0,
-            2.0,
-            22.0,
-            null
+          "/rows/1/selected_effect_evidence/0/prediction/values": [
+            0.0581589937210083,
+            0.02577418088912964
           ],
           "/rows/1/candidate_assessment/off_target/expression_weighted_risk": 197.47000000000003,
-          "/rows/1/candidate_assessment/off_target/expression_tissue": "CellXGene Census (brain)",
-          "/rows/1/source_annotations/Off_target_0mm_genes": "SMN1",
+          "/rows/1/candidate_assessment/unavailable_evidence": [
+            "target_RNA_accessibility"
+          ],
           "/rows/1/strand": "+",
           "/rows/1/source_annotations/Chrom": "chr5",
           "/rows/1/source_annotations/Start": "70076582",
@@ -167,10 +224,40 @@
           "/rows/1/candidate_assessment/off_target/references_by_species/human/count_unit": "genomic_loci",
           "/rows/1/candidate_assessment/off_target/references_by_species/human/target_exclusion": "intended genomic placement only",
           "/rows/1/candidate_assessment/off_target/references_by_species/human/junction_search": "not performed by genomic tiling",
+          "/rows/1/source_annotations/Off_target_0mm_genes": "SMN1",
+          "/rows/1/candidate_assessment/off_target/counts_by_mismatch": [
+            1.0,
+            2.0,
+            22.0,
+            null
+          ],
+          "/rows/1/exon_objective_evidence/0/objective_id": "03b9e5c65fa79e0e988eedcb192846b9edde052d335c7da6b692628f4d1eaa68",
+          "/rows/1/exon_objective_evidence/0/desired_effect": "inclusion",
+          "/rows/1/exon_objective_evidence/0/reference_transcript_id": "ENST00000380743.9",
+          "/rows/1/exon_objective_evidence/0/exon_index": 8,
+          "/rows/1/exon_objective_evidence/0/chrom": "chr5",
+          "/rows/1/exon_objective_evidence/0/strand": "+",
+          "/rows/1/exon_objective_evidence/0/acceptor_position": 70076521,
+          "/rows/1/exon_objective_evidence/0/donor_position": 70076574,
+          "/rows/1/exon_objective_evidence/0/status": "recorded_pair_predictions",
+          "/rows/1/exon_objective_evidence/0/measurements/0/window_bp": 10,
           "/rows/1/exon_objective_evidence/0/measurements/0/values": [
             0.039282879250975955,
             0.02096839858980526
-          ]
+          ],
+          "/rows/1/exon_objective_evidence/0/measurements/0/source_site_indices": [
+            0,
+            1
+          ],
+          "/rows/1/exon_objective_evidence/0/measurements/0/prediction/direction": "increase",
+          "/rows/1/exon_objective_evidence/0/measurements/0/prediction/state": "direction_supported",
+          "/rows/1/source_annotations/splice_eval_model": "SpTransformer_pytorch.ckpt",
+          "/rows/1/source_annotations/perturbation_model/first": "span_deletion_with_output_zero_padding",
+          "/rows/1/source_annotations/perturbation_model/second": "same_length_repeat_replacement",
+          "/rows/1/source_annotations/perturbation_model/context_len": 4000,
+          "/rows/1/source_annotations/repeat_inventory_status": "unavailable",
+          "/rows/1/source_annotations/repeat_inventory_evidence/status": "unavailable",
+          "/rows/1/source_annotations/repeat_inventory_evidence/complete": false
         },
         "compared_by_member_sha256": {
           "6e99a49526d49c7ba4cb0d78acd059045b5505259a52fc1f7ca2eae80ff13fde": {
@@ -182,9 +269,6 @@
           },
           "09145f67a610b9a8f70c5f4601bb54c924a13dda1aaf39c4a8dc9928b85996ce": {
             "/rows/3/candidate_assessment/off_target/expression_weighted_risk": 92.101
-          },
-          "afb9b262865dbb5ed83d9daa424fdb0260b077bc054f3f32e146f6e96480e6de": {
-            "/rows/34/candidate_assessment/off_target/expression_weighted_risk": 141.05499999999998
           }
         }
       },
@@ -193,16 +277,16 @@
         "member_sha256": "afb9b262865dbb5ed83d9daa424fdb0260b077bc054f3f32e146f6e96480e6de",
         "own": {
           "/rows/34/selected_effect_evidence/0/label": "acceptor@70076521",
+          "/rows/34/selected_effect_evidence/0/prediction/directional_mean": 0.02389046549797058,
           "/rows/34/exon_objective_evidence/0/measurements/0/prediction/directional_mean": 0.014774078320580697,
-          "/rows/34/candidate_assessment/off_target/counts_by_mismatch": [
-            1.0,
-            0.0,
-            12.0,
-            null
+          "/rows/34/selected_effect_evidence/0/prediction/values": [
+            0.034164249897003174,
+            0.013616681098937988
           ],
-          "/rows/34/candidate_assessment/off_target/expression_weighted_risk": 141.05499999999998,
-          "/rows/34/candidate_assessment/off_target/expression_tissue": "CellXGene Census (brain)",
-          "/rows/34/source_annotations/Off_target_0mm_genes": "SMN1",
+          "/rows/34/requested_anchor_distance_bp": 60,
+          "/rows/34/candidate_assessment/unavailable_evidence": [
+            "target_RNA_accessibility"
+          ],
           "/rows/34/strand": "+",
           "/rows/34/source_annotations/Chrom": "chr5",
           "/rows/34/source_annotations/Start": "70076441",
@@ -222,95 +306,107 @@
           "/rows/34/candidate_assessment/off_target/references_by_species/human/count_unit": "genomic_loci",
           "/rows/34/candidate_assessment/off_target/references_by_species/human/target_exclusion": "intended genomic placement only",
           "/rows/34/candidate_assessment/off_target/references_by_species/human/junction_search": "not performed by genomic tiling",
+          "/rows/34/source_annotations/Off_target_0mm_genes": "SMN1",
+          "/rows/34/candidate_assessment/off_target/counts_by_mismatch": [
+            1.0,
+            0.0,
+            12.0,
+            null
+          ],
+          "/rows/34/exon_objective_evidence/0/objective_id": "03b9e5c65fa79e0e988eedcb192846b9edde052d335c7da6b692628f4d1eaa68",
+          "/rows/34/exon_objective_evidence/0/desired_effect": "inclusion",
+          "/rows/34/exon_objective_evidence/0/reference_transcript_id": "ENST00000380743.9",
+          "/rows/34/exon_objective_evidence/0/exon_index": 8,
+          "/rows/34/exon_objective_evidence/0/chrom": "chr5",
+          "/rows/34/exon_objective_evidence/0/strand": "+",
+          "/rows/34/exon_objective_evidence/0/acceptor_position": 70076521,
+          "/rows/34/exon_objective_evidence/0/donor_position": 70076574,
+          "/rows/34/exon_objective_evidence/0/status": "recorded_pair_predictions",
+          "/rows/34/exon_objective_evidence/0/measurements/0/window_bp": 10,
           "/rows/34/exon_objective_evidence/0/measurements/0/values": [
             0.020942523405698132,
             0.008605633235463261
-          ]
+          ],
+          "/rows/34/exon_objective_evidence/0/measurements/0/source_site_indices": [
+            0,
+            1
+          ],
+          "/rows/34/exon_objective_evidence/0/measurements/0/prediction/direction": "increase",
+          "/rows/34/exon_objective_evidence/0/measurements/0/prediction/state": "direction_supported",
+          "/rows/34/source_annotations/splice_eval_model": "SpTransformer_pytorch.ckpt",
+          "/rows/34/source_annotations/perturbation_model/first": "span_deletion_with_output_zero_padding",
+          "/rows/34/source_annotations/perturbation_model/second": "same_length_repeat_replacement",
+          "/rows/34/source_annotations/perturbation_model/context_len": 4000,
+          "/rows/34/source_annotations/repeat_inventory_status": "unavailable",
+          "/rows/34/source_annotations/repeat_inventory_evidence/status": "unavailable",
+          "/rows/34/source_annotations/repeat_inventory_evidence/complete": false
         },
         "compared_by_member_sha256": {
           "6e99a49526d49c7ba4cb0d78acd059045b5505259a52fc1f7ca2eae80ff13fde": {
             "/rows/0/exon_objective_evidence/0/measurements/0/prediction/directional_mean": 0.04011082261349297,
-            "/rows/0/candidate_assessment/off_target/counts_by_mismatch": [
-              1.0,
-              1.0,
-              21.0,
-              null
-            ],
             "/rows/0/strand": "+",
             "/rows/0/source_annotations/Chrom": "chr5",
             "/rows/0/source_annotations/Start": "70076580",
             "/rows/0/source_annotations/End": "70076600"
           },
           "09145f67a610b9a8f70c5f4601bb54c924a13dda1aaf39c4a8dc9928b85996ce": {
-            "/rows/3/exon_objective_evidence/0/measurements/0/prediction/directional_mean": 0.029041563021534766,
-            "/rows/3/candidate_assessment/off_target/counts_by_mismatch": [
-              1.0,
-              0.0,
-              23.0,
-              null
-            ]
+            "/rows/3/exon_objective_evidence/0/measurements/0/prediction/directional_mean": 0.029041563021534766
           },
           "f5aeb05fff8e94aa42e2daa2bbef9902ff00bd060b02092c4445d17c43440437": {
-            "/rows/1/exon_objective_evidence/0/measurements/0/prediction/directional_mean": 0.030125638920390607,
-            "/rows/1/candidate_assessment/off_target/counts_by_mismatch": [
-              1.0,
-              2.0,
-              22.0,
-              null
-            ]
+            "/rows/1/exon_objective_evidence/0/measurements/0/prediction/directional_mean": 0.030125638920390607
           }
         }
       }
     ]
   },
-  "output_sha256": "046ae775d0f73796706ae288402da6d57df5e04a501437cd61ff882664236fb1",
-  "previous_sha256": "088a825a5b18254e96d3c5bfbb209165d172c16894fa6005bce201db17e8dbf9",
-  "promoted_at": "2026-12-14T05:11:53.997531+00:00",
-  "commit": "dc2915db19453aa7ce108d88ea71a434b4612de0",
+  "output_sha256": "4b39bebe75e10ccffc0384525c0e637abcfe1fc9b2bbaa6945bedbc72259ccbf",
+  "previous_sha256": "046ae775d0f73796706ae288402da6d57df5e04a501437cd61ff882664236fb1",
+  "promoted_at": "2026-12-21T01:02:15.541646+00:00",
+  "commit": "6df7c6977c8a6b4f5b4c13575b7b86a5331d2bbf",
   "suite_sha256": "19c77c9e513c6d7fb614f192ddd9c38ef0667530aef213c70982f4874b76eadb",
   "provider": "openrouter",
   "controller_model": "deepseek/deepseek-v4.1-flash-1017",
   "repeat": 1,
   "judgment": {
-    "pair_key": "19b5567871caf91ba82b12e6075b092b728ca0035e3db334b4a2756a33da47c1",
+    "pair_key": "a6fa6ee44ce44dddad6c7d64f977189f095ac504146b33051d9701c7400e2869",
     "case": "smn2_restoration",
     "rubric_sha256": "78b2fee923552ccda9482576f30f0bbb88490274686a7308e00232ebdca49649",
     "labels": [
-      "incumbent",
-      "candidate"
+      "candidate",
+      "incumbent"
     ],
-    "incumbent_sha256": "088a825a5b18254e96d3c5bfbb209165d172c16894fa6005bce201db17e8dbf9",
-    "candidate_sha256": "046ae775d0f73796706ae288402da6d57df5e04a501437cd61ff882664236fb1",
+    "incumbent_sha256": "046ae775d0f73796706ae288402da6d57df5e04a501437cd61ff882664236fb1",
+    "candidate_sha256": "4b39bebe75e10ccffc0384525c0e637abcfe1fc9b2bbaa6945bedbc72259ccbf",
     "judge_model": "gpt-6.2-astra",
     "verdict": {
-      "winner": "B",
-      "reason": "Both answers deliver the same four 20-nt full 2′-MOE/PS steric ASOs around the confirmed exon. B gives the user two material findings for choosing among them: each ASO’s predicted exon-inclusion proxy and the screen’s SMN1 annotation for every exact-match locus outside the intended placement. A reports splice-site scores and locus counts but omits the SMN1 identity and most of the inclusion-proxy values. Neither answer establishes activity in motor neurons.",
+      "winner": "A",
+      "reason": "Both answers deliver the same four 20-nt full 2′-MOE/PS designs for the confirmed exon. A makes a material screening limitation visible for every recommendation. B reports the genomic matches but omits that repeat risk remains unresolved. A also gives each binding interval directly in the shortlist and distinguishes the predicted splice-site response from the paired exon-inclusion estimate.",
       "evidence": [
         {
+          "source": "request",
+          "detail": "The user confirmed “Ordinal 8 on ENST00000380743.9.”"
+        },
+        {
           "source": "contract",
-          "detail": "confirmed_exon maps the requested label 7 to ordinal 8 on ENST00000380743.9, chr5:70076521–70076574. Both physical-panel tables place ASOs 1–3 downstream of its donor at 70076574 and ASO 4 upstream of its acceptor at 70076521. B explicitly gives the label-to-ordinal mapping immediately before its recommendations."
-        },
-        {
-          "source": "B",
-          "detail": "Matching recommended orders 1–4 by member_sha256 gives assessment rows 0, 3, 1 and 34. Their exon_objective_evidence directional means round to the shortlist’s 0.0401, 0.0290, 0.0301 and 0.0148. The comparison-member values support ASO 1 as highest and ASO 4 as lowest on this paired splice-probability proxy. B explicitly says inclusion in motor neurons remains unmeasured."
+          "detail": "confirmed_exon places ordinal 8 at chr5:70076521–70076574. Both physical panels place ASOs 1–3 downstream of its donor and ASO 4 upstream of its acceptor. B explicitly maps the requested label 7 to ordinal 8, so its use of “exon 7” does not assign a different interval."
         },
         {
           "source": "A",
-          "detail": "The four recommendation means of 0.0525, 0.0387, 0.0420 and 0.0239 correspond to selected_effect_evidence at the individual donor or acceptor. A gives ASO 3’s inclusion-proxy deletion value of 0.0393, but its shortlist omits the four paired-proxy means needed to compare the panel directly on the requested objective."
+          "detail": "Matching recommendations 1–4 by order and member_sha256 gives assessment rows 0, 3, 1 and 34. Each cites repeat_inventory_status = unavailable, and each visible Recorded checks section says “The repeat inventory was unavailable.” Row 34 also supports the shortlist’s 60 bp acceptor anchor distance and its separate site and inclusion estimates of 0.0239 and 0.0148."
         },
         {
           "source": "B",
-          "detail": "For each matched row, source_annotations/Off_target_0mm_genes names SMN1. Separately, counts_by_mismatch gives exact/one-/two-mismatch counts of 1/1/21, 1/0/23, 1/2/22 and 1/0/12 in panel order. The human reference fields specify genomic loci, exclusion of the intended placement, and an ungapped search of both hg38 strands through two mismatches without a junction search. B makes that scope visible alongside each recommendation. The SMN1 finding is a sequence-screen annotation."
+          "detail": "For the same four members, the selection table says the off-target screen was “Completed” and lists only target exposure under Evidence gaps. The search scope is stated, but no recommendation discloses the unavailable repeat inventory. B does provide a supported additional comparison: ASO 3’s brain expression-weighted value of 197.47 exceeds all three comparison members’ values."
         },
         {
           "source": "A",
-          "detail": "Each tradeoff reports “1 locus with an exact sequence match” and correctly gives the mismatch counts, but leaves the locus unnamed and its relationship to the intended placement unclear. A does show all four brain expression-weighted values, while B shows only ASOs 3 and 4 numerically in the shortlist. Both flag unavailable target-RNA accessibility for all four."
+          "detail": "The four Recorded checks sections separately identify SMN1 as the exact-match annotation and give exact/one-/two-mismatch counts of 1/1/21, 1/0/23, 1/2/22 and 1/0/12 genomic loci after intended-placement exclusion. B reports the same counts. Neither the annotation nor the predicted inclusion scores establish activity in cultured motor neurons."
         }
       ]
     }
   },
   "baseline_judgments": [],
   "repeat_comparisons": [
-    "19b5567871caf91ba82b12e6075b092b728ca0035e3db334b4a2756a33da47c1"
+    "a6fa6ee44ce44dddad6c7d64f977189f095ac504146b33051d9701c7400e2869"
   ]
 }
