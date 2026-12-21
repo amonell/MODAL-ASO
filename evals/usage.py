@@ -141,6 +141,43 @@ def summarize(counts):
     return result
 
 
+def _tool_restarts(directory):
+    """Count observed restarts, never inferred from a repeated tool name or a retry allowance."""
+    try:
+        # Use only the known layout in this attempt. Results can contain
+        # absolute paths from a different machine or an earlier run.
+        output = child(directory, "output")
+        goal, = output.glob("goal_*")
+        artifacts = child(child(output, goal.name), "artifacts")
+        controller = child(artifacts, "controller")
+        run, = controller.glob("agentic_*")
+        state = child(child(controller, run.name), "run_state.json")
+        if not state.is_file():
+            return None
+        history = decode(state.read_bytes()).get("tool_history")
+    except (OSError, ValueError, RecursionError):
+        # The workflow might still be writing its state. Its absence never
+        # invalidates the independent provider journal.
+        return None
+    if not isinstance(history, list) or not history:
+        return None
+    failed = set()
+    count = 0
+    for item in history:
+        if not isinstance(item, dict):
+            return None
+        tool, status = item.get("tool"), item.get("status")
+        if not isinstance(tool, str) or not tool or not isinstance(status, str) or not status:
+            return None
+        if status == "started" and tool in failed:
+            count += 1
+        if status == "retryable_error":
+            failed.add(tool)
+        else:
+            failed.discard(tool)
+    return count
+
+
 def _exit_status(code):
     if type(code) is not int:
         return "unknown_exit"
@@ -175,6 +212,7 @@ def report(batch, *, progress=False):
             counts = Counter()
             latest_closed = False
             latest = Counter()
+            last_attempt = None
             status = "not_started"
             timeline = {}
             for directory in sorted(slot.glob("attempt_*"), key=lambda p: int(p.name[8:])):
@@ -207,11 +245,13 @@ def report(batch, *, progress=False):
                 )
                 counts.update(latest)
                 if progress:
+                    last_attempt = directory
                     status = _exit_status(receipt.get("exit_code")) if latest_closed else "no_capture"
             total.update(counts)
             row = {"case": case, "repeat": repeat, "latest_captured": latest_closed, **summarize(counts)}
             if progress:
                 row.update(latest_status=status, latest_calls=latest["calls"], latest_unreturned=latest["unreturned"],
+                           latest_tool_restarts=_tool_restarts(last_attempt) if last_attempt else None,
                            latest_event_utc=timeline.get("latest_event_utc"),
                            oldest_pending_utc=timeline.get("oldest_pending_utc"))
             rows.append(row)
@@ -244,10 +284,14 @@ def display_progress(data):
         retries = ", ".join(
             f"{kind} {row[kind + '_retry']}" for kind in ("transport", "context", "length") if row[kind + "_retry"]
         )
-        if retries or row["latest_unreturned"] or row["attempts"] > 1 or status not in ("not_started", "zero_exit"):
+        restarts = row["latest_tool_restarts"]
+        if (retries or restarts or row["latest_unreturned"] or row["attempts"] > 1
+                or status not in ("not_started", "zero_exit")):
             label = {"other_exit": "other exit code", "unknown_exit": "exit code unavailable",
                      "zero_exit": "exit 0", "exit_75": "exit 75", "no_capture": "without capture"}[status]
             details = f" | retries across attempts | {retries}" if retries else ""
+            if restarts:
+                details += f" | tool restarts after errors {restarts}"
             if row["latest_event_utc"]:
                 details += f" | last event at {row['latest_event_utc']}"
             if row["oldest_pending_utc"]:

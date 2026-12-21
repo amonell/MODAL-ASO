@@ -352,3 +352,70 @@ def test_progress_keeps_a_first_attempt_without_retries_out_of_the_detail_list(b
     write_attempt(batch, [event("first"), event("first", "completed")], exit_code=0)
     usage.display_progress(usage.report(batch, progress=True))
     assert "sample repeat" not in capsys.readouterr().out
+
+
+def write_tool_history(directory, events):
+    root = directory / "output/goal_123/artifacts/controller/agentic_456"
+    root.mkdir(parents=True)
+    state = root / "run_state.json"
+    history = [{"tool": tool, "status": status} for tool, status in events]
+    state.write_text(json.dumps({"tool_history": history, "request": "private text"}))
+    return state
+
+
+@pytest.mark.parametrize("provider", ["openrouter", "anthropic"])
+def test_progress_distinguishes_a_repeated_tool_from_a_restarted_request(batch, capsys, provider):
+    plan = batch / "batch.json"
+    info = json.loads(plan.read_text())
+    info["config"]["provider"] = provider
+    plan.write_text(json.dumps(info))
+    directory = write_attempt(batch, [], exit_code=0)
+    original = usage.report(batch)
+    write_tool_history(directory, [
+        ("private", "started"), ("private", "retryable_error"),
+        ("inspect", "started"), ("inspect", "ok"),
+        ("private", "started"), ("private", "ok"), ("private", "started"),
+    ])
+    assert usage.report(batch) == original
+    data = usage.report(batch, progress=True)
+    row, other = data["requests"]
+    assert row["latest_tool_restarts"] == 1
+    assert other["latest_tool_restarts"] is None
+    assert row["attempts"] == 1 and row["transport_retry"] == 0
+    usage.display_progress(data)
+    out = capsys.readouterr().out
+    assert "sample repeat 1 attempt 1" in out and "tool restarts after errors 1" in out
+    assert "Extra attempts 0" in out and "transport 0" in out
+    assert "private" not in out + json.dumps(data)
+
+
+@pytest.mark.parametrize("second,expected", [
+    ([("one", "started"), ("one", "ok"), ("one", "started")], 0),
+    ([("one", "retryable_error"), ("other", "started")], 0),
+    ([("one", "retryable_error"), ("one", "started"), ("one", "retryable_error")], 1),
+    ([("one", "retryable_error"), ("one", "ok"), ("one", "started")], 0),
+    ([("one", "retryable_error"), ("one", "started")] * 2, 2),
+])
+def test_progress_only_pairs_the_same_tool_in_the_latest_attempt(batch, second, expected):
+    write_tool_history(write_attempt(batch, []), [("one", "retryable_error"), ("one", "started")])
+    write_tool_history(write_attempt(batch, [], attempt=2, closed=False), second)
+    assert usage.report(batch, progress=True)["requests"][0]["latest_tool_restarts"] == expected
+
+
+@pytest.mark.parametrize("kind", ["missing", "ambiguous", "partial", "link", "parent-link", "invalid"])
+def test_optional_tool_history_never_reads_a_link_or_guesses_a_restart(batch, kind):
+    root = write_attempt(batch, [], exit_code=0)
+    state = write_tool_history(root, [("one", "retryable_error"), ("one", "started")])
+    if kind == "missing":
+        state.unlink()
+    elif kind == "ambiguous":
+        (state.parent.parent / "agentic_789").mkdir()
+    elif kind == "partial":
+        state.write_text('{"tool_history":[')
+    elif kind == "invalid":
+        state.write_text('{"tool_history":[{"tool":[],"status":"started"}]}')
+    else:
+        path = state if kind == "link" else state.parents[3]
+        saved = path.rename(batch / "other")
+        path.symlink_to(saved, target_is_directory=saved.is_dir())
+    assert usage.report(batch, progress=True)["requests"][0]["latest_tool_restarts"] is None
