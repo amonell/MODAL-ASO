@@ -644,3 +644,41 @@ def test_ignore_review_links_old_attempts_and_closed_requests(batch):
     link.rename(path)
     (directory / "capture.json").write_bytes((old / "capture.json").read_bytes())
     assert "latest_review" not in usage.report(batch, progress=True)["requests"][0]
+
+
+@pytest.mark.parametrize("provider,code,cause", [
+    ("openrouter", 429, {"provider_error": {"limit_source": "upstream_provider_shared_pool"}}),
+    ("anthropic", 529, {"provider_reason": "overloaded_error"}),
+])
+def test_progress_distinguishes_released_reservations_from_missing_bills(batch, provider, code, cause, capsys):
+    plan = batch / "batch.json"
+    config = json.loads(plan.read_text())
+    config["config"]["provider"] = provider
+    plan.write_text(json.dumps(config))
+    events = []
+    refusal = dict(status_code=code, reservation="capacity_refused", **cause)
+    for i, (status, details, usage_record) in enumerate([
+        ("transport_retry", refusal, {}),
+        ("transport_retry", dict(status_code=code, **cause), {}),
+        ("transport_retry", dict(refusal, reservation="private"), {}),
+        ("transport_retry", dict(status_code=code, reservation="capacity_refused"), {}),
+        ("transport_retry", refusal, {"cost": 0.002}),
+        ("completed", refusal, {}),
+        ("interrupted", refusal, {}),
+    ]):
+        events.extend([event(str(i)), event(str(i), status, transport_details=details, usage=usage_record)])
+    for item in events:
+        item["provider"] = provider
+    write_attempt(batch, events)
+    default = usage.report(batch)["requests"][0]
+    assert "released_capacity_reservations" not in default
+    data = usage.report(batch, progress=True)
+    row = data["requests"][0]
+    assert row["provider_capacity_retries"] == 4
+    assert row["unpriced_transport_retries"] == 4
+    assert row["released_capacity_reservations"] == 2
+    assert row["priced_calls"] == 1 and row["reported_cost_usd"] == "0.002"
+    usage.display_progress(data)
+    text = capsys.readouterr().out
+    assert "capacity reservations released 2" in text
+    assert "private" not in text + json.dumps(data)

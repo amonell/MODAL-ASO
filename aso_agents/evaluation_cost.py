@@ -1,6 +1,6 @@
 """Optional local cost accounting for experiments sharing one spending plan.
 
-Holds survive any missing response, exception or process exit. Estimates rely
+Holds survive ambiguous failures, timeouts and process exits. Estimates rely
 on the operator's bounds for the pinned endpoint. No rate applies by default.
 """
 from __future__ import annotations
@@ -33,6 +33,27 @@ class Hold:
     number: int
     rate: dict
 
+    def record_capacity_refusal(self, status: int, request_id: str) -> bool:
+        """A confirmed pre-generation refusal has no bill or generated response.
+
+        Keep the reservation and the reason it no longer counts against the
+        plan. Never reconcile another attempt or count a decline as a reply.
+        """
+        digest = sha256(request_id.encode()).hexdigest()
+        with closing(sqlite3.connect(self.ledger, timeout=30)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("""CREATE TABLE IF NOT EXISTS capacity_refusals (
+                id INTEGER PRIMARY KEY REFERENCES calls(id), status INTEGER, id_sha256 TEXT UNIQUE)""")
+            result = db.execute(
+                "UPDATE calls SET accounted_nusd=0 WHERE id=? AND settled=0 AND response_id IS NULL "
+                "AND accounted_nusd=reserved_nusd AND reported_nusd IS NULL "
+                "AND NOT EXISTS (SELECT 1 FROM capacity_refusals WHERE id_sha256=?)",
+                (self.number, digest))
+            if not result.rowcount:
+                return False
+            db.execute("INSERT INTO capacity_refusals VALUES (?, ?, ?)", (self.number, status, digest))
+            return True
+
     def settle(self, response: Mapping):
         """Count the larger of the reported price and the token estimate."""
         usage = response.get("usage")
@@ -63,7 +84,8 @@ class Hold:
         charged = max(estimated, reported or 0)
         with closing(sqlite3.connect(self.ledger, timeout=30)) as database, database:
             database.execute("UPDATE calls SET response_id=?, input_tokens=?, output_tokens=?, "
-                             "reported_nusd=?, accounted_nusd=?, settled=1 WHERE id=? AND settled=0",
+                             "reported_nusd=?, accounted_nusd=?, settled=1 "
+                             "WHERE id=? AND settled=0 AND accounted_nusd=reserved_nusd",
                              (str(response.get("id") or ""), *counts, reported, charged, self.number))
 
 

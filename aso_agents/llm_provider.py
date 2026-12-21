@@ -37,6 +37,7 @@ from aso_agents.llm_transport import (
     TransportRetryPolicy,
     anthropic_request_diagnostic,
     avoid_failed_provider,
+    capacity_refusal_id,
     openrouter_credit_error_hint,
     reservation_retry_delay,
     retryable_transport_error,
@@ -802,6 +803,10 @@ def _dispatch_prepared_response(payload, resolved_config, prepared, attribution,
                     response = client.responses.create(**call_prepared)
             except Exception as exc:
                 details = transport_error_details(exc)
+                if hold is not None and recover:
+                    refusal = capacity_refusal_id(exc, resolved_config, call_prepared, details)
+                    if refusal and hold.record_capacity_refusal(details["status_code"], refusal):
+                        details["reservation"] = "capacity_refused"
                 reason = details.get("provider_reason")
                 if idle is not None and (isinstance(exc, TimeoutError) or
                                          type(exc).__name__ in {"APITimeoutError", "ReadTimeout"}):

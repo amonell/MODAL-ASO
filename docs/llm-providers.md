@@ -253,7 +253,11 @@ For a bounded experiment, pin the provider, model and endpoint. Set `ASO_EVAL_BU
 }
 ```
 
-For OpenRouter the route is `openrouter/<provider>/<model>`. Each dispatch reserves the full cost bound in an adjacent `.sqlite3` ledger shared by local workers. A settled call counts the higher of the reported charge and the token estimate. Missing usage keeps the full reservation, including after a crash.
+For OpenRouter the route is `openrouter/<provider>/<model>`. Each dispatch reserves the full cost bound in an adjacent `.sqlite3` ledger shared by local workers. A settled call counts the higher of the reported charge and the token estimate. An unknown charge keeps the full reservation, including after a crash, timeout or interrupted stream.
+
+A provider can refuse a request before any generation starts. The runner releases the reservation only when the direct SDK request identifies a specific unserved call. It recognizes an [OpenRouter](https://openrouter.ai/pricing/) 429 with a single unselected endpoint and an explicit shared capacity refusal or a [Claude](https://platform.claude.com/docs/en/api/errors) 529 overload with matching request IDs. A generic rate limit, a custom endpoint or a request that can incur separate charges keeps its reservation. A streaming error after HTTP 200 also keeps it. See [Claude billing for incomplete calls](https://support.claude.com/en/articles/8977456-how-do-i-pay-for-my-claude-api-usage).
+
+The ledger retains the original reservation in `reserved_nusd`. A verified refusal has `accounted_nusd` equal to zero, no response and `settled` equal to zero. The `capacity_refusals` table records the call number, HTTP status and a digest of the request ID. Each ID qualifies once. A retry still has to fit the plan and observe the provider delay and retry limit. Earlier ledgers keep their original amounts.
 
 Workers can make concurrent requests while the plan can cover each full generation. If pending charges are the only obstacle, a worker waits for active requests on that plan to finish and checks the ledger again. It pauses before dispatch if the balance still cannot cover the call. This leaves the output allowance unchanged. Keep the plan, ledger and `.inflight` lock file together. Changing the plan in place stops future dispatches.
 

@@ -150,15 +150,19 @@ def read_events(path, provider, *, closed, seen, timeline=None, retry_codes=None
             usage = event.get("usage", {})
             if not isinstance(usage, dict):
                 raise ValueError("Invalid usage record")
-            if retry_codes is not None and status == "transport_retry":
+            if retry_codes is not None and status in ("transport_retry", "interrupted", "transport_error"):
                 details = event.get("transport_details")
                 code = details.get("status_code") if isinstance(details, dict) else None
-                if type(code) is int and 400 <= code < 600:
-                    retry_codes[str(code)] += 1
-                    if _capacity_retry(provider, details, code):
-                        counts["provider_capacity_retries"] += 1
-                if usage.get("cost") is None:
-                    counts["unpriced_transport_retries"] += 1
+                http_error = type(code) is int and 400 <= code < 600
+                capacity = http_error and _capacity_retry(provider, details, code)
+                if capacity and details.get("reservation") == "capacity_refused" and usage.get("cost") is None:
+                    counts["released_capacity_reservations"] += 1
+                if status == "transport_retry":
+                    if http_error:
+                        retry_codes[str(code)] += 1
+                        counts["provider_capacity_retries"] += int(capacity)
+                    if usage.get("cost") is None:
+                        counts["unpriced_transport_retries"] += 1
             if usage.get("cost") is not None:
                 counts["reported_cost_usd"] += number(usage["cost"])
                 counts["priced_calls"] += 1
@@ -365,6 +369,7 @@ def report(batch, *, progress=False):
             if progress:
                 row.update(latest_status=status, latest_calls=latest["calls"], latest_unreturned=latest["unreturned"],
                            latest_pause_reason=_pause_reason(last_attempt, receipt) if status == "exit_75" else None,
+                           released_capacity_reservations=counts["released_capacity_reservations"],
                            provider_capacity_retries=counts["provider_capacity_retries"],
                            retry_http_statuses=dict(sorted(retry_codes.items())),
                            unpriced_transport_retries=counts["unpriced_transport_retries"],
@@ -406,7 +411,7 @@ def display_progress(data):
             f"{kind} {row[kind + '_retry']}" for kind in ("transport", "context", "length") if row[kind + "_retry"]
         )
         restarts = row["latest_tool_restarts"]
-        if (retries or restarts or row["latest_unreturned"] or row["attempts"] > 1
+        if (retries or restarts or row["released_capacity_reservations"] or row["latest_unreturned"] or row["attempts"] > 1
                 or status not in ("not_started", "zero_exit")):
             label = {"other_exit": "other exit code", "unknown_exit": "exit code unavailable",
                      "zero_exit": "exit 0", "exit_75": "exit 75", "no_capture": "without capture"}[status]
@@ -421,6 +426,8 @@ def display_progress(data):
                 details += f" | provider capacity {row['provider_capacity_retries']}"
             if row["unpriced_transport_retries"]:
                 details += f" | transport retries without a reported cost {row['unpriced_transport_retries']}"
+            if row["released_capacity_reservations"]:
+                details += f" | capacity reservations released {row['released_capacity_reservations']}"
             if restarts:
                 details += f" | tool restarts after errors {restarts}"
             reason = row["latest_pause_reason"]
