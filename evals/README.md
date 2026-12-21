@@ -113,6 +113,8 @@ Inspect a running or archived live batch offline with `python evals/usage.py "$b
 
 To check whether a request restarted, use `python evals/usage.py "$batch" --progress`. The summary separates requests that have no attempt yet, attempts without a capture and recorded exits. A request with two planned repeats has two slots. A second attempt within a slot counts as an extra attempt. Retrying a provider call inside an attempt is counted separately. The summary lists the latest attempt of each repeated or unfinished slot and any nonzero or unknown exit. Its call counts refer to that attempt only. Use `--progress --json` to include the same details with the full totals.
 
+When the journal includes times, the progress view shows the latest dated provider event and the start of the oldest unanswered call for that attempt in UTC. An unanswered call has a start without a matching finish. If any unanswered call lacks a usable start time, the oldest start stays blank. In JSON these fields are `latest_event_utc` and `oldest_pending_utc`. A local tool can still be working while the provider journal is quiet.
+
 A missing capture can mean a worker is still busy or the parent process stopped. Check the worker and its files before resuming. An exit code of zero records process completion. Use `grade` for answer quality and `gate` for release status.
 
 - The table sorts by the sum of recorded attempt durations, including earlier attempts. The timer for an open attempt is unavailable until its capture arrives. A capture records the end of an attempt, regardless of the answer's quality.

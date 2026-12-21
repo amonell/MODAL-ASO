@@ -2,6 +2,7 @@
 
 import argparse
 from collections import Counter
+from datetime import datetime, timezone
 from decimal import Decimal
 import json
 import math
@@ -35,7 +36,20 @@ TOKEN_FIELDS = ("input_tokens", "output_tokens", "reasoning_tokens")
 STATUSES = ("completed", "incomplete", "interrupted", "transport_retry", "context_retry", "length_retry")
 
 
-def read_events(path, provider, *, closed, seen):
+def _event_time(event):
+    """Only render a parsed time. Older journals may have no timestamp."""
+    stamp = event.get("recorded_at_utc")
+    if isinstance(stamp, str):
+        try:
+            parsed = datetime.fromisoformat(stamp)
+            if parsed.tzinfo:
+                return parsed.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+        except (ValueError, OverflowError):
+            pass
+    return None
+
+
+def read_events(path, provider, *, closed, seen, timeline=None):
     """Pair concurrent calls by ID. A retry starts a new observation."""
     counts = Counter()
     if not path.exists():
@@ -43,7 +57,7 @@ def read_events(path, provider, *, closed, seen):
         return counts
     if not path.is_file():
         raise ValueError("Invalid event journal")
-    pending = set()
+    pending = {}
     with path.open("rb") as journal:
         for line in journal:
             if not closed and not line.endswith(b"\n"):
@@ -60,16 +74,19 @@ def read_events(path, provider, *, closed, seen):
                 or not status
             ):
                 raise ValueError("Invalid event or unexpected provider")
+            stamp = _event_time(event) if timeline is not None else None
+            if stamp and stamp > (timeline.get("latest_event_utc") or ""):
+                timeline["latest_event_utc"] = stamp
             if status == "started":
                 if key in seen:
                     raise ValueError("Duplicate call ID")
                 seen.add(key)
-                pending.add(key)
+                pending[key] = stamp
                 counts["calls"] += 1
                 continue
             if key not in pending:
                 raise ValueError("Unmatched terminal event")
-            pending.remove(key)
+            del pending[key]
             bucket = status if status in STATUSES else "other"
             counts[bucket] += 1
             usage = event.get("usage", {})
@@ -89,6 +106,8 @@ def read_events(path, provider, *, closed, seen):
                 if number(requested, integer=True) != number(dispatched, integer=True):
                     counts["changed_allowances"] += 1
     counts["unreturned"] = len(pending)
+    if timeline is not None and pending and all(pending.values()):
+        timeline["oldest_pending_utc"] = min(pending.values())
     if not counts["calls"]:
         counts["empty_journals"] = 1
     return counts
@@ -157,6 +176,7 @@ def report(batch, *, progress=False):
             latest_closed = False
             latest = Counter()
             status = "not_started"
+            timeline = {}
             for directory in sorted(slot.glob("attempt_*"), key=lambda p: int(p.name[8:])):
                 counts["attempts"] += 1
                 if (
@@ -180,8 +200,10 @@ def report(batch, *, progress=False):
                         raise ValueError("Mismatched capture")
                     counts["captures"] += 1
                     counts["elapsed_seconds"] += number(receipt.get("elapsed_seconds"))
+                timeline = {}
                 latest = read_events(
-                    child(directory, "provider-events.jsonl"), provider, closed=latest_closed, seen=seen
+                    child(directory, "provider-events.jsonl"), provider, closed=latest_closed, seen=seen,
+                    timeline=timeline if progress else None,
                 )
                 counts.update(latest)
                 if progress:
@@ -189,7 +211,9 @@ def report(batch, *, progress=False):
             total.update(counts)
             row = {"case": case, "repeat": repeat, "latest_captured": latest_closed, **summarize(counts)}
             if progress:
-                row.update(latest_status=status, latest_calls=latest["calls"], latest_unreturned=latest["unreturned"])
+                row.update(latest_status=status, latest_calls=latest["calls"], latest_unreturned=latest["unreturned"],
+                           latest_event_utc=timeline.get("latest_event_utc"),
+                           oldest_pending_utc=timeline.get("oldest_pending_utc"))
             rows.append(row)
     data = {
         "provider": provider,
@@ -220,8 +244,13 @@ def display_progress(data):
         if row["attempts"] > 1 or status not in ("not_started", "zero_exit"):
             label = {"other_exit": "other exit code", "unknown_exit": "exit code unavailable",
                      "zero_exit": "exit 0", "exit_75": "exit 75", "no_capture": "without capture"}[status]
+            details = ""
+            if row["latest_event_utc"]:
+                details += f" | last event at {row['latest_event_utc']}"
+            if row["oldest_pending_utc"]:
+                details += f" | oldest unanswered call began at {row['oldest_pending_utc']}"
             print(f"{row['case']} repeat {row['repeat']} attempt {row['attempts']} | {label} | "
-                  f"{row['latest_calls']} calls, {row['latest_unreturned']} without a terminal event")
+                  f"{row['latest_calls']} calls, {row['latest_unreturned']} without a terminal event{details}")
 
 
 def display(data):

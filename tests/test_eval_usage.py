@@ -267,3 +267,55 @@ def test_progress_cli_never_prints_raw_results(batch):
         else:
             assert "without capture" in run.stdout
     assert before == sorted(batch.rglob("*"))
+
+
+def test_progress_marks_unanswered_calls_and_last_contact_without_call_ids(batch, capsys):
+    def at(key, second, status="started", **fields):
+        stamp = f"2025-01-02T01:00:{second:02d}.123456+01:00"
+        return event(key, status, recorded_at_utc=stamp, **fields)
+
+    write_attempt(batch, [at("private-a", 2), at("private-b", 1), at("private-c", 4),
+                          at("private-b", 5, "completed"), at("private-d", 9),
+                          at("private-d", 10, "transport_retry"), at("private-e", 8)], closed=False)
+    data = usage.report(batch, progress=True)
+    row = data["requests"][0]
+    assert row["latest_unreturned"] == 3
+    assert row["oldest_pending_utc"] == "2025-01-02T00:00:02Z"
+    assert row["latest_event_utc"] == "2025-01-02T00:00:10Z"
+    usage.display_progress(data)
+    text = capsys.readouterr().out
+    assert "oldest unanswered call" in text and "00:00:02Z" in text
+    assert "last event" in text and "00:00:10Z" in text
+    assert "private" not in text and "private" not in json.dumps(data)
+    assert "latest_event_utc" not in usage.report(batch)["requests"][0]
+
+
+@pytest.mark.parametrize("stamp", [None, "", "secret text", 1, [], {}, "2025-01-01", "2025-02-30T00:00:00Z",
+                                   "2025-01-01T00:00:00", "0001-01-01T00:00:00+01:00"])
+def test_progress_never_guesses_the_oldest_start_or_echoes_malformed_times(batch, stamp):
+    write_attempt(batch, [event("a", recorded_at_utc=stamp),
+                          event("b", recorded_at_utc="2025-01-02T00:00:12Z")], closed=False)
+    data = usage.report(batch, progress=True)
+    row = data["requests"][0]
+    assert row["oldest_pending_utc"] is None
+    assert row["latest_event_utc"] == "2025-01-02T00:00:12Z"
+    assert row["latest_unreturned"] == 2
+    assert "secret text" not in json.dumps(data)
+
+
+def test_progress_uses_only_latest_attempt_and_keeps_incomplete_lines_private(batch, capsys):
+    write_attempt(batch, [event("a", recorded_at_utc="2024-09-12T10:00:10Z")], closed=False)
+    path = write_attempt(batch, [event("b", recorded_at_utc="2025-01-01T18:00:00Z"),
+                                 event("b", "completed", recorded_at_utc="2025-01-01T18:00:09Z")],
+                         attempt=2, closed=False)
+    with (path / "provider-events.jsonl").open("a") as f:
+        f.write('{"recorded_at_utc":"2025-04-12T00:00:12Z"}')
+    data = usage.report(batch, progress=True)
+    row, other = data["requests"]
+    assert row["latest_event_utc"] == "2025-01-01T18:00:09Z"
+    assert row["oldest_pending_utc"] is None
+    assert other["oldest_pending_utc"] is other["latest_event_utc"] is None
+    usage.display_progress(data)
+    text = capsys.readouterr().out
+    assert "18:00:09Z" in text and "unanswered call" not in text
+    assert "2024-" not in text and "2025-04" not in text
