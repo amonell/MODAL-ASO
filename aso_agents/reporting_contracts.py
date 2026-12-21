@@ -52,7 +52,9 @@ def report_field_definitions() -> Dict[str, str]:
             "junctions. A transcript search covers its catalog. Off_target_mismatch_budget is the "
             "maximum number of mismatches allowed. When the maximum rises, exact matches still qualify "
             "and near matches can qualify too. In complete searches of the same reference with all other "
-            "settings fixed, the exact count stays the same. A column for one mismatch counts only "
+            "settings fixed, the exact count stays the same. The total can stay the same too. "
+            "It increases only when the wider search finds additional hits in the reported unit. "
+            "A column for one mismatch counts only "
             "matches with exactly one difference. A total through one mismatch also includes exact "
             "matches. Check off_target_reference_coverage and the count unit. Counts alone cannot "
             "establish biological safety."
@@ -61,6 +63,12 @@ def report_field_definitions() -> Dict[str, str]:
             "Check sequence_role before interpreting a source string. target_binding_sequence "
             "describes the target site and synthesized_antisense_sequence describes the oligo, "
             "each written from 5′ to 3′. An unresolved role remains ambiguous."
+        ),
+        "Exon inclusion": (
+            "PSI means percent spliced in. It describes the fraction of transcripts that include "
+            "the exon among transcripts measured for that event. A change in percentage points "
+            "is the difference between two percentages. A relative change uses the starting "
+            "value as its denominator and is undefined when that value is zero."
         ),
         "Splice predictions": (
             "Read each predicted change with its transcript, site, prediction model and simulated "

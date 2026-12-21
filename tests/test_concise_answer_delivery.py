@@ -60,3 +60,9 @@ def test_short_question_preserves_length_request_sources_and_links_on_each_clien
         assert "one short sentence" in instructions and "estimation method" in instructions
         assert "link the relevant words" in instructions and "evidence_refs" in instructions
         assert "what stays the same" in instructions
+        assert "population it is divided by" in instructions
+        assert "no new observations qualify" in instructions
+        definitions = request["installed_report_definitions"]
+        assert "fraction of transcripts" in definitions["Exon inclusion"]
+        assert "starting value as its denominator" in definitions["Exon inclusion"]
+        assert "total can stay the same" in definitions["Search scope"]
