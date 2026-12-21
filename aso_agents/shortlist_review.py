@@ -2564,11 +2564,8 @@ def _query_rank(catalog, context, goal, eligible, reserve, select_panel, directo
     all_levels = [query_level]+levels+detailed_levels
     for index, level in enumerate(all_levels):
         level['level'] = index
-    challenge_count = len(exploration['challenger_ids'])
-    process = {'summary': f'The reviewer compared {len(projection):,} ASOs using selected attributes '
-        f'and read the complete evidence for {len(detailed_ids):,} leading choices and required alternatives.'
-        + (f' A second review examined {challenge_count:,} ASOs left out of the initial comparison.'
-           if challenge_count else ''), 'steps': [
+    from .recommendation_status import comparison_scope
+    process = {'summary': comparison_scope(exploration, compared_ids, detailed_ids), 'steps': [
         {name: operation[name] for name in ('rationale', 'matched_count', 'unknown_count')}
         for operation in exploration['operations'] if operation['matched_count']
         and operation['set_id'] in exploration['basis_set_ids']
@@ -2579,10 +2576,6 @@ def _query_rank(catalog, context, goal, eligible, reserve, select_panel, directo
         'fully_reviewed_molecule_count': len(detailed_ids)}
     if exploration['matched_ids'] is not None:
         coverage['matched_molecule_count'] = len(exploration['matched_ids'])
-    if reconsideration is not None:
-        process['summary'] = (f'After a concern about the first panel, the reviewer compared all '
-            f'{len(projection):,} eligible ASOs on selected attributes and reviewed complete evidence '
-            f'for {len(detailed_ids):,} finalists, including the earlier choices and required alternatives.')
     return full_order, size, all_levels, detailed_catalog, {
         'selection_process': process, 'review_coverage': coverage,
         'compared_ids': sorted(compared_ids), 'fully_reviewed_ids': detailed_order,

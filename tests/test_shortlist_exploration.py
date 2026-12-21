@@ -53,6 +53,11 @@ def test_query_workflow_retains_every_candidate_and_reviews_complete_finalists(t
     assert coverage['indexed_molecule_count'] == 200
     assert 4 <= coverage['fully_reviewed_molecule_count'] < 200
     assert coverage['compared_molecule_count'] < 200
+    survey = receipt['review_levels'][0]['exploration']
+    common = set(survey['challenger_ids']) & set(survey['proposed_ids'])
+    assert len(common) == 4
+    assert 'The two groups shared 4 ASOs.' in receipt['selection_process']['summary']
+    assert coverage['compared_molecule_count'] == len(set(receipt['compared_ids']))
     assert set(receipt['selected_ids']) <= set(receipt['fully_reviewed_ids'])
     assert rows == before
     timing_file, = (tmp_path / 'recommendation_review' / 'timings').glob('*.json')

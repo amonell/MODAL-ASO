@@ -54,6 +54,34 @@ def review_coverage_summary(review, panel_count):
             'These counts describe the review. Biological activity requires experimental evidence.')
 
 
+def review_group_summary(review):
+    """Recover the comparison groups from a saved query without changing the receipt."""
+    levels = review.get('review_levels')
+    if not isinstance(levels, list) or not levels or not isinstance(levels[0], dict):
+        return ''
+    survey = levels[0].get('exploration')
+    if not isinstance(survey, dict) or survey.get('method') != 'query_guided':
+        return ''
+    compared = review.get('compared_ids')
+    detailed = review.get('fully_reviewed_ids')
+    groups = [survey.get(key) for key in ('indexed_ids', 'proposed_ids', 'challenger_ids', 'compared_ids')]
+    for ids in [*groups, compared, detailed, review.get('ranked_ids')]:
+        if (not isinstance(ids, list) or not all(isinstance(key, str) and key for key in ids)
+                or len(ids) != len(set(ids))):
+            return ''
+    indexed, proposed, alternatives, inspected = map(set, groups)
+    if (not set(detailed) <= set(compared) or indexed != set(review['ranked_ids'])
+            or not alternatives <= inspected
+            or not proposed <= indexed or not set(compared) <= indexed):
+        return ''
+    if survey.get('comparison_scope') == 'all_indexed':
+        proposed = indexed
+    if not proposed or (proposed | inspected | set(detailed)) != set(compared):
+        return ''
+    from .recommendation_status import comparison_scope
+    return comparison_scope(survey, compared, detailed)
+
+
 def shared_evidence_gaps(records):
     """Describe only named checks known to be missing from every selection."""
     if len(records) < 2:
@@ -68,8 +96,8 @@ def shared_evidence_gaps(records):
     if not labels:
         return ''
     if len(labels) == 1:
-        return f'For all {len(records):,} selected ASOs, the {labels[0]} is unavailable.'
-    return f'All {len(records):,} selected ASOs lack these checks — ' + ', '.join(labels) + '.'
+        return f'One check is missing across all {len(records):,} selected ASOs — {labels[0]}.'
+    return f'These checks are missing for all {len(records):,} selected ASOs — ' + ', '.join(labels) + '.'
 
 
 def evidence_gaps(record):
@@ -184,6 +212,8 @@ def render_shortlist_markdown(shortlist, pool_molecule_count, *, include_rationa
     coverage = review_coverage_summary(review, len(records))
     if include_rationale and coverage:
         introduction.extend([coverage, ''])
+        if groups := review_group_summary(review):
+            introduction.extend([groups, ''])
     if include_rationale and review.get('status') == 'completed':
         gaps = shared_evidence_gaps(records)
         if gaps:

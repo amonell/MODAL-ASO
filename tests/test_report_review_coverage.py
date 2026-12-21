@@ -16,7 +16,7 @@ def test_query_review_distinguishes_survey_comparison_and_complete_evidence():
     assert '3 recommended from 4,057 eligible ASOs.' in rendered
     assert '4,057 ASOs reviewed' not in rendered
     assert 'ASOs individually compared</dt><dd>64' in rendered
-    assert 'ASOs with complete evidence reviewed</dt><dd>12' in rendered
+    assert 'ASOs reviewed using all available records</dt><dd>12' in rendered
     assert '100 ASOs matched; 15 ASOs had unavailable measurements.' in rendered
     assert 'How these ASOs were chosen' in rendered
     assert '&lt;script&gt;unsafe()&lt;/script&gt;' in rendered
@@ -72,7 +72,7 @@ def test_review_counts_and_shared_gaps_precede_the_first_recommendation():
                    ('G', ['complete_off_target_screen'])], 1)]
     text = render_shortlist_markdown({'review': review, 'records': records}, 6)
     summary = 'Of 6 eligible ASOs, the reviewer compared 5 individually and examined the full available record for 3.'
-    shared = 'For all 2 selected ASOs, the complete off-target search is unavailable.'
+    shared = 'One check is missing across all 2 selected ASOs — complete off-target search.'
     assert summary in text and shared in text
     assert text.index(shared) < text.index('| Order')
     assert text.count('sequence motif check') == 1
@@ -98,3 +98,49 @@ def test_summary_never_infers_missing_counts_or_overstates_coverage():
     ]:
         assert not review_coverage_summary({**review, **changes}, 2)
     assert not review_coverage_summary(review, 3)
+
+
+def test_saved_comparison_counts_overlap_once_in_markdown_and_browser(tmp_path):
+    import json
+    from aso_agents.report_assessment import render_shortlist_markdown
+    from aso_agents.report_explorer_data import project_run
+    from test_report_explorer import run_fixture
+
+    run_fixture(tmp_path)
+    path = tmp_path / 'artifacts/candidates/recommended_shortlist.json'
+    saved = json.loads(path.read_text())
+    survey = {'method': 'query_guided', 'indexed_ids': list('abcdefg'),
+              'proposed_ids': list('abcd'), 'challenger_ids': list('de'),
+              'compared_ids': list('def')}
+    saved['review'] = {'status': 'completed', 'review_strategy': 'query_guided',
+        'ranked_ids': list('abcdefg'), 'compared_ids': list('abcdef'),
+        'fully_reviewed_ids': ['d'], 'selected_ids': ['d'],
+        'review_levels': [{'exploration': survey}],
+        'review_coverage': {'indexed_molecule_count': 7, 'compared_molecule_count': 6,
+                            'fully_reviewed_molecule_count': 1},
+        'selection_process': {'summary': 'Old count narrative', 'steps': []}}
+
+    def views():
+        path.write_text(json.dumps(saved))
+        data = project_run(tmp_path)
+        assert 'review_levels' not in data['recommendation_review']
+        return render_shortlist_markdown(saved, 7), recommendations_html(data)
+
+    for text in views():
+        assert 'compared 6 individually' in text and 'ranking step considered 4 ASOs' in text
+        assert 'two groups shared 1 ASO.' in text and 'examined 1 other ASO.' in text
+        assert 'Old count narrative' not in text
+    for invalid in (None, ['d', 'd'], ['d', 'z'], ['d', 1], ['c']):
+        survey['challenger_ids'] = invalid
+        for text in views():
+            assert 'two groups shared' not in text and 'Old count narrative' not in text
+            assert 'ranking step considered' not in text
+
+
+def test_review_does_not_assume_zero_when_the_count_is_absent():
+    data = recommendation_data(2)
+    review = data['recommendation_review']
+    del review['reviewed_molecule_count']
+    for coverage in (None, {'indexed_molecule_count': None}, {'indexed_molecule_count': 1}):
+        review['review_coverage'] = coverage
+        assert 'recommended from' not in recommendations_html(data)

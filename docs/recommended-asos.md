@@ -41,6 +41,18 @@ entry's own cited records. The comparison is saved as `report_comparison`.
 When the source explicitly says that the repeat inventory was unavailable,
 the report cites that limitation separately from the genomic search.
 
+### How much of the library was reviewed?
+
+The eligible count includes every ASO the reviewer could search. The individual
+comparison count includes each ASO once across all review steps. If the
+reviewer checks alternatives to an initial proposal, some of those alternatives
+may join the group considered for ranking. For example, a group of 20 and
+a group of 8 with 3 ASOs in common account for 25 distinct ASOs.
+
+The reviewer examines the full available record for a subset that includes
+the selected ASOs. The record can still lack measurements. Check the shared
+gaps and the evidence for each selection before interpreting its ranking.
+
 ### Checking a ranking
 
 Open **Values behind the rankings** in the report or the shortlist. For each
