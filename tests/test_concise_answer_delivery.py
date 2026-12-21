@@ -28,7 +28,7 @@ def test_short_question_preserves_length_request_sources_and_links_on_each_clien
         "installed_report_definitions": report_field_definitions(),
         "retrieval_context": {"used": True, "evidence": [source], "success": True},
     }
-    prompts, audits = [], []
+    prompts, audits, audit_guidance = [], [], []
 
     def reply(payload, config):
         sent, meta = provider.prepare_responses_payload(payload, config)
@@ -44,6 +44,7 @@ def test_short_question_preserves_length_request_sources_and_links_on_each_clien
             data = decode_response_context(data)
         if "draft_response" in data:
             audits.append((config.name, data))
+            audit_guidance.append(guidance)
             answer = {"findings": []}
         else:
             prompts.append((data, guidance))
@@ -67,7 +68,10 @@ def test_short_question_preserves_length_request_sources_and_links_on_each_clien
     for _, audit in audits:
         assert audit["source"] == task
         assert audit["draft_response"] == original
-    assert len(prompts) == 2
+    assert len(prompts) == len(audit_guidance) == 2
+    for guidance in audit_guidance:
+        assert "Flag an unconditional count comparison" in guidance
+        assert "changing eligibility alone" in guidance
     for request, instructions in prompts:
         assert request == task
         assert "one short sentence" in instructions and "estimation method" in instructions
@@ -75,6 +79,9 @@ def test_short_question_preserves_length_request_sources_and_links_on_each_clien
         assert "what stays the same" in instructions
         assert "population it is divided by" in instructions
         assert "no new observations qualify" in instructions
+        assert "both searches must be complete" in instructions
+        assert "same reference, counting unit and other settings" in instructions
+        assert "partial or capped" in instructions
         assert "A zero can occur in a partial search" in instructions
         definitions = request["installed_report_definitions"]
         assert "fraction of transcripts" in definitions["Exon inclusion"]

@@ -166,7 +166,7 @@ Off_target_weighted_risk_score combines match counts. Off_target_expression_weig
 
 ### Search scope
 
-The species and reference determine where the search looks. A genomic search misses spliced junctions. A transcript search covers its catalog. Off_target_mismatch_budget is the maximum number of mismatches allowed. When the maximum rises, exact matches still qualify and near matches can qualify too. In complete searches of the same reference with all other settings fixed, the exact count stays the same. The total can stay the same too. It increases only when the wider search finds additional hits in the reported unit. A column for one mismatch counts only matches with exactly one difference. A total through one mismatch also includes exact matches. Check off_target_reference_coverage and the count unit. Counts alone cannot establish biological safety.
+The species and reference determine where the search looks. A genomic search misses spliced junctions. A transcript search covers its catalog. Off_target_mismatch_budget is the maximum number of mismatches allowed. When the maximum rises, exact matches still qualify and near matches can qualify too. In complete searches of the same reference with the same counting unit and all other settings fixed, the exact count stays the same. The total can stay the same too. It increases only when the wider search finds additional hits in the reported unit. A partial search or a reporting cap may leave out qualifying hits. A column for one mismatch counts only matches with exactly one difference. A total through one mismatch also includes exact matches. Check off_target_reference_coverage and the count unit. Counts alone cannot establish biological safety.
 
 ### Sequence roles
 
