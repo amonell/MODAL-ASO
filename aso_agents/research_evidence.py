@@ -266,6 +266,43 @@ def _lead_edges(lead):
                 yield transcript, kind, {**edge, "distance_bp": edge.get("distance_bp", side["distance_bp"])}
 
 
+def boundary_coverage(lead, trace):
+    """Count each edge per transcript, even if it has several windows or calls."""
+    total = partial = separate = 0
+    missing = []
+    for transcript, kind, edge in _lead_edges(lead):
+        total += 1
+        metrics = {f"delta_{kind}_{k}" for k in ("deletion", "replacement")}
+        seen = set()
+        for _, site, _ in _edge_values(trace["observations"], transcript, kind, edge):
+            if metrics <= site["scores"].keys():
+                break
+            seen.update(metrics.intersection(site["scores"]))
+        else:
+            if not seen:
+                missing.append(f"{transcript} exon {edge['exon']} {kind}")
+            elif seen == metrics:
+                separate += 1
+            else:
+                partial += 1
+    if not total:
+        return ""
+    notes = [f"The first choice has a site-specific prediction at {total - len(missing)} of {total} "
+             "nearby splice boundaries, counted separately per transcript. "
+             "The window can be centered on the exon edge or one base into the intron."]
+    if len(missing) > 4:
+        notes.append("See the missing values in the boundary list below.")
+    elif missing:
+        notes.append("No site-specific value was recorded for " + ", ".join(missing) + ".")
+    if partial:
+        noun = "boundary" if partial == 1 else "boundaries"
+        notes.append(f"Only one simulation supplied a value at {partial} {noun}.")
+    if separate:
+        noun = "boundary" if separate == 1 else "boundaries"
+        notes.append(f"At {separate} {noun} the two simulations never appear in the same record.")
+    return " ".join(notes)
+
+
 def _opposite_channels(coverage, observations):
     """Find measurements centered exactly on the wrong kind of annotated edge.
 

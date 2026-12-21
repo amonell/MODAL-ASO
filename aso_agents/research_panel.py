@@ -9,8 +9,8 @@ from jsonschema import Draft7Validator
 
 from .artifact_io import atomic_text, file_sha256, write_json
 from .research_context import binding_context, exon_overlap_text, intron_location, junction_report, product_report
-from .research_evidence import (boundary_note, boundary_role_check, coverage_report, lead_junction_report,
-                                prediction_report, trace_intervals)
+from .research_evidence import (boundary_coverage, boundary_note, boundary_role_check, coverage_report,
+                                lead_junction_report, prediction_report, trace_intervals)
 from .research_measurements import (input_warning, measurement_rows, prediction_coverage, prediction_detail,
                                     summary as measurement_summary)
 
@@ -217,6 +217,8 @@ def publish(directory, draft, reference, proofs, *, context=None, observations=(
             warning = ("**Boundary check for the first choice.** A calculation used the opposite "
                        "splice-site label at an annotated boundary. See the calls and rows below. "
                        "Those values cannot establish preservation of that boundary.\n\n")
+        if runs and (note := boundary_coverage(coverage[0], predictions["ranked"][0])):
+            warning += note + "\n\n"
         if check := input_warning(predictions["ranked"][0]):
             warning += f"**Input check for the first choice.** {check}\n\n"
         handle.write(f"# {reference.gene} research shortlist\n\n"

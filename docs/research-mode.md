@@ -116,6 +116,15 @@ directory. The original request and saved proposals may contain sensitive data.
   happens at two splice junctions. Check each internal boundary separately.
   An unresolved annotation leaves the scope uncertain. The original numbers
   remain available at full precision in the table and the evidence file.
+* A single prediction linked to a ranked interval counts toward interval coverage.
+  The opening paragraph also tells you which nearby splice boundaries have
+  site-specific predictions for the first choice. It counts both ends of
+  an intron for an intronic site. Elsewhere it counts the nearest internal
+  donor and acceptor, including ties. The same position on two transcripts
+  counts separately for each transcript. A window can be centered at the
+  edge or one base into the intron. A paired score alone cannot fill a gap.
+  The text flags values from only one simulation or from separate records.
+  The list below the measurement table gives the individual records.
 * The `prediction_coverage` column puts the available and missing values
   together. The report repeats this summary for the first choice. It gives
   a paired change only for two distinct centers at the internal edges of
