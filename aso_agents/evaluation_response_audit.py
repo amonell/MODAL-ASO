@@ -141,9 +141,21 @@ def question_audit_errors(audit, response, source):
 
 
 def question_findings(audit, response):
-    """Route missing qualifications through the normal source-bound narrative repair."""
+    """Bind corrections to the reviewed field and any exact copy in the short answer."""
     findings = list(audit["findings"])
     texts = _question_texts(response)
+    # The reviewer can cite either copy. Preserve its reason and sources,
+    # leaving any separate review of the other field intact.
+    for item in audit["findings"]:
+        path = item["response_path"]
+        if path not in ("/answer_summary", "/markdown"):
+            continue
+        copies = texts[pointer_value(response, path)]
+        if len(copies) == 2:
+            other = copies[1] if path == copies[0] else copies[0]
+            if not any(f["response_path"] == other and f["quote"] == item["quote"]
+                       and f["evidence_paths"] == item["evidence_paths"] for f in findings):
+                findings.append({**item, "response_path": other})
     for item in audit["conditions"]:
         if item["status"] != "missing":
             continue

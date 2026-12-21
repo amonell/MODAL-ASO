@@ -152,7 +152,7 @@ The answer agent uses these definitions when you ask about a report. For a parti
 
 When these definitions accompany a question, the model checks its draft against the supplied sources in a separate call. It checks the summary and the full answer separately when their wording differs. For a claim that depends on a condition, the review identifies the relevant definition and quotes the claim and its qualification. For example, a wider filter can make more records eligible even if the observed total stays the same.
 
-If the reviewer flags a missing condition, the software asks for a correction in each affected field and checks the revised answer. This can take additional calls. If the corrections fail repeatedly, the software marks the disputed explanation as withheld. Look in \`native_consistency_review.conditions\` in \`answer_question.json\` for the checks on the final wording. The model can still overlook an error. Answers that the software constructs directly from saved results skip this model step.
+If the reviewer finds an error or a missing condition, the software asks for a correction in each affected field and checks the revised answer. When the summary and full answer are identical, a correction applies to both copies. This can take additional calls. If the corrections fail repeatedly, the software marks the disputed explanation as withheld. Look in `native_consistency_review.conditions` in `answer_question.json` for the checks on the final wording. The model can still overlook an error. Answers that the software constructs directly from saved results skip this model step.
 
 ### Missing and numeric values
 

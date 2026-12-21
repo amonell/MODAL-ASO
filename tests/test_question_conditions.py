@@ -178,7 +178,8 @@ def test_failed_repairs_never_blank_a_separate_verified_body(monkeypatch):
 
 
 @pytest.mark.parametrize("vendor", ["openrouter", "anthropic"])
-def test_provider_keeps_definition_and_condition_check_across_repair(monkeypatch, vendor):
+@pytest.mark.parametrize("finding_type", ["missing", "factual"])
+def test_provider_keeps_definition_and_condition_check_across_repair(monkeypatch, vendor, finding_type):
     from aso_agents import llm_provider as provider
 
     def one_request(payload, config):
@@ -193,9 +194,16 @@ def test_provider_keeps_definition_and_condition_check_across_repair(monkeypatch
         if "draft_response" in task:
             audit_count.append(task["draft_response"]["markdown"])
             assert task["source"] == SOURCE
-            result = (review() if len(audit_count) == 1 else review("stated", FIXED, LIMIT))
+            if len(audit_count) > 1:
+                result = review("stated", FIXED, LIMIT)
+            elif finding_type == "missing":
+                result = review()
+            else:
+                result = review("none", "", "", "")
+                result["findings"].append(fact_error("/answer_summary"))
         elif task.get("allowed_narrative_repair_paths"):
             assert task["source"] == SOURCE and task["preceding_response"] == DRAFT
+            assert set(task["allowed_narrative_repair_paths"]) == {"/answer_summary", "/markdown"}
             result = {"corrections": {"/answer_summary": FIXED, "/markdown": FIXED}}
         else:
             assert task == SOURCE
@@ -210,3 +218,34 @@ def test_provider_keeps_definition_and_condition_check_across_repair(monkeypatch
     r = pipeline._run_workbench_response_sync(deepcopy(SOURCE))
     assert audit_count == [CLAIM, FIXED] and r["markdown"] == r["answer_summary"] == FIXED
     assert r["native_consistency_review"]["conditions"] == review("stated", FIXED, LIMIT)["conditions"]
+
+
+def fact_error(path):
+    return {"kind": "contradicted_fact", "response_path": path, "quote": CLAIM,
+            "evidence_paths": [RULE], "reason": "The stated rule excludes this case."}
+
+
+@pytest.mark.parametrize("path,other", [("/answer_summary", "/markdown"), ("/markdown", "/answer_summary")])
+def test_factual_error_in_a_shared_answer_covers_both_copies_once(path, other):
+    item = fact_error(path)
+    result = review("none", "", "", "")
+    result["findings"] = [item]
+    before = deepcopy(result)
+    expected = [item, fact_error(other)]
+    assert question_findings(result, DRAFT) == expected
+    assert result == before
+    # Bind the same citation once even when both copies were flagged.
+    result["findings"] = expected
+    assert question_findings(result, DRAFT) == expected
+    assert question_findings({**result, "findings": [item], "conditions": review()["conditions"]},
+                             DRAFT) == expected
+
+
+def test_only_exact_summary_and_body_copies_share_a_factual_finding():
+    response = {**DRAFT, "markdown": "Other claims. " + CLAIM, "limitations": [CLAIM]}
+    item = fact_error("/answer_summary")
+    audit = {"conditions": [], "findings": [item]}
+    assert question_findings(audit, response) == [item]
+    # An identical caveat still has its own context.
+    item = fact_error("/limitations/0")
+    assert question_findings({**audit, "findings": [item]}, {**DRAFT, "limitations": [CLAIM]}) == [item]
