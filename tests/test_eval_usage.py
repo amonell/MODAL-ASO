@@ -25,7 +25,7 @@ def batch(tmp_path):
     return tmp_path
 
 
-def write_attempt(batch, events, *, attempt=1, closed=True):
+def write_attempt(batch, events, *, attempt=1, closed=True, exit_code=75):
     root = batch / "sample" / "repeat_01" / f"attempt_{attempt:02d}"
     root.mkdir(parents=True)
     if closed:
@@ -35,7 +35,7 @@ def write_attempt(batch, events, *, attempt=1, closed=True):
                     "case": "sample",
                     "repeat": 1,
                     "mode": "live",
-                    "exit_code": 75,
+                    "exit_code": exit_code,
                     "elapsed_seconds": 5.25,
                 }
             )
@@ -234,6 +234,7 @@ def test_progress_separates_attempts_from_call_retries(batch, capsys):
     out = capsys.readouterr().out
     assert "sample" in out and "attempt 2" in out and "2 calls" in out
     assert "transport 1" in out and "not started 1" in out
+    assert "retries across attempts" in out.splitlines()[-1]
     assert "running" not in out and "passed" not in out
     assert "progress" not in usage.report(batch)
 
@@ -241,9 +242,7 @@ def test_progress_separates_attempts_from_call_retries(batch, capsys):
 @pytest.mark.parametrize("code,expected", [(0, "zero_exit"), (75, "exit_75"), (1, "other_exit"), (None, "unknown_exit")])
 def test_progress_only_counts_latest_exit(batch, code, expected, capsys):
     write_attempt(batch, [event("old")], closed=False)
-    root = write_attempt(batch, None, attempt=2)
-    path = root / "capture.json"
-    path.write_text(json.dumps({**json.loads(path.read_text()), "exit_code": code}))
+    write_attempt(batch, None, attempt=2, exit_code=code)
     data = usage.report(batch, progress=True)
     assert data["total"]["unreturned"] == 1
     assert data["progress"][expected] == data["progress"]["extra_attempts"] == 1
@@ -319,3 +318,37 @@ def test_progress_uses_only_latest_attempt_and_keeps_incomplete_lines_private(ba
     text = capsys.readouterr().out
     assert "18:00:09Z" in text and "unanswered call" not in text
     assert "2024-" not in text and "2025-04" not in text
+
+
+@pytest.mark.parametrize("provider", ["openrouter", "anthropic"])
+@pytest.mark.parametrize("reason", ["transport", "length", "context"])
+def test_progress_names_a_retry_even_when_the_request_finished_once(batch, capsys, provider, reason):
+    plan = batch / "batch.json"
+    info = json.loads(plan.read_text())
+    info["config"]["provider"] = provider
+    plan.write_text(json.dumps(info))
+    events = [event("private-1"), event("private-1", reason + "_retry"),
+              event("private-2"), event("private-2", "completed")]
+    write_attempt(batch, [{**e, "provider": provider} for e in events], exit_code=0)
+    data = usage.report(batch, progress=True)
+    usage.display_progress(data)
+    output = capsys.readouterr().out
+    lines = [line for line in output.splitlines() if "sample repeat" in line]
+    assert len(lines) == 1
+    assert "sample repeat 1 attempt 1 | exit 0 | 2 calls" in lines[0]
+    assert "retries across attempts" in lines[0] and f"{reason} 1" in lines[0]
+    assert "Extra attempts 0" in output and "private" not in output
+
+
+def test_progress_does_not_hide_unpaired_calls_in_a_closed_attempt(batch, capsys):
+    write_attempt(batch, [event("private-key")], exit_code=0)
+    usage.display_progress(usage.report(batch, progress=True))
+    text = capsys.readouterr().out
+    assert "attempt 1 | exit 0" in text and "1 without a terminal event" in text
+    assert "retries across attempts" not in text and "private-key" not in text
+
+
+def test_progress_keeps_a_first_attempt_without_retries_out_of_the_detail_list(batch, capsys):
+    write_attempt(batch, [event("first"), event("first", "completed")], exit_code=0)
+    usage.display_progress(usage.report(batch, progress=True))
+    assert "sample repeat" not in capsys.readouterr().out

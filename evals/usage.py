@@ -241,10 +241,13 @@ def display_progress(data):
           f"transport {total['transport_retry']}, context {total['context_retry']}, length {total['length_retry']}")
     for row in data["requests"]:
         status = row["latest_status"]
-        if row["attempts"] > 1 or status not in ("not_started", "zero_exit"):
+        retries = ", ".join(
+            f"{kind} {row[kind + '_retry']}" for kind in ("transport", "context", "length") if row[kind + "_retry"]
+        )
+        if retries or row["latest_unreturned"] or row["attempts"] > 1 or status not in ("not_started", "zero_exit"):
             label = {"other_exit": "other exit code", "unknown_exit": "exit code unavailable",
                      "zero_exit": "exit 0", "exit_75": "exit 75", "no_capture": "without capture"}[status]
-            details = ""
+            details = f" | retries across attempts | {retries}" if retries else ""
             if row["latest_event_utc"]:
                 details += f" | last event at {row['latest_event_utc']}"
             if row["oldest_pending_utc"]:
