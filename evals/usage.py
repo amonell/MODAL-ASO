@@ -208,14 +208,59 @@ def summarize(counts):
     return result
 
 
+def _artifacts(directory):
+    # Read only within this attempt. Ignore any path provided by a model or another machine.
+    output = child(directory, "output")
+    goal, = output.glob("goal_*")
+    return child(child(output, goal.name), "artifacts")
+
+
+def _review_stage(directory):
+    """Read only fixed labels and counters. Older records do not identify the round."""
+    try:
+        root = child(_artifacts(directory), "candidates")
+        path = child(child(root, "recommendation_review"), "progress.json")
+        if not path.is_file() or path.stat().st_size > 4096:
+            return None
+        record = decode(path.read_bytes())
+    except (OSError, ValueError, RecursionError):
+        return None
+    phase = record.get("phase")
+    if phase not in ("explaining", "revising", "auditing"):
+        return None
+    stage = {"phase": phase}
+    if "group" in record or "groups" in record:
+        group, groups = record.get("group"), record.get("groups")
+        if type(group) is not int or type(groups) is not int or not 1 <= group <= groups:
+            return None
+        stage.update(group=group, groups=groups)
+    if "evidence_check" in record:
+        check = record["evidence_check"]
+        if type(check) is not int or check < 0 or (phase == "auditing" and not check) or (phase == "explaining" and check):
+            return None
+        stage["evidence_check"] = check
+    return stage
+
+
+def _review_label(stage):
+    phase, check = stage["phase"], stage.get("evidence_check")
+    if phase == "auditing":
+        label = f"evidence check {check}" if check else "checking evidence"
+    elif phase == "revising":
+        label = "revising explanation"
+        if check is not None:
+            label += f" after check {check}" if check else " before first check"
+    else:
+        label = "drafting explanation"
+    if stage.get("groups", 1) > 1:
+        label += f", group {stage['group']} of {stage['groups']}"
+    return label
+
+
 def _tool_restarts(directory):
     """Count observed restarts, never inferred from a repeated tool name or a retry allowance."""
     try:
-        # Use only the known layout in this attempt. Results can contain
-        # absolute paths from a different machine or an earlier run.
-        output = child(directory, "output")
-        goal, = output.glob("goal_*")
-        artifacts = child(child(output, goal.name), "artifacts")
+        artifacts = _artifacts(directory)
         controller = child(artifacts, "controller")
         run, = controller.glob("agentic_*")
         state = child(child(controller, run.name), "run_state.json")
@@ -326,6 +371,10 @@ def report(batch, *, progress=False):
                            latest_tool_restarts=_tool_restarts(last_attempt) if last_attempt else None,
                            latest_event_utc=timeline.get("latest_event_utc"),
                            oldest_pending_utc=timeline.get("oldest_pending_utc"))
+                if last_attempt and not latest_closed:
+                    stage = _review_stage(last_attempt)
+                    if stage:
+                        row["latest_review"] = stage
             rows.append(row)
     data = {
         "provider": provider,
@@ -362,6 +411,8 @@ def display_progress(data):
             label = {"other_exit": "other exit code", "unknown_exit": "exit code unavailable",
                      "zero_exit": "exit 0", "exit_75": "exit 75", "no_capture": "without capture"}[status]
             details = f" | retries across attempts | {retries}" if retries else ""
+            if row.get("latest_review"):
+                details += " | last recorded review step " + _review_label(row["latest_review"])
             if row["retry_http_statuses"]:
                 details += " | " + ", ".join(
                     f"HTTP {code} ({n})" for code, n in row["retry_http_statuses"].items()

@@ -648,8 +648,11 @@ def test_invalid_response_is_repaired_before_publication(tmp_path, monkeypatch, 
 
 
 def test_unsupported_rationale_requires_independent_repair(tmp_path, monkeypatch):
-    audits = []
+    audits, stages = [], []
     def critic(kind, payload, schema):
+        if kind in {'explain', 'audit', 'repair'}:
+            info = json.loads((tmp_path / 'recommendation_review/progress.json').read_text())
+            stages.append((kind, info))
         result, meta = model(kind, payload, schema)
         if kind == 'audit':
             if not audits:
@@ -662,6 +665,11 @@ def test_unsupported_rationale_requires_independent_repair(tmp_path, monkeypatch
     monkeypatch.setattr(review, '_model_call', critic)
     _, _, receipt = run(pool(), tmp_path, {'candidate_limit': 2})
     assert receipt['status'] == 'completed' and len(audits) == 2
+    assert [(kind, state['phase'], state['evidence_check']) for kind, state in stages] == [
+        ('explain', 'explaining', 0), ('audit', 'auditing', 1),
+        ('repair', 'revising', 1), ('audit', 'auditing', 2)]
+    assert all(state['group'] == state['groups'] == 1 for _, state in stages)
+    assert len({state['message'] for _, state in stages}) == len(stages)
 
 
 def test_repairs_preserve_individually_approved_fields(tmp_path, monkeypatch):

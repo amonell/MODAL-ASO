@@ -571,3 +571,76 @@ def test_progress_only_shows_known_reasons_from_the_latest_receipt(batch, kind, 
     usage.display_progress(data)
     out = capsys.readouterr().out
     assert label in out and "local spending limit" not in out
+
+
+def write_review(directory, **data):
+    path = directory / "output/goal_123/artifacts/candidates/recommendation_review/progress.json"
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"message": "private text", **data}))
+    return path
+
+
+@pytest.mark.parametrize("phase,check,label", [
+    ("explaining", 0, "drafting explanation"),
+    ("revising", 0, "revising explanation before first check"),
+    ("revising", 1, "revising explanation after check 1"),
+    ("auditing", 1, "evidence check 1"),
+    ("auditing", 2, "evidence check 2"),
+    ("auditing", None, "checking evidence"),
+])
+@pytest.mark.parametrize("provider", ["openrouter", "anthropic"])
+def test_uncaptured_review_shows_the_recorded_stage_without_printing_model_text(batch, capsys, phase, check, label, provider):
+    plan = batch / "batch.json"
+    info = json.loads(plan.read_text())
+    info["config"]["provider"] = provider
+    plan.write_text(json.dumps(info))
+    directory = write_attempt(batch, [event("a") | {"provider": provider}], closed=False)
+    ordinary = usage.report(batch)
+    counts = {} if check is None else {"evidence_check": check, "group": 2, "groups": 3}
+    write_review(directory, phase=phase, **counts)
+    data = usage.report(batch, progress=True)
+    assert "private" not in json.dumps(data)
+    assert usage.report(batch) == ordinary
+    row, other = data["requests"]
+    assert row["latest_review"] == {"phase": phase, **counts}
+    assert "latest_review" not in other
+    usage.display_progress(data)
+    text = capsys.readouterr().out
+    assert label in text and ("group 2 of 3" in text) == bool(counts)
+    assert "private" not in text and "Extra attempts 0" in text
+
+
+@pytest.mark.parametrize("data", [
+    {"phase": "completed"}, {"phase": []}, {"phase": "private"}, {"phase": "auditing", "evidence_check": 0},
+    {"phase": "auditing", "evidence_check": False}, {"phase": "revising", "evidence_check": "private"},
+    {"phase": "auditing", "group": 1}, {"phase": "revising", "group": 3, "groups": 1},
+    {"phase": "auditing", "group": True, "groups": 3}, {"phase": "auditing", "group": 0, "groups": 1},
+    {"phase": "explaining", "evidence_check": 2},
+])
+def test_unreadable_or_unsafe_review_data_cannot_change_the_progress_report(batch, data):
+    directory = write_attempt(batch, [], closed=False)
+    before = usage.report(batch, progress=True)
+    path = write_review(directory, **data)
+    assert usage.report(batch, progress=True) == before
+    path.write_text('{"phase":"auditing"')
+    assert usage.report(batch, progress=True) == before
+
+
+def test_ignore_review_links_old_attempts_and_closed_requests(batch):
+    old = write_attempt(batch, [], attempt=1, exit_code=75)
+    write_review(old, phase="auditing", evidence_check=2)
+    directory = write_attempt(batch, [], closed=False, attempt=2)
+    before = usage.report(batch, progress=True)
+    assert "latest_review" not in before["requests"][0]
+    (directory / "output").symlink_to(old / "output", target_is_directory=True)
+    assert usage.report(batch, progress=True) == before
+    (directory / "output").unlink()
+    path = write_review(directory, phase="revising", evidence_check=1)
+    link = path.with_name("other.json")
+    path.rename(link)
+    path.symlink_to(link)
+    assert usage.report(batch, progress=True) == before
+    path.unlink()
+    link.rename(path)
+    (directory / "capture.json").write_bytes((old / "capture.json").read_bytes())
+    assert "latest_review" not in usage.report(batch, progress=True)["requests"][0]
