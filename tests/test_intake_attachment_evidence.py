@@ -3,6 +3,8 @@ import hashlib
 import json
 from pathlib import Path
 
+import pytest
+
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.request_artifact_evidence import collect_request_artifacts, append_request_artifact_evidence
 
@@ -202,13 +204,17 @@ def test_replaced_request_drops_old_attachment_names():
     ]) == "current\nnew input"
 
 
-def test_each_clarification_review_gets_the_preview_once_and_outside_user_text(tmp_path, monkeypatch):
+@pytest.mark.parametrize("change", ["none", "envelope", "validation", "question", "settings"])
+def test_only_a_matching_question_check_is_reused_in_this_intake(tmp_path, monkeypatch, change):
     from test_initial_clarification_envelope import ready, review
     source = tmp_path / "attached.txt"
     marker = "Example data printed once"
     source.write_text(marker)
     request = f"Check {source}"
-    stages = []
+    stages, graphs = [], []
+    validation = {"tasks": []}
+    monkeypatch.setattr(pipeline_planning_agents, "_compact_request_execution_validation",
+                        lambda _: validation)
 
     async def propose(prompt):
         assert prompt.count(marker) == 1
@@ -225,6 +231,9 @@ def test_each_clarification_review_gets_the_preview_once_and_outside_user_text(t
             assert scope["omitted_existing_references"] == 0 and scope["limits"]["artifacts"] > 0
             assert "entries" not in scope
             assert "declared_artifact_evidence" in kwargs["agent"].instructions
+            if body['proposed_questions']:
+                assert change == 'question'
+                return review(keep=True)
             return review()
         assert kwargs["error_prefix"] == "request_execution_completeness_review_agent"
         assert marker in body["request_evidence"]
@@ -232,10 +241,20 @@ def test_each_clarification_review_gets_the_preview_once_and_outside_user_text(t
 
     async def graph(prompt):
         assert marker in prompt
+        graphs.append(prompt)
         return {"status": "valid", "issues": []}
 
     async def synthesize(evidence, current):
         assert marker in evidence
+        if change == 'envelope':
+            current['request_envelope']['request_summary'] = 'Revised objective'
+        if change == 'validation':
+            validation['unavailable'] = ['required table']
+        if change == 'settings':
+            monkeypatch.setattr(pipeline_planning_agents.request_clarification_review_agent,
+                                'model', 'revised-model')
+        if change == 'question':
+            current.update(status='need_clarification', questions=['Which sample?'])
         return current
 
     monkeypatch.setattr(pipeline_model_calls, "_run_request_workbench_agent_once", propose)
@@ -243,9 +262,17 @@ def test_each_clarification_review_gets_the_preview_once_and_outside_user_text(t
     monkeypatch.setattr(pipeline_planning_agents, "_run_request_graph_review_agent_once", graph)
     monkeypatch.setattr(pipeline_planning_agents, "_synthesize_missing_design_goals", synthesize)
     result = asyncio.run(pipeline._run_verified_request_workbench_agent_once(request))
-    assert result["status"] == "ready"
-    assert stages == ["request_clarification_review_agent", "request_execution_completeness_review_agent",
-                      "request_clarification_review_agent"]
+    assert result["status"] == ("need_clarification" if change == "question" else "ready")
+    assert len(graphs) == 2 and graphs[0] != graphs[1]
+    expected = ["request_clarification_review_agent", "request_execution_completeness_review_agent"]
+    if change != "none":
+        expected.append("request_clarification_review_agent")
+    assert stages == expected
+    if change == "none":
+        # A new request, even with identical evidence, requires its own reviews.
+        assert asyncio.run(pipeline._run_verified_request_workbench_agent_once(request)) == result
+        assert stages == expected * 2
+        assert len(graphs) == 4
 
 
 def test_separate_preview_metadata_keeps_omissions_and_truncation(tmp_path, monkeypatch):

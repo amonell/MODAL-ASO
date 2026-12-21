@@ -1,7 +1,9 @@
 """Coordinate request review, goal synthesis and verification of the plan."""
 
+import hashlib
 import json
 import os
+from contextvars import ContextVar
 from copy import copy, deepcopy
 from dataclasses import replace as dataclass_replace
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -46,6 +48,11 @@ def _compact_request_execution_validation(
     request_envelope: Dict[str, Any],
 ) -> Dict[str, Any]:
     return compact_validation(goal_checks._request_validation_summary(request_envelope))
+
+
+# An empty value enables reuse within one intake. Calls outside the compiler
+# (including standalone repairs) always get a fresh review.
+_cleared_question_check: ContextVar[tuple | None] = ContextVar("cleared_question_check", default=None)
 
 
 async def _review_request_clarifications_if_needed(
@@ -112,6 +119,21 @@ async def _review_request_clarifications_if_needed(
         ensure_ascii=False,
         separators=(",", ":"),
     )
+    # Finalization can submit the exact same question-free plan again. Compare
+    # the actual prompt, including attachment previews and fresh file checks,
+    # rather than just task IDs. Revisions and proposed questions get a new review.
+    cleared = _cleared_question_check.get()
+    key = None
+    if cleared is not None:
+        _cleared_question_check.set(())
+        if (planned.get("status") == "ready" and current_envelope and not agent.tools
+                and planned.get("questions") == [] and planned.get("reason") is None
+                and "reason" in planned and "clarification_requirements" not in planned):
+            key = (hashlib.sha256(review_prompt.encode()).digest(), agent.model,
+                   agent.instructions, deepcopy(agent.model_settings))
+            if key == cleared:
+                _cleared_question_check.set(key)
+                return deepcopy(planned)
     review = await model_calls._run_schema_validated_agent_once(
         agent=agent,
         prompt=review_prompt,
@@ -120,6 +142,9 @@ async def _review_request_clarifications_if_needed(
     )
     if str(review.get("error") or "").strip():
         return review
+    if (key is not None and review.get("blocking_question_indexes") == []
+            and review.get("additional_blocking_questions") == []):
+        _cleared_question_check.set(key)
     retained_indexes = {
         int(index)
         for index in review.get("blocking_question_indexes") or []
@@ -1486,6 +1511,16 @@ async def _run_verified_request_workbench_agent_once(
     prompt: str,
     request_evidence: Optional[str] = None,
     *, attachment_text: Optional[str] = None,
+) -> Dict[str, Any]:
+    token = _cleared_question_check.set(())
+    try:
+        return await _verify_request_plan(prompt, request_evidence, attachment_text)
+    finally:
+        _cleared_question_check.reset(token)
+
+
+async def _verify_request_plan(
+    prompt: str, request_evidence: Optional[str], attachment_text: Optional[str],
 ) -> Dict[str, Any]:
     user_evidence = prompt if request_evidence is None else request_evidence
     initial_request = prompt == user_evidence
