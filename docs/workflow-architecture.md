@@ -45,10 +45,12 @@ The executor still needs the original files.
 
 ## Asking for missing files
 
-If the first plan depends entirely on unavailable files, the clarification
-reviewer can confirm a single question asking for them. The request and the
-question must identify every missing source. With no other supplied files to
-inspect, intake saves the question and discards the proposed plan. No tasks
+During the initial request, a draft or a revision may depend entirely on
+unavailable files. The clarification reviewer can confirm one question
+asking for them. Both the request and the question must identify every
+missing source. With no other supplied files to inspect, intake saves the
+question and discards the proposed plan. A revision that adds a confirmed
+question can pause even if the plan itself was rejected earlier. No tasks
 can run at this point.
 
 After the user replies, intake checks the files again and builds a new plan.

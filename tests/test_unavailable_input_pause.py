@@ -184,3 +184,40 @@ def test_reviewed_context_question_cannot_become_a_file_only_pause(tmp_path, mon
     assert events == ["plan", "check question", "check graph", "check graph"]
     assert result["clarification_requirements"][0]["missing_field"] == "output_format"
     assert result["request_envelope"] == draft["request_envelope"]
+
+
+@pytest.mark.parametrize("provider", ["openrouter", "anthropic"])
+@pytest.mark.parametrize("same_envelope", [True, False])
+def test_confirmed_missing_file_after_a_revision_can_pause_without_execution(
+        monkeypatch, tmp_path, provider, same_envelope):
+    """A revised question can resolve a review even when its plan has not changed."""
+    monkeypatch.setenv("ASO_LLM_PROVIDER", provider)
+    monkeypatch.setenv("ASO_REQUEST_GRAPH_MAX_REVISIONS", "1")
+    missing = tmp_path / "rows.tsv"
+    draft = file_plan(missing)
+    first = deepcopy(draft) if same_envelope else ready()
+    first.update(status="ready", questions=[], reason=None)
+    plans = iter([first, draft])
+    events = simulate(monkeypatch, draft)
+
+    async def propose(prompt):
+        events.append("plan")
+        return deepcopy(next(plans))
+
+    async def clarification(**kwargs):
+        events.append("check question")
+        return review(bool(json.loads(kwargs["prompt"])["proposed_questions"]))
+
+    async def request_revision(prompt):
+        events.append("review proposal")
+        return {"status": "revise", "issues": [{"issue": "Use the original input file."}]}
+
+    monkeypatch.setattr(model_calls, "_run_request_workbench_agent_once", propose)
+    monkeypatch.setattr(model_calls, "_run_schema_validated_agent_once", clarification)
+    monkeypatch.setattr(planning_agents, "_run_request_graph_review_agent_once", request_revision)
+    monkeypatch.setattr(planning_agents, "_run_request_graph_review_adjudicator_once", request_revision)
+    result = asyncio.run(planning_agents._run_verified_request_workbench_agent_once(f'Read "{missing}".'))
+    assert result.get("status") == "need_clarification"
+    assert not result["request_envelope"] and result["questions"] == draft["questions"]
+    assert not model_calls._request_workbench_contract_errors(result)
+    assert events == ["plan", "check question", "review proposal", "review proposal", "plan", "check question"]

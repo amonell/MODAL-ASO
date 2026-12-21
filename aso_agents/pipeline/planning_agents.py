@@ -1531,13 +1531,6 @@ async def _run_verified_request_workbench_agent_once(
         envelope = planned.get("request_envelope")
         if not isinstance(envelope, dict):
             return planned
-        proposal_digest = json.dumps(envelope, ensure_ascii=False, sort_keys=True, default=str)
-        if proposal_digest in seen_proposals:
-            return {
-                "error": "request_graph_verification_no_progress",
-                "reason": "planner repeated a graph rejected by the independent reviewer",
-            }
-        seen_proposals.add(proposal_digest)
         capability_issues = (
             model_calls._executor_capability_issues(
                 envelope,
@@ -1545,6 +1538,25 @@ async def _run_verified_request_workbench_agent_once(
             )
             + model_calls._request_output_graph_issues(user_evidence, envelope)
         )
+        # A revised draft can ask a newly confirmed question while retaining
+        # the same rejected graph. Discard that graph in full. Repeated plans
+        # still cannot proceed to execution, and replies start fresh intake.
+        if (initial_request and not capability_issues and not source_artifacts
+                and planned_status == "need_clarification" and len(planned.get("questions") or []) == 1
+                and all(item.get("missing_field") == "artifact_refs_unavailable"
+                        for item in planned.get("clarification_requirements") or [])):
+            validation = _compact_request_execution_validation(envelope)
+            if (len(validation["tasks"]) == len(envelope.get("tasks") or [])
+                    and blocking_input_paths(validation, user_evidence, planned["questions"])):
+                return {**planned, "request_envelope": None}
+
+        proposal_digest = json.dumps(envelope, ensure_ascii=False, sort_keys=True, default=str)
+        if proposal_digest in seen_proposals:
+            return {
+                "error": "request_graph_verification_no_progress",
+                "reason": "planner repeated a graph rejected by the independent reviewer",
+            }
+        seen_proposals.add(proposal_digest)
         if capability_issues:
             if revision_index >= max_revisions:
                 return {
@@ -1558,17 +1570,6 @@ async def _run_verified_request_workbench_agent_once(
             if str(planned.get("error") or "").strip():
                 return planned
             continue
-        # The clarification reviewer has already confirmed the question. If the
-        # named file blocks every task, discard the unreviewed proposal. Intake
-        # starts again after the answer. Only a reviewed plan can reach execution.
-        if (initial_request and revision_index == 0 and not source_artifacts
-                and planned_status == "need_clarification" and len(planned.get("questions") or []) == 1
-                and all(item.get("missing_field") == "artifact_refs_unavailable"
-                        for item in planned.get("clarification_requirements") or [])):
-            validation = _compact_request_execution_validation(envelope)
-            if (len(validation["tasks"]) == len(envelope.get("tasks") or [])
-                    and blocking_input_paths(validation, user_evidence, planned["questions"])):
-                return {**planned, "request_envelope": None}
         # An adjudicator can reject a no-op issue, but that does not discharge
         # the independent coverage pass. Both reviews must accept every plan.
         for review_index, review_prompt in enumerate((
