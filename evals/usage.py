@@ -4,6 +4,7 @@ import argparse
 from collections import Counter
 from datetime import datetime, timezone
 from decimal import Decimal
+from hashlib import sha256
 import json
 import math
 from pathlib import Path
@@ -34,6 +35,63 @@ def number(value, *, integer=False):
 
 TOKEN_FIELDS = ("input_tokens", "output_tokens", "reasoning_tokens")
 STATUSES = ("completed", "incomplete", "interrupted", "transport_retry", "context_retry", "length_retry")
+
+
+# usage.py also runs with python -IS from an older archive, without the agent SDK.
+# Only publish fixed labels. A provider message can include credentials or user data.
+PROVIDER_STOPS = {
+    "spending_limit": "local spending limit", "pricing_mismatch": "local price mismatch",
+    "spending_plan_changed": "local spending plan changed", "unpriced_model": "no local price bound",
+    "transport": "provider connection or service", "provider_credit": "provider credit",
+    "insufficient_credits": "provider credit", "payment_required": "provider payment required",
+    "provider_rejection": "provider rejection", "server_error": "provider error",
+    "rate_limit_exceeded": "provider rate limit", "provider_overloaded": "provider overload",
+    "incomplete_response": "incomplete provider reply", "pause_turn": "provider paused the turn",
+    "context_length_exceeded": "context length limit", "max_output_tokens": "output token limit",
+    "max_tokens_exceeded": "token limit", "token_limit_exceeded": "token limit",
+}
+REVIEW_STOPS = {
+    "review_call_limit": "review call limit", "review_time_limit": "review time limit",
+    "run_call_limit": "run call limit", "run_time_limit": "run time limit",
+    "repeated_controller_action": "repeated controller action", "automatic_tiling_size": "automatic search size",
+}
+
+
+def _pause_reason(directory, capture):
+    """Verify the saved exit-75 reason. Do not load a workflow or grade an answer."""
+    expected = capture.get("interruption_sha256")
+    if capture.get("timed_out") or not isinstance(expected, str) or not re.fullmatch("[a-f0-9]{64}", expected):
+        return None
+    try:
+        path = child(directory, "result.json")
+        if not path.is_file():
+            return None
+        result = json.loads(path.read_bytes())
+        if not isinstance(result, dict) or result.get("status") != "interrupted":
+            return None
+        detail = result.get("interruption")
+        if not isinstance(detail, dict):
+            return None
+        kind, reason = detail.get("kind"), detail.get("reason")
+        known = REVIEW_STOPS if kind == "review_pause" else PROVIDER_STOPS if kind == "provider_interruption" else {}
+        if not isinstance(reason, str) or reason not in known:
+            return None
+        # Match artifact_io.json_sha256, including non-ASCII text and decimal values.
+        digest = sha256()
+        for chunk in json.JSONEncoder(sort_keys=True, ensure_ascii=False, separators=(",", ":")).iterencode(result):
+            digest.update(chunk.encode())
+        return reason if digest.hexdigest() == expected else None
+    except (OSError, ValueError, RecursionError):
+        return None
+
+
+def _capacity_retry(provider, details, code):
+    """Only count explicit shared-provider signals. A 429 alone is ambiguous."""
+    if provider == "anthropic":
+        return code == 529 and details.get("provider_reason") == "overloaded_error"
+    error = details.get("provider_error")
+    return (provider == "openrouter" and code == 429 and isinstance(error, dict)
+            and error.get("limit_source") == "upstream_provider_shared_pool")
 
 
 def _event_time(event):
@@ -97,6 +155,8 @@ def read_events(path, provider, *, closed, seen, timeline=None, retry_codes=None
                 code = details.get("status_code") if isinstance(details, dict) else None
                 if type(code) is int and 400 <= code < 600:
                     retry_codes[str(code)] += 1
+                    if _capacity_retry(provider, details, code):
+                        counts["provider_capacity_retries"] += 1
                 if usage.get("cost") is None:
                     counts["unpriced_transport_retries"] += 1
             if usage.get("cost") is not None:
@@ -259,6 +319,8 @@ def report(batch, *, progress=False):
             row = {"case": case, "repeat": repeat, "latest_captured": latest_closed, **summarize(counts)}
             if progress:
                 row.update(latest_status=status, latest_calls=latest["calls"], latest_unreturned=latest["unreturned"],
+                           latest_pause_reason=_pause_reason(last_attempt, receipt) if status == "exit_75" else None,
+                           provider_capacity_retries=counts["provider_capacity_retries"],
                            retry_http_statuses=dict(sorted(retry_codes.items())),
                            unpriced_transport_retries=counts["unpriced_transport_retries"],
                            latest_tool_restarts=_tool_restarts(last_attempt) if last_attempt else None,
@@ -304,10 +366,15 @@ def display_progress(data):
                 details += " | " + ", ".join(
                     f"HTTP {code} ({n})" for code, n in row["retry_http_statuses"].items()
                 )
+            if row["provider_capacity_retries"]:
+                details += f" | provider capacity {row['provider_capacity_retries']}"
             if row["unpriced_transport_retries"]:
                 details += f" | transport retries without a reported cost {row['unpriced_transport_retries']}"
             if restarts:
                 details += f" | tool restarts after errors {restarts}"
+            reason = row["latest_pause_reason"]
+            if reason:
+                details += " | stopped for " + (PROVIDER_STOPS.get(reason) or REVIEW_STOPS[reason])
             if row["latest_event_utc"]:
                 details += f" | last event at {row['latest_event_utc']}"
             if row["oldest_pending_utc"]:

@@ -482,3 +482,92 @@ def test_progress_keeps_all_recorded_transport_statuses_and_uncertain_costs(batc
     usage.display_progress(data)
     text = capsys.readouterr().out
     assert "HTTP 429 (1), HTTP 503 (2)" in text and "transport retries without a reported cost 4" in text
+
+
+def store_interruption(directory, kind="provider_interruption", reason="spending_limit", status="interrupted"):
+    from aso_agents.artifact_io import json_sha256
+    result = dict(status=status, note="private-α", value=3.25, interruption=dict(
+        kind=kind, reason=reason, message="private explanation", tool="private tool"))
+    (directory / "result.json").write_text(json.dumps(result))
+    path = directory / "capture.json"
+    path.write_text(json.dumps(dict(json.loads(path.read_text()), interruption_sha256=json_sha256(result))))
+
+
+@pytest.mark.parametrize("provider,code,details", [
+    ("openrouter", 429, {"provider_error": {"limit_source": "upstream_provider_shared_pool"}}),
+    ("anthropic", 529, {"provider_reason": "overloaded_error"}),
+])
+def test_progress_reports_capacity_retry_separately_from_stop(batch, provider, code, details, capsys):
+    plan = batch / "batch.json"
+    config = json.loads(plan.read_text())
+    config["config"]["provider"] = provider
+    plan.write_text(json.dumps(config))
+    attempts = [event("a"), event("a", "transport_retry", transport_details=dict(status_code=code, **details))]
+    for ev in attempts:
+        ev["provider"] = provider
+    path = write_attempt(batch, attempts)
+    store_interruption(path)
+    assert "latest_pause_reason" not in usage.report(batch)["requests"][0]
+    data = usage.report(batch, progress=True)
+    row = data["requests"][0]
+    assert row["latest_pause_reason"] == "spending_limit"
+    assert row["provider_capacity_retries"] == 1
+    assert row["unpriced_transport_retries"] == 1
+    usage.display_progress(data)
+    text = capsys.readouterr().out
+    assert "provider capacity 1" in text and "local spending limit" in text
+    assert f"HTTP {code} (1)" in text
+    assert "private" not in text + json.dumps(data)
+
+
+@pytest.mark.parametrize("change", ["missing", "tampered", "link", "directory", "bad_json", "unknown",
+                                    "wrong_kind", "not_interrupted", "timeout", "old", "success", "invalid"])
+def test_progress_never_echoes_unknown_or_unverified_stop_reasons(batch, change, capsys):
+    path = write_attempt(batch, [event("b"), event("b", "transport_retry", transport_details={
+        "status_code": 429, "provider_error": {"limit_source": "private"}})],
+        exit_code=0 if change == "success" else 75)
+    store_interruption(path, kind="review_pause" if change == "wrong_kind" else "provider_interruption",
+                       reason="private" if change == "unknown" else ["private"] if change == "invalid" else "spending_limit",
+                       status="ok" if change == "not_interrupted" else "interrupted")
+    result = path / "result.json"
+    if change == "tampered":
+        result.write_text(result.read_text().replace("3.25", "3.5"))
+    elif change == "bad_json":
+        result.write_text("{")
+    elif change == "link":
+        target = result.rename(path / "other")
+        result.symlink_to(target)
+    elif change in {"missing", "directory"}:
+        result.unlink()
+        if change == "directory":
+            result.mkdir()
+    elif change == "old":
+        write_attempt(batch, None, closed=False, attempt=2)
+    elif change == "timeout":
+        cap = path / "capture.json"
+        cap.write_text(json.dumps(dict(json.loads(cap.read_text()), timed_out=True)))
+    data = usage.report(batch, progress=True)
+    row = data["requests"][0]
+    assert row["latest_pause_reason"] is None
+    assert row["provider_capacity_retries"] == 0 and row["retry_http_statuses"] == {"429": 1}
+    usage.display_progress(data)
+    text = capsys.readouterr().out
+    assert "private" not in text + json.dumps(data)
+    assert "local spending limit" not in text and "provider capacity" not in text
+
+
+@pytest.mark.parametrize("kind,code,label", [
+    ("provider_interruption", "provider_credit", "provider credit"),
+    ("provider_interruption", "transport", "provider connection"),
+    ("review_pause", "run_time_limit", "run time limit"),
+    ("review_pause", "review_call_limit", "review call limit"),
+])
+def test_progress_only_shows_known_reasons_from_the_latest_receipt(batch, kind, code, label, capsys):
+    store_interruption(write_attempt(batch, None))
+    store_interruption(write_attempt(batch, None, attempt=2), kind, code)
+    data = usage.report(batch, progress=True)
+    assert data["requests"][0]["latest_pause_reason"] == code
+    assert data["requests"][1]["latest_pause_reason"] is None
+    usage.display_progress(data)
+    out = capsys.readouterr().out
+    assert label in out and "local spending limit" not in out
