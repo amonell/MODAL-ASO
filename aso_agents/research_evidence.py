@@ -15,7 +15,7 @@ from .artifact_io import json_sha256
 from .research_context import boundary_context, exon_overlap_summary
 from .research_measurements import end_pairs, rank_comparison
 from .splice_coverage import align_results, measured_site
-from .splice_inputs import tile_coordinates
+from .splice_inputs import input_sequence_field, tile_coordinates
 from .splice_method_report import explorer_method
 from .splice_prediction_records import SITE_METRICS, explicitly_unscored, numeric_prediction
 
@@ -73,6 +73,13 @@ def observe_predictions(tiles, result, *, prediction_strand=None):
             continue
         key = (*submitted[:3], strand)
         receipt = {"row": index, "input_strand": submitted[-1], "prediction_strand": strand}
+        try:
+            text, role = input_sequence_field(tile, submitted[2] - submitted[1] + 1)
+        except ValueError:
+            # A skipped or historical row may lack a usable sequence field.
+            pass
+        else:
+            receipt["input_text"] = (role, json_sha256(text))
         missing = explicitly_unscored(row.get("splice_eval_status"))
         if not missing and _interval(row) != submitted:
             run["rows"].setdefault(key, []).append({**receipt, "reason": "interval mismatch", "sites": []})
@@ -126,6 +133,20 @@ def _site(site, missing, key):
             "label": site.get("label"), "scores": scores}
 
 
+def _input_check(field, ranked):
+    """Compare literal fields without treating a text match as a reference check."""
+    if not field or not isinstance(ranked, str) or not ranked.strip():
+        return "unverified"
+    role, digest = field
+    if role == "target":
+        return "target field only"
+    if role not in {"antisense", "unspecified"}:
+        return "unverified"
+    same = digest == json_sha256(ranked.strip().upper().replace("U", "T"))
+    kind = "antisense text" if role == "antisense" else "text, role unspecified"
+    return ("same " if same else "different ") + kind
+
+
 def trace_intervals(entries, observations, *, reference=None):
     """Link by exact footprint and strand. This is a span perturbation only."""
     runs = [{k: v for k, v in call.items() if k != "rows"} for call in observations]
@@ -144,6 +165,8 @@ def trace_intervals(entries, observations, *, reference=None):
                 trace.setdefault("opposite_strand_calls", []).append(run["call"])
             for item in run["rows"].get(key, []):
                 match = {"call": run["call"], **deepcopy(item)}
+                match["input_sequence_check"] = _input_check(
+                    match.pop("input_text", None), entry.get("antisense_5to3"))
                 if reference is not None:
                     for site in match["sites"]:
                         site["annotation"] = {

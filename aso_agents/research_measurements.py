@@ -46,7 +46,28 @@ def _pair_note(site, scope):
     return f"{name}, predicted pair change {changes}"
 
 
+def _different_input_rows(trace):
+    """Count input rows once, irrespective of how many sites the call returned."""
+    return sum((item.get("input_sequence_check") or "").startswith("different ")
+               for item in trace["observations"])
+
+
+def input_warning(trace):
+    count = _different_input_rows(trace)
+    if not count:
+        return ""
+    n = len(trace["observations"])
+    noun = "row" if n == 1 else "rows"
+    return (f"The sequence text differs from the ranked entry in {count} of {n} linked input {noun}. "
+            "Check which strand the field describes and which genome the predictor used.")
+
+
 def prediction_coverage(trace, runs):
+    """Include the input warning when the coverage is read on its own."""
+    return " ".join(filter(None, (input_warning(trace), prediction_detail(trace, runs))))
+
+
+def prediction_detail(trace, runs):
     """Keep source order. Never select a subset of results by sign or size."""
     observations = trace["observations"]
     if not observations:
@@ -85,8 +106,11 @@ def rank_comparison(evidence):
         return {"ranks": len(ranked), "entries": [], "reason": "Inspect all ranks in the original tool results."}
     entries = []
     for t in ranked:
-        entries.append({"rank": t["rank"], "binding_allele": t["allele"], **summary(t),
-                        "coverage": prediction_coverage(t, runs)})
+        entry = {"rank": t["rank"], "binding_allele": t["allele"], **summary(t),
+                 "coverage": prediction_coverage(t, runs)}
+        if differences := _different_input_rows(t):
+            entry["different_input_rows"] = differences
+        entries.append(entry)
     used = sorted({item["call"] for t in ranked for item in t["observations"]})
     if len(used) > 8 or sum(len(entry["coverage"]) for entry in entries) > 3600:
         for entry in entries:
@@ -157,4 +181,5 @@ def measurement_rows(entries, evidence):
                     "pair_scope": _pair_scope(site) if site else None,
                     "site_status": site.get("status"), "reason": item.get("reason") or trace.get("reason"),
                     **{name: scores.get(name) for name in SITE_METRICS},
+                    "input_sequence_check": item.get("input_sequence_check", "unverified") if item else None,
                 }

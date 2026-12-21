@@ -325,6 +325,28 @@ genome path is labeled unverified. A matching span alone cannot establish
 that the prediction used the requested allele. Check the underlying input
 files for variant-dependent claims.
 
+### Check the sequence field separately from the location
+
+Two input rows can refer to the same position and strand and contain different
+text. In `splice_measurements.csv`, `input_sequence_check` compares the original
+input field with the ranked entry. It ignores case and surrounding whitespace
+and treats U and T as equivalent.
+
+- **Same or different antisense text** refers to a field labeled as antisense.
+- **Same or different text, role unspecified** compares a generic sequence
+  field as written. This field might describe the opposite strand.
+- **Target field only** means the supplied field describes the target strand.
+- **Unverified** means the text could not be compared. A blank cell means no
+  input row was linked to this rank.
+
+A warning counts differing input rows once, even if each row has many sites.
+Use the call and input row numbers to inspect the original data. These
+predictors use the genomic interval and the genome file. Text agreement
+cannot verify that the genome contained a requested variant. A difference
+keeps the original site values, scores and row order visible.
+
+### Check the span
+
 The span column shows the genomic region evaluated for that row. It comes
 from the stored bounds for both simulations. It stays blank when the
 bounds are missing or inconsistent. Asking the same predictor to report an
