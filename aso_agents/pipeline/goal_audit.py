@@ -6,9 +6,8 @@ from copy import deepcopy
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import (
-    artifact_paths as input_paths, artifacts as file_inventory, chemistry as chemistry_profiles,
-    clarifications as clarification_rules, goal_validation as goal_checks, planning_agents,
-    repair as goal_repair, target_review, task_graph as task_dependencies, workbench as workbench_agents,
+    artifact_paths as input_paths, artifacts as file_inventory, clarifications as clarification_rules,
+    goal_validation as goal_checks, task_graph as task_dependencies,
 )
 from aso_agents.goal_contract import (
     canonical_goal_destination_catalog, canonical_goal_field_registry, CANONICAL_GOAL_FIELD_SCHEMAS,
@@ -63,6 +62,7 @@ def _goal_contract_issue_records(
     request_envelope: Dict[str, Any],
     validation: Dict[str, Any],
 ) -> List[Dict[str, Any]]:
+    from . import chemistry as chemistry_profiles, repair as goal_repair
     task_validation = (
         validation.get("tasks")
         if isinstance(validation.get("tasks"), dict)
@@ -298,6 +298,7 @@ def _goal_validation_localization_records(
     candidate_destinations: List[Dict[str, Any]],
     localization: Dict[str, Any],
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    from . import repair as goal_repair
     candidate_by_index = {
         candidate.get("candidate_index"): candidate
         for candidate in candidate_destinations
@@ -595,6 +596,7 @@ def _goal_audit_prompt(
     required_goal_fields: Optional[List[str]] = None,
     semantic_scope_pointers: Optional[List[str]] = None,
 ) -> str:
+    from . import planning_agents, repair as goal_repair
     design_goal_locations = []
     task_context_locations = []
     for task_index, task in enumerate(request_envelope.get("tasks") or []):
@@ -841,6 +843,7 @@ def _goal_audit_model_failure(payload: Any) -> Optional[Dict[str, Any]]:
 
 
 def _run_goal_audit_sync(prompt: str) -> Dict[str, Any]:
+    from . import planning_agents
     async def _invoke() -> Dict[str, Any]:
         return await planning_agents._run_goal_contract_audit_agent_once(prompt)
 
@@ -874,6 +877,7 @@ def _run_goal_audit_sync(prompt: str) -> Dict[str, Any]:
 def _run_resolved_target_consistency_sync(
     payload: Dict[str, Any],
 ) -> Dict[str, Any]:
+    from . import target_review
     async def _invoke() -> Dict[str, Any]:
         return await target_review._run_resolved_target_consistency_agent_once(payload)
 
@@ -905,6 +909,7 @@ def _run_resolved_target_consistency_sync(
 def _run_resolved_target_consistency_verification_sync(
     payload: Dict[str, Any],
 ) -> Dict[str, Any]:
+    from . import target_review
     async def _invoke() -> Dict[str, Any]:
         return await target_review._run_resolved_target_consistency_verification_agent_once(payload)
 
@@ -936,6 +941,7 @@ def _run_resolved_target_consistency_verification_sync(
 def _run_resolved_target_consistency_adjudication_sync(
     payload: Dict[str, Any],
 ) -> Dict[str, Any]:
+    from . import target_review
     async def _invoke() -> Dict[str, Any]:
         return await target_review._run_resolved_target_consistency_adjudication_agent_once(payload)
 
@@ -967,6 +973,7 @@ def _run_resolved_target_consistency_adjudication_sync(
 def _run_clarification_request_scope_sync(
     payload: Dict[str, Any],
 ) -> Dict[str, Any]:
+    from . import workbench as workbench_agents
     async def _invoke() -> Dict[str, Any]:
         return await workbench_agents._run_clarification_request_scope_agent_once(payload)
 
@@ -998,6 +1005,7 @@ def _run_clarification_request_scope_sync(
 def _run_goal_unresolved_adjudication_sync(
     payload: Dict[str, Any],
 ) -> Dict[str, Any]:
+    from . import workbench as workbench_agents
     async def _invoke() -> Dict[str, Any]:
         return await workbench_agents._run_goal_unresolved_adjudication_agent_once(payload)
 
@@ -1030,6 +1038,7 @@ def _run_goal_unresolved_adjudication_sync(
 def _run_goal_validation_issue_localization_sync(
     payload: Dict[str, Any],
 ) -> Dict[str, Any]:
+    from . import workbench as workbench_agents
     async def _invoke() -> Dict[str, Any]:
         return await workbench_agents._run_goal_validation_issue_localization_agent_once(
             payload

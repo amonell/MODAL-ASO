@@ -7,9 +7,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import (
-    artifact_paths as input_paths, artifacts as file_inventory, chemistry as chemistry_profiles,
-    clarifications as clarification_rules, contracts as request_contracts, model_calls, provided_inputs,
-    task_graph as task_dependencies,
+    artifact_paths as input_paths, artifacts as file_inventory, clarifications as clarification_rules,
+    contracts as request_contracts, model_calls, provided_inputs, task_graph as task_dependencies,
 )
 from .expression import _target_context_clarification_question, _target_context_validation_issue
 from .runtime import _coerce_positive_int
@@ -431,6 +430,7 @@ def _canonical_design_goal_contract_issues(
     structured_goal: Dict[str, Any],
 ) -> List[str]:
     """Return schema paths that require an evidence-backed model repair."""
+    from . import chemistry as chemistry_profiles
     from ..goal_contract import CANONICAL_TARGET_TYPES
     if not isinstance(structured_goal, dict):
         return ["context.structured_goal"]

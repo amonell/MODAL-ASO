@@ -9,8 +9,8 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import (
     artifacts as file_inventory, goal_validation as goal_checks, provided_inputs,
-    recommendations as panel_review, request_tools as task_tools, runtime as runtime_services,
-    stage as stage_control, state as run_state, task_graph as task_dependencies, tasks as task_results,
+    runtime as runtime_services, stage as stage_control, state as run_state,
+    task_graph as task_dependencies, tasks as task_results,
 )
 from aso_agents.evaluation_evidence import attach_measurement_references
 from aso_agents.provider_recovery import ProviderInterruption
@@ -325,6 +325,7 @@ def _generated_candidate_sources(
 def _collect_generated_candidate_rows(
     run_dir: str, structured_goal: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
+    from . import recommendations as panel_review
     root = Path(run_dir)
     candidate_paths, job_source_meta, route_candidate_paths, ordered_roles = _generated_candidate_sources(run_dir, structured_goal)
     gapmer_path = _canonical_gapmer_candidate_path(run_dir)
@@ -1281,6 +1282,7 @@ def _compact_provided_aso_for_ranking(
     generated_rows: List[Dict[str, Any]],
     target_locus: Optional[Dict[str, Any]],
 ) -> Dict[str, Any]:
+    from . import recommendations as panel_review
     sequence = str(row.get("sequence") or row.get("raw_sequence") or "").strip().upper()
     comparison_sequence = str(row.get("comparison_sequence") or row.get("normalized_sequence") or sequence).strip().upper()
     nearest: List[Dict[str, Any]] = []
@@ -1550,6 +1552,7 @@ def _build_compare_aso_sets_response(
     evaluated_payload: Dict[str, Any],
     generated_rows: List[Dict[str, Any]],
 ) -> Dict[str, Any]:
+    from . import request_tools as task_tools
     # When every set is a submitted physical molecule set, use the verified
     # alignment and overlap records directly. Free-form synthesis has confused
     # reverse-complement target equivalence with submitted-sequence identity.

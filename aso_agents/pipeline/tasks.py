@@ -9,11 +9,9 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import (
     artifact_paths as input_paths, artifacts as file_inventory, checkpoints as checkpoint_store,
-    clarifications as clarification_rules, contracts as request_contracts, controller as run_controller,
-    evaluation as set_evaluation, exports as report_exports, goal_validation as goal_checks,
-    outcomes as workflow_outcomes, provided_inputs, recommendations as panel_review,
-    references as reference_checks, runtime as runtime_services, stage as stage_control,
-    state as run_state, task_graph as task_dependencies, tiling as tiling_tools,
+    clarifications as clarification_rules, contracts as request_contracts,
+    goal_validation as goal_checks, provided_inputs, runtime as runtime_services,
+    stage as stage_control, state as run_state, task_graph as task_dependencies,
 )
 from aso_agents.file_clarification import INPUT_REASON
 from aso_agents.run_layout import ARTIFACTS_DIRNAME, CONTROLLER_DIRNAME, iter_run_path_candidates
@@ -400,6 +398,7 @@ def _ensure_v2_request_metadata(state: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _clear_intake_request_metadata_cache(state: Dict[str, Any], run_dir: str = "") -> None:
+    from . import tiling as tiling_tools
     for key in (
         "request_envelope",
         "task_graph",
@@ -552,6 +551,7 @@ def _task_scoped_child_preseed_envelope(
     runtime_request_envelope: Dict[str, Any],
     runtime_task: Dict[str, Any],
 ) -> Dict[str, Any]:
+    from . import exports as report_exports
     task_id = str(runtime_task.get("task_id") or "").strip()
     canonical_envelope = (
         state.get("canonical_request_envelope")
@@ -1085,6 +1085,7 @@ def _block_v2_task_for_clarification(
     recommendation: str = "",
     suggested_answers: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
+    from . import exports as report_exports
     normalized_questions = clarification_rules._normalize_questions_input(questions)
     if not normalized_questions:
         return {"status": "fatal_error", "error": "no_questions_provided"}
@@ -1197,6 +1198,7 @@ def _block_task_for_child_clarification(
     recommendation: str = "",
     suggested_answers: Optional[List[str]] = None,
 ) -> None:
+    from . import exports as report_exports
     normalized_questions = clarification_rules._normalize_questions_input(questions)
     task_statuses = state.get("task_statuses")
     if not isinstance(task_statuses, dict):
@@ -1427,6 +1429,7 @@ def _child_design_task_completed(artifact_entry: Dict[str, Any]) -> bool:
 
 
 def _fallback_design_task_payload(task: Dict[str, Any], artifact_entry: Dict[str, Any]) -> Dict[str, Any]:
+    from . import outcomes as workflow_outcomes, recommendations as panel_review
     if not _child_design_task_completed(artifact_entry):
         return {}
     child_run_dir = str(artifact_entry.get("child_run_dir") or "").strip()
@@ -1494,6 +1497,7 @@ def _fallback_evaluate_existing_task_payload(
     state: Dict[str, Any],
     task: Dict[str, Any],
 ) -> Dict[str, Any]:
+    from . import evaluation as set_evaluation
     task_id = str(task.get("task_id") or "").strip()
     task_type = str(task.get("task_type") or "").strip().lower()
     if task_type != "evaluate_existing_aso_set" or not task_id:
@@ -2078,6 +2082,7 @@ def _prepare_v2_task_execution(
     tool_name: str,
     task_type: str,
 ) -> Dict[str, Any]:
+    from . import controller as run_controller, references as reference_checks
     try:
         state = run_state._load_state(state_path)
     except Exception as exc:
@@ -2215,6 +2220,7 @@ def _complete_v2_task(
     artifacts: Dict[str, Any],
     extra: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
+    from . import exports as report_exports
     state["status"] = status
     state["phase"] = phase
     state["last_error"] = None

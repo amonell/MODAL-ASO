@@ -8,8 +8,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import (
-    artifact_paths as input_paths, artifacts as file_inventory, contracts as request_contracts,
-    design_goals as goal_preparation, provided_inputs, state as run_state, tasks as task_results,
+    artifact_paths as input_paths, artifacts as file_inventory, design_goals as goal_preparation,
+    provided_inputs, state as run_state,
 )
 from aso_agents.goal_contract import CANONICAL_TASK_TYPES
 
@@ -730,6 +730,7 @@ def _apply_default_task_dependencies(tasks: List[Dict[str, Any]]) -> List[Dict[s
 
 
 def _design_task_splice_merge_key(task: Dict[str, Any]) -> Optional[Tuple[str, str, str]]:
+    from . import contracts as request_contracts
     if _normalize_task_type_value(task.get("task_type")) != "design_new_asos":
         return None
     context = task.get("context") if isinstance(task.get("context"), dict) else {}
@@ -1086,6 +1087,7 @@ def _task_is_logically_complete(state: Dict[str, Any], task_type: str) -> bool:
 
 
 def _task_completed_by_type(state: Dict[str, Any], task_type: str) -> bool:
+    from . import tasks as task_results
     normalized = _normalize_task_type_value(task_type)
     if not normalized:
         return False

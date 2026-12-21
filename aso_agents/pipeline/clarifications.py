@@ -7,9 +7,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import (
-    artifact_paths as input_paths, checkpoints as checkpoint_store, contracts as request_contracts,
-    planning as action_plan, stage as stage_control, state as run_state, target_questions,
-    task_graph as task_dependencies, tasks as task_results, tiling as tiling_tools,
+    artifact_paths as input_paths, contracts as request_contracts, planning as action_plan,
+    state as run_state, task_graph as task_dependencies,
 )
 from .controller_policy import _is_execution_tool_name
 from .expression import _target_context_text_validation_issue, _target_context_to_text
@@ -380,6 +379,7 @@ def _explicit_bed_interval_constraints_from_request_text(
     request_text: Any,
     qa_history: Optional[List[Dict[str, str]]] = None,
 ) -> List[Dict[str, Any]]:
+    from . import target_questions
     text = str(request_text or "")
     if not text.strip() or not _request_text_has_binding_interval_intent(text):
         return []
@@ -579,6 +579,7 @@ def _apply_request_text_binding_interval_constraints_to_state(
     state: Dict[str, Any],
     qa_history: Optional[List[Dict[str, str]]] = None,
 ) -> bool:
+    from . import tasks as task_results
     request_text = str(state.get("request") or "")
     history = qa_history if isinstance(qa_history, list) else _clarification_qa_history(state)
     changed = False
@@ -709,6 +710,7 @@ def _apply_target_context_clarification_to_request_envelope(
 
 
 def _apply_target_context_clarification_to_state(state: Dict[str, Any], target_context: str) -> bool:
+    from . import checkpoints as checkpoint_store, tasks as task_results, tiling as tiling_tools
     if not isinstance(state, dict) or not target_context:
         return False
     changed = False
@@ -1519,6 +1521,7 @@ def _load_transcript_confirmation_candidates(structured_goal: Dict[str, Any]) ->
 
 
 def _clarification_request_from_state(state: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    from . import stage as stage_control
     run_dir_raw = state.get("run_dir")
     if not isinstance(run_dir_raw, str) or not run_dir_raw.strip():
         return None
@@ -1707,6 +1710,7 @@ def _child_task_clarification_request_from_state(
     state: Dict[str, Any],
     preferred_task_id: str = "",
 ) -> Optional[Dict[str, Any]]:
+    from . import tasks as task_results
     task_artifacts = state.get("task_artifacts") if isinstance(state.get("task_artifacts"), dict) else {}
     task_validation = state.get("task_validation") if isinstance(state.get("task_validation"), dict) else {}
     ordered_task_ids: List[str] = []

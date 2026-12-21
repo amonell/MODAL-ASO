@@ -8,10 +8,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 
 from . import (
-    checkpoints as checkpoint_store, expression as expression_worker, gapmer_evidence,
-    jobs as design_jobs, orthologs as ortholog_selection, recommendations as panel_review,
-    route_sites as routing_sites, runtime as runtime_services, stage as stage_control, state as run_state,
-    target_questions, tiling as tiling_tools,
+    checkpoints as checkpoint_store, expression as expression_worker, jobs as design_jobs,
+    orthologs as ortholog_selection, recommendations as panel_review, route_sites as routing_sites,
+    runtime as runtime_services, stage as stage_control, state as run_state, target_questions,
+    tiling as tiling_tools,
 )
 from agents import function_tool
 from aso_agents.repeat_risk import (
@@ -28,6 +28,7 @@ def tool_annotate_offtarget_expression(
     issue_summary: str = "",
 ) -> Dict[str, Any]:
     """Atomic steric tool: annotate off-target expression on initially filtered tiles."""
+    from . import gapmer_evidence
     prepared = stage_control._prepare_execution_stage(
         state_path=state_path,
         tool_name="tool_annotate_offtarget_expression",

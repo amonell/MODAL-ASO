@@ -4,10 +4,11 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Set
 
-from . import runtime as runtime_services, task_graph as task_dependencies
+from . import runtime as runtime_services
 
 
 def _request_text_artifact_ref_candidates(request_text: str) -> List[Dict[str, Any]]:
+    from . import task_graph as task_dependencies
     text = str(request_text or "")
     refs: List[Dict[str, Any]] = []
     seen: Set[str] = set()

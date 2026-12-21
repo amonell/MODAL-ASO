@@ -4,14 +4,12 @@ import re
 from copy import deepcopy
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from . import (
-    jobs as design_jobs, programs as program_rules, route_planning, route_sites as routing_sites,
-    runtime as runtime_services,
-)
+from . import programs as program_rules, runtime as runtime_services
 from .runtime import _coerce_bool, _coerce_positive_int
 
 
 def _collect_exploratory_splice_site_entries(structured_goal: Optional[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], str]:
+    from . import route_sites as routing_sites
     if not isinstance(structured_goal, dict):
         return [], ""
 
@@ -678,6 +676,7 @@ def _exploratory_anchor_candidate_entries(
     site_entries: List[Dict[str, Any]],
     base_program: Optional[Dict[str, Any]] = None,
 ) -> Tuple[List[Dict[str, Any]], str]:
+    from . import route_sites as routing_sites
     relevant_isoforms = _exploratory_relevant_isoforms(structured_goal)
     base_routing_candidates = None
     if (
@@ -923,6 +922,7 @@ def _derive_exploratory_steric_programs(
     base_program: Optional[Dict[str, Any]] = None,
     delegated_site_choice: Optional[Dict[str, Any]] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    from . import jobs as design_jobs, route_planning
     all_site_entries, source_name = _collect_exploratory_splice_site_entries(
         structured_goal
     )

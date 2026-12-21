@@ -5,10 +5,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from . import (
-    artifacts as file_inventory, comparisons as set_comparison, exploratory, stage as stage_control,
-    state as run_state, task_graph as task_dependencies,
-)
+from . import artifacts as file_inventory, exploratory, state as run_state
 from .runtime import _coerce_bool, _coerce_exon_label_int, _coerce_standard_exon_constraint_label
 from aso_agents.objective_roles import explicit_biological_role
 
@@ -1344,6 +1341,7 @@ def _merge_structurally_identical_explicit_target(
 ) -> Dict[str, Any]:
     """Retain source provenance while preserving richer parsed target fields."""
 
+    from . import task_graph as task_dependencies
     from ..explicit_target_identity import apply_clarified_target, inferred_target
     if source_target.get("source") == "clarification_answers" and inferred_target(parsed_target):
         # Preserve the existing same-strand merge's descriptive detail, but a
@@ -1467,6 +1465,7 @@ def _restore_design_objective_preseed_to_payload(
 
 
 def _reference_goal_context_for_request(candidate_run_dirs: List[str]) -> Dict[str, Any]:
+    from . import stage as stage_control
     for candidate in candidate_run_dirs:
         candidate_path = Path(candidate)
         goal_path = run_state._run_path(candidate_path, "goal_intake.json")
@@ -1492,6 +1491,7 @@ def _reference_goal_context_for_request(candidate_run_dirs: List[str]) -> Dict[s
 
 def _generated_trace_contexts(candidate_run_dirs):
     """Keep every actual dependency's trace under its recorded run identity."""
+    from . import comparisons as set_comparison
     contexts = []
     for candidate in dict.fromkeys(candidate_run_dirs):
         collected = set_comparison._collect_generated_stage_sets(candidate)

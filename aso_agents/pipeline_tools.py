@@ -1,20 +1,7 @@
 """Registered controller tools and compatibility imports for saved workflows."""
 
-
 # ruff: noqa: F401
-# Re-export established tool names and constants for callers and saved workflows.
-from aso_agents.report_inventories import EXPRESSION_FIELDS
-from aso_agents.sequence_orientation import SEQUENCE_ROLES
-from aso_agents.splice_safeguards import DEFAULT_GUARD_TOLERANCE
-from aso_agents.goal_contract import CANONICAL_CLARIFICATION_BOUNDARY_INSTRUCTIONS, CANONICAL_GOAL_COLLECTION_FIELDS, EVALUATION_TARGET_ROLE_CONTRACT, EVALUATION_TARGET_ROLE_INSTRUCTIONS
-from aso_agents.task_capabilities import EXPERIMENTAL_DATA_SCOPE
-from aso_agents.file_clarification import INPUT_REASON
-from aso_agents.request_workbench_agent import REGION_CONSTRAINT_AUDIT_INSTRUCTIONS
-from aso_agents.program_domains import PROGRAM_LENGTH_AUDIT_INSTRUCTIONS
-from aso_agents.structured_outputs import DESIGN_GOAL_SYNTHESIS_OUTPUT_SCHEMA, GOAL_CONTRACT_AUDIT_OUTPUT_SCHEMA, GOAL_CONTRACT_REPAIR_OUTPUT_SCHEMA, REQUEST_WORKBENCH_OUTPUT_SCHEMA
-from aso_agents.run_layout import ARTIFACTS_DIRNAME, CONTROLLER_DIRNAME
-from aso_agents.splice_strategy_router_agent import ROUTE_RANKER_MODEL
-from aso_agents.splicing_agent import OPENSPLICEAI_CONDA_ENV, OPENSPLICEAI_MODELS_URL, OPENSPLICEAI_MODEL_PATH, OPENSPLICEAI_MOUSE_10000NT_URL, OPENSPLICEAI_SCRIPT, SPLICETRANSFORMER_WEIGHTS_URL
+# Keep established entry points, schemas and helper imports available to callers.
 import csv
 import hashlib
 import json
@@ -24,9 +11,11 @@ import time
 from pathlib import Path
 
 from agents import Agent, Runner
+from aso_agents.file_clarification import INPUT_REASON
 from aso_agents.goal_contract import (
+    CANONICAL_CLARIFICATION_BOUNDARY_INSTRUCTIONS, CANONICAL_GOAL_COLLECTION_FIELDS,
     canonical_goal_destination_catalog, CANONICAL_GOAL_FIELD_SCHEMAS, canonical_goal_requirement_catalog,
-    CANONICAL_TASK_TYPES,
+    CANONICAL_TASK_TYPES, EVALUATION_TARGET_ROLE_CONTRACT, EVALUATION_TARGET_ROLE_INSTRUCTIONS,
 )
 from aso_agents.goal_values import (
     has_splice_objective_signal as _has_splice_objective_signal,
@@ -47,8 +36,8 @@ from aso_agents.pipeline.artifacts import (
     _analysis_local_inputs, _artifact_candidate_record, _artifact_delimited_table_summary,
     _artifact_excerpt, _artifact_index_key_tables, _build_artifact_context,
     _build_artifact_index_analysis_response, _build_generated_aso_artifact_analysis_response,
-    _directory_key_artifact_excerpts, _load_strategy_route_rows_from_dir, _missing_artifact_refs_question,
-    _select_top_artifact_asos,
+    _directory_key_artifact_excerpts, _load_strategy_route_rows_from_dir,
+    _missing_artifact_refs_question, _select_top_artifact_asos,
 )
 from aso_agents.pipeline.checkpoints import (
     _extract_pipeline_integrity, _known_artifact_paths_by_stage, _load_goal_intake_payload,
@@ -168,11 +157,13 @@ from aso_agents.pipeline.orthologs import (
 from aso_agents.pipeline.outcomes import _classify_design_outcome, _sequence_stage_trace
 from aso_agents.pipeline.planning import _actions_for_current_request, _derive_next_actions
 from aso_agents.pipeline.planning_agents import (
-    _agent_with_strict_output_schema, _bind_request_task_executors, _compact_request_execution_validation,
-    _declared_evidence_sources_from_prompt, _design_goal_revision_feedback, _design_goal_synthesis_prompt,
+    _agent_with_strict_output_schema, _bind_request_task_executors,
+    _compact_request_execution_validation, _declared_evidence_sources_from_prompt,
+    _design_goal_revision_feedback, _design_goal_synthesis_prompt,
     _design_goal_synthesis_revision_prompt, _evidence_sources_with_quote_spans, _evidence_span_map,
-    _finalize_verified_request_plan, _goal_audit_agent_for_protocol, _goal_audit_evidence_ids_from_prompt,
-    _goal_audit_protocol_payload, _goal_contract_audit_schema_for_prompt, _materialize_evidence_span_ids,
+    _finalize_verified_request_plan, _goal_audit_agent_for_protocol,
+    _goal_audit_evidence_ids_from_prompt, _goal_audit_protocol_payload,
+    _goal_contract_audit_schema_for_prompt, _materialize_evidence_span_ids,
     _request_graph_operation_coverage_review_prompt, _request_graph_review_adjudication_prompt,
     _request_graph_review_evidence_errors, _request_graph_review_prompt,
     _request_graph_review_retry_prompt, _review_request_clarifications_if_needed,
@@ -196,9 +187,10 @@ from aso_agents.pipeline.recommendations import (
     _annotate_requested_exon_proximity, _apply_generated_candidate_limit,
     _bind_candidate_physical_site_groups, _build_v2_generated_design_artifacts,
     _candidate_binding_intervals_for_exon_annotation, _candidate_count_request_from_text,
-    _emit_v2_generated_design_artifacts, _load_generated_set_payload, _normalized_generated_candidate_row,
-    _publish_generated_artifacts, _requested_species_from_contexts, _select_generated_design_panel,
-    _select_physical_splice_coverage, _structured_candidate_group_labels, _structured_candidate_limit,
+    _emit_v2_generated_design_artifacts, _load_generated_set_payload,
+    _normalized_generated_candidate_row, _publish_generated_artifacts, _requested_species_from_contexts,
+    _select_generated_design_panel, _select_physical_splice_coverage, _structured_candidate_group_labels,
+    _structured_candidate_limit,
 )
 from aso_agents.pipeline.references import (
     _apply_reference_data_root_choice, _compact_explicit_target_evidence_bindings,
@@ -238,9 +230,7 @@ from aso_agents.pipeline.request_tools import (
     tool_build_composite_report, tool_compare_aso_sets, tool_evaluate_existing_aso_set,
     tool_execute_design_task, tool_run_sandbox_analysis, tool_trace_filter_decisions,
 )
-from aso_agents.pipeline.resolution import (
-    tool_resolve_isoforms_and_sites, tool_validate_goal_schema,
-)
+from aso_agents.pipeline.resolution import tool_resolve_isoforms_and_sites, tool_validate_goal_schema
 from aso_agents.pipeline.review_agents import (
     child_clarification_resolution_agent, clarification_request_scope_agent,
     cross_species_ortholog_selection_agent, goal_unresolved_adjudication_agent,
@@ -250,9 +240,7 @@ from aso_agents.pipeline.review_agents import (
     resolved_target_consistency_agent, resolved_target_consistency_verification_agent,
     TARGET_FEATURE_MAPPING_QUESTION,
 )
-from aso_agents.pipeline.route_exports import (
-    _build_routing_job_summary, _copy_routing_artifact,
-)
+from aso_agents.pipeline.route_exports import _build_routing_job_summary, _copy_routing_artifact
 from aso_agents.pipeline.route_planning import (
     _aligned_contextual_rescue_ranked_routes, _build_route_ranker_payload,
     _explicit_objective_fallback_rescue_ranked_routes, _explicit_user_requested_rescue_ranked_routes,
@@ -325,27 +313,27 @@ from aso_agents.pipeline.target_review import (
     _resolved_target_consistency_verification_schema, _resolved_target_finding_capability_errors,
 )
 from aso_agents.pipeline.task_graph import (
-    _deterministic_artifact_analysis_envelope, _merge_artifact_refs, _merge_same_gene_splice_design_tasks,
-    _normalize_task_context, _request_text_is_analysis_only_artifact_request,
-    _structured_goal_default_context,
+    _deterministic_artifact_analysis_envelope, _merge_artifact_refs,
+    _merge_same_gene_splice_design_tasks, _normalize_task_context,
+    _request_text_is_analysis_only_artifact_request, _structured_goal_default_context,
 )
 from aso_agents.pipeline.tasks import (
     _apply_clarification_request_to_state, _build_deterministic_composite_response,
     _build_sandbox_declared_inputs, _build_scoped_design_request_text, _candidate_run_dirs_for_task,
-    _child_design_evidence_scope, _child_task_run_dir, _collect_completed_task_outputs, _complete_v2_task,
-    _completed_dependency_results_for_task, _ensure_v2_request_metadata, _fallback_design_task_payload,
-    _find_agentic_state_for_run_dir, _find_completed_context_payload, _load_task_artifact_payload,
-    _load_task_payload_by_type, _native_evaluation_task_markdown, _obligation_audit_source,
-    _prepare_v2_task_execution, _request_envelope_has_complete_design_goals, _runnable_task_ids_for_state,
-    _scoped_obligation_evidence, _should_finalize_current_task, _sync_task_runtime_from_state,
-    _task_graph_tasks, _task_output_dir, _task_payloads_by_type, _task_scoped_child_preseed_envelope,
-    _task_scoped_request_envelope, _task_scoped_response_metadata,
+    _child_design_evidence_scope, _child_task_run_dir, _collect_completed_task_outputs,
+    _complete_v2_task, _completed_dependency_results_for_task, _ensure_v2_request_metadata,
+    _fallback_design_task_payload, _find_agentic_state_for_run_dir, _find_completed_context_payload,
+    _load_task_artifact_payload, _load_task_payload_by_type, _native_evaluation_task_markdown,
+    _obligation_audit_source, _prepare_v2_task_execution, _request_envelope_has_complete_design_goals,
+    _runnable_task_ids_for_state, _scoped_obligation_evidence, _should_finalize_current_task,
+    _sync_task_runtime_from_state, _task_graph_tasks, _task_output_dir, _task_payloads_by_type,
+    _task_scoped_child_preseed_envelope, _task_scoped_request_envelope, _task_scoped_response_metadata,
 )
 from aso_agents.pipeline.tiling import (
     _collect_steric_group_results, _load_goal_context_from_run_dir,
-    _materialize_atomic_homopolymer_constraints, _merge_parameter_constraints, _request_text_from_payload,
-    _steric_tiling_physical_results_present, tool_collect_steric_results, tool_emit_tiling_config,
-    tool_filter_steric_tiles, tool_run_steric_tiling,
+    _materialize_atomic_homopolymer_constraints, _merge_parameter_constraints,
+    _request_text_from_payload, _steric_tiling_physical_results_present, tool_collect_steric_results,
+    tool_emit_tiling_config, tool_filter_steric_tiles, tool_run_steric_tiling,
 )
 from aso_agents.pipeline.workbench import (
     _compose_workbench_response_batch, _resolve_child_clarification_from_inherited_context,
@@ -353,9 +341,11 @@ from aso_agents.pipeline.workbench import (
     _run_goal_unresolved_adjudication_agent_once, _run_sandbox_analysis_agent_once,
     _run_workbench_response_agent_once, _run_workbench_response_batch_once,
 )
+from aso_agents.program_domains import PROGRAM_LENGTH_AUDIT_INSTRUCTIONS
 from aso_agents.provider_recovery import interruptible_turn, ProviderInterruption
 from aso_agents.report_explainer import render_report_markdown
 from aso_agents.report_explainer_agent import report_explainer_agent
+from aso_agents.report_inventories import EXPRESSION_FIELDS
 from aso_agents.report_rows import (
     _optional_int, _summary_markdown_answer_lead, _summary_offtarget_count, _summary_primary_delta,
     _summary_rel_path, _summary_row_has_splice_score, _summary_row_skip_delta,
@@ -372,25 +362,30 @@ from aso_agents.report_workbook import (
 )
 from aso_agents.request_workbench_agent import (
     design_goal_synthesis_agent, goal_contract_audit_agent, goal_contract_repair_agent,
-    request_graph_review_agent, request_workbench_agent,
+    REGION_CONSTRAINT_AUDIT_INSTRUCTIONS, request_graph_review_agent, request_workbench_agent,
 )
-from aso_agents.run_layout import glob_run_paths as _glob_run_paths
+from aso_agents.run_layout import ARTIFACTS_DIRNAME, CONTROLLER_DIRNAME, glob_run_paths as _glob_run_paths
 from aso_agents.runtime_binaries import (
     bind_snakemake_command, bowtie_1_ready, ensure_bowtie_1, ensure_run_runtime, ensure_snakemake,
     snakemake_ready, tiling_cli_install_hint, tiling_cli_missing, tiling_cli_tools_ready,
 )
 from aso_agents.sandbox_analysis_agent import sandbox_analysis_agent
-from aso_agents.species_config import (
-    normalize_species, resolve_ensembl_species, set_reference_data_root,
-)
+from aso_agents.sequence_orientation import SEQUENCE_ROLES
+from aso_agents.species_config import normalize_species, resolve_ensembl_species, set_reference_data_root
 from aso_agents.splice_eval_assets import ensure_splicetransformer_assets
-from aso_agents.splice_strategy_router_agent import rank_route_candidates_with_llm
+from aso_agents.splice_safeguards import DEFAULT_GUARD_TOLERANCE
+from aso_agents.splice_strategy_router_agent import rank_route_candidates_with_llm, ROUTE_RANKER_MODEL
 from aso_agents.splicing_agent import (
-    evaluate_splice_shifts_on_tiles, resolve_openspliceai_model,
+    evaluate_splice_shifts_on_tiles, OPENSPLICEAI_CONDA_ENV, OPENSPLICEAI_MODEL_PATH,
+    OPENSPLICEAI_MODELS_URL, OPENSPLICEAI_MOUSE_10000NT_URL, OPENSPLICEAI_SCRIPT,
+    resolve_openspliceai_model, SPLICETRANSFORMER_WEIGHTS_URL,
 )
 from aso_agents.structured_outputs import (
-    REQUEST_GRAPH_REVIEW_OUTPUT_SCHEMA, _synthesized_design_goal_schema,
+    DESIGN_GOAL_SYNTHESIS_OUTPUT_SCHEMA, GOAL_CONTRACT_AUDIT_OUTPUT_SCHEMA,
+    GOAL_CONTRACT_REPAIR_OUTPUT_SCHEMA, REQUEST_GRAPH_REVIEW_OUTPUT_SCHEMA,
+    REQUEST_WORKBENCH_OUTPUT_SCHEMA, _synthesized_design_goal_schema,
 )
+from aso_agents.task_capabilities import EXPERIMENTAL_DATA_SCOPE
 from aso_agents.tiling_agent import collect_results_json, emit_pipeline_config
 from aso_agents.transcript_chooser_agent import (
     EnsemblServiceError, interpret_transcript_confirmation_answer, list_transcripts, lookup_gene_by_id,

@@ -3,10 +3,7 @@
 from copy import deepcopy
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from . import (
-    features as feature_rules, motifs as motif_rules, region_rows as row_geometry,
-    transcript_choice as reference_choice,
-)
+from . import motifs as motif_rules, region_rows as row_geometry, transcript_choice as reference_choice
 from .normalization import _coerce_positive_int, _safe_int
 from aso_agents.goal_contract import (
     canonical_gapmer_programs_exclude_splicing, evaluation_target_direction_issues,
@@ -792,6 +789,7 @@ def _explicit_splice_plan_from_targets(
     existing_plan: Optional[List[Dict[str, Any]]] = None,
     primary_focus_exons: Optional[Set[int]] = None,
 ) -> List[Dict[str, Any]]:
+    from . import features as feature_rules
     plan: List[Dict[str, Any]] = []
     isoform_labels = list(isoform_transcripts.keys()) if isinstance(isoform_transcripts, dict) else []
     primary_focus_exons = {int(val) for val in (primary_focus_exons or set()) if isinstance(val, int)}

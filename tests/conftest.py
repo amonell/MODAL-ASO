@@ -108,26 +108,25 @@ def _stub_runtime_binaries(request: pytest.FixtureRequest, monkeypatch: pytest.M
     monkeypatch.setattr("aso_agents.runtime_binaries.tiling_cli_missing", lambda: [])
     monkeypatch.setattr("aso_agents.runtime_binaries.ensure_tiling_cli_tools", _ensure_tiling)
     monkeypatch.setattr("aso_agents.runtime_binaries.ensure_run_runtime", _ensure_runtime)
-    pipeline_tools = sys.modules.get("aso_agents.pipeline_tools")
-    if pipeline_tools is not None:
-        monkeypatch.setattr(pipeline_screening, "_run_evaluation_screening_scope_sync", lambda payload: {
-            "input_sha256": payload["input_sha256"], "decision": "unspecified",
-            "evidence_ref": None, "evidence_quote": None,
-            "reason": "External intent classification is stubbed in unit tests."})
-        monkeypatch.setattr(pipeline_references, "bowtie_1_ready", _ready)
-        monkeypatch.setattr(pipeline_references, "ensure_bowtie_1", _ensure_bowtie)
-        monkeypatch.setattr(pipeline_references, "snakemake_ready", _ready)
-        monkeypatch.setattr(pipeline_tiling, "ensure_snakemake", _ensure_snakemake)
-        monkeypatch.setattr(pipeline_references, "tiling_cli_tools_ready", _ready)
-        monkeypatch.setattr(pipeline_references, "tiling_cli_missing", lambda: [])
-        monkeypatch.setattr(pipeline_references, "ensure_run_runtime", _ensure_runtime)
-        monkeypatch.setattr(pipeline_tiling, "bind_snakemake_command", lambda command: str(command or ""))
-        # Existing unit tests isolate external model calls. Contract-review
-        # integration tests supply their own reviewer or use real_runtime
-        # with a mocked provider; live qualification is separate.
-        monkeypatch.setattr(pipeline_request_tools, "_run_analysis_contract_review_sync",
-                            lambda payload: {"program_sha256": payload["program_sha256"],
-                                "checks": [{"requirement_quote": payload.get("request_text") or "Unit test",
-                                    "obligation": "Isolated model-review boundary",
-                                    "status": "unverified", "implementation_evidence": "External model review is stubbed in this unit test.",
-                                    "problem": None, "suggested_fix": None}]})
+    # Bind dependencies where the stages use them.
+    monkeypatch.setattr(pipeline_screening, "_run_evaluation_screening_scope_sync", lambda payload: {
+        "input_sha256": payload["input_sha256"], "decision": "unspecified",
+        "evidence_ref": None, "evidence_quote": None,
+        "reason": "External intent classification is stubbed in unit tests."})
+    monkeypatch.setattr(pipeline_references, "bowtie_1_ready", _ready)
+    monkeypatch.setattr(pipeline_references, "ensure_bowtie_1", _ensure_bowtie)
+    monkeypatch.setattr(pipeline_references, "snakemake_ready", _ready)
+    monkeypatch.setattr(pipeline_tiling, "ensure_snakemake", _ensure_snakemake)
+    monkeypatch.setattr(pipeline_references, "tiling_cli_tools_ready", _ready)
+    monkeypatch.setattr(pipeline_references, "tiling_cli_missing", lambda: [])
+    monkeypatch.setattr(pipeline_references, "ensure_run_runtime", _ensure_runtime)
+    monkeypatch.setattr(pipeline_tiling, "bind_snakemake_command", lambda command: str(command or ""))
+    # Existing unit tests isolate external model calls. Contract-review
+    # integration tests supply their own reviewer or use real_runtime
+    # with a mocked provider; live qualification is separate.
+    monkeypatch.setattr(pipeline_request_tools, "_run_analysis_contract_review_sync",
+                        lambda payload: {"program_sha256": payload["program_sha256"],
+                            "checks": [{"requirement_quote": payload.get("request_text") or "Unit test",
+                                "obligation": "Isolated model-review boundary",
+                                "status": "unverified", "implementation_evidence": "External model review is stubbed in this unit test.",
+                                "problem": None, "suggested_fix": None}]})

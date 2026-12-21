@@ -13,9 +13,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import (
-    catalog as reference_sequences, constraints as constraint_rules, construction as region_builder,
-    explicit_targets as declared_targets, motifs as motif_rules, overlap as overlap_rules, services,
-    splice_sites as site_mapping, strategy as strategy_rules, tile_files,
+    catalog as reference_sequences, constraints as constraint_rules, motifs as motif_rules,
+    overlap as overlap_rules, services, strategy as strategy_rules, tile_files,
     transcript_choice as reference_choice,
 )
 from .normalization import _coerce_positive_int, _safe_float
@@ -277,6 +276,7 @@ def _build_cds_bed_rows(goal: Dict[str, Any]) -> List[List[Any]]:
 
 
 def _build_translation_start_bed_rows(goal: Dict[str, Any]) -> List[List[Any]]:
+    from . import construction as region_builder
     isoform_transcripts = goal.get("isoform_transcripts") or {}
     if not isinstance(isoform_transcripts, dict) or not isoform_transcripts:
         return []
@@ -355,6 +355,7 @@ def _build_translation_start_bed_rows(goal: Dict[str, Any]) -> List[List[Any]]:
 
 
 def _make_steric_bed_rows(goal: Dict[str, Any]) -> List[List[Any]]:
+    from . import splice_sites as site_mapping
     rows: List[List[Any]] = []
     explicit_targets = site_mapping._normalize_explicit_splice_targets(goal, goal.get("isoform_transcripts") or {})
     if explicit_targets:
@@ -969,6 +970,7 @@ def _materialize_rbp_binding_rows(
     structured_goal: Dict[str, Any],
     run_dir: str,
 ) -> Tuple[List[List[Any]], Dict[str, Any]]:
+    from . import explicit_targets as declared_targets
     rbp = str(rbp_request.get("rbp") or "").strip()
     if not rbp:
         return [], {"error": "rbp_name_missing"}
@@ -1329,6 +1331,7 @@ def _targetscan_transcript_entry(transcript_id: str) -> Optional[Dict[str, Any]]
 
 
 def _utr3_cdna_start_for_transcript(transcript_entry: Dict[str, Any]) -> Optional[int]:
+    from . import construction as region_builder
     if not isinstance(transcript_entry, dict):
         return None
     coding_positions: List[int] = []

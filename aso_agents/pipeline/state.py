@@ -9,10 +9,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from . import (
-    jobs as design_jobs, planning as action_plan, references as reference_checks,
-    runtime as runtime_services, stage as stage_control, tasks as task_results,
-)
+from . import runtime as runtime_services
 from .runtime import _coerce_bool
 from aso_agents.artifact_io import controller_json
 from aso_agents.planning_inputs import planning_inputs
@@ -180,6 +177,7 @@ def _state_path_to_obj(state_path: str) -> Path:
 
 
 def _load_state(state_path: str) -> Dict[str, Any]:
+    from . import tasks as task_results
     path = _state_path_to_obj(state_path)
     if not path.exists():
         raise FileNotFoundError(f"run state not found: {path}")
@@ -204,6 +202,7 @@ def _load_state(state_path: str) -> Dict[str, Any]:
 
 
 def _save_state(state_path: str, state: Dict[str, Any], snapshot_reason: str = "update") -> None:
+    from . import planning as action_plan, tasks as task_results
     path = _state_path_to_obj(state_path)
     reason_slug = re.sub(r"[^a-z0-9]+", "_", (snapshot_reason or "update").strip().lower()).strip("_") or "update"
     snapshot_seq = int(state.get("snapshot_seq") or 0) + 1
@@ -315,6 +314,7 @@ def _run_agentic_pipeline_to_terminal(
     flags: Dict[str, Any],
     max_steps: int,
 ) -> Dict[str, Any]:
+    from . import references as reference_checks
     current_state_path = str(existing_state_path or "").strip() or None
     pending_answers = deepcopy(clarification_answers) if isinstance(clarification_answers, list) else None
     pending_summary = str(clarification_answer_summary or "").strip()
@@ -464,6 +464,7 @@ def _external_service_can_retry(
     error: Any,
     stage_name: str,
 ) -> bool:
+    from . import planning as action_plan
     return bool(
         _error_has_retryable_external_service(error)
         and action_plan._stage_attempt_count(state, stage_name) <= _max_external_service_retries(state)
@@ -559,6 +560,7 @@ def _core_artifact_files(run_dir: str) -> Dict[str, Any]:
 
 
 def _discover_core_artifacts(run_dir: str) -> Dict[str, Any]:
+    from . import jobs as design_jobs, stage as stage_control
     run_path = Path(run_dir).expanduser()
     files = _core_artifact_files(run_dir)
     exists = files["exists"]

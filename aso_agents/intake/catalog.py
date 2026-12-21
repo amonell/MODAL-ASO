@@ -9,7 +9,7 @@ from pathlib import Path
 from pyfaidx import Fasta
 from typing import Any, Dict, List, Optional, Set
 
-from . import motifs as motif_rules, services
+from . import services
 from aso_agents.species_config import normalize_species
 from aso_agents.transcript_chooser_agent import EnsemblServiceError
 
@@ -233,6 +233,7 @@ def _find_snapgene_isoform_label(
 
 
 def _build_snapgene_transcript_entry(annotation: Dict[str, Any], isoform_label: str) -> Optional[Dict[str, Any]]:
+    from . import motifs as motif_rules
     exons = annotation.get("exons") or []
     if not exons:
         return None

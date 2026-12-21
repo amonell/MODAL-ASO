@@ -8,8 +8,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import (
-    jobs as design_jobs, programs as program_rules, route_planning, runtime as runtime_services,
-    state as run_state,
+    jobs as design_jobs, programs as program_rules, runtime as runtime_services, state as run_state,
 )
 from .runtime import _coerce_positive_int
 from aso_agents.splice_safeguards import neighborhood_guard_sites
@@ -746,6 +745,7 @@ def _goal_for_routing_job(
     structured_goal: Dict[str, Any],
     job: Dict[str, Any],
 ) -> Dict[str, Any]:
+    from . import route_planning
     job_goal = deepcopy(structured_goal) if isinstance(structured_goal, dict) else {}
     if not isinstance(job_goal, dict):
         return {}
@@ -1453,6 +1453,7 @@ def _observed_routing_targets(
     row_count: int,
     runtime: Any,
 ) -> List[Dict[str, Any]]:
+    from . import route_planning
     min_abs_effect, min_support = _routing_effect_thresholds(structured_goal)
     catalog_entries = _routing_catalog_entries(structured_goal)
     catalog_by_label: Dict[str, Dict[str, Any]] = {}

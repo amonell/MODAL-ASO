@@ -6,10 +6,7 @@ import re
 from copy import deepcopy
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import (
-    catalog as reference_sequences, html as html_report, overlap as overlap_rules, services,
-    splice_sites as site_mapping, strategy as strategy_rules,
-)
+from . import catalog as reference_sequences, services
 from aso_agents.goal_values import parse_bool as _coerce_bool
 from aso_agents.parameter_constraints import (
     candidate_constraint_sequence, DEFAULT_HOMOPOLYMER_LIMIT, get_binding_count_from_row, get_gc_bounds,
@@ -45,6 +42,7 @@ def _prompt_transcript_choice(
     isoform_label: str,
     transcripts: List[Dict[str, Any]],
 ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    from . import html as html_report
     ranked = sorted(transcripts, key=lambda t: html_report._match_score(isoform_label, t), reverse=True)
     top_candidates = ranked if ranked else []
 
@@ -522,6 +520,7 @@ def _apply_initial_tiling_filters(tiles_json_path: str, constraints: Optional[Di
                                  *, minimum_regions=None) -> Optional[Dict[str, Any]]:
     """Split tiling output into initial filter buckets and persist them alongside the source file."""
 
+    from . import overlap as overlap_rules
     try:
         with open(tiles_json_path, "r", encoding="utf-8") as handle:
             tiles_payload = json.load(handle)
@@ -709,6 +708,7 @@ def _select_primary_transcript(
     5) First entry with transcript_id
     6) transcript_lock fallback
     """
+    from . import strategy as strategy_rules
     isoform_transcripts = structured_goal.get("isoform_transcripts")
     lock_value = structured_goal.get("transcript_lock", {}).get("value") if isinstance(structured_goal.get("transcript_lock"), dict) else None
     normalized_lock = _normalize_transcript_id(lock_value)
@@ -961,6 +961,7 @@ def _sanitize_label(label: str) -> str:
 
 
 def _build_splice_sites_for_eval(structured_goal: Dict[str, Any], isoform_label: Optional[str], window_bp: int) -> List[Dict[str, Any]]:
+    from . import splice_sites as site_mapping
     from aso_agents.preservation import include_preserved_exon_boundaries
     from aso_agents.splice_safeguards import include_neighborhood_measurements
     def with_monitoring(sites, intervals=()):

@@ -9,10 +9,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import (
-    contracts as request_contracts, exports as report_exports, model_calls,
-    recommendations as panel_review, report_payload as report_builder, route_exports as route_files,
-    runtime as runtime_services, stage as stage_control, state as run_state,
-    task_graph as task_dependencies, tiling as tiling_tools,
+    contracts as request_contracts, model_calls, report_payload as report_builder,
+    route_exports as route_files, runtime as runtime_services, state as run_state,
+    task_graph as task_dependencies,
 )
 from .runtime import _coerce_bool
 from aso_agents.artifact_io import write_intake_records
@@ -783,6 +782,10 @@ def _extract_pipeline_integrity(
     *,
     skip_router: bool,
 ) -> Dict[str, Any]:
+    from . import (
+        exports as report_exports, recommendations as panel_review, stage as stage_control,
+        tiling as tiling_tools,
+    )
     exists = artifacts.get("exists") if isinstance(artifacts, dict) else {}
     markers = artifacts.get("markers") if isinstance(artifacts, dict) else {}
     report_md_exists = bool(isinstance(exists, dict) and exists.get("report_md"))

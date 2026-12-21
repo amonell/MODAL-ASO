@@ -9,8 +9,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import (
-    comparisons as set_comparison, exploratory, programs as program_rules, provided_inputs,
-    runtime as runtime_services, stage as stage_control, state as run_state,
+    exploratory, programs as program_rules, provided_inputs, runtime as runtime_services,
+    state as run_state,
 )
 from .runtime import _coerce_bool, _coerce_positive_int
 from aso_agents.goal_values import (
@@ -263,6 +263,7 @@ def _propagate_materialized_constraints_to_derived_programs(
 
 
 def _collapse_redundant_steric_jobs(jobs: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    from . import stage as stage_control
     if not isinstance(jobs, list) or len(jobs) <= 1:
         return jobs
 
@@ -785,6 +786,7 @@ def _design_request_requires_splice_eval(
     *,
     fallback_goal: Optional[Dict[str, Any]] = None,
 ) -> bool:
+    from . import stage as stage_control
     if isinstance(request_meta, dict):
         intent = str(request_meta.get("intent") or (fallback_goal or {}).get("intent") or "").strip().lower()
         target_region = stage_control._normalize_target_region(request_meta.get("target_region") or (fallback_goal or {}).get("target_region"))
@@ -822,6 +824,7 @@ def _design_request_requires_splice_router(
     *,
     fallback_goal: Optional[Dict[str, Any]] = None,
 ) -> bool:
+    from . import stage as stage_control
     if isinstance(request_meta, dict):
         # Effect routing consumes predictions; biological splice intent is separate.
         if _coerce_bool(request_meta.get("run_splice_eval")) is False:
@@ -1375,6 +1378,7 @@ def _export_job_filter_bucket_views(
 
 
 def _candidate_row_identity_key(row: Dict[str, Any]) -> Tuple[str, str, str, str]:
+    from . import comparisons as set_comparison
     sequence = str(provided_inputs._normalize_aso_sequence(row.get("Sequence") or row.get("sequence") or row.get("seq") or "").get("sequence") or "").strip().upper()
     chrom = str(set_comparison._candidate_row_chrom(row) or "").strip()
     start = str(set_comparison._candidate_row_start(row) or "").strip()

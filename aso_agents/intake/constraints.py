@@ -8,7 +8,6 @@ from Bio.Seq import Seq
 from copy import deepcopy
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from . import motifs as motif_rules, overlap as overlap_rules
 from .normalization import _coerce_positive_int
 from aso_agents.goal_values import parse_bool as _coerce_bool
 from aso_agents.parameter_constraints import DEFAULT_HOMOPOLYMER_LIMIT
@@ -191,6 +190,7 @@ def _dedupe_region_rows(rows: Any) -> List[List[Any]]:
 
 
 def _canonicalize_overlap_keys(request: Dict[str, Any]) -> Optional[str]:
+    from . import overlap as overlap_rules
     if not isinstance(request, dict):
         return None
     overlap_requirement = overlap_rules._normalize_aso_overlap_requirement(
@@ -651,6 +651,7 @@ def _splice_relative_window_from_constraint_text(entry: Dict[str, Any]) -> Optio
 def _normalize_region_constraints(
     value: Any, *, context: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
+    from . import motifs as motif_rules, overlap as overlap_rules
     from aso_agents.region_overlap import normalize_constraint_operator
     if not isinstance(value, list):
         return []
@@ -958,6 +959,7 @@ def _normalize_region_constraints(
 
 
 def _normalize_region_constraints_in_goal(structured_goal: Optional[Dict[str, Any]]) -> None:
+    from . import overlap as overlap_rules
     if not isinstance(structured_goal, dict):
         return
     binding_site_constraints = (

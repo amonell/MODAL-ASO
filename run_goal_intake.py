@@ -1,18 +1,14 @@
 #!/usr/bin/env python3
 """Run goal intake from the CLI, GUI or a Python caller."""
 
-import os
-import sys
-
 # ruff: noqa: F401
-# Re-export established tool names and constants for callers and saved workflows.
-from aso_agents.model_defaults import DEFAULT_SMALL_MODEL
-from aso_agents.splice_safeguards import DEFAULT_GUARD_TOLERANCE
-from aso_agents.parameter_constraints import DEFAULT_HOMOPOLYMER_LIMIT
+# Keep established entry points, schemas and helper imports available to callers.
 import csv
 import hashlib
 import json
+import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -45,10 +41,11 @@ from aso_agents.intake.comparative import (
     _annotate_cdna_placement_genomic_context, _annotate_gapmer_conservation,
     _annotate_gapmer_cross_species_matches, _annotate_gapmer_genomic_coords,
     _annotate_steric_cross_species_matches, _avg_bigwig_over_segments,
-    _continuous_genomic_span_from_segments, _cross_species_requested_species, _exact_reference_placements,
-    _map_cdna_range_to_genomic_segments, _normalize_cross_species_ortholog_candidates,
-    _resolve_cross_species_cdna_sequences, _resolve_cross_species_gene_targets,
-    _resolve_cross_species_steric_sequences, _strip_cdna_location_columns,
+    _continuous_genomic_span_from_segments, _cross_species_requested_species,
+    _exact_reference_placements, _map_cdna_range_to_genomic_segments,
+    _normalize_cross_species_ortholog_candidates, _resolve_cross_species_cdna_sequences,
+    _resolve_cross_species_gene_targets, _resolve_cross_species_steric_sequences,
+    _strip_cdna_location_columns,
 )
 from aso_agents.intake.constraints import (
     ALLOW_ALL_HOMOPOLYMER_MAX_RUN, _allows_homopolymer_runs, _apply_allow_all_homopolymers,
@@ -138,8 +135,8 @@ from aso_agents.intake.services import (
 )
 from aso_agents.intake.snapgene import (
     _apply_patient_reference_from_snapgene_annotations, _detect_snapgene_paths, _objective_uses_snapgene,
-    _prepare_snapgene_objectives, _revcomp, _select_snapgene_isoform_labels_with_llm, SNAPGENE_EXTENSIONS,
-    snapgene_isoform_mapper_agent, SNAPGENE_PATH_PATTERN,
+    _prepare_snapgene_objectives, _revcomp, _select_snapgene_isoform_labels_with_llm,
+    SNAPGENE_EXTENSIONS, snapgene_isoform_mapper_agent, SNAPGENE_PATH_PATTERN,
 )
 from aso_agents.intake.splice_plan import (
     _cached_authoritative_exon_nomenclature_mapping, _compute_native_splice_site_plan,
@@ -170,9 +167,7 @@ from aso_agents.intake.strategy import (
     _translation_start_needs_isoform,
 )
 from aso_agents.intake.strategy_report import _generate_splice_strategy_analysis
-from aso_agents.intake.terminal import (
-    _agentic_progress_signature, CLI_SILENT_TOOLS, _CliNarrator,
-)
+from aso_agents.intake.terminal import _agentic_progress_signature, CLI_SILENT_TOOLS, _CliNarrator
 from aso_agents.intake.tile_files import (
     _annotate_tile_rows_with_rnafold, _build_cdna_gapmer_tiles, _ensure_tiles_json_rnafold_annotations,
     _map_cdna_bed_rows_to_genomic, _map_genomic_bed_rows_to_cdna, _patient_variant_cdna_projection,
@@ -188,21 +183,20 @@ from aso_agents.intake.variants import (
     _matching_refseq_transcript_from_vep, _resolve_patient_variant_context, _source_backed_hgvs_query,
 )
 from aso_agents.markdown_agent import markdown_agent
-from aso_agents.model_defaults import DEFAULT_MODEL
+from aso_agents.model_defaults import DEFAULT_MODEL, DEFAULT_SMALL_MODEL
 from aso_agents.num_mismatch_agent import num_mismatch_agent
 from aso_agents.off_target_expression_agent import annotate_off_target_expression
 from aso_agents.parameter_constraints import (
-    apply_parameter_constraints_to_goal, _coerce_fraction, filter_tiles_json,
+    apply_parameter_constraints_to_goal, _coerce_fraction, DEFAULT_HOMOPOLYMER_LIMIT, filter_tiles_json,
     sequence_passes_homopolymer_limits, _word_to_int,
 )
 from aso_agents.provider_recovery import ProviderInterruption
-from aso_agents.report_explainer import (
-    build_report_explainer_context, report_explainer_is_valid,
-)
+from aso_agents.report_explainer import build_report_explainer_context, report_explainer_is_valid
 from aso_agents.snapgene_ingestion import (
     ingest_snapgene_file, _write_patient_reference, _write_patient_vcf,
 )
 from aso_agents.species_config import normalize_species
+from aso_agents.splice_safeguards import DEFAULT_GUARD_TOLERANCE
 from aso_agents.splice_strategy_agent import (
     generate_splice_strategy_report, resolve_ambiguous_safeguards, resolve_mixed_junction_directions,
 )

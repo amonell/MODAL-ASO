@@ -4,7 +4,6 @@ import json
 from copy import deepcopy
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from . import splice_sites as site_mapping, strategy as strategy_rules
 from aso_agents.goal_contract import canonical_gapmer_programs_exclude_splicing
 from aso_agents.model_defaults import DEFAULT_MODEL
 from aso_agents.preservation_context import preservation_reference_context, preserved_catalog_labels
@@ -20,6 +19,7 @@ def _generate_splice_strategy_analysis(
     isoform_objectives: Optional[List[Dict[str, Any]]],
     user_request: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
+    from . import splice_sites as site_mapping, strategy as strategy_rules
     if canonical_gapmer_programs_exclude_splicing(structured_goal):
         return None
     if not isoform_transcripts or not splice_plan:

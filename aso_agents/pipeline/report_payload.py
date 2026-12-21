@@ -8,7 +8,7 @@ from typing import Any, Dict, List, Optional
 
 from . import (
     chemistry as chemistry_profiles, jobs as design_jobs, programs as program_rules,
-    runtime as runtime_services, tiling as tiling_tools,
+    runtime as runtime_services,
 )
 from .runtime import _coerce_bool, _coerce_positive_int
 from agents import Runner
@@ -664,6 +664,7 @@ def _build_report_payload_manifest(
     final_payload: Dict[str, Any],
     run_dir: Optional[str] = None,
 ) -> Dict[str, Any]:
+    from . import tiling as tiling_tools
     compact_goal = _compact_structured_goal_for_report(structured_goal)
     effective_parameter_constraints = tiling_tools._merge_parameter_constraints(deepcopy(structured_goal))
     if not effective_parameter_constraints and isinstance(final_payload, dict):

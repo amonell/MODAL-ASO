@@ -5,8 +5,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import (
-    constraints as constraint_rules, construction as region_builder, explicit_targets as declared_targets,
-    intake as goal_intake, motifs as motif_rules, overlap as overlap_rules, programs as program_rules,
+    constraints as constraint_rules, construction as region_builder, intake as goal_intake,
+    motifs as motif_rules, overlap as overlap_rules, programs as program_rules,
     region_rows as row_geometry, splice_plan as splice_planning, splice_sites as site_mapping,
     strategy as strategy_rules, tile_files, transcript_choice as reference_choice,
 )
@@ -897,6 +897,7 @@ def _materialize_region_constraints(
     final_payload: Dict[str, Any],
     run_dir: str,
 ) -> Dict[str, Any]:
+    from . import explicit_targets as declared_targets
     if not isinstance(structured_goal, dict):
         return {"constraint_count": 0, "status": "skipped"}
     audit = final_payload.get("request_obligation_audit") if isinstance(final_payload, dict) else None

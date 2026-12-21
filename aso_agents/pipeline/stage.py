@@ -6,10 +6,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import (
-    checkpoints as checkpoint_store, clarifications as clarification_rules, controller as run_controller,
-    jobs as design_jobs, programs as program_rules, report_payload as report_builder,
-    runtime as runtime_services, state as run_state, task_graph as task_dependencies,
-    tiling as tiling_tools,
+    checkpoints as checkpoint_store, clarifications as clarification_rules, jobs as design_jobs,
+    programs as program_rules, report_payload as report_builder, runtime as runtime_services,
+    state as run_state, task_graph as task_dependencies,
 )
 from .controller_policy import _DEFAULT_ALLOWED_NEXT_TOOLS
 from .runtime import _coerce_bool
@@ -462,6 +461,7 @@ def _prepare_execution_stage(
     invalidation_default_summary: str,
     invalidate_on_force: bool = True,
 ) -> Dict[str, Any]:
+    from . import controller as run_controller, tiling as tiling_tools
     try:
         state = run_state._load_state(state_path)
     except Exception as exc:

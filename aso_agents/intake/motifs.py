@@ -8,9 +8,8 @@ from pyfaidx import Fasta
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import (
-    catalog as reference_sequences, overlap as overlap_rules, programs as program_rules,
-    region_rows as row_geometry, services, strategy as strategy_rules,
-    transcript_choice as reference_choice,
+    catalog as reference_sequences, overlap as overlap_rules, programs as program_rules, services,
+    strategy as strategy_rules, transcript_choice as reference_choice,
 )
 from .normalization import _coerce_positive_int
 from aso_agents.goal_values import parse_bool as _coerce_bool
@@ -205,6 +204,7 @@ def _normalize_mirna_binding_request(
     raw: Any,
     structured_goal: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
+    from . import region_rows as row_geometry
     goal = structured_goal if isinstance(structured_goal, dict) else {}
     constraints = goal.get("constraints") if isinstance(goal.get("constraints"), dict) else {}
     request: Dict[str, Any] = {}
@@ -672,6 +672,7 @@ def _revcomp_iupac(seq: str) -> str:
 
 
 def _extract_motif_tiling_request(structured_goal: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    from . import region_rows as row_geometry
     if not isinstance(structured_goal, dict):
         return None
 

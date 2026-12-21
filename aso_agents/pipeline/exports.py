@@ -9,8 +9,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import (
-    artifacts as file_inventory, request_tools as task_tools, runtime as runtime_services,
-    state as run_state, tasks as task_results,
+    artifacts as file_inventory, runtime as runtime_services, state as run_state, tasks as task_results,
 )
 from aso_agents.excel_values import (
     excel_cell_value as _v2_excel_cell_value, ordered_columns as _v2_excel_columns,
@@ -395,6 +394,7 @@ def _bounded_completed_evaluation_evidence(
 
 def _materialize_requested_final_outputs(state: Dict[str, Any], run_dir: str) -> Dict[str, Any]:
     """Render explicit files from native results without replacing those results."""
+    from . import request_tools as task_tools
     from ..analysis_execution import execute_analysis_program
     from ..requested_artifacts import (
         requested_artifact_errors, requested_artifact_sha256,

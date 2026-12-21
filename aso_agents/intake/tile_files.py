@@ -10,8 +10,8 @@ from functools import lru_cache
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import (
-    annotation as genome_annotation, catalog as reference_sequences, constraints as constraint_rules,
-    construction as region_builder, motifs as motif_rules, variants as variant_context,
+    catalog as reference_sequences, constraints as constraint_rules, motifs as motif_rules,
+    variants as variant_context,
 )
 from .normalization import _coerce_positive_int
 from .services import _vienna_rna
@@ -301,6 +301,7 @@ def _build_cdna_gapmer_tiles(
     run_dir: str,
 ) -> Dict[str, Any]:
     """Generate sliding-window gapmer tiles across a spliced cDNA sequence."""
+    from . import annotation as genome_annotation, construction as region_builder
     if not isoform_transcripts:
         return {"error": "isoform_transcripts_missing"}
 
@@ -474,6 +475,7 @@ def _map_genomic_bed_rows_to_cdna(
     transcript_entry: Dict[str, Any],
     iso_label: str,
 ) -> List[List[Any]]:
+    from . import construction as region_builder
     if not genomic_rows or not isinstance(transcript_entry, dict):
         return []
 
@@ -573,6 +575,7 @@ def _map_cdna_bed_rows_to_genomic(
     transcript_entry: Dict[str, Any],
     iso_label: str,
 ) -> List[List[Any]]:
+    from . import construction as region_builder
     if not cdna_rows or not isinstance(transcript_entry, dict):
         return []
 

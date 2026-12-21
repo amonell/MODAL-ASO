@@ -90,7 +90,6 @@ def test_unreviewed_components_do_not_take_the_scoped_acceptance_path(monkeypatc
 
 
 def test_archived_scoped_assembly_never_recalls_or_claims_a_native_review(monkeypatch, tmp_path):
-    from aso_agents import pipeline_tools as p
     from aso_agents.report_recovery import retained_assembled_report
     payload, response = reviewed_fixture(monkeypatch)
     async def unexpected(**kwargs):

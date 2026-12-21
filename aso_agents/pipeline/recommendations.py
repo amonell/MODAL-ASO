@@ -8,8 +8,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import (
     artifacts as file_inventory, checkpoints as checkpoint_store, comparisons as set_comparison,
-    contracts as request_contracts, exploratory, orthologs as ortholog_selection,
-    outcomes as workflow_outcomes, provided_inputs, report_payload as report_builder,
+    contracts as request_contracts, exploratory, provided_inputs, report_payload as report_builder,
     runtime as runtime_services, stage as stage_control, state as run_state,
 )
 from .runtime import _coerce_bool, _coerce_positive_int
@@ -940,6 +939,7 @@ def _select_generated_design_panel(rows, structured_goal, *, directory, region_s
 
 
 def _build_v2_generated_design_artifacts(run_dir: str, *, review_recommendations=False, retry_recommendations=False) -> Dict[str, Any]:
+    from . import orthologs as ortholog_selection, outcomes as workflow_outcomes
     stage_payload = set_comparison._collect_generated_stage_sets(run_dir)
     stage_sets = stage_payload.get("stage_sets") if isinstance(stage_payload.get("stage_sets"), dict) else {}
     context = stage_control._goal_payload_context(run_dir)

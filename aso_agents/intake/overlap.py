@@ -6,11 +6,7 @@ import re
 from copy import deepcopy
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from . import (
-    constraints as constraint_rules, construction as region_builder, features as feature_rules,
-    motifs as motif_rules, programs as program_rules, region_rows as row_geometry,
-    strategy as strategy_rules,
-)
+from . import constraints as constraint_rules, programs as program_rules, strategy as strategy_rules
 from .normalization import _coerce_positive_int
 
 
@@ -157,6 +153,7 @@ def _apply_translation_start_guard(intake_out: Dict[str, Any]) -> Dict[str, Any]
 
 
 def _apply_motif_target_level_guard(intake_out: Dict[str, Any]) -> Dict[str, Any]:
+    from . import motifs as motif_rules
     if intake_out.get("status") != "ready":
         return intake_out
     structured_goal = intake_out.get("structured_goal") if isinstance(intake_out, dict) else None
@@ -230,6 +227,7 @@ def _motif_tiling_request_is_broad_region_tiling(raw_request: Any, structured_go
 
 
 def _motif_constraint_request_unresolved(constraint: Dict[str, Any]) -> bool:
+    from . import motifs as motif_rules
     if not isinstance(constraint, dict):
         return False
     motif_request = constraint.get("motif_tiling")
@@ -325,6 +323,7 @@ def _region_constraint_entry_requests_localization(entry: Dict[str, Any]) -> boo
 
 
 def _site_constraint_coordinates_required(structured_goal: Dict[str, Any]) -> bool:
+    from . import motifs as motif_rules, region_rows as row_geometry
     if not isinstance(structured_goal, dict):
         return False
     raw_motif_request = _raw_motif_tiling_request(structured_goal)
@@ -504,6 +503,7 @@ def _apply_requirement(container: Dict[str, Any], overlap_requirement: str) -> N
 
 
 def _apply_region_overlap_requirement_guard(intake_out: Dict[str, Any]) -> Dict[str, Any]:
+    from . import region_rows as row_geometry
     if intake_out.get("status") != "ready":
         return intake_out
     structured_goal = intake_out.get("structured_goal") if isinstance(intake_out, dict) else None
@@ -550,6 +550,7 @@ def _enforce_motif_target_level_requirement(
     structured_goal: Dict[str, Any],
     final_payload: Optional[Dict[str, Any]] = None,
 ) -> None:
+    from . import motifs as motif_rules
     if not isinstance(structured_goal, dict):
         return
     motif_request = motif_rules._extract_motif_tiling_request(structured_goal)
@@ -591,6 +592,7 @@ def _enforce_region_constraint_overlap_requirement(
     final_payload: Optional[Dict[str, Any]] = None,
     request_text: Any = "",
 ) -> None:
+    from . import region_rows as row_geometry
     if not isinstance(structured_goal, dict):
         return
     _apply_region_overlap_hints_from_request_text(structured_goal, request_text)
@@ -633,6 +635,7 @@ def _enforce_region_constraint_overlap_requirement(
 def _merge_overlap_intervals(
     intervals: List[Tuple[str, int, int]], *, coordinate_space: str = "genomic",
 ) -> List[Tuple[str, int, int]]:
+    from . import features as feature_rules
     grouped: Dict[str, List[Tuple[int, int]]] = {}
     for chrom_raw, start_raw, end_raw in intervals:
         chrom = str(chrom_raw or "").strip() if coordinate_space == "cdna" else feature_rules._normalize_overlap_chromosome(chrom_raw)
@@ -793,6 +796,7 @@ def _target_feature_interval_index(
     *,
     output_space: str = "genomic",
 ) -> Dict[str, List[Tuple[str, int, int]]]:
+    from . import features as feature_rules
     output_space_norm = constraint_rules._normalize_region_coordinate_space(output_space) or "genomic"
     features: Dict[str, List[Tuple[str, int, int]]] = {}
     for constraint in feature_rules._iter_target_feature_constraints(structured_goal):
@@ -862,6 +866,7 @@ def _tile_row_overlap_intervals(
     *,
     output_space: str = "genomic",
 ) -> List[Tuple[str, int, int]]:
+    from . import features as feature_rules
     intervals: List[Tuple[str, int, int]] = []
     seen: Set[Tuple[str, int, int]] = set()
     output_space_norm = constraint_rules._normalize_region_coordinate_space(output_space) or "genomic"
@@ -1035,6 +1040,7 @@ def _apply_region_constraints_to_rows(
     program: Optional[Dict[str, Any]] = None,
     expand_for_tile_overlap: bool = True,
 ) -> Tuple[List[List[Any]], Dict[str, Any]]:
+    from . import construction as region_builder, features as feature_rules, region_rows as row_geometry
     from aso_agents.region_overlap import normalize_constraint_operator
     normalized_base = constraint_rules._normalize_region_rows(base_rows)
     constraint_entries = feature_rules._constraint_entries_for_scope(structured_goal, program=program)

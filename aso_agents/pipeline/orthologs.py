@@ -9,7 +9,7 @@ from . import (
     checkpoints as checkpoint_store, contracts as request_contracts, goal_validation as goal_checks,
     jobs as design_jobs, programs as program_rules, recommendations as panel_review,
     report_payload as report_builder, runtime as runtime_services, stage as stage_control,
-    state as run_state, tiling as tiling_tools, workbench as workbench_agents,
+    state as run_state, workbench as workbench_agents,
 )
 from .runtime import _coerce_bool, _coerce_positive_int
 from aso_agents.species_config import normalize_requested_species
@@ -401,6 +401,7 @@ def _apply_cross_species_ortholog_clarification_to_goal(
     state: Dict[str, Any],
     answers: List[Dict[str, Any]],
 ) -> int:
+    from . import tiling as tiling_tools
     clarification = state.get("clarification") if isinstance(state.get("clarification"), dict) else {}
     if str(clarification.get("kind") or "").strip().lower() != "cross_species_ortholog_selection":
         return 0

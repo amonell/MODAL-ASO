@@ -8,9 +8,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from . import (
-    artifact_paths as input_paths, provided_inputs, runtime as runtime_services, state as run_state,
-)
+from . import artifact_paths as input_paths, runtime as runtime_services, state as run_state
 from aso_agents.delimited_tables import open_table
 from aso_agents.file_clarification import input_access_question
 from aso_agents.report_inventories import comparison_rows
@@ -58,6 +56,7 @@ def _artifact_ref_availability(refs: List[str]) -> Dict[str, List[str]]:
 
 def _analysis_local_inputs(context: Dict[str, Any]) -> Dict[Path, bool]:
     """Map each declared local input to whether this task requires its presence."""
+    from . import provided_inputs
     inputs: Dict[Path, bool] = {}
     for holder in (context, context.get("structured_goal")):
         if not isinstance(holder, dict):
@@ -87,6 +86,7 @@ def _missing_analysis_inputs(context: Dict[str, Any]) -> List[str]:
 
 def _missing_candidate_tables(context: Dict[str, Any]) -> List[str]:
     """A preview (or another valid file) cannot replace a required source table."""
+    from . import provided_inputs
     missing = []
     for ref in provided_inputs._collect_provided_aso_file_specs(context):
         if isinstance(ref, dict) and ref.get("required") is False:

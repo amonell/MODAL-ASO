@@ -9,10 +9,10 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import (
-    catalog as reference_sequences, constraints as constraint_rules, features as feature_rules,
-    motifs as motif_rules, overlap as overlap_rules, programs as program_rules,
-    region_rows as row_geometry, splice_plan as splice_planning, splice_sites as site_mapping,
-    strategy as strategy_rules, tile_files, transcript_choice as reference_choice,
+    catalog as reference_sequences, constraints as constraint_rules, motifs as motif_rules,
+    overlap as overlap_rules, programs as program_rules, region_rows as row_geometry,
+    splice_plan as splice_planning, splice_sites as site_mapping, strategy as strategy_rules,
+    tile_files, transcript_choice as reference_choice,
 )
 from .normalization import _coerce_positive_int
 from aso_agents.goal_values import (
@@ -193,6 +193,7 @@ def _build_program_target_region_rows(
     output_level: str,
     iso_label_primary: Optional[str] = None,
 ) -> Tuple[List[List[Any]], Dict[str, Any]]:
+    from . import features as feature_rules
     meta: Dict[str, Any] = {}
     # A target feature can be stated once for a whole panel while individual
     # design programs vary length or chemistry. Keep an explicit per-program
@@ -556,6 +557,7 @@ def _build_gapmer_program_region_rows(
     iso_label_primary: Optional[str],
     program: Dict[str, Any],
 ) -> Tuple[List[List[Any]], Dict[str, Any]]:
+    from . import features as feature_rules
     meta: Dict[str, Any] = {
         "program_id": str(program.get("program_id") or "").strip() or None,
         "label": str(program.get("label") or program.get("objective") or "gapmer_program").strip(),

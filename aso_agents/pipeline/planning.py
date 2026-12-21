@@ -2,11 +2,7 @@
 
 from typing import Any, Dict, List, Optional
 
-from . import (
-    checkpoints as checkpoint_store, clarifications as clarification_rules, controller_policy,
-    goal_validation as goal_checks, jobs as design_jobs, stage as stage_control, state as run_state,
-    task_graph as task_dependencies, tasks as task_results, tiling as tiling_tools,
-)
+from . import controller_policy, jobs as design_jobs, state as run_state, task_graph as task_dependencies
 from .controller_policy import _is_execution_tool_name
 from aso_agents.planning_inputs import planning_inputs
 
@@ -45,6 +41,7 @@ def _deterministic_tool_failure_count(
 
 
 def _derive_next_actions(state: Dict[str, Any]) -> Dict[str, Any]:
+    from . import tasks as task_results
     with planning_inputs():
         task_results._ensure_v2_request_metadata(state)
         return _actions_for_current_request(state)
@@ -52,6 +49,11 @@ def _derive_next_actions(state: Dict[str, Any]) -> Dict[str, Any]:
 
 def _actions_for_current_request(state: Dict[str, Any]) -> Dict[str, Any]:
     """Propose actions from the request that the caller just refreshed."""
+    from . import (
+        checkpoints as checkpoint_store, clarifications as clarification_rules,
+        goal_validation as goal_checks, stage as stage_control, tasks as task_results,
+        tiling as tiling_tools,
+    )
     status = str(state.get("status") or "").strip().lower()
     phase = str(state.get("phase") or "").strip().lower()
     run_dir_raw = state.get("run_dir")

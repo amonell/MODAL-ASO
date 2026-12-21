@@ -4,10 +4,7 @@ import re
 from copy import deepcopy
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from . import (
-    chemistry as chemistry_profiles, gapmer_evidence, jobs as design_jobs, runtime as runtime_services,
-    stage as stage_control,
-)
+from . import runtime as runtime_services
 from .runtime import _coerce_bool
 from aso_agents.goal_values import (
     has_splice_objective_signal as _has_splice_objective_signal,
@@ -180,6 +177,7 @@ def _steric_targeting_policy(
 
 
 def _steric_program_has_explicit_region_fields(program: Optional[Dict[str, Any]]) -> bool:
+    from . import stage as stage_control
     if not isinstance(program, dict):
         return False
     if stage_control._normalize_target_region(program.get("target_region")):
@@ -284,6 +282,7 @@ def _splice_modulation_isoform_conversion_policy(
     structured_goal: Optional[Dict[str, Any]],
     raw_programs: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
+    from . import stage as stage_control
     policy = {
         "enabled": False,
         "priority": "",
@@ -714,6 +713,7 @@ def _synthesize_splice_switch_gapmer_programs(
     structured_goal: Optional[Dict[str, Any]],
     raw_programs: Optional[List[Dict[str, Any]]] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    from . import chemistry as chemistry_profiles, gapmer_evidence
     plan = {
         "enabled": False,
         "synthesized_program_count": 0,
@@ -905,6 +905,7 @@ def _program_is_exploratory_steric(program: Optional[Dict[str, Any]]) -> bool:
 def _synthesize_top_level_explicit_steric_program(
     structured_goal: Optional[Dict[str, Any]],
 ) -> Optional[Dict[str, Any]]:
+    from . import jobs as design_jobs, stage as stage_control
     if not isinstance(structured_goal, dict):
         return None
     explicit_targets = (

@@ -7,9 +7,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import (
-    checkpoints as checkpoint_store, gapmer_evidence, jobs as design_jobs,
-    orthologs as ortholog_selection, recommendations as panel_review, regions as region_tools,
-    route_sites as routing_sites, runtime as runtime_services, scoring as scoring_tools,
+    checkpoints as checkpoint_store, jobs as design_jobs, orthologs as ortholog_selection,
+    recommendations as panel_review, route_sites as routing_sites, runtime as runtime_services,
     stage as stage_control, state as run_state,
 )
 from .runtime import _coerce_positive_int
@@ -28,6 +27,7 @@ def tool_emit_tiling_config(
     issue_summary: str = "",
 ) -> Dict[str, Any]:
     """Atomic region tool: emit tiling configuration artifacts before steric tiling execution."""
+    from . import regions as region_tools
     prepared = stage_control._prepare_execution_stage(
         state_path=state_path,
         tool_name="tool_emit_tiling_config",
@@ -293,6 +293,7 @@ def tool_run_steric_tiling(
     issue_summary: str = "",
 ) -> Dict[str, Any]:
     """Atomic steric tool: emit tiling config, run Snakemake, and produce raw tiling outputs."""
+    from . import regions as region_tools, scoring as scoring_tools
     prepared = stage_control._prepare_execution_stage(
         state_path=state_path,
         tool_name="tool_run_steric_tiling",
@@ -816,6 +817,7 @@ def tool_collect_steric_results(
     issue_summary: str = "",
 ) -> Dict[str, Any]:
     """Atomic steric tool: collect and normalize tiling outputs."""
+    from . import scoring as scoring_tools
     prepared = stage_control._prepare_execution_stage(
         state_path=state_path,
         tool_name="tool_collect_steric_results",
@@ -977,6 +979,7 @@ def tool_filter_steric_tiles(
     issue_summary: str = "",
 ) -> Dict[str, Any]:
     """Atomic steric tool: apply initial steric filtering to tiling outputs."""
+    from . import gapmer_evidence
     prepared = stage_control._prepare_execution_stage(
         state_path=state_path,
         tool_name="tool_filter_steric_tiles",

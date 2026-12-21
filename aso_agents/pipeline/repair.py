@@ -10,8 +10,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import (
     artifact_paths as input_paths, contracts as request_contracts, goal_audit,
-    goal_validation as goal_checks, model_calls, planning_agents, task_graph as task_dependencies,
-    workbench as workbench_agents,
+    goal_validation as goal_checks, model_calls, task_graph as task_dependencies,
 )
 from aso_agents.async_utils import run_async_from_sync
 from aso_agents.goal_contract import (
@@ -1075,6 +1074,7 @@ def _canonicalize_existing_member_additions(
     offered by the semantic schema. Array insertions, unknown paths and
     explicit contract-issue repairs remain strict.
     """
+    from . import planning_agents
     if protocol.get("canonical_contract_issues"):
         return audit
     destinations = planning_agents._semantic_goal_audit_patch_destinations(protocol)
@@ -1324,6 +1324,7 @@ def _goal_field_repair_prompt(
 
 
 def _run_goal_field_repair_sync(prompt: str) -> Dict[str, Any]:
+    from . import workbench as workbench_agents
     async def _invoke() -> Dict[str, Any]:
         return await workbench_agents._run_goal_contract_repair_agent_once(prompt)
 
@@ -1720,6 +1721,7 @@ def _discard_unmaterialized_output_refs(request_envelope: Dict[str, Any]) -> Non
 
 def _review_coordinate_convention_question(request_text, qa_history, request_envelope):
     """Review answers semantically; mentioning a convention is not adopting it."""
+    from . import planning_agents
     from ..coordinate_conversion import coordinate_convention_question
     question = coordinate_convention_question(request_text, [], request_envelope)
     if not question:
@@ -1745,6 +1747,7 @@ def _repair_request_envelope_if_needed(
     semantic_audit: bool = False,
     required_goal_fields: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
+    from . import planning_agents
     request_envelope = deepcopy(request_envelope)
     if not qa_history and not structured_goal:
         from ..inline_records import normalize_inline_question

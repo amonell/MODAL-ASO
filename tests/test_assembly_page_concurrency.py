@@ -6,7 +6,6 @@ import threading
 
 import pytest
 
-from aso_agents import pipeline_tools as p
 from aso_agents import response_assembly as assembly
 
 from aso_agents.pipeline import model_calls as pipeline_model_calls

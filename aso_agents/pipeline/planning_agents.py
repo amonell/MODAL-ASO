@@ -7,9 +7,9 @@ from dataclasses import replace as dataclass_replace
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import (
-    artifact_paths as input_paths, clarifications as clarification_rules, contracts as request_contracts,
-    goal_audit, goal_validation as goal_checks, model_calls, repair as goal_repair,
-    task_graph as task_dependencies, workbench as workbench_agents,
+    artifact_paths as input_paths, clarifications as clarification_rules,
+    contracts as request_contracts, goal_audit, goal_validation as goal_checks, model_calls,
+    repair as goal_repair, task_graph as task_dependencies,
 )
 from .review_agents import (
     request_clarification_review_agent, request_completeness_review_agent,
@@ -1225,6 +1225,7 @@ async def _design_goal_revision_feedback(
     schema-derived destinations without teaching the runtime issue-name aliases.
     """
 
+    from . import workbench as workbench_agents
     validation = goal_checks._request_validation_summary(request_envelope)
     task_validation = (
         validation.get("tasks")

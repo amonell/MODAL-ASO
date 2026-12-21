@@ -8,8 +8,7 @@ from pyfaidx import Fasta
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import (
-    constraints as constraint_rules, programs as program_rules, services, snapgene,
-    splice_plan as splice_planning, splice_sites as site_mapping, strategy_report,
+    constraints as constraint_rules, services, snapgene, strategy_report,
     transcript_choice as reference_choice,
 )
 from .normalization import _coerce_positive_int, _normalize_splice_objective_scope
@@ -37,6 +36,7 @@ def _ensure_knockdown_splice_strategy(
     user_request: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Ensure splice-routing metadata exists for steric splice-switching knockdown requests."""
+    from . import splice_plan as splice_planning
     if not isinstance(structured_goal, dict) or not isinstance(final_payload, dict):
         return {}
     if (structured_goal.get("intent") or "").strip().lower() != "knockdown":
@@ -870,6 +870,7 @@ def _ensure_default_splice_context(
     *,
     user_request: Optional[str] = None,
 ) -> Dict[str, Any]:
+    from . import splice_plan as splice_planning
     if not _should_seed_default_splice_context(structured_goal):
         return {}
 
@@ -1185,6 +1186,7 @@ def _coerce_nonnegative_int(value: Any) -> Optional[int]:
 
 
 def _summarize_steric_program_modes(structured_goal: Dict[str, Any]) -> Dict[str, bool]:
+    from . import programs as program_rules
     programs = program_rules._iter_design_programs(structured_goal, "steric")
     has_splice_objective = _has_splice_objective_signal(structured_goal)
     intent = str(structured_goal.get("intent") or "").strip().lower()
@@ -1666,6 +1668,7 @@ def _compute_steric_regions(
     structured_goal: Optional[Dict[str, Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Derive genomic spans that cover all unique exon junctions for tiling."""
+    from . import splice_plan as splice_planning, splice_sites as site_mapping
     PADDING_BP = 200  # extend into flanking introns when available
 
     if structured_goal and not splice_plan:

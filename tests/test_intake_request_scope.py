@@ -280,7 +280,6 @@ def test_audit_transport_retry_resumes_preserved_workbench_envelope(
     tmp_path: Path,
     monkeypatch: Any,
 ) -> None:
-    import run_goal_intake
 
     async def keep_reviewed(payload, user_request, qa_history):
         return payload
@@ -401,7 +400,6 @@ def test_audit_transport_retry_resumes_preserved_workbench_envelope(
 def test_native_preseeded_design_task_reconciles_quoted_obligations(
     tmp_path: Path, monkeypatch: Any,
 ) -> None:
-    import run_goal_intake
 
     monkeypatch.setenv("ASO_BINDING_CONSTRAINT_REPAIR", "0")
     request = "Design four gapmers whose entire binding sites lie within one coding exon."
@@ -450,7 +448,6 @@ def test_native_preseeded_design_task_reconciles_quoted_obligations(
 def test_preseeded_intake_does_not_execute_after_unresolved_obligation_audit(
     tmp_path: Path, monkeypatch: Any, audit_status: str,
 ) -> None:
-    import run_goal_intake
 
     request = 'Design three gapmers near the translation start.'
     goal = {'gene_symbol': 'GENE1', 'species': 'human', 'target_context': 'cells',

@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import (
     design_goals as goal_preparation, programs as program_rules, runtime as runtime_services,
-    target_questions, task_graph as task_dependencies,
+    task_graph as task_dependencies,
 )
 from .runtime import _coerce_bool, _coerce_exon_label_int, _coerce_positive_int
 from aso_agents.goal_values import has_splice_objective_signal as _has_splice_objective_signal
@@ -910,6 +910,7 @@ def _normalize_request_envelope_embedded_parameter_constraints(
     *,
     allow_binding_repair: bool = True,
 ) -> None:
+    from . import target_questions
     if not isinstance(request_envelope, dict):
         return
 

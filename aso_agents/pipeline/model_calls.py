@@ -8,8 +8,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import (
-    clarifications as clarification_rules, exports as report_exports, goal_audit,
-    runtime as runtime_services, task_graph as task_dependencies,
+    clarifications as clarification_rules, runtime as runtime_services, task_graph as task_dependencies,
 )
 from .runtime import _coerce_bool
 from agents import Agent, Runner
@@ -464,6 +463,7 @@ def _request_output_graph_issues(
     request_evidence: str,
     request_envelope: Dict[str, Any],
 ) -> List[Dict[str, Any]]:
+    from . import exports as report_exports
     required = _explicit_output_artifact_paths(request_evidence)
     declared = {
         str(path)
@@ -1389,6 +1389,7 @@ def _goal_unresolved_adjudication_contract_errors(
     item_count: int,
     schema: Dict[str, Any],
 ) -> List[str]:
+    from . import goal_audit
     errors = _json_schema_validation_errors(payload, schema)
     if errors or not isinstance(payload, dict):
         return errors
