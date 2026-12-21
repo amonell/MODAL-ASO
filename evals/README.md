@@ -111,6 +111,10 @@ New winning snapshots keep these fields with the output. An older winning panel 
 
 Inspect a running or archived live batch offline with `python evals/usage.py "$batch"`. Add `--json` for totals and one record per request and repeat. The command uses only the Python standard library. It can read a batch from an earlier revision without loading its fixtures, grading answers or contacting providers.
 
+To check whether a request restarted, use `python evals/usage.py "$batch" --progress`. The summary separates requests that have no attempt yet, attempts without a capture and recorded exits. A request with two planned repeats has two slots. A second attempt within a slot counts as an extra attempt. Retrying a provider call inside an attempt is counted separately. The summary lists the latest attempt of each repeated or unfinished slot and any nonzero or unknown exit. Its call counts refer to that attempt only. Use `--progress --json` to include the same details with the full totals.
+
+A missing capture can mean a worker is still busy or the parent process stopped. Check the worker and its files before resuming. An exit code of zero records process completion. Use `grade` for answer quality and `gate` for release status.
+
 - The table sorts by the sum of recorded attempt durations, including earlier attempts. The timer for an open attempt is unavailable until its capture arrives. A capture records the end of an attempt, regardless of the answer's quality.
 - The report matches overlapping starts and finishes by call ID. It separates retries for transport errors, context limits and response length when the client records the reason. An unreturned call has no terminal event yet. Interrupted calls, incomplete responses, missing journals and partial lines remain visible. The reader can skip an unfinished last line in an open journal. Recheck after capture.
 - Reported USD sums only explicit charges. `?` in the table and `null` in JSON mean no reported value. The priced-call count gives coverage. A reported subtotal can exclude additional billed calls. Use provider records to reconcile charges and a separate spending guard to control costs.

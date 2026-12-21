@@ -122,7 +122,13 @@ def summarize(counts):
     return result
 
 
-def report(batch):
+def _exit_status(code):
+    if type(code) is not int:
+        return "unknown_exit"
+    return {0: "zero_exit", 75: "exit_75"}.get(code, "other_exit")
+
+
+def report(batch, *, progress=False):
     plan = decode(child(batch, "batch.json").read_bytes())
     names, repeats, config = plan.get("cases"), plan.get("repeats"), plan.get("config")
     if (
@@ -149,6 +155,8 @@ def report(batch):
                 raise ValueError("Invalid request directory")
             counts = Counter()
             latest_closed = False
+            latest = Counter()
+            status = "not_started"
             for directory in sorted(slot.glob("attempt_*"), key=lambda p: int(p.name[8:])):
                 counts["attempts"] += 1
                 if (
@@ -172,22 +180,48 @@ def report(batch):
                         raise ValueError("Mismatched capture")
                     counts["captures"] += 1
                     counts["elapsed_seconds"] += number(receipt.get("elapsed_seconds"))
-                counts.update(
-                    read_events(
-                        child(directory, "provider-events.jsonl"), provider, closed=latest_closed, seen=seen
-                    )
+                latest = read_events(
+                    child(directory, "provider-events.jsonl"), provider, closed=latest_closed, seen=seen
                 )
+                counts.update(latest)
+                if progress:
+                    status = _exit_status(receipt.get("exit_code")) if latest_closed else "no_capture"
             total.update(counts)
-            rows.append(
-                {"case": case, "repeat": repeat, "latest_captured": latest_closed, **summarize(counts)}
-            )
-    return {
+            row = {"case": case, "repeat": repeat, "latest_captured": latest_closed, **summarize(counts)}
+            if progress:
+                row.update(latest_status=status, latest_calls=latest["calls"], latest_unreturned=latest["unreturned"])
+            rows.append(row)
+    data = {
         "provider": provider,
         "slots": len(rows),
         "captured_slots": sum(r["latest_captured"] for r in rows),
         "total": summarize(total),
         "requests": rows,
     }
+    if progress:
+        statuses = Counter(row["latest_status"] for row in rows)
+        data["progress"] = {name: statuses[name] for name in
+                            ("not_started", "no_capture", "zero_exit", "exit_75", "other_exit", "unknown_exit")}
+        data["progress"]["extra_attempts"] = sum(max(0, row["attempts"] - 1) for row in rows)
+    return data
+
+
+def display_progress(data):
+    """Distinguish attempts from provider retries without inferring process liveness or quality."""
+    p, total = data["progress"], data["total"]
+    print(f"{data['provider']} | {data['captured_slots']}/{data['slots']} latest attempts captured | "
+          f"without capture {p['no_capture']} | not started {p['not_started']}")
+    print(f"Latest exit codes (before grading) | zero {p['zero_exit']} | 75 {p['exit_75']} | "
+          f"other {p['other_exit']} | unknown {p['unknown_exit']}")
+    print(f"Extra attempts {p['extra_attempts']} | provider retries across all attempts | "
+          f"transport {total['transport_retry']}, context {total['context_retry']}, length {total['length_retry']}")
+    for row in data["requests"]:
+        status = row["latest_status"]
+        if row["attempts"] > 1 or status not in ("not_started", "zero_exit"):
+            label = {"other_exit": "other exit code", "unknown_exit": "exit code unavailable",
+                     "zero_exit": "exit 0", "exit_75": "exit 75", "no_capture": "without capture"}[status]
+            print(f"{row['case']} repeat {row['repeat']} attempt {row['attempts']} | {label} | "
+                  f"{row['latest_calls']} calls, {row['latest_unreturned']} without a terminal event")
 
 
 def display(data):
@@ -223,13 +257,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("batch", type=Path)
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--progress", action="store_true", help="Show latest exits, unfinished attempts and retries")
     args = parser.parse_args()
     try:
-        data = report(args.batch)
+        data = report(args.batch, progress=args.progress)
     except (ValueError, OSError, ArithmeticError):
         parser.error("Cannot read the batch. Check its plan, captures and event journals.")
     if args.json:
         print(json.dumps(data, indent=2))
+    elif args.progress:
+        display_progress(data)
     else:
         display(data)
 

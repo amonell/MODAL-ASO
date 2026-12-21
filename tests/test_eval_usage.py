@@ -213,3 +213,57 @@ def test_private_fields_and_only_standard_library(batch):
             assert "Reported USD 0 from 1/1 calls" in result.stdout
             assert "[uncaptured]" in result.stdout
     assert before == sorted(batch.rglob("*"))
+
+
+def test_progress_separates_attempts_from_call_retries(batch, capsys):
+    write_attempt(batch, [event("a"), event("a", "transport_retry")])
+    root = write_attempt(batch, [event("b"), event("b", "completed"), event("c")], attempt=2, closed=False)
+    with (root / "provider-events.jsonl").open("ab") as f:
+        f.write(b'{"incomplete":')
+    result = usage.report(batch, progress=True)
+    assert result["progress"] == {
+        "not_started": 1, "no_capture": 1, "zero_exit": 0,
+        "exit_75": 0, "other_exit": 0, "unknown_exit": 0, "extra_attempts": 1,
+    }
+    assert result["total"]["transport_retry"] == 1
+    row = result["requests"][0]
+    assert row["latest_status"] == "no_capture" and row["latest_calls"] == 2
+    assert row["latest_unreturned"] == 1
+    assert result["requests"][1]["latest_status"] == "not_started"
+    usage.display_progress(result)
+    out = capsys.readouterr().out
+    assert "sample" in out and "attempt 2" in out and "2 calls" in out
+    assert "transport 1" in out and "not started 1" in out
+    assert "running" not in out and "passed" not in out
+    assert "progress" not in usage.report(batch)
+
+
+@pytest.mark.parametrize("code,expected", [(0, "zero_exit"), (75, "exit_75"), (1, "other_exit"), (None, "unknown_exit")])
+def test_progress_only_counts_latest_exit(batch, code, expected, capsys):
+    write_attempt(batch, [event("old")], closed=False)
+    root = write_attempt(batch, None, attempt=2)
+    path = root / "capture.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), "exit_code": code}))
+    data = usage.report(batch, progress=True)
+    assert data["total"]["unreturned"] == 1
+    assert data["progress"][expected] == data["progress"]["extra_attempts"] == 1
+    assert data["progress"]["no_capture"] == 0
+    assert data["requests"][0]["latest_unreturned"] == 0
+    assert data["requests"][0]["latest_calls"] == 0
+    usage.display_progress(data)
+    assert "sample repeat 1 attempt 2" in capsys.readouterr().out
+
+
+def test_progress_cli_never_prints_raw_results(batch):
+    open_dir = write_attempt(batch, [event("private-token", recorded_at_utc="private-time")], closed=False)
+    (open_dir / "result.json").write_text("private-contents")
+    cmd = [sys.executable, "-ISB", str(Path(usage.__file__).resolve()), str(batch), "--progress"]
+    before = sorted(batch.rglob("*"))
+    for options in ([], ["--json"]):
+        run = subprocess.run(cmd + options, cwd=batch, capture_output=True, text=True, check=True)
+        assert "private" not in run.stdout and not run.stderr
+        if options:
+            assert json.loads(run.stdout) == usage.report(batch, progress=True)
+        else:
+            assert "without capture" in run.stdout
+    assert before == sorted(batch.rglob("*"))
