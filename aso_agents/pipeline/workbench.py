@@ -263,6 +263,7 @@ async def _compose_workbench_response_batch(payload: Dict[str, Any], *, archive=
                                     normalize_panel_ranking_rationales,
                                     normalize_structured_assessment_markdown)
     from ..evaluation_response_audit import (
+        question_audit_schema, question_audit_errors, question_findings,
         response_audit_schema, response_audit_contract_errors, response_audit_repair_findings,
         response_audit_receipt, apply_bound_narrative_patch, narrative_repair_schema, response_audit_context,
         orientation_audit_packets, panel_comparison_audit_packet, panel_comparison_finding_errors,
@@ -270,12 +271,20 @@ async def _compose_workbench_response_batch(payload: Dict[str, Any], *, archive=
         correct_native_chemical_position_claims,
         splice_metric_audit_packet, splice_metric_finding_errors, filter_splice_metric_findings,
     )
-    from ..workbench_response_agent import (evaluation_evidence_audit_agent,
+    from ..workbench_response_agent import (question_role, evaluation_evidence_audit_agent,
                                            orientation_evidence_audit_agent,
                                            chemical_position_audit_agent,
                                            panel_comparison_audit_agent,
                                            splice_metric_audit_agent,
                                            evaluation_evidence_repair_agent)
+    # A short explanation of a saved field can make factual claims in both
+    # the summary and the body. Apply the existing source-bound repair loop.
+    guided_question = (payload.get('task_type') == 'answer_question'
+                       and bool(payload.get('installed_report_definitions')))
+    composer = question_role(workbench_response_agent) if guided_question else workbench_response_agent
+    reviewer = (question_role(evaluation_evidence_audit_agent, reviewing=True)
+                if guided_question else evaluation_evidence_audit_agent)
+    review_errors = question_audit_errors if guided_question else response_audit_contract_errors
     delivery_schema = evaluation_delivery_schema(payload)
     prompt = render_response_context({**payload, "output_schema": delivery_schema} if delivery_schema else payload)
     errors = []
@@ -307,7 +316,7 @@ async def _compose_workbench_response_batch(payload: Dict[str, Any], *, archive=
         attempt += 1
         scoped = preceding_response is not None and bool(bounded_repair_findings)
         fallback_draft = None
-        agent = workbench_response_agent
+        agent = composer
         if delivery_schema and not scoped:
             agent = planning_agents._agent_with_strict_output_schema(
                 agent, schema_name="aso_observation_response", schema=delivery_schema)
@@ -327,13 +336,16 @@ async def _compose_workbench_response_batch(payload: Dict[str, Any], *, archive=
                 fallback_text = ('Assessment withheld for this narrative field because its interpretation '
                                  'could not be reconciled with the recorded evidence. Consult the structured '
                                  'per-molecule results and their declared measurement scope.')
+                if guided_question:
+                    fallback_text = ("Explanation withheld because the stated conclusion could not be "
+                                     "verified against the supplied evidence.")
                 fallback_draft = apply_bound_narrative_patch(
                     preceding_response,
                     {'corrections': {path: fallback_text for path in exhausted}},
                     fallback_findings, payload)
                 # Markdown is a view of the structured assessments. Rebuild
                 # it so a superseded claim cannot survive in that view.
-                if isinstance(fallback_draft.get('markdown'), str):
+                if not guided_question and isinstance(fallback_draft.get('markdown'), str):
                     fallback_draft['markdown'] = ''
                     fallback_draft = normalize_structured_assessment_markdown(fallback_draft)
                 conservative_fields.update(exhausted)
@@ -387,10 +399,6 @@ async def _compose_workbench_response_batch(payload: Dict[str, Any], *, archive=
         if errors and scoped:
             response = deepcopy(preceding_response)
             next_repair_findings = bounded_repair_findings
-        # A short explanation of a saved field can make factual claims in both
-        # the summary and the body. Apply the existing source-bound repair loop.
-        guided_question = (payload.get('task_type') == 'answer_question'
-                           and bool(payload.get('installed_report_definitions')))
         if not errors and (guided_question or payload.get('task_type') in {
             'evaluate_existing_aso_set', 'compare_aso_sets', 'build_composite_report',
         }):
@@ -408,10 +416,12 @@ async def _compose_workbench_response_batch(payload: Dict[str, Any], *, archive=
                         raise RuntimeError('Native chemical correction broke response contract: '
                                            + '; '.join(errors))
             review_attempts += 1
-            audit_schema = response_audit_schema(response)
+            audit_schema = question_audit_schema(response) if guided_question else response_audit_schema(response)
             audit_agent = planning_agents._agent_with_strict_output_schema(
-                evaluation_evidence_audit_agent, schema_name='aso_evaluation_evidence_consistency', schema=audit_schema)
-            audit_prompt = render_response_context(response_audit_context(payload, response))
+                reviewer, schema_name='aso_evaluation_evidence_consistency', schema=audit_schema)
+            audit_input = ({"source": payload, "draft_response": response} if guided_question
+                           else response_audit_context(payload, response))
+            audit_prompt = render_response_context(audit_input)
             if archive:
                 archive.record(f'round-{attempt + 1}-audited-draft', response)
                 archive.record(f'round-{attempt + 1}-audit-request', {'prompt': audit_prompt})
@@ -421,13 +431,15 @@ async def _compose_workbench_response_batch(payload: Dict[str, Any], *, archive=
                     agent=audit_agent, prompt=audit_prompt, schema=audit_schema,
                     error_prefix='evaluation_evidence_consistency_review',
                     contract_validator=lambda result: model_calls._json_schema_validation_errors(result, audit_schema)
-                        or response_audit_contract_errors(result, response, payload),
+                        or review_errors(result, response, payload),
                     attempt_observer=(lambda number, data: archive.record(f'round-{attempt + 1}-audit-call-{number}', data)) if archive else None,
                 )
             if archive:
                 archive.record(f'round-{attempt + 1}-audit', audit)
             if audit.get('error'):
                 raise RuntimeError('evaluation_evidence_consistency_review_failed: ' + str(audit))
+            if guided_question:
+                audit = {**audit, "findings": question_findings(audit, response)}
             findings = response_audit_repair_findings(audit, response, payload)
             if findings:
                 next_repair_findings = findings
@@ -556,6 +568,8 @@ async def _compose_workbench_response_batch(payload: Dict[str, Any], *, archive=
             if not errors:
                 response['native_consistency_review'] = response_audit_receipt(
                     response, payload, attempts=review_attempts, model=str(evaluation_evidence_audit_agent.model))
+                if guided_question:
+                    response['native_consistency_review']['conditions'] = audit['conditions']
                 response['native_consistency_review']['orientation_audit_packets'] = len(
                     orientation_packets if payload.get('task_type') == 'evaluate_existing_aso_set' else [])
                 response['native_consistency_review']['chemical_position_audit_packets'] = len(chemical_packets)
