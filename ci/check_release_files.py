@@ -6,12 +6,19 @@ import tarfile
 import tomllib
 import zipfile
 
-version = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text())["project"]["version"]
+root = Path(__file__).resolve().parents[1]
+workflow = {"run_goal_intake.py", "aso_agents/pipeline_tools.py", "aso_agents/workflow_sources.py"}
+for directory in ("pipeline", "intake"):
+    modules = {path.relative_to(root).as_posix() for path in (root / "aso_agents" / directory).rglob("*.py")}
+    assert f"aso_agents/{directory}/__init__.py" in modules
+    workflow.update(modules)
+
+version = tomllib.loads((root / "pyproject.toml").read_text())["project"]["version"]
 wheels = list(Path(sys.argv[1]).glob("*.whl"))
 assert len(wheels) == 1, wheels
 assert wheels[0].name == f"modal_aso-{version}-py3-none-any.whl", wheels[0].name
 with zipfile.ZipFile(wheels[0]) as archive:
-    names = archive.namelist()
+    names = set(archive.namelist())
     metadata = BytesParser().parsebytes(archive.read(f"modal_aso-{version}.dist-info/METADATA"))
     assert metadata["Name"] == "modal-aso" and metadata["Version"] == version
     required = ["aso_agents/gui/app.py", "aso_agents/gui/artifacts.py", "aso_agents/gui/server.py", "aso_agents/gui/worker.py",
@@ -32,6 +39,7 @@ with zipfile.ZipFile(wheels[0]) as archive:
                 "aso_agents/resources/requirements/oligoai.txt",
                 "aso_agents/resources/requirements/tools-linux-64.txt",
                 "aso_agents/resources/requirements/tools-osx-arm64.txt"]
+    assert workflow <= names, workflow - names
     assert all(name in names for name in required), set(required)-set(names)
     forbidden = ("/benchmark/", "/evals/", "__pycache__", "AGENTS.md", ".pyc", "figures/")
     assert not any(any(value in name for value in forbidden) for name in names)
@@ -46,6 +54,7 @@ if sdists:
         required_source = ["uv.lock", "CITATION.cff", "CHANGELOG.md", "CONTRIBUTING.md", "ci/check_version.py", "tests/fixtures/mapt_group_regression.json",
                            "docs/installation.md", "docs/assets/mechanisms.png", "docs/assets/mechanisms-mobile.png",
                            "aso_agents/gui/app.py", "aso_agents/resources/gui/test_run/report.html.gz"]
+        required_source.extend(["docs/workflow-architecture.md", "ci/code_health.py", *sorted(workflow)])
         names = set(archive.getnames())
         assert all(prefix + name in names for name in required_source), required_source
         metadata = BytesParser().parsebytes(archive.extractfile(f"modal_aso-{version}/PKG-INFO").read())
