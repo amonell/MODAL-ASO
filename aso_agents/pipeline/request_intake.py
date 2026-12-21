@@ -43,6 +43,51 @@ from aso_agents.async_utils import run_async_from_sync
 from aso_agents.structured_outputs import _synthesized_design_goal_schema
 
 
+def _review_intake_envelope(*, request_text, run_dir, structured_goal, request_envelope,
+                            qa_history, state, state_path, final_payload):
+    """Return a ready envelope or a tool failure. Clarifications update the payload in place."""
+    repaired_request = goal_repair._repair_request_envelope_if_needed(
+        request_text=request_text,
+        run_dir=str(run_dir or ""),
+        structured_goal=structured_goal,
+        request_envelope=request_envelope,
+        qa_history=qa_history,
+        semantic_audit=True,
+        required_goal_fields=_synthesized_design_goal_schema()["required"],
+    )
+    if repaired_request.get("status") == "model_failure":
+        return None, checkpoint_store._tool_failure(
+            state=state,
+            state_path=state_path,
+            tool_name="tool_parse_goal_request",
+            stage_name="intake",
+            phase="tool_parse_goal_failed",
+            error_kind="goal_contract_audit_failed",
+            error_message=str(
+                repaired_request.get("reason")
+                or "goal_contract_audit_failed"
+            ).strip(),
+            details={
+                "candidate_request_envelope": deepcopy(
+                    request_envelope
+                ),
+                **{
+                    key: deepcopy(value)
+                    for key, value in repaired_request.items()
+                    if key not in {"status", "reason"}
+                },
+            },
+        )
+    if repaired_request.get("status") != "ready":
+        final_payload["status"] = "need_clarification"
+        final_payload["questions"] = _normalize_questions_input(repaired_request.get("questions"))
+        if str(repaired_request.get("reason") or "").strip():
+            final_payload["reason"] = str(repaired_request.get("reason") or "").strip()
+        return None, None
+    updated = repaired_request.get("request_envelope")
+    return (updated if isinstance(updated, dict) else request_envelope), None
+
+
 @function_tool
 def tool_parse_goal_request(
     state_path: str,
@@ -408,49 +453,15 @@ def tool_parse_goal_request(
         design_task_count = 0
         task_contract_goal: Dict[str, Any] = {}
         if request_envelope:
-            repaired_request = goal_repair._repair_request_envelope_if_needed(
-                request_text=request_text,
-                run_dir=str(run_dir or ""),
-                structured_goal=structured_goal,
-                request_envelope=request_envelope,
-                qa_history=qa_history,
-                semantic_audit=True,
-                required_goal_fields=_synthesized_design_goal_schema()["required"],
+            reviewed, failure = _review_intake_envelope(
+                request_text=request_text, run_dir=run_dir, structured_goal=structured_goal,
+                request_envelope=request_envelope, qa_history=qa_history, state=state,
+                state_path=state_path, final_payload=final_payload,
             )
-            if repaired_request.get("status") == "model_failure":
-                return checkpoint_store._tool_failure(
-                    state=state,
-                    state_path=state_path,
-                    tool_name="tool_parse_goal_request",
-                    stage_name="intake",
-                    phase="tool_parse_goal_failed",
-                    error_kind="goal_contract_audit_failed",
-                    error_message=str(
-                        repaired_request.get("reason")
-                        or "goal_contract_audit_failed"
-                    ).strip(),
-                    details={
-                        "candidate_request_envelope": deepcopy(
-                            request_envelope
-                        ),
-                        **{
-                            key: deepcopy(value)
-                            for key, value in repaired_request.items()
-                            if key not in {"status", "reason"}
-                        },
-                    },
-                )
-            if repaired_request.get("status") != "ready":
-                final_payload["status"] = "need_clarification"
-                final_payload["questions"] = _normalize_questions_input(repaired_request.get("questions"))
-                if str(repaired_request.get("reason") or "").strip():
-                    final_payload["reason"] = str(repaired_request.get("reason") or "").strip()
-            else:
-                request_envelope = (
-                    repaired_request.get("request_envelope")
-                    if isinstance(repaired_request.get("request_envelope"), dict)
-                    else request_envelope
-                )
+            if failure is not None:
+                return failure
+            if reviewed is not None:
+                request_envelope = reviewed
                 canonical_request_envelope = deepcopy(request_envelope)
                 final_payload["request_envelope"] = deepcopy(request_envelope)
         if str(final_payload.get("status") or "ready").strip().lower() != "ready":
@@ -663,49 +674,15 @@ def tool_parse_goal_request(
                     structured_goal=structured_goal,
                     raw_envelope=request_envelope,
                 )
-                repaired_request = goal_repair._repair_request_envelope_if_needed(
-                    request_text=request_text,
-                    run_dir=str(run_dir or ""),
-                    structured_goal=structured_goal,
-                    request_envelope=request_envelope,
-                    qa_history=qa_history,
-                    semantic_audit=True,
-                    required_goal_fields=_synthesized_design_goal_schema()["required"],
+                reviewed, failure = _review_intake_envelope(
+                    request_text=request_text, run_dir=run_dir, structured_goal=structured_goal,
+                    request_envelope=request_envelope, qa_history=qa_history, state=state,
+                    state_path=state_path, final_payload=final_payload,
                 )
-                if repaired_request.get("status") == "model_failure":
-                    return checkpoint_store._tool_failure(
-                        state=state,
-                        state_path=state_path,
-                        tool_name="tool_parse_goal_request",
-                        stage_name="intake",
-                        phase="tool_parse_goal_failed",
-                        error_kind="goal_contract_audit_failed",
-                        error_message=str(
-                            repaired_request.get("reason")
-                            or "goal_contract_audit_failed"
-                        ).strip(),
-                        details={
-                            "candidate_request_envelope": deepcopy(
-                                request_envelope
-                            ),
-                            **{
-                                key: deepcopy(value)
-                                for key, value in repaired_request.items()
-                                if key not in {"status", "reason"}
-                            },
-                        },
-                    )
-                if repaired_request.get("status") != "ready":
-                    final_payload["status"] = "need_clarification"
-                    final_payload["questions"] = _normalize_questions_input(repaired_request.get("questions"))
-                    if str(repaired_request.get("reason") or "").strip():
-                        final_payload["reason"] = str(repaired_request.get("reason") or "").strip()
-                else:
-                    request_envelope = (
-                        repaired_request.get("request_envelope")
-                        if isinstance(repaired_request.get("request_envelope"), dict)
-                        else request_envelope
-                    )
+                if failure is not None:
+                    return failure
+                if reviewed is not None:
+                    request_envelope = reviewed
                     if not canonical_request_envelope:
                         canonical_request_envelope = deepcopy(request_envelope)
                 final_payload["request_envelope"] = deepcopy(request_envelope)
