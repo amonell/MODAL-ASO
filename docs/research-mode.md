@@ -205,8 +205,11 @@ Return a dictionary or JSON object with an explicit top-level `error`,
 `ok: false`, `success: false`, failure `status`, nonzero `exit_code` or
 `returncode` when the tool fails. A numeric HTTP `status` or `status_code`
 must indicate success. For HTTP and process results, supply the response data,
-a nonempty body, standard output or an explicit count. A status code and
-headers alone cannot confirm that data reached the agent. A tool that takes
+a nonempty body, standard output or an explicit nonnegative integer count.
+A pending job, HTTP 202 response, process ID, warning or numeric byte length
+alone cannot confirm that the data reached the agent. Use `bytes` for actual
+content and `content_length` for its size. Return a pending status until the
+tool has collected its result. A tool that takes
 code can report a timeout through its top-level status. The same timeout
 recovery applies as when it raises a process timeout.
 A process wrapper can append a final line such as

@@ -29,7 +29,7 @@ def _reported_result(value):
         if marker[1] != "0":
             return None
         text = text[:marker.start()].strip()
-    if text in {"null", "[]"}:
+    if text == "null" or re.fullmatch(r"\[\s*\]", text):
         return None
     if text.startswith("{") and text.endswith("}"):
         try:
@@ -41,7 +41,10 @@ def _reported_result(value):
 
 _TIMEOUTS = {"timeout", "timed_out", "timed out", "analysis_timeout"}
 _DIAGNOSTICS = {"exit_code", "returncode", "status", "status_code", "headers", "url", "error",
-                "stderr", "ok", "success", "elapsed", "duration", "reason", "message"}
+                "stderr", "ok", "success", "elapsed", "duration", "reason", "message", "details", "pid",
+                "job_id", "request_id", "content_length"}
+_NO_RESULT = _TIMEOUTS | {"failed", "failure", "error", "interrupted", "cancelled", "canceled", "pending",
+                          "running", "queued", "in_progress", "in progress", "skipped", "unavailable"}
 
 
 def _status(value):
@@ -61,31 +64,34 @@ def tool_returned(value):
         return _has_payload(value)
     if not value or value.get("error") or value.get("ok") is False or value.get("success") is False:
         return False
-    wrapped = False
     for key in ("returncode", "exit_code"):
-        if key in value:
-            if str(value[key]).strip() != "0":
-                return False
-            wrapped = True
-    status = _status(value)
-    if status in _TIMEOUTS or status in {"failed", "failure", "error", "interrupted", "cancelled", "canceled"}:
+        if key in value and str(value[key]).strip() != "0":
+            return False
+    if _status(value) in _NO_RESULT:
         return False
     for key in ("status", "status_code"):
         if key not in value:
             continue
-        code = str(value[key]).strip().split(" ", 1)[0]
+        parts = str(value[key]).split(maxsplit=1)
+        code = parts[0] if parts else ""
         if key == "status" and isinstance(value[key], str) and not code.isdigit():
             continue
-        if not re.fullmatch(r"2[0-9]{2}", code) or code in {"204", "205"}:
+        if not re.fullmatch(r"2[0-9]{2}", code) or code in {"202", "204", "205"}:
             return False
-        wrapped = True
-    if wrapped or "ok" in value or "success" in value or status in {"ok", "completed", "success"}:
-        # A successful exit status without output may represent an empty search
-        # or a command which wrote elsewhere. Ask the tool for an explicit count.
-        fields = value.keys() - _DIAGNOSTICS
-        specific = fields & {"stdout", "body", "bytes", "data", "result", "count"}
-        return any(_has_payload(value[k]) for k in (specific or fields))
-    return True
+    # A successful exit, a job ID or a byte count cannot establish that
+    # the tool returned any of its results. A measured zero still counts.
+    fields = value.keys() - _DIAGNOSTICS
+    primary = fields & {"stdout", "body", "bytes", "data", "result", "count"}
+    for name in primary or fields:
+        item = value[name]
+        if name == "count":
+            if (type(item) is int and item >= 0) or (isinstance(item, str) and item.strip().isdecimal()):
+                return True
+        elif name == "bytes" and not isinstance(item, (str, bytes)):
+            continue
+        elif _has_payload(item):
+            return True
+    return False
 
 
 def _literal(node):

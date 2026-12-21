@@ -472,6 +472,10 @@ def test_single_resubmission_after_parallel_call_is_delivered(inputs, monkeypatc
 @pytest.mark.parametrize("provider", ["openrouter", "anthropic"])
 @pytest.mark.parametrize("failure", [
     '{"status": 200, "bytes": ""}',
+    {"status": "pending", "job_id": "example"},
+    '{"status": "202 Accepted", "body": "Pending"}',
+    {"stderr": "diagnostic message"}, {"returncode": 0, "pid": 12},
+    {"headers": {"Content-Length": "0"}},
     {"status": "404 Not Found", "body": "unknown"},
     {"returncode": 0, "stdout": "  "},
     "partial results\n[exit 1]",
