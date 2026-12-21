@@ -1021,7 +1021,7 @@ def _model_call(kind, payload, schema):
         # the same labels hundreds of times. Share them only when at least
         # 10% smaller, with the expansion instructions inside the document.
         prompt = render_response_context(
-            model_input, context_first=(kind == 'evidence'),
+            model_input, context_first=(kind == 'evidence'), share_source_paths=(kind == 'select'),
             share_records=kind in {'evidence', 'evidence_audit'}, record_min_bytes=24_000,
         )
     else:

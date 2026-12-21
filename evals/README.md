@@ -8,6 +8,24 @@ Group related changes into one release candidate. Start with the offline tests f
 
 Run `python -m pytest -q tests/test_runtime_sources.py` to check the packaged Python files for missing global names, duplicate functions and unreachable statements. This quick check also covers code paths that only run when a user resumes a request or exports a table.
 
+For an offline batch that covers provider recovery, request preparation, review inputs and reporting, run the following checks together. They use simulated provider traffic and local fixtures. Leave opt-in integration tests disabled.
+
+```bash
+python -m pytest -q \
+  tests/test_runtime_sources.py tests/test_capacity_accounting.py tests/test_evaluation_cost.py \
+  tests/test_provider_interruption_parity.py tests/test_provider_stream_progress.py \
+  tests/test_provider_simultaneous_overload.py tests/test_eval_usage.py \
+  tests/test_unavailable_input_clarification.py tests/test_intake_attachment_evidence.py \
+  tests/test_question_conditions.py tests/test_concise_answer_delivery.py \
+  tests/test_research_tools.py tests/test_review_source_paths.py \
+  tests/test_shortlist_field_tables.py tests/test_shortlist_wire_context.py \
+  tests/test_source_page_compression.py tests/test_response_context.py
+```
+
+Large final comparisons can abbreviate repeated source paths when the complete message shrinks by at least 10% in UTF-8. The model receives a key with at most eight prefixes and instructions to expand each source path before citing it. The saved record retains the full paths. The offline tests expand the message and check the source paths, values, missing entries, order and schema. Fewer bytes alone cannot establish lower token charges or better answers.
+
+To check the grader against an existing batch, use `python evals/run.py grade /path/to/saved-batch --json`. This reads saved replies without calling a provider or changing gold. It tests how current code grades those replies. It cannot tell you what the updated agent would generate.
+
 If a fix depends on live model behavior, select just the affected cases. After the provider setup below, a change to missing input handling could use one complete request and one with missing data.
 
 ```bash
