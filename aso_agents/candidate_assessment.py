@@ -367,7 +367,7 @@ def write_assessment_artifacts(pool, selected, goal, directory, *, review=None):
         "rows":pool}
     write_json(pool_path, payload)
     from .provisional_order import provisional_order
-    from .shortlist_report_sources import report_recommendations
+    from .shortlist_report_sources import pool_comparison, report_recommendations
     recommendations = report_recommendations(pool, shortlisted, review)
     order_notes = provisional_order(pool, shortlisted, review.get("status"))
     records = []
@@ -431,6 +431,8 @@ def write_assessment_artifacts(pool, selected, goal, directory, *, review=None):
         "count":len(records),"requested_count":goal.get("candidate_limit"),"minimum_count_shortfall":shortfall,"records":records}
     if limit:
         shortlist["product_reference_limit"] = limit
+    if comparison := pool_comparison(pool, shortlisted, review, recommendations):
+        shortlist["pool_comparison"] = comparison
     write_json(shortlist_path, shortlist)
     _write_shortlist_csv(csv_path, records, shortlisted, review_status=review.get("status"), reference_limit=limit)
     from .report_assessment import render_shortlist_markdown

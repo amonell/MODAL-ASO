@@ -229,6 +229,108 @@ def _attach(item, row, group, comparisons):
             "evidence": [*item["evidence"], *additional]}
 
 
+def _pool_score(row):
+    """Verify a saved pair against its two source observations and the search scope."""
+    if len(list(_paired_changes(row, "/contexts/0/"))) != 1:
+        return None
+    comparison = _comparable(row, "/contexts/0/")
+    if not comparison:
+        return None
+    (scope, effect, score, _), _paths = comparison
+    # Retain one small search record, even when the pool contains large inventories.
+    from .shortlist_evidence import _leaves
+    prefix = "/contexts/0/candidate_assessment/off_target"
+    search = row["candidate_assessment"]["off_target"]
+    if not _screen(row, {"facts": dict(_leaves(search, prefix))}, "/contexts/0/"):
+        return None
+    return scope, effect, float(_number(score))
+
+
+def _pool_context(pool, selected, review, recommendations):
+    ids = [molecule_id(row) for row in selected]
+    ranked = review.get("ranked_ids")
+    chosen = set(ids)
+    if (review.get("status") != "completed" or len(ids) < 2 or review.get("selected_ids") != ids
+            or len(chosen) != len(ids) or not isinstance(ranked, list) or len(ranked) <= len(ids)
+            or type(review.get("eligible_molecule_count")) is not int
+            or review["eligible_molecule_count"] != len(ranked)
+            or not all(recommendations.get(k, {}).get("report_comparison") for k in ids)):
+        return None
+    # Different measurements or several eligible placements of the same
+    # molecule make a single pool-wide comparison ambiguous. Do not sample.
+    scores = {}
+    protocol = None
+    members = dict(zip(ids, selected, strict=True))
+    for row in pool:
+        flag = (row.get("candidate_assessment") or {}).get("selection_eligible")
+        if type(flag) is not bool:
+            return None
+        if not flag:
+            continue
+        owner = molecule_id(row)
+        if owner in scores or molecule_key(row)[0] == "unverified":
+            return None
+        if owner in members:
+            member = members[owner]
+            if (candidate_context_key(row) != candidate_context_key(member)
+                    or any(digest(row.get(k)) != digest(member.get(k)) for k in
+                           ("source_annotations", "exon_objective_evidence", "candidate_assessment"))):
+                return None
+        comparable = _pool_score(row)
+        if not comparable:
+            return None
+        scope, effect, score = comparable
+        if protocol is not None and scope != protocol:
+            return None
+        protocol = scope
+        scores[owner] = score
+    if len(ranked) != len(scores) or set(ranked) != scores.keys() or not chosen <= scores.keys():
+        return None
+    panel = [scores[k] for k in ids]
+    others = [scores[k] for k in scores.keys() - chosen]
+    low, high = min(panel), max(panel)
+    return {"effect": effect, "low": low, "high": high, "unselected": len(others),
+            "above_low": sum(s > low for s in others), "above_high": sum(s > high for s in others),
+            "protocol_sha256": protocol}
+
+
+def pool_comparison(pool, selected, review, recommendations):
+    """Keep incomplete optional evidence from blocking an accepted list."""
+    try:
+        return _pool_context(pool, selected, review, recommendations)
+    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError):
+        return None
+
+
+def pool_comparison_text(shortlist):
+    """A single prediction cannot establish a ranking on other criteria."""
+    data = shortlist.get("pool_comparison")
+    review = shortlist.get("review") or {}
+    records = shortlist.get("records") or []
+    if not isinstance(data, dict) or review.get("status") != "completed" or len(records) < 2:
+        return ""
+    ids = [(r.get("recommendation_review") or {}).get("candidate_id") for r in records]
+    ranked = review.get("ranked_ids")
+    count, above, top = (data.get(k) for k in ("unselected", "above_low", "above_high"))
+    low, high = data.get("low"), data.get("high")
+    effect = data.get("effect")
+    if (not all(type(n) is int for n in (count, above, top)) or not 0 <= top <= above <= count or count < 1
+            or not all(type(n) is float and math.isfinite(n) for n in (low, high)) or low > high
+            or (low == high and above != top) or effect not in ("inclusion", "skipping")
+            or not isinstance(ranked, list) or len(ranked) != len(ids) + count
+            or not all(isinstance(k, str) and k for k in [*ids, *ranked])
+            or len(set(ranked)) != len(ranked) or len(set(ids)) != len(ids) or not set(ids) <= set(ranked)
+            or review.get("eligible_molecule_count") != len(ranked) or ids != review.get("selected_ids")):
+        return ""
+    span = (f"ranged from {_number(low)} to {_number(high)}" if low != high
+            else f"were all {_number(low)}")
+    label = "ASOs" if count != 1 else "ASO"
+    return (f"Paired scores for {effect} in the selected panel {span}. "
+            f"At the precision shown, {above:,} of {count:,} unselected eligible {label} scored above "
+            f"the lowest selected score and {top:,} scored above the highest. "
+            "This compares one prediction across the eligible pool. It cannot establish activity in cells.")
+
+
 def report_recommendations(pool, selected, review):
     """Leave the accepted review untouched. Materialize facts for selected molecules only."""
     reviewed = review.get("recommendations") or {}

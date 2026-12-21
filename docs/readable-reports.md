@@ -102,6 +102,20 @@ The view works without external fonts or services. JavaScript adds table-column 
 
 ## Selection and interaction
 
+The report shows how the panel's paired scores compare with the rest of
+the eligible pool when the comparison is unambiguous. It counts distinct
+unselected ASOs above the lowest and highest selected scores at the displayed
+precision. Ties do not count. Both counts can be zero. A higher prediction
+alone cannot establish a better choice or activity in cells. The original
+ranks, submitted reasons and review coverage remain unchanged.
+
+To check the counts, use the rows marked eligible in
+`candidate_assessments.json` and the selected identities in
+`recommended_shortlist.json`. The report requires one eligible placement
+per molecule, one matching objective, the same simulation and search settings,
+and a complete recorded pair for every member. It omits the comparison if
+any member lacks those records or if the saved membership differs.
+
 Recommendation filters describe the saved recommendation panel. **In my basket**
 shows the reader's chosen molecules, including choices outside that panel.
 Recommendation buttons show whether each ASO is in the basket and allow removal.

@@ -37,7 +37,7 @@ def recommendations_html(data):
         if saved is None:
             saved = {'count': len(panel), 'coverage': review_coverage_summary(review, len(panel))}
         if saved.get('count') == len(panel):
-            for field in ('coverage', 'gaps'):
+            for field in ('coverage', 'comparison', 'gaps'):
                 if saved.get(field):
                     parts.append('<p>' + esc(saved[field]) + '</p>')
         if coverage:
