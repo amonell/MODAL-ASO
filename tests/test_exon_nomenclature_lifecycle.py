@@ -336,3 +336,26 @@ def test_final_artifact_publication_preserves_native_nomenclature(monkeypatch, t
     saved = pipeline._goal_payload_context(str(tmp_path))['structured_goal']
     assert saved['isoform_transcripts']['requested RNA']['metadata']['curated_exon_nomenclature']['status'] == 'verified'
     assert saved['generated_aso_set_json'].endswith('generated.json')
+
+
+@pytest.mark.parametrize('negative', [False, True])
+def test_explicit_position_keeps_independently_verified_name_only_on_matching_reference(monkeypatch, negative):
+    root, entry = fixture(negative=negative)
+    mock_sources(monkeypatch, root)
+    goal = goal_for(entry)
+    identity.prepare_goal_exon_nomenclature(goal)
+    program = goal['design_programs'][0]
+    program['exon_index'] = 3
+    before = deepcopy(goal)
+    feature, = identity.resolved_exon_requests(goal)
+    assert feature['status'] == 'explicit_transcript_ordinal'
+    assert feature['biological_label_verified'] and feature['evidence_refs']
+    assert feature['resolved_transcript_ordinal'] == 3 and feature['requested_exon_label'] == 2
+    assert goal == before
+    program['exon_index'] = 2
+    other, = identity.resolved_exon_requests(goal)
+    assert other['resolved_transcript_ordinal'] == 2 and not other['biological_label_verified']
+    program['exon_index'] = 3
+    entry['exons_tx'][2]['start'] += 1
+    stale, = identity.resolved_exon_requests(goal)
+    assert stale['resolved_transcript_ordinal'] == 3 and not stale['biological_label_verified']

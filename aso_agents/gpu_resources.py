@@ -4,8 +4,10 @@ from functools import wraps
 import fcntl
 import inspect
 import os
+import time
 
 from .paths import shared_gpu_lock
+from .review_limits import local_seconds
 
 _cuda_context_failed = False
 
@@ -28,11 +30,21 @@ def splice_resource_limited(func):
             bound = inspect.signature(func).bind(*args, **kwargs)
             return run_in_fresh_process(bound.arguments, "Earlier CUDA execution failure in this controller process.")
         try:
-            with acquire_resource("gpu"):
+            with acquire_resource("gpu", check_wait=local_seconds):
                 path = shared_gpu_lock()
                 path.parent.mkdir(parents=True, exist_ok=True)
                 with path.open("a+") as handle:
-                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                    while True:
+                        left = local_seconds()
+                        if left is None:
+                            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                            break
+                        try:
+                            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            break
+                        except BlockingIOError:
+                            time.sleep(min(0.1, left))
+                    local_seconds()
                     return func(*args, **kwargs)
         except RuntimeError as exc:
             if isolated or not _cuda_execution_error(exc):

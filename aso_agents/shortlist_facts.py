@@ -118,32 +118,36 @@ def audit_row_context(entry):
     }}
 
 
-def weighted_score_context(entries):
-    """Keep the two legacy 'risk' fields separate on each saved row."""
+def saved_weighted_score(facts, root, field, assessed=None):
+    """Return the value and its source path only when the recorded aliases agree."""
     from .splice_recommendations import finite_number
 
-    def score(facts, root, field, assessed=None):
-        paths = [root + prefix + key for prefix in ('source_annotations/', '')
-                 for key in (field, field.lower())]
-        if assessed:
-            paths.append(root + 'candidate_assessment/off_target/' + assessed)
-        numbers = set()
-        for path in paths:
-            value = facts.get(path)
-            if value is None:
-                continue
-            number = finite_number(value)
-            if number is None or number < 0:
-                return 'unresolved'
-            numbers.add(value if type(value) is int else number)
-        return 'unresolved' if len(numbers) > 1 else next(iter(numbers), None)
+    paths = [root + prefix + key for prefix in ("source_annotations/", "")
+             for key in (field, field.lower())]
+    if assessed:
+        paths.append(root + "candidate_assessment/off_target/" + assessed)
+    numbers = {}
+    for path in paths:
+        value = facts.get(path)
+        if value is None:
+            continue
+        number = finite_number(value)
+        if number is None or number < 0:
+            return "unresolved", None
+        numbers.setdefault(value if type(value) is int else number, path)
+    if len(numbers) > 1:
+        return "unresolved", None
+    return next(iter(numbers.items()), (None, None))
 
+
+def weighted_score_context(entries):
+    """Keep the two legacy 'risk' fields separate on each saved row."""
     guide = {}
     for entry in entries:
         for index in range(len(entry.get('row_indices', []))):
             root = f'/contexts/{index}/'
-            matches = score(entry['facts'], root, 'Off_target_weighted_risk_score')
-            expression = score(entry['facts'], root, 'Off_target_expression_weighted_risk', 'expression_weighted_risk')
+            matches, _ = saved_weighted_score(entry['facts'], root, 'Off_target_weighted_risk_score')
+            expression, _ = saved_weighted_score(entry['facts'], root, 'Off_target_expression_weighted_risk', 'expression_weighted_risk')
             if matches is not None or expression is not None:
                 guide.setdefault(entry['id'], []).append({
                     'context': index, 'weighted_match_score': matches, 'expression_weighted_score': expression})
@@ -272,7 +276,7 @@ def _genomic_counts(entry, screen, prefix):
         quantities[1:], ('one mismatch', 'two mismatches', 'three mismatches')))
     series = bins[0] if len(bins) == 1 else ', '.join(bins[:-1]) + ' and ' + bins[-1]
     phrase = (f'excluding the intended site, Bowtie found {series} '
-              f'(both strands of {assembly}, no gaps or exon junctions)')
+              f'(ungapped search of both strands of {assembly}, exon junctions were not searched)')
     return phrase, [prefix+f'counts_by_mismatch/{i}' for i in range(budget+1)] + list(required)
 
 

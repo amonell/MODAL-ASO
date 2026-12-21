@@ -255,7 +255,9 @@ class Runner:
         config: Optional[ProviderConfig] = None,
     ) -> Dict[str, Any]:
         from aso_agents.llm_provider import create_response
+        from aso_agents.review_limits import before_model_request
 
+        before_model_request()
         return create_response(payload, config)
 
     @staticmethod
@@ -494,6 +496,21 @@ class Runner:
                 tool_outputs: List[Dict[str, Any]] = []
                 for tc, call_id in zip(tool_calls, call_ids):
                     name = tc.get("name")
+                    func = tool_funcs.get(name)
+                    if len(tool_calls) > 1 and getattr(func, "_requires_single_call", False):
+                        # A terminal submission must see the prior observations.
+                        # Reject only this call, with a reply for its own ID.
+                        Runner._emit_event(event_callback, {
+                            "type": "tool_call_rejected", "agent": agent.name, "tool": name,
+                            "call_id": call_id, "error": "requires_single_call",
+                        })
+                        tool_outputs.append({
+                            "call_id": call_id,
+                            "output": json.dumps({"error": "requires_single_call",
+                                                  "details": f"Call {name} alone after reading the other results. "
+                                                             "No submission was saved."}),
+                        })
+                        continue
                     try:
                         args = _tool_arguments(tc.get("arguments"))
                     except (TypeError, ValueError, RecursionError, OverflowError):
@@ -527,7 +544,6 @@ class Runner:
                             print(f"[TOOL CALL] agent={agent.name} tool={name} args={json.dumps(args, ensure_ascii=False)}")
                         except Exception:
                             print(f"[TOOL CALL] agent={agent.name} tool={name} args=<unserializable>")
-                    func = tool_funcs.get(name)
                     if not func:
                         tool_result = {"error": f"Unknown tool: {name}"}
                     else:

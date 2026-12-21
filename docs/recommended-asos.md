@@ -7,6 +7,68 @@ to inspect the saved evidence behind those statements.
 Adding the recommended panel keeps its order in the basket and downloads. PMO
 recommendations retain their physical chemistry even without supplier notation.
 
+### Reading the recorded checks
+
+Each reviewed recommendation can also show checks taken directly from the
+selected assessment row. These details appear in the shortlist and the browser
+even if the model did not mention them in its explanation.
+
+- A complete, single-reference genomic search shows the count in each measured
+  mismatch bin, the assembly, the excluded placement and whether the search
+  covered exon junctions. A zero describes only that search. Gene annotations
+  describe the exact matches. One locus can overlap several genes.
+- A paired exon score describes the two boundaries of one exon. Compare scores
+  for the same transcript, objective, method and window. The report gives the
+  two simulated changes in the inclusion proxy. It averages them for inclusion
+  and reverses the sign for skipping. A positive score favors the request.
+  Opposing signs remain visible. These predictions do not establish activity
+  in cells. A change at one splice site cannot replace a missing paired score.
+
+The original model review stays in `recommendation_review.json`. For each
+entry in `recommended_shortlist.json`, `recommendation_review.report_checks`
+holds the added text and `report_evidence_paths` lists its supporting fields.
+The corresponding evidence records identify the source rows in
+`candidate_assessments.json`. Ambiguous placements and incomplete measurements
+cannot supply a verified paired score. Rebuilding a report makes no new
+predictions and leaves the original order intact.
+
+For a panel with the same verified objective, window, prediction method and
+genome search, each entry shows its paired score alongside the panel range.
+It also compares the number of other genomic loci at each mismatch count
+where the entries differ. These are separate measures. A lower count in one
+group does not establish selectivity or safety. The numbers come from each
+entry's own cited records. The comparison is saved as `report_comparison`.
+When the source explicitly says that the repeat inventory was unavailable,
+the report cites that limitation separately from the genomic search.
+
+### How much of the library was reviewed?
+
+The eligible count includes every ASO the reviewer could search. The individual
+comparison count includes each ASO once across all review steps. If the
+reviewer checks alternatives to an initial proposal, some of those alternatives
+may join the group considered for ranking. For example, a group of 20 and
+a group of 8 with 3 ASOs in common account for 25 distinct ASOs.
+
+The reviewer examines the full available record for a subset that includes
+the selected ASOs. The record can still lack measurements. Check the shared
+gaps and the evidence for each selection before interpreting its ranking.
+
+### Checking a ranking
+
+Open **Values behind the rankings** in the report or the shortlist. For each
+numerical comparison the reviewer recorded against a source measurement, this
+section shows the group, the values and the direction of the ranking. ASO
+numbers identify members of the selected panel. Other row numbers refer to
+the zero-based `rows` array in `candidate_assessments.json`. A subset of the
+screen can appear in a comparison. A rank applies only to the entries named
+there. The first ASO on the list can have a lower score on one measure.
+
+The JSON shortlist retains each original value and its `source_pointer` in
+`evidence` or `comparison_evidence`. Follow those pointers to check the
+unrounded numbers. Tied values share a rank. Magnitude rankings use absolute
+values and display the original signs. The software checks comparisons of
+derived positions and panel order separately.
+
 To run candidate generation, screening and reporting without the model-based
 shortlist review, add `--skip-shortlist`:
 
@@ -44,8 +106,50 @@ including criterion leaders, threshold neighbors, distinct groups and candidates
 with missing measurements. Detailed review then reads complete evidence for the
 leading candidates and native constraint reserves. Additional candidates required
 by the panel contract receive full review before publication. Material contrary
-evidence can reopen selection. Unproductive exploration expands into the existing
-full-library reviewer, with progress and saved receipts.
+evidence can reopen selection. If the model cannot settle on a list, the
+software checks for a reference conflict before expanding to full-library
+review. It does this even after the initial screen found promising entries.
+The receipt separates the number compared from the number examined in detail.
+
+If reviewers agree that a problem is limited to wording or citations and
+the checks support the biological interpretation and tradeoffs, the writer
+can repair the explanation directly. A finding that disputes the choice
+or leaves it uncertain still goes back for selection review. The revised
+explanation must pass the full audit, including the original source pages.
+
+If the first draft cites a measurement that is missing for one candidate,
+the writer sees the full panel but revises only entries that relied on the
+missing value. Selection, order, panel text and the other entries stay
+fixed. The software checks the merged draft against the original evidence
+before sending it for independent review. Other errors, including an
+unknown source or a discrepancy in panel membership, require a fresh draft.
+
+## When automatic review pauses
+
+By default each automatic shortlist review can start up to 64 model requests
+in 20 minutes, measured from the first request. Before a batch or source
+audit, the controller checks the minimum number of calls, allowing for
+possible reuse of saved replies. Before opening a detailed source review,
+it also counts pages across the complete set of candidates in that review.
+When the count would exceed the remaining allowance, only matching replies
+that pass the current integrity, format and evidence checks reduce the count.
+The review pauses before it sends a page if even this minimum cannot fit.
+Subsequent reductions, repairs and audits depend on the answers. They can
+still cause a pause. The program checks each new request at dispatch.
+Calls already in progress may finish and save their work.
+The pause leaves the review pending. It never turns the draft into a recommendation.
+Inspect the size of the search, the latest saved step and the reason for the
+pause before resuming. A resume starts a new allowance and reuses matching
+saved replies. To skip the remaining review and retain a provisional panel,
+use `--skip-shortlist` when resuming before report generation.
+
+The [review and pipeline settings](llm-providers.md#common-settings) control these limits.
+The CLI and GUI also stop starting model requests after 160 calls or 45
+active minutes across the full pipeline, including automatic reviews.
+An explicit request for all eligible entries or a call to
+`recommend_panel(..., review_strategy="exhaustive")` opts out of this automatic
+shortlist guard. The pipeline limits still apply inside a pipeline run.
+Such reviews can be expensive.
 
 If the model proposes no candidates, first check the review status. A
 `reference_conflict` means the RNA to reduce and one to preserve have the
@@ -80,6 +184,14 @@ When a large library needs several rounds of review, the program measures
 the table as the model will receive it before splitting a batch. For example,
 several records can share a set of column names. The saved review keeps the
 original field names and source paths for every record.
+
+The same off-target names or IDs can appear as a list for one mismatch
+count, a text copy of that list, and part of a combined list. When all
+three agree, a review page can show those entries once. It records the
+positions of entries that occurred earlier in the combined list. The
+program verifies the resulting text against each original field. It keeps
+different or ambiguous values separate. A partial list cannot establish
+that a name or ID is absent.
 
 A separate model pass checks each explanation against the evidence, including
 comparisons, biological interpretation, uncertainty and clarity. Candidate identity,
@@ -147,7 +259,13 @@ generation cap. Resuming a saved, exhausted small batch uses the next allowance.
 Individual molecule records that exceed the comparison capacity are reviewed in
 bounded source pages. Query-driven review loads these pages for finalists and
 constraint reserves; smaller records reach detailed comparison with all their
-original facts. The paging format preserves exact values, source paths,
+original facts. The comparison includes the recorded changes and limits
+for selected and monitored sites when the full group fits. This keeps the
+direction of each prediction visible even when a check passed. When the
+group is too large, the receipt points to the source pages. A passing
+check alone cannot show that a transcript was preserved.
+
+The paging format preserves exact values, source paths,
 array order and missing values; partial strings and arrays carry explicit ranges.
 Related small facts share their source prefixes. The reviewer selects source
 records for comparison without generating replacement measurements or prose

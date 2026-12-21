@@ -16592,6 +16592,8 @@ def _run_answer_web_search_once(
             "max_output_tokens": RoleOutputLimit(tokens),
         }
         try:
+            from .review_limits import before_model_request
+            before_model_request()
             data = create_response(payload, provider_config)
         except Exception as exc:
             return {"query": query, "error": f"answer_web_search_failed: {exc}"}
@@ -19644,9 +19646,13 @@ async def _compose_workbench_response_batch(payload: Dict[str, Any], *, archive=
         if errors and scoped:
             response = deepcopy(preceding_response)
             next_repair_findings = bounded_repair_findings
-        if not errors and payload.get('task_type') in {
+        # A short explanation of a saved field can make factual claims in both
+        # the summary and the body. Apply the existing source-bound repair loop.
+        guided_question = (payload.get('task_type') == 'answer_question'
+                           and bool(payload.get('installed_report_definitions')))
+        if not errors and (guided_question or payload.get('task_type') in {
             'evaluate_existing_aso_set', 'compare_aso_sets', 'build_composite_report',
-        }:
+        }):
             if payload.get('task_type') == 'evaluate_existing_aso_set':
                 corrected, chemical_corrections = correct_native_chemical_position_claims(
                     payload, response)
@@ -47237,6 +47243,13 @@ def tool_derive_exploratory_steric_regions(
         }
         if isoform_conversion_policy.get("enabled"):
             structured_goal["steric_exploration_plan"]["isoform_conversion_policy"] = deepcopy(isoform_conversion_policy)
+        from .exploratory_variant import variant_window_check, variant_window_note
+        variant_coverage = variant_window_check(structured_goal)
+        if variant_coverage:
+            from .runtime_warnings import emit_warning
+            structured_goal["steric_exploration_plan"]["variant_coverage"] = variant_coverage
+            for message in variant_window_note(structured_goal):
+                emit_warning(message, category="Variant coverage")
         final_payload["steric_exploration_plan"] = deepcopy(structured_goal["steric_exploration_plan"])
         if any(item.get("anchor_review") for item in derivations):
             from .exploratory_protection import coverage_note
@@ -48932,7 +48945,9 @@ def tool_run_steric_tiling(
             details={"run_dir": run_dir},
         )
 
+    from .local_work import check_automatic_tiling, local_seconds, run_local
     from .preservation_window import plan_conflicts, record_warnings
+    local_seconds()
     window_conflicts = plan_conflicts(
         structured_goal, _steric_jobs_requiring_splice_router(final_payload, structured_goal),
         scope_job=_goal_for_routing_job, effective_plan=_effective_routing_splice_site_plan,
@@ -48975,6 +48990,7 @@ def tool_run_steric_tiling(
     final_payload["tiling_config"] = emitted.get("summary") if isinstance(emitted.get("summary"), dict) else {}
     structured_goal["tiling_config"] = deepcopy(final_payload.get("tiling_config") or {})
 
+    check_automatic_tiling(structured_goal, tiling_group_configs)
     target_gene_symbol = str(structured_goal.get("gene_symbol") or "").strip() or None
     species_hint = str(structured_goal.get("species") or "").strip() or None
     group_results: List[Dict[str, Any]] = []
@@ -48982,6 +48998,7 @@ def tool_run_steric_tiling(
     group_log_paths: List[str] = []
 
     for group_entry in tiling_group_configs:
+        local_seconds()
         tiling_config = group_entry.get("config") if isinstance(group_entry.get("config"), dict) else {}
         group_id = str(group_entry.get("group_id") or f"chemistry_{len(group_results) + 1}").strip()
         refresh_runtime_path()
@@ -49018,15 +49035,7 @@ def tool_run_steric_tiling(
         started = time.time()
         subprocess_env = os.environ.copy()
         subprocess_env["PATH"] = refresh_runtime_path() or subprocess_env.get("PATH") or ""
-        proc = subprocess.run(
-            snakemake_cmd,
-            shell=True,
-            cwd=str(_repo_root()),
-            capture_output=True,
-            text=True,
-            check=False,
-            env=subprocess_env,
-        )
+        proc = run_local(snakemake_cmd, shell=True, cwd=str(_repo_root()), env=subprocess_env)
         elapsed = round(time.time() - started, 3)
         result = {
             "returncode": proc.returncode,
@@ -50853,6 +50862,8 @@ def tool_run_splice_eval(
     steric_jobs = _get_design_jobs(final_payload, "steric")
     eligible_jobs = _steric_jobs_requiring_splice_eval(final_payload, structured_goal)
     if eligible_jobs:
+        from .review_limits import local_seconds
+        local_seconds()
         _clear_steric_uniqueness_outputs(
             run_dir=run_dir,
             structured_goal=structured_goal,
@@ -51348,16 +51359,9 @@ def _build_atomic_routing_plan(
         label_for=lambda entry: _routing_candidate_label(entry, runtime),
         direction_for=_routing_candidate_direction,
     )
-    safeguard_candidates = structured_goal.get("safeguard_candidates")
-    safeguard_candidates_by_target = runtime._build_safeguard_candidates_by_target(
-        splice_plan,
-        safeguard_candidates if isinstance(safeguard_candidates, list) else [],
-        structured_goal=structured_goal,
-        measured_site_labels=coverage.labels or runtime._measured_safeguard_site_labels(scored_path),
-        measurement_coverage=coverage,
-        review_checkpoint_directory=str(_write_run_path(run_dir, 'strategy_router_debug', 'safeguard_review')),
-        review_primary_labels={_routing_candidate_label(entry, runtime) for entry in eligible_entries},
-    )
+    # Ranking reads the measured entries and objectives, never the review of
+    # a previous plan. Do not leave a stale review attached if ranking fails.
+    structured_goal.pop("safeguard_selection_audit", None)
     requested_binding_limit = runtime._extract_requested_binding_limit(structured_goal)
     requested_gc_min, requested_gc_max = runtime._extract_requested_gc_bounds(structured_goal)
     min_count = max(
@@ -51392,8 +51396,11 @@ def _build_atomic_routing_plan(
     if eligible_entries and not ranked_entries:
         return {"error": "router_llm_ranking_empty", "output_dir": output_dir, "scored_tiles_path": scored_path}
 
-    steps: List[Dict[str, Any]] = []
-    rank = 1
+    # Only executed primary routes consume per-route checks. Keep every
+    # candidate site available as a safeguard, including excluded primaries.
+    # Use a single ordered list for both review and execution so filtering,
+    # duplicate directions and the step limit cannot diverge between them.
+    planned_targets = []
     seen_targets: Set[Tuple[str, str]] = set()
     for target in ranked_entries:
         if not isinstance(target, dict):
@@ -51408,6 +51415,22 @@ def _build_atomic_routing_plan(
         seen_targets.add(target_key)
         if primary_direction == "decrease" and primary_label in protected_sites:
             continue
+        planned_targets.append((target, primary_label, primary_direction))
+        if len(planned_targets) == max_steps:
+            break
+
+    safeguard_candidates = structured_goal.get("safeguard_candidates")
+    safeguard_candidates_by_target = runtime._build_safeguard_candidates_by_target(
+        splice_plan,
+        safeguard_candidates if isinstance(safeguard_candidates, list) else [],
+        structured_goal=structured_goal,
+        measured_site_labels=coverage.labels or runtime._measured_safeguard_site_labels(scored_path),
+        measurement_coverage=coverage,
+        review_checkpoint_directory=str(_write_run_path(run_dir, 'strategy_router_debug', 'safeguard_review')),
+        review_primary_labels={label for _, label, _ in planned_targets},
+    )
+    steps: List[Dict[str, Any]] = []
+    for rank, (target, primary_label, primary_direction) in enumerate(planned_targets, 1):
         safeguards = runtime._default_safeguards_from_candidates(
             safeguard_candidates_by_target.get(primary_label, []),
             default_max_abs_delta=DEFAULT_GUARD_TOLERANCE,
@@ -51504,10 +51527,6 @@ def _build_atomic_routing_plan(
                 "goal": goal_meta,
             }
         )
-        rank += 1
-        if len(steps) >= max_steps:
-            break
-
     # A considered route can be scientifically informative without belonging
     # in the recommended design panel. Keep its signed measurements and exact
     # exclusion reason available instead of silently losing secondary routes.

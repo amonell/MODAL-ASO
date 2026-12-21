@@ -52,6 +52,47 @@ def comparison(monkeypatch):
     return rows, goal, calls
 
 
+@pytest.mark.parametrize("exception", [False, True])
+def test_detailed_decline_requires_independent_proof_across_pool(tmp_path, comparison, monkeypatch, exception):
+    rows, goal, calls = comparison
+    if exception:
+        rows[-1]["candidate_assessment"]["unavailable_evidence"].remove("distinct_product_references")
+    decline = review._model_call
+    compared, detailed = [], []
+
+    def choose_then_decline(kind, payload, schema):
+        if not detailed:
+            compared.extend(payload["evidence"]["ids"])
+            return nomination_model(kind, payload, schema)
+        return decline(kind, payload, schema)
+
+    def finalists_only(catalog, *a, **kw):
+        if len(catalog) == len(rows):
+            raise FullReview
+        detailed.extend(catalog)
+        return catalog
+
+    monkeypatch.setattr(review, "_model_call", choose_then_decline)
+    monkeypatch.setattr(review, "_page_large_evidence", finalists_only)
+    if exception:
+        with pytest.raises(FullReview):
+            run(rows, tmp_path, goal, review_strategy="auto")
+        assert detailed and len(calls) == 1
+        return
+    selected, selection, receipt = run(rows, tmp_path, goal, review_strategy="auto")
+    assert not selected and selection["shortfall_count"] == 1
+    assert receipt["status"] == "reference_conflict"
+    assert 0 < len(detailed) <= len(compared) < len(rows)
+    assert len(calls) == 1 and calls[0]["finalist_molecule_count"] == len(detailed)
+    assert receipt["compared_molecule_count"] >= len(compared)
+    assert receipt["fully_reviewed_ids"] == detailed
+    assert receipt["reviewed_molecule_count"] == len(detailed)
+    assert "before detailed review" not in receipt["summary"]
+    assert not (tmp_path / "recommendation_review/exploration_fallback.json").exists()
+    assert review.recommend_panel(rows, goal, tmp_path, select_panel=selector(tmp_path)) == (
+        selected, selection, receipt)
+
+
 def test_no_expansion_for_verified_pool_wide_conflict(tmp_path, comparison):
     rows, goal, calls = comparison
     before = deepcopy((rows, goal))

@@ -19,6 +19,87 @@ EVIDENCE_LABELS = {
 }
 
 
+def review_coverage_summary(review, panel_count):
+    """Distinguish the search pool, individual comparisons and full record review."""
+    coverage = review.get('review_coverage')
+    if review.get('status') != 'completed' or not isinstance(coverage, dict):
+        return ''
+    indexed = coverage.get('indexed_molecule_count')
+    compared = coverage.get('compared_molecule_count')
+    detailed = coverage.get('fully_reviewed_molecule_count')
+    if not all(type(count) is int for count in (panel_count, detailed, compared, indexed)):
+        return ''
+    if not 0 < panel_count <= detailed <= compared <= indexed:
+        return ''
+    for key, expected in [('eligible_molecule_count', indexed), ('reviewed_molecule_count', compared)]:
+        if key in review and (type(review[key]) is not int or review[key] != expected):
+            return ''
+    # Older records have only aggregates. Where IDs exist, do not repeat
+    # totals that disagree with the saved membership of a review stage.
+    previous = None
+    for key, count in [('ranked_ids', indexed), ('compared_ids', compared),
+                       ('fully_reviewed_ids', detailed), ('selected_ids', panel_count)]:
+        if key not in review:
+            continue
+        ids = review[key]
+        if not isinstance(ids, list) or not all(isinstance(item, str) and item for item in ids):
+            return ''
+        members = set(ids)
+        if len(ids) != count or len(members) != count or (previous is not None and not members <= previous):
+            return ''
+        previous = members
+    unit = 'ASO' if indexed == 1 else 'ASOs'
+    return (f'Of {indexed:,} eligible {unit}, the reviewer compared {compared:,} individually '
+            f'and examined the full available record for {detailed:,}. '
+            'These counts describe the review. Biological activity requires experimental evidence.')
+
+
+def review_group_summary(review):
+    """Recover the comparison groups from a saved query without changing the receipt."""
+    levels = review.get('review_levels')
+    if not isinstance(levels, list) or not levels or not isinstance(levels[0], dict):
+        return ''
+    survey = levels[0].get('exploration')
+    if not isinstance(survey, dict) or survey.get('method') != 'query_guided':
+        return ''
+    compared = review.get('compared_ids')
+    detailed = review.get('fully_reviewed_ids')
+    groups = [survey.get(key) for key in ('indexed_ids', 'proposed_ids', 'challenger_ids', 'compared_ids')]
+    for ids in [*groups, compared, detailed, review.get('ranked_ids')]:
+        if (not isinstance(ids, list) or not all(isinstance(key, str) and key for key in ids)
+                or len(ids) != len(set(ids))):
+            return ''
+    indexed, proposed, alternatives, inspected = map(set, groups)
+    if (not set(detailed) <= set(compared) or indexed != set(review['ranked_ids'])
+            or not alternatives <= inspected
+            or not proposed <= indexed or not set(compared) <= indexed):
+        return ''
+    if survey.get('comparison_scope') == 'all_indexed':
+        proposed = indexed
+    if not proposed or (proposed | inspected | set(detailed)) != set(compared):
+        return ''
+    from .recommendation_status import comparison_scope
+    return comparison_scope(survey, compared, detailed)
+
+
+def shared_evidence_gaps(records):
+    """Describe only named checks known to be missing from every selection."""
+    if len(records) < 2:
+        return ''
+    shared = set(EVIDENCE_LABELS)
+    for record in records:
+        gaps = (record.get('assessment') or {}).get('unavailable_evidence')
+        if not isinstance(gaps, list) or not all(isinstance(key, str) for key in gaps):
+            return ''
+        shared.intersection_update(gaps)
+    labels = [label for key, label in EVIDENCE_LABELS.items() if key in shared]
+    if not labels:
+        return ''
+    if len(labels) == 1:
+        return f'One check is missing across all {len(records):,} selected ASOs — {labels[0]}.'
+    return f'These checks are missing for all {len(records):,} selected ASOs — ' + ', '.join(labels) + '.'
+
+
 def evidence_gaps(record):
     assessment = record.get('assessment') or {}
     missing = assessment.get('unavailable_evidence')
@@ -128,6 +209,20 @@ def render_shortlist_markdown(shortlist, pool_molecule_count, *, include_rationa
     limit = shortlist.get('product_reference_limit')
     if limit:
         introduction += [limit['message'], '']
+    coverage = review_coverage_summary(review, len(records))
+    if include_rationale and coverage:
+        introduction.extend([coverage, ''])
+        if groups := review_group_summary(review):
+            introduction.extend([groups, ''])
+    if include_rationale and review.get('status') == 'completed':
+        from .shortlist_report_sources import pool_comparison_view
+        comparison, details = pool_comparison_view(shortlist)
+        if comparison:
+            introduction.extend([comparison, '', '<details><summary>Scores behind the comparison</summary>',
+                                 '', details, '', '</details>', ''])
+        gaps = shared_evidence_gaps(records)
+        if gaps:
+            introduction.extend([gaps, ''])
     if include_rationale and review.get('summary'):
         introduction += [review['summary'], '', review.get('size_reason') or '', '']
     for record in records:
@@ -138,8 +233,15 @@ def render_shortlist_markdown(shortlist, pool_molecule_count, *, include_rationa
                              explanation, '']
         if include_rationale and item and reviewed:
             introduction += [f"## {record['recommendation_order']}. {record['antisense_5to3']}", '',
-                item['why_chosen'], '', '**Tradeoff:** ' + item['tradeoff'], '',
+                item['why_chosen'], '']
+            if item.get('report_comparison'):
+                introduction += [item['report_comparison'], '']
+            introduction += ['**Tradeoff:** ' + item['tradeoff'], '',
                 '**Panel role:** ' + item['panel_role'], '']
+            if item.get('report_checks'):
+                introduction += ['**Recorded checks**', '', *('- ' + note for note in item['report_checks']), '']
+            if item.get('rank_checks'):
+                introduction += ['**Values behind the rankings**', '', *('- ' + note for note in item['rank_checks']), '']
     title = '# Provisional panel' if not reviewed else '# Exploratory panel' if limit else '# Recommended shortlist'
     scope = 'exploratory' if limit else 'recommended' if reviewed else 'provisional'
     lines = [title if include_rationale else '## Selection checks', '', *introduction,

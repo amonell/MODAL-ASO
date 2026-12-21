@@ -64,6 +64,32 @@ def resume(batch):
     return run.main(["run", "--out", str(batch), "--resume"])
 
 
+def test_resume_requires_same_automatic_search_threshold(monkeypatch, tmp_path):
+    from aso_agents import review_limits, runtime_binaries
+
+    monkeypatch.setattr(runtime_binaries, "ensure_run_runtime", lambda **kw: {"status": "ok"})
+    monkeypatch.setattr(run, "checkout", lambda: REV)
+    monkeypatch.setattr(run, "git", lambda *args: "ab")
+    monkeypatch.setenv("ASO_LLM_PROVIDER", "openrouter")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "offline-only")
+    monkeypatch.setenv("MODAL_ASO_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv(review_limits.TILING_ROWS, "15000")
+    monkeypatch.setattr(run, "run_process", lambda cmd, directory, timeout: paused(directory))
+    directory = tmp_path / "batch"
+    assert start(directory) == 75
+    config = run.read_object(directory / "batch.json")["config"]
+    assert config["environment"][review_limits.TILING_ROWS] == "15000"
+    assert "OPENROUTER_API_KEY" not in config["environment"]
+
+    monkeypatch.delenv(review_limits.TILING_ROWS)
+    monkeypatch.setattr(run, "run_process", lambda *args: pytest.fail("changed limits cannot start work"))
+    with pytest.raises(SystemExit) as fail:
+        resume(directory)
+    assert fail.value.code == 2
+    assert result(directory)["interrupted_attempts"] == 1
+    assert result(directory)["trials"][0]["attempt_number"] == 1
+
+
 @pytest.mark.parametrize("reason", ["max_output_tokens", "provider_rejection", "server_error"])
 def test_interruptions_hold_gate_and_only_pending_slots_can_resume(monkeypatch, batch, reason):
     attempts = []
@@ -96,6 +122,20 @@ def test_interruptions_hold_gate_and_only_pending_slots_can_resume(monkeypatch, 
     assert resume(batch) == 0 and len(attempts) == 3
 
 
+@pytest.mark.parametrize("reason", ["review_call_limit", "review_time_limit", "run_call_limit", "run_time_limit",
+                                    "repeated_controller_action", "automatic_tiling_size"])
+def test_local_review_pause_stays_pending_and_is_distinct_from_provider(monkeypatch, batch, reason):
+    def process(cmd, directory, timeout):
+        write_json(directory / "result.json", {"status": "interrupted", "interruption": {
+            "kind": "review_pause", "reason": reason, "message": "Review paused"}})
+        return 75, False
+    monkeypatch.setattr(run, "run_process", process)
+    assert start(batch) == 75
+    saved = result(batch)
+    assert not saved["assessed"] and saved["counts"] == {"interrupted": 1}
+    assert saved["trials"][0]["issues"] == ["Review paused (" + reason + ")"]
+
+
 def test_explicit_timeout_is_preserved(monkeypatch, batch):
     def process(cmd, directory, timeout):
         assert timeout == 40
@@ -103,6 +143,28 @@ def test_explicit_timeout_is_preserved(monkeypatch, batch):
     monkeypatch.setattr(run, "run_process", process)
     assert start(batch, "--timeout", "40") == 75
     assert result(batch)["trials"][0]["reason"] == "trial_timeout"
+
+
+@pytest.mark.parametrize("passed", [True, False])
+def test_timeout_after_result_cannot_replace_the_returned_answer(monkeypatch, batch, passed):
+    def process(cmd, directory, timeout):
+        completed(directory, passed)
+        return -9, True
+
+    monkeypatch.setattr(run, "run_process", process)
+    assert start(batch, "--timeout", "40") == 1
+    first, = batch.glob("*/repeat_*/attempt_01/result.json")
+    before = first.read_bytes()
+    monkeypatch.setattr(run, "run_process", lambda *_: pytest.fail("already returned"))
+    assert resume(batch) == 1
+    row, = result(batch)["trials"]
+    assert row["status"] == "error" and row["attempt_number"] == 1
+    assert "result.json" in row["issues"][0]
+    assert first.read_bytes() == before
+    # A missing file should not erase the original evidence of delivery.
+    first.unlink()
+    assert resume(batch) == 1
+    assert result(batch)["trials"][0]["attempt_number"] == 1
 
 
 def test_result_text_and_unrelated_exit_do_not_count_as_provider_evidence(monkeypatch, batch):
@@ -272,6 +334,68 @@ except BlockingIOError:
 raise SystemExit(1)
 '''
     assert run.run_process([sys.executable, "-c", probe], tmp_path, 20) == (0, False)
+
+
+@pytest.mark.parametrize("cause", ["timeout", "cancel"])
+def test_stopping_worker_cleans_up_helpers_in_separate_sessions(tmp_path, monkeypatch, cause):
+    """Synchronize at the point where a tool and its grandchild both exist."""
+    import fcntl
+    import subprocess
+    import sys
+    import time
+
+    work = tmp_path / "work"
+    work.mkdir()
+    marker = work / "ready"
+    child = """
+import fcntl, pathlib, time
+with open("held", "wb") as fp:
+    fcntl.flock(fp, fcntl.LOCK_EX)
+    pathlib.Path("ready").touch()
+    time.sleep(12)
+"""
+    parent = f"""
+import subprocess, sys
+subprocess.run([sys.executable, "-c", {child!r}], start_new_session=True)
+"""
+    worker = f"""
+import subprocess, sys
+subprocess.run([sys.executable, "-c", {parent!r}], start_new_session=True)
+"""
+    real_wait = subprocess.Popen.wait
+
+    def wait(proc, timeout=None):
+        if timeout != 41:
+            return real_wait(proc, timeout)
+        deadline = time.monotonic() + 8
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert marker.exists()
+        if cause == "cancel":
+            raise KeyboardInterrupt
+        raise subprocess.TimeoutExpired(proc.args, timeout)
+
+    with subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"]) as sibling:
+        try:
+            monkeypatch.setattr(subprocess.Popen, "wait", wait)
+            command = [sys.executable, "-c", worker]
+            if cause == "timeout":
+                assert run.run_process(command, tmp_path, 41) == (-9, True)
+            else:
+                with pytest.raises(KeyboardInterrupt):
+                    run.run_process(command, tmp_path, 41)
+            deadline = time.monotonic() + 3
+            with (work / "held").open("rb") as fp:
+                while True:
+                    try:
+                        fcntl.flock(fp, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        assert time.monotonic() < deadline, "helper still holds a lock"
+                        time.sleep(0.02)
+            assert sibling.poll() is None
+        finally:
+            sibling.kill()
 
 
 def test_termination_finishes_one_capture_and_starts_no_more_workers(tmp_path):

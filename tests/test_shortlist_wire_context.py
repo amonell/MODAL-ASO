@@ -101,7 +101,16 @@ def test_large_review_context_keeps_all_facts_and_citations(kind, provider, monk
     REAL_MODEL_CALL(kind, payload, schema)
     assert payload == original
     (instructions, transmitted), = seen
-    assert instructions == review._instructions(kind)
+    assert instructions == review._request_instructions(kind, original)
+    # The writer needs the evidence rule even when no score guide applies.
+    # Selection and independent review must still get the unmodified rubric.
+    if kind in {"explain", "repair"}:
+        assert instructions.startswith(review._instructions(kind))
+        assert instructions.count("A difference in overlap alone establishes placement.") == 1
+        assert "which consequence remains uncertain" in instructions
+        assert "expression alone" not in instructions
+    else:
+        assert instructions == review._instructions(kind)
     assert ENCODING in instructions
     assert len(transmitted.encode()) < len(json.dumps(original).encode()) // 2
     decoded = decode_response_context(json.loads(transmitted))

@@ -144,6 +144,79 @@ def test_comparison_does_not_relabel_a_value_of_another_type_as_a_saved_boolean(
     assert current["comparison_context"]["site_checks"] == "see_source_pages"
 
 
+def test_search_limits_and_perturbations_stay_with_their_original_context():
+    item = paged()
+    root = "/contexts/0/"
+    scan = root + "source_annotations/cryptic_splice_evidence/"
+    inventory = root + "source_annotations/repeat_inventory_evidence/"
+    added = {
+        root + "off_target_position_preview_limit": 100,
+        root + "off_target_positions_truncated": True,
+        root + "repeat_risk_class": "not_evaluated",
+        root + "repeat_risk_reason": "Incomplete inventory",
+        inventory + "complete": False,
+        inventory + "basis": "missing",
+        scan + "model": "example",
+        scan + "deletion/scope/start_1based": 35,
+        scan + "deletion/sites/donor/largest_gain/delta": 0.01,
+        scan + "replacement/sites/donor/largest_gain": None,
+        "/contexts/1/off_target_positions_truncated": False,
+        "/contexts/1/candidate_assessment/cryptic_splice_evidence/status": "not_evaluated",
+    }
+    item["facts"].update(added)
+    item["facts"][root + "other/repeat_risk_reason"] = "not the source"
+    before = deepcopy(item)
+    view, = ev._comparison_entries([item])
+    assert view["comparison_context"]["search_limits"] == "included"
+    assert view["comparison_context"]["splice_scans"] == "included"
+    assert {path: view["facts"][path] for path in added} == added
+    assert root + "other/repeat_risk_reason" not in view["facts"]
+    assert item == before
+    item["facts"][scan + "deletion/scope/other"] = "x" * COMPARISON_CHARACTERS
+    view, = ev._comparison_entries([item])
+    assert view["comparison_context"]["search_limits"] == "included"
+    assert view["comparison_context"]["splice_scans"] == "see_source_pages"
+    assert not any("cryptic_splice_evidence/" in key for key in view["facts"])
+
+
+def test_selected_site_and_monitored_site_retain_both_signs_and_scopes_after_paging():
+    item = paged()
+    root = "/contexts/0/"
+    chosen, monitored = root + "selected_effect_evidence/0/", root + "safeguard_report/0/"
+    measured = {
+        chosen + "label": "donor@25",
+        chosen + "prediction/values": [0.0, None],
+        chosen + "prediction/state": "partial",
+        monitored + "delta_deletion": -0.013,
+        monitored + "delta_replacement": 0.01,
+        monitored + "max_decrease": None,
+        monitored + "max_increase": 0.02,
+        "/contexts/1/source_annotations/primary_targets/1/label": "donor@26",
+        "/contexts/1/source_annotations/primary_targets/1/delta_replacement": 0.04,
+    }
+    item["facts"].update(measured)
+    item["facts"][root + "other/delta_deletion"] = 0.30
+    before = deepcopy(item)
+    view, = ev._comparison_entries([item])
+    assert view["comparison_context"]["site_changes"] == "included"
+    assert {p: view["site_changes"][p] for p in measured} == measured
+    assert root + "other/delta_deletion" not in view["site_changes"]
+    assert view["site_changes"][monitored + "label"] == "acceptor@54"
+    packet = ev.compact_packet([item])
+    assert "opposing signs" in packet["source_page_interpretation"]
+    assert packet["source_page_reviews"][0]["site_changes"] == view["site_changes"]
+    assert chosen + "prediction/values" not in view["facts"]
+    assert monitored + "delta_deletion" not in view["facts"]
+    assert item == before
+    item["facts"][chosen + "prediction/values"] = [0] * COMPARISON_CHARACTERS
+    view, = ev._comparison_entries([item])
+    assert view["comparison_context"]["site_changes"] == "see_source_pages"
+    assert "site_changes" not in view
+    assert monitored + "delta_deletion" not in view["facts"]
+    assert chosen + "prediction/values" not in view["facts"]
+    assert view["facts"][monitored + "status"] == "pass"
+
+
 def test_comparison_context_is_part_of_the_review_receipt():
     from pathlib import Path
     from aso_agents import shortlist_review

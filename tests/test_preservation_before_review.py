@@ -88,6 +88,40 @@ def test_exclusions_apply_to_an_action_not_all_uses_of_a_label(monkeypatch, tmp_
     assert plan['safeguard_selection_audit']['model_review']['status'] == 'completed'
 
 
+@pytest.mark.parametrize("cause", ["ranking", "limit", "failure"])
+def test_review_is_scoped_to_planned_primaries_without_dropping_checks(monkeypatch, tmp_path, cause):
+    goal, scores, batches, _ = setup_plan(monkeypatch, tmp_path, [
+        ("acceptor", 201, "increase"), ("donor", 230, "increase"), ("donor", 250, "increase")])
+
+    def rank(*, structured_goal, routing_entries, **kwargs):
+        assert not batches and "safeguard_selection_audit" not in structured_goal
+        assert len(routing_entries) == 3
+        if cause == "failure":
+            return {"error": "ranking_error"}
+        first, second, third = routing_entries
+        ranked = [None, {}, third, third, second]
+        if cause == "limit":
+            ranked.append(first)
+        return {"ranked_entries": ranked}
+
+    monkeypatch.setattr(pipeline, "_rank_routing_entries_with_llm", rank)
+    result = pipeline._build_atomic_routing_plan(
+        structured_goal=goal, scored_path=str(scores), run_dir=str(tmp_path),
+        flags={"router_max_steps": 2 if cause == "limit" else 10})
+    if cause == "failure":
+        assert result["error"] == "ranking_error" and not batches
+        assert "safeguard_selection_audit" not in goal
+        return
+    plan = result["planner_plan"]
+    assert [step["args"]["primary_label"] for step in plan["steps"]] == ["donor@250", "donor@230"]
+    assert {c["primary_label"] for c in batches} == {"donor@250", "donor@230"}
+    assert {r["label"] for r in plan["route_audits"]["routes"]} == {"acceptor@201"}
+    for step in plan["steps"]:
+        guards = json.loads(step["args"]["safeguards_json"])
+        assert any(item["label"] == "acceptor@201" and item["required"] for item in guards)
+    assert plan["safeguard_selection_audit"]["model_review"]["status"] == "completed"
+
+
 def test_unbound_preservation_does_not_remove_a_route(monkeypatch, tmp_path):
     goal, scores, batches, rankings = setup_plan(monkeypatch, tmp_path, [('acceptor', 201, 'decrease')])
     goal['preservation_targets'] = [dict(isoform_label='unknown', transcript_id='NOT_IN_REFERENCE',

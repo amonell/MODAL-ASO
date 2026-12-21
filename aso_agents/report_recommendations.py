@@ -1,6 +1,7 @@
 """A compact, progressively disclosed view of the saved recommendation review."""
 import html
 
+from .report_assessment import review_coverage_summary
 from .report_values import field_label, value_html
 
 
@@ -27,18 +28,31 @@ def recommendations_html(data):
             parts.append('<p>' + esc(limit['message']) + '</p>')
         parts.extend('<p>' + esc(note) + '</p>' for note in data.get('shortlist_exon_notes', []))
     parts.append('<p>' + esc(review.get('summary')) + '</p>')
+    coverage = review.get('review_coverage')
+    if not isinstance(coverage, dict):
+        coverage = {}
     if completed and panel:
         action = 'selected' if limit else 'recommended'
-        coverage = review.get('review_coverage') or {}
+        saved = data.get('selection_summary')
+        if saved is None:
+            saved = {'count': len(panel), 'coverage': review_coverage_summary(review, len(panel))}
+        if saved.get('count') == len(panel):
+            for field in ('coverage', 'comparison', 'gaps'):
+                if saved.get(field):
+                    parts.append('<p>' + esc(saved[field]) + '</p>')
+                    if field == 'comparison' and saved.get('scores'):
+                        parts.append('<details><summary>Scores behind the comparison</summary><p>'
+                                     + esc(saved['scores']) + '</p></details>')
         if coverage:
-            count = coverage.get('indexed_molecule_count', review.get('eligible_molecule_count', 0))
-            parts.append('<p class="report-sub">' + f'{len(panel):,} {action} from {count:,} eligible ASOs.</p>')
+            count = coverage.get('indexed_molecule_count', review.get('eligible_molecule_count'))
+            unit = 'eligible ASOs'
         else:
-            count = review.get('reviewed_molecule_count', 0)
-            parts.append('<p class="report-sub">' + f'{len(panel):,} {action} from {count:,} ASOs reviewed.</p>')
+            count = review.get('reviewed_molecule_count')
+            unit = 'ASOs reviewed'
+        if type(count) is int and count >= len(panel):
+            parts.append('<p class="report-sub">' + f'{len(panel):,} {action} from {count:,} {unit}.</p>')
     elif completed:
         # A view may omit the panel rows. Only the saved review establishes coverage.
-        coverage = review.get('review_coverage') or {}
         eligible = coverage.get('indexed_molecule_count', review.get('eligible_molecule_count'))
         reviewed = review.get('reviewed_molecule_count')
         for label, count in [('Eligible ASOs', eligible), ('ASOs reviewed', reviewed)]:
@@ -53,11 +67,24 @@ def recommendations_html(data):
                 '<span class="report-sub">' + esc(row['chemistry']['label']) + '</span></div>',
                 '<p>' + esc(item.get('why_chosen') if completed else row.get('provisional_order_note') or
                     'Provisional ASO selected using the saved analysis ranking and panel constraints.') + '</p>',
+                *(['<p>' + esc(item['report_comparison']) + '</p>'] if item.get('report_comparison') else []),
                 '<details><summary>' + ('Why this ASO belongs in the panel' if completed else 'Recorded evidence') + '</summary>',
                 '<p><strong>Panel role:</strong> ' + esc(item.get('panel_role') if completed else 'Awaiting recommendation review') + '</p>',
                 '<p><strong>Tradeoff:</strong> ' + esc(item.get('tradeoff') if completed else (row.get('guard') or {}).get('summary')) + '</p>',
                 '<p class="report-sub">' + esc(row.get('location')) + '</p>'])
-            citations = (item.get('evidence') or []) + (item.get('comparison_evidence') or [])
+            if item.get('report_checks'):
+                parts.append('<p><strong>Recorded checks</strong></p><ul>')
+                parts.extend('<li>' + esc(note) + '</li>' for note in item['report_checks'])
+                parts.append('</ul>')
+            if item.get('rank_checks'):
+                parts.append('<p><strong>Values behind the rankings</strong></p><ul>')
+                parts.extend('<li>' + esc(note) + '</li>' for note in item['rank_checks'])
+                parts.append('</ul>')
+            compared = item.get('comparison_evidence') or []
+            start = item.get('pool_evidence_start')
+            if type(start) is int and 0 <= start <= len(compared):
+                compared = compared[:start]
+            citations = (item.get('evidence') or []) + compared
             if citations:
                 parts.append('<details><summary>Evidence behind this choice</summary><dl>')
             for evidence in citations:
@@ -94,12 +121,12 @@ def recommendations_html(data):
         heading = 'How these ASOs were chosen' if panel else 'Selection review'
         parts.append('<details><summary>' + heading + '</summary><p>' + esc(review.get('size_reason')) + '</p>')
         if process:
-            parts.append('<p>' + esc(process.get('summary')) + '</p>')
-            coverage = review.get('review_coverage') or {}
+            if summary := process.get('summary'):
+                parts.append('<p>' + esc(summary) + '</p>')
             labels = [('indexed_molecule_count', 'ASOs included in the library survey'),
                       ('matched_molecule_count', 'ASOs matching the chosen filters'),
                       ('compared_molecule_count', 'ASOs individually compared'),
-                      ('fully_reviewed_molecule_count', 'ASOs with complete evidence reviewed')]
+                      ('fully_reviewed_molecule_count', 'ASOs reviewed using all available records')]
             parts.append('<dl>')
             for key, label in labels:
                 count = coverage.get(key)

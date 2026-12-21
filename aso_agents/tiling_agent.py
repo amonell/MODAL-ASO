@@ -869,8 +869,11 @@ def collect_results_json(
     target_norm = (target_gene_symbol or "").strip().lower()
 
     # Rows
+    from .review_limits import local_seconds
     rows: List[Dict] = []
-    for line in lines[data_start:]:
+    for index, line in enumerate(lines[data_start:]):
+        if index % 100 == 0:
+            local_seconds()
         if not line.strip() or _is_comment(line):
             continue
         parts = line.split("\t")

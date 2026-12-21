@@ -14,7 +14,7 @@ def row(**extra):
     return dict(name="example", chrom="chr8", start=2000, end=2004, strand="+", **extra)
 
 
-def evaluate(tmp_path, monkeypatch, backend, rows, *, allow_fixture=False):
+def evaluate(tmp_path, monkeypatch, backend, rows, *, allow_fixture=False, sites=None):
     scoring = importlib.import_module("aso_agents.splicing_agent")
     goal, _ = conversion_fixture()
     goal["exon_label"] = 3
@@ -35,7 +35,47 @@ def evaluate(tmp_path, monkeypatch, backend, rows, *, allow_fixture=False):
     if not allow_fixture:
         monkeypatch.setattr(scoring, "splice_root", lambda: pytest.fail("Unexpected model load"))
     monkeypatch.setattr(scoring, "get_species_config", lambda *_: SimpleNamespace(genome_fasta=tiles))
-    return scoring.evaluate_splice_shifts_on_tiles(str(tiles), "TXIN.4", json.dumps(goal))
+    return scoring.evaluate_splice_shifts_on_tiles(str(tiles), "TXIN.4", json.dumps(goal), splice_sites_json=sites)
+
+
+@pytest.mark.parametrize("backend", ["splicetransformer", "openspliceai"])
+@pytest.mark.parametrize("invalid", [
+    {"acceptor": {"position": 2000}, "donor": None},
+    {"donor": {"position": 2030}},
+    {"acceptor": 2000, "donor": {"position": 2030}},
+    {"acceptor": {"position": 2000}, "donor": {"start": 2030, "position": False}},
+    {"acceptor": {"position": 0}, "donor": {"position": 2030}},
+    {"acceptor": {"position": 2000.5}, "donor": {"position": 2030}},
+    {"acceptor": {"pos": 1999, "bp": 2000}, "donor": {"coordinate": 2030}},
+    {"acceptor": {"position": 2000}, "donor": {"start": 2030, "end": 2028}},
+    {"acceptor": {"position": 2000}, "donor": {"start": 2030, "position": 2028}},
+    None, "site", {},
+])
+def test_invalid_explicit_sites_never_trigger_an_exon_fallback_or_partial_run(tmp_path, monkeypatch, backend, invalid):
+    valid = {"acceptor": {"position": 2000}, "donor": {"position": 2030}}
+    for n, items in enumerate(([invalid], [valid, invalid, valid]), start=1):
+        result = evaluate(tmp_path, monkeypatch, backend, [row(sequence="ACGT")],
+                          sites=json.dumps({"sites": items}))
+        assert list(result) == ["error"]
+        assert f"Splice site {n}." in result["error"] and "No sites were evaluated" in result["error"]
+
+
+@pytest.mark.parametrize("explicit", ["[]", '{"sites":[]}', 'null', '[', '', '{"sites": null}'])
+def test_empty_or_malformed_explicit_list_is_distinct_from_omission(tmp_path, monkeypatch, explicit):
+    result = evaluate(tmp_path, monkeypatch, "splicetransformer", [row(sequence="ACGT")], sites=explicit)
+    assert list(result) == ["error"]
+
+
+def test_existing_point_and_interval_conventions_remain_supported():
+    from aso_agents.splice_inputs import explicit_sites
+    for record in (
+        {"acceptor": {"position": "3", "start": 1, "end": 4}, "donor": {"bp": 19}},
+        {"acceptor_site": {"start": 2, "end": 4}, "donor_site": {"coordinate": 19}},
+        {"acceptor": {"start": 3.0}, "donor": {"end": 19}},
+    ):
+        for container in (record, [record], {"sites": [record]}):
+            site, = explicit_sites(container)
+            assert site[0] == record and site[3:] == (3, 19)
 
 
 @pytest.mark.parametrize("backend", ["splicetransformer", "openspliceai"])
@@ -255,6 +295,45 @@ def test_mixed_inputs_flow_through_both_backends_without_rank_shifts(tmp_path, m
     assert [r["row_index"] for r in result["results"]] == [1, 2, 3, 4, 5]
     assert [r["delta_inclusion_deletion"] for r in result["results"]] == [None, 0.0, None, None, 0.0]
     assert result["results"][3]["splice_eval_status"] == "skipped_reference_unavailable"
+
+
+@pytest.mark.parametrize("backend", ["splicetransformer", "openspliceai"])
+def test_research_captures_raw_backend_without_changing_it(tmp_path, monkeypatch, backend):
+    from aso_agents.research_evidence import capture_predictions, trace_intervals
+    from aso_agents.artifact_io import json_sha256
+    fake_models(tmp_path, monkeypatch, lambda _: {
+        "results": [{"id": "tile_1", "metrics": {"deletion": {"pair": 0.0}}}]})
+    data = [row(seq="AAAA")]
+    with capture_predictions(tmp_path / "tiles.json") as calls:
+        result = evaluate(tmp_path, monkeypatch, backend, data, allow_fixture=True)
+    entry = {"rank": 1, "chrom": "chr8", "target_strand": "+", "allele": "reference",
+             "blocks": [{"start1": 2001, "end1": 2004}]}
+    evidence = trace_intervals([entry], calls)
+    run, = evidence["runs"]
+    assert run["result_digest"] == json_sha256(result)
+    assert run["tiles_digest"] == json_sha256(data)
+    assert run["method"]["predictor"].lower().startswith(backend)
+    assert evidence["ranked"][0]["observations"][0]["row"] == 1
+
+
+@pytest.mark.parametrize("backend", ["splicetransformer", "openspliceai"])
+def test_reporting_distinguishes_bed_from_computed_strand(tmp_path, monkeypatch, backend):
+    from aso_agents.research_evidence import capture_predictions, trace_intervals
+    fake_models(tmp_path, monkeypatch, lambda _: {
+        "results": [{"id": "tile_1", "metrics": {"deletion": {"pair": 0.0}}}]})
+    data = [dict(row(seq="AAAA"), strand="-")]
+    with capture_predictions(tmp_path / "tiles.json") as calls:
+        result = evaluate(tmp_path, monkeypatch, backend, data, allow_fixture=True)
+    entry = {"rank": 1, "chrom": "chr8", "target_strand": "+", "allele": "reference",
+             "blocks": [{"start1": 2001, "end1": 2004}]}
+    assert result["results"][0]["strand"] == "-"
+    trace, = trace_intervals([entry], calls)["ranked"]
+    if backend == "splicetransformer":
+        match, = trace["observations"]
+        assert match["prediction_strand"] == "+" and match["input_strand"] == "-"
+    else:
+        assert trace["opposite_strand_calls"] == [1]
+        assert trace["observations"] == []
 
 
 @pytest.mark.parametrize("ids", [["tile_1", "tile_1"], ["tile_3"], [None]])

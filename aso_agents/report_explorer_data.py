@@ -667,11 +667,38 @@ def project_run(run_dir, *, goal=None, kind='design', request=None):
         from .report_exon_names import shortlist_exon_notes
         if notes := shortlist_exon_notes(goal):
             result['shortlist_exon_notes'] = notes
+    groups = ''
+    # Validate coverage while the saved identifiers are still available.
+    # Keep the large membership lists out of the browser payload.
+    if review.get('status') == 'completed' and selected.get('records'):
+        from .report_assessment import review_coverage_summary, review_group_summary, shared_evidence_gaps
+        records = selected['records']
+        coverage = review_coverage_summary(review, len(records))
+        groups = review_group_summary(review) if coverage else ''
+        result['selection_summary'] = {
+            'count': len(records),
+            'coverage': coverage,
+            'gaps': shared_evidence_gaps(records),
+        }
+        if selected.get("pool_comparison"):
+            from .artifact_io import file_sha256
+            from .shortlist_report_sources import pool_comparison_view
+            assessment = _root_file(root, "candidate_assessments.json")
+            if assessment and file_sha256(assessment) == selected.get("pool_sha256"):
+                summary, details = pool_comparison_view(selected)
+                if summary:
+                    result["selection_summary"].update(comparison=summary, scores=details)
     result['recommendation_review'] = {key: review[key] for key in (
         'status', 'summary', 'size_reason', 'reviewer', 'eligible_molecule_count',
         'reviewed_molecule_count', 'compared_molecule_count', 'reviewed_binding_record_count', 'draft_molecule_count',
         'provisional_molecule_count', 'draft_comparison', 'failure_code', 'failure_details',
         'review_strategy', 'review_coverage', 'selection_process') if key in review}
+    # Omit a stale count narrative when the recorded groups cannot be reconciled.
+    if review.get('review_strategy') == 'query_guided' and review.get('review_levels'):
+        projected = result['recommendation_review']
+        process = projected.get('selection_process')
+        if isinstance(process, dict):
+            projected['selection_process'] = {**process, 'summary': groups}
     from .report_approaches import project_approaches
     result['approach_rankings'] = project_approaches(
         goal, contexts, read_record(_root_file(root, 'strategy_router_summary.json')))

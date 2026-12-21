@@ -21,6 +21,7 @@ from openai import OpenAI, Timeout
 
 from aso_agents.evaluation_cost import generation_budget
 from aso_agents.provider_progress import capacity_rejection, concurrent_turn
+from aso_agents.review_limits import before_model_request, check_wait, check_wave, idle_timeout, remaining_wait
 from aso_agents.model_defaults import (
     DEFAULT_ANTHROPIC_MODEL, DEFAULT_MODEL, DEFAULT_SMALL_MODEL, DEFAULT_OPENROUTER_MODEL, DEFAULT_PROVIDER,
     RoleOutputLimit, provider_retry_count, uses_deepseek,
@@ -89,6 +90,7 @@ _ClientCacheKey = tuple[
     tuple[tuple[str, str], ...],
     float | None,
     int | None,
+    bool,
     bool,
     bytes,
 ]
@@ -648,6 +650,8 @@ def create_response(
     """Send a model request, resuming a bounded hosted-tool pause when necessary."""
     resolved = get_provider_config() if config is None else config
     for continuation in range(4):
+        if continuation:
+            before_model_request()
         data = _create_response_once(payload, resolved)
         if resolved.name != "anthropic" or data.get("stop_reason") != "pause_turn":
             return data
@@ -686,6 +690,12 @@ def _dispatch_prepared_response(payload, resolved_config, prepared, attribution,
 
     deepseek = uses_deepseek(resolved_config.name, prepared["model"])
     claude = resolved_config.name == "anthropic"
+    idle = idle_timeout()
+    if idle is not None:
+        # Respect a stricter operator timeout. Never retry a stalled, possibly
+        # billable review automatically. Other workloads keep their own policy.
+        idle = min(resolved_config.request_timeout_seconds or idle, idle)
+        resolved_config = replace(resolved_config, request_timeout_seconds=idle)
     recover = deepseek or claude
     provider_label = "Claude" if claude else "DeepSeek"
     default_retries = provider_retry_count(resolved_config.max_retries) if recover else 0
@@ -696,7 +706,7 @@ def _dispatch_prepared_response(payload, resolved_config, prepared, attribution,
     )
     automatic_reservation_retry = (resolved_config.name == "openrouter" and resolved_config.max_retries != 0
                                    and "ASO_LLM_TRANSPORT_RETRIES" not in os.environ)
-    if retry_policy.retries or recover:
+    if retry_policy.retries or recover or idle is not None:
         # Own retries here so waits release admission slots and publish a
         # provider-wide cooldown instead of multiplying hidden SDK retries.
         resolved_config = replace(resolved_config, max_retries=0, unbounded_read=deepseek)
@@ -747,6 +757,10 @@ def _dispatch_prepared_response(payload, resolved_config, prepared, attribution,
     rate_rejections = capacity_rejections = 0
     # Only the conditional recovery below may reach the last iteration.
     for attempt in range(ordinary_retries + 1 + int(peers is not None)):
+        # The runner counts the initial request. Check retries before joining
+        # a queue and again when admitted, as another worker may use the last slot.
+        if attempt:
+            check_wave(1)
         # A route may have narrowed after a provider fault. Use cached endpoint
         # metadata for the remaining routes and retain any stricter user cap.
         context = set_output_allowance(client, prepared) if deepseek else None
@@ -754,15 +768,20 @@ def _dispatch_prepared_response(payload, resolved_config, prepared, attribution,
         waiting = reservation_resource and (
             retrying_reservation or resource_cooldown_seconds(reservation_resource) > 0
         )
-        reservation = acquire_resource(reservation_resource) if waiting else nullcontext()
+        options = {"check_wait": check_wait} if idle is not None else {}
+        reservation = acquire_resource(reservation_resource, **options) if waiting else nullcontext()
         admit_route = (
             resource_name and (not waiting or resource_name != reservation_resource)
             and (not retry_only or retry_started is not None or resource_cooldown_seconds(resource_name) > 0)
         )
-        admission = acquire_resource(resource_name) if admit_route else nullcontext()
+        admission = acquire_resource(resource_name, **options) if admit_route else nullcontext()
         with ExitStack() as permits:
             permits.enter_context(reservation)
             permits.enter_context(admission)
+            if attempt:
+                before_model_request()
+            else:
+                check_wait()
             hold = permits.enter_context(generation_budget(resolved_config.name, attribution["resolved_model"]))
             pending_call = begin_llm_call(attribution)
             call_prepared = copy.deepcopy(prepared)
@@ -784,6 +803,15 @@ def _dispatch_prepared_response(payload, resolved_config, prepared, attribution,
             except Exception as exc:
                 details = transport_error_details(exc)
                 reason = details.get("provider_reason")
+                if idle is not None and (isinstance(exc, TimeoutError) or
+                                         type(exc).__name__ in {"APITimeoutError", "ReadTimeout"}):
+                    fail_llm_call(
+                        pending_call, status="interrupted", error_type=type(exc).__name__,
+                        transport_details={**details, "attempt": attempt + 1, "will_retry": False},
+                    )
+                    check_wait()
+                    interrupt("transport", f"Review request timed out (idle limit {idle:g} seconds). "
+                              "The review remains pending.")
                 if (deepseek and not adjusted_context and attempt < retry_policy.retries
                         and details.get("headers", {}).get("x-should-retry") != "false"
                         and fit_context(prepared, details, context)):
@@ -841,7 +869,7 @@ def _dispatch_prepared_response(payload, resolved_config, prepared, attribution,
                     # The cooldown is already published. Free every admission
                     # slot while waiting. An unknown bill stays reserved.
                     permits.close()
-                    mode = peers.recovery(delay, retry_policy.budget_seconds - retry_wait,
+                    mode = peers.recovery(delay, remaining_wait(retry_policy.budget_seconds - retry_wait),
                                           capacity_only=capacity_rejections == rate_rejections)
                     if mode:
                         details["recovery"] = mode
@@ -1148,6 +1176,7 @@ def _client_cache_key(config: ProviderConfig) -> _ClientCacheKey:
         config.request_timeout_seconds,
         config.max_retries,
         config.unbounded_read,
+        idle_timeout() is not None,
         hmac.digest(
             _CREDENTIAL_FINGERPRINT_KEY,
             config.api_key.encode("utf-8"),
@@ -1179,12 +1208,20 @@ def _get_client(config: ProviderConfig) -> Any:
                 if config.max_retries is None
                 else config.max_retries
             )
-            if config.request_timeout_seconds is not None:
+            if config.request_timeout_seconds is not None and config.unbounded_read and idle_timeout() is not None:
+                seconds = config.request_timeout_seconds
+                client_kwargs["timeout"] = Timeout(seconds, connect=min(35.0, seconds),
+                                                   write=min(120.0, seconds), pool=min(35.0, seconds))
+            elif config.request_timeout_seconds is not None:
                 client_kwargs["timeout"] = config.request_timeout_seconds
             elif config.unbounded_read:
                 client_kwargs["timeout"] = Timeout(None, connect=35.0, write=120.0, pool=35.0)
         if config.default_headers:
             client_kwargs["default_headers"] = dict(config.default_headers)
+        if idle_timeout() is not None and config.request_timeout_seconds is not None:
+            from .provider_read import guarded_client
+            client_kwargs["http_client"] = guarded_client(
+                config.name, client_kwargs.get("timeout", config.request_timeout_seconds))
         if config.name == "anthropic":
             from anthropic import Anthropic
             if config.max_retries is not None:
@@ -1193,6 +1230,10 @@ def _get_client(config: ProviderConfig) -> Any:
                 client_kwargs["timeout"] = config.request_timeout_seconds
             client = Anthropic(**client_kwargs)
         else:
+            if config.name == "openai" and config.request_timeout_seconds is not None:
+                client_kwargs["timeout"] = config.request_timeout_seconds
+                if config.max_retries is not None:
+                    client_kwargs["max_retries"] = config.max_retries
             client = OpenAI(**client_kwargs)
         _CLIENT_CACHE[cache_key] = client
         return client

@@ -128,6 +128,8 @@ The **Prediction methods by input row** section identifies the predictor and the
 
 The **Parameter filter** section shows which rows appeared in the filtered table. If you need the original measurements, inspect `scored_tiles.json` for the relevant transcript. The software retains these measurements for every submitted row, including rows excluded from `scored_tiles.constraint_filtered.json`. A retained row can still lack a usable prediction. If the tables disagree or cannot be reconciled, the report leaves filter membership unknown. The full evidence file preserves the source records.
 
+For each human SpliceTransformer run, deletion and replacement can request the same reference prediction. MODAL-ASO keeps up to four recent predictions in memory for the loaded model. Reuse requires identical encoded input, including the sequence context. Each row still goes through its own alignment, site measurements and checks. The software discards these predictions when the run ends.
+
 ## When a plan cannot check both protected sites
 
 For human SpliceTransformer runs, MODAL-ASO requests predictions at sites within 2,000 bases of each ASO midpoint. If two required sites in the same job lie more than 4,000 bases apart, no midpoint can reach both. At exactly 4,000 bases, one midpoint could reach both. Whether the program evaluates a candidate there depends on the rest of the plan.

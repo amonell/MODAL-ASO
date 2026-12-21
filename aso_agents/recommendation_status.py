@@ -5,6 +5,24 @@ import json
 from pathlib import Path
 
 
+def comparison_scope(exploration, compared, detailed):
+    """Describe overlapping review groups using the recorded membership."""
+    if exploration.get('comparison_scope') == 'all_indexed':
+        return (f'After a concern about the first panel, the reviewer compared all {len(compared):,} '
+                f'eligible ASOs and examined the full available records for {len(detailed):,}.')
+    proposed = set(exploration['proposed_ids'])
+    alternatives = set(exploration['challenger_ids'])
+    shared = len(proposed & alternatives)
+    text = f'The ranking step considered {len(proposed):,} ASOs.'
+    if alternatives:
+        text += (f' A separate check covered {len(alternatives):,} alternatives to the initial proposal. '
+                 f'The two groups shared {shared:,} ASO{"s" if shared != 1 else ""}.')
+    other = len(set(compared) - proposed - alternatives)
+    if other:
+        text += f' The review also examined {other:,} other ASO{"s" if other != 1 else ""}.'
+    return text + ' Each ASO counts once in the comparison total.'
+
+
 def draft_comparison(draft, provisional):
     """Compare distinct molecules in panel order without publishing unapproved entries or prose."""
     same = tuple(draft) == tuple(provisional)

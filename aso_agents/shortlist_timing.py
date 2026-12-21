@@ -77,13 +77,14 @@ class ReviewTiming:
         self.token = _active.set(self)
 
     def finish(self, status):
+        from .review_limits import review_usage
         stopped = time.monotonic()
         _active.reset(self.token)
         if self.path is None:
             return
         elapsed = stopped - self.started
         measured = union_seconds(interval for spans in self.spans.values() for interval in spans)
-        result = {**self.record, "status": status, "wall_seconds": round(elapsed, 3),
+        result = {**self.record, **review_usage(), "status": status, "wall_seconds": round(elapsed, 3),
                   "stage_wall_seconds": {k: round(union_seconds(v), 3) for k, v in sorted(self.spans.items())},
                   "other_wall_seconds": round(max(0.0, elapsed - measured), 3)}
         try:

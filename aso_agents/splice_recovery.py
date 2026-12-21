@@ -6,10 +6,12 @@ import importlib
 import json
 import os
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 import traceback
+
+from .local_work import run_local
+from .provider_recovery import INTERRUPTION_SIGNALS
 
 
 def run_in_fresh_process(arguments, original_error):
@@ -31,10 +33,13 @@ def run_in_fresh_process(arguments, original_error):
         str(Path(__file__).resolve().parents[1]), environment.get("PYTHONPATH"))))
     try:
         with log.open("w") as handle:
-            completed = subprocess.run(
+            completed = run_local(
                 [sys.executable, "-m", "aso_agents.splice_recovery", str(request), str(output)],
-                env=environment,
-                stdout=handle, stderr=subprocess.STDOUT, check=False)
+                env=environment, log=handle)
+    except INTERRUPTION_SIGNALS:
+        receipt.update(status="interrupted")
+        receipt_path.write_text(json.dumps(receipt, indent=2))
+        raise
     except OSError as exc:
         receipt.update(status="failed", error=str(exc))
         receipt_path.write_text(json.dumps(receipt, indent=2))

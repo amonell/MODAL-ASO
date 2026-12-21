@@ -150,13 +150,15 @@ The existing calculations stay with the run. Resuming keeps its original output 
 
 The answer agent uses these definitions when you ask about a report. For a particular run, check its saved settings and evidence.
 
+When these definitions accompany a question, the model checks its draft against the supplied sources in a separate call. The check covers both the summary and the detailed answer. A correction can take additional calls for the edit and another check. This review can still miss errors. Answers that the software constructs directly from saved results skip this model step.
+
 ### Missing and numeric values
 
 A blank or null field leaves the value unknown. A check can finish and its result can still be missing from the report. Use the status and reason for that same check to determine whether it ran, failed or was skipped. If the record gives no cause, leave the cause open. A reported zero is a numeric result for that field. It cannot fill another missing measurement.
 
 ### Off-target counts
 
-A zero in a completed search means no matching off-target hits were found in the reported category under those settings. Check off_target_search_status, off_target_count_status and off_target_mapping_capped. A partial or capped search cannot establish a complete result. Check off_target_exact_count_unit before comparing hits, loci or distinct genes. A genomic locus is a location. One location can have several gene labels or none. The same gene can appear at several locations.
+A reported zero means the search recorded no qualifying hits in that category within the portion examined. The number alone leaves search completion unknown. Check off_target_search_status, off_target_count_status and off_target_mapping_capped. A partial or capped search can also report zero. Only a completed search covers the full stated scope. Check off_target_exact_count_unit before comparing hits, loci or distinct genes. A genomic locus is a location. One location can have several gene labels or none. The same gene can appear at several locations.
 
 ### Weighted off-target scores
 
@@ -164,11 +166,15 @@ Off_target_weighted_risk_score combines match counts. Off_target_expression_weig
 
 ### Search scope
 
-The species and reference determine where the search looks. A genomic search misses spliced junctions. A transcript search covers its catalog. Off_target_mismatch_budget is the maximum number of mismatches allowed. When the maximum rises, exact matches still qualify and near matches can qualify too. In complete searches of the same reference with all other settings fixed, the exact count stays the same. A column for one mismatch counts only matches with exactly one difference. A total through one mismatch also includes exact matches. Check off_target_reference_coverage and the count unit. Counts alone cannot establish biological safety.
+The species and reference determine where the search looks. A genomic search misses spliced junctions. A transcript search covers its catalog. Off_target_mismatch_budget is the maximum number of mismatches allowed. When the maximum rises, exact matches still qualify and near matches can qualify too. In complete searches of the same reference with all other settings fixed, the exact count stays the same. The total can stay the same too. It increases only when the wider search finds additional hits in the reported unit. A column for one mismatch counts only matches with exactly one difference. A total through one mismatch also includes exact matches. Check off_target_reference_coverage and the count unit. Counts alone cannot establish biological safety.
 
 ### Sequence roles
 
 Check sequence_role before interpreting a source string. target_binding_sequence describes the target site and synthesized_antisense_sequence describes the oligo, each written from 5′ to 3′. An unresolved role remains ambiguous.
+
+### Exon inclusion
+
+PSI means percent spliced in. It describes the fraction of transcripts that include the exon among transcripts measured for that event. A change in percentage points is the difference between two percentages. A relative change uses the starting value as its denominator and is undefined when that value is zero.
 
 ### Splice predictions
 

@@ -99,8 +99,75 @@ A [paused hosted tool turn](https://platform.claude.com/docs/en/build-with-claud
 | `ASO_LLM_TRANSPORT_RETRIES` | Extra attempts for transient transport issues. DeepSeek and direct Claude normally retry up to three times, with one conditional recovery attempt described below. Other models default to zero at this layer. Setting an explicit count disables the conditional attempt. Use `0` to disable retries. |
 | `ASO_EVAL_BUDGET_FILE` | Optional absolute path to a private [evaluation spending plan](#evaluation-spending-plan). |
 | `OPENROUTER_MAX_OUTPUT_TOKENS` | Optional maximum for one reply including reasoning. For DeepSeek only explicit operator limits apply. |
-| `OPENROUTER_TIMEOUT_SECONDS` | Optional SDK timeout in seconds. DeepSeek has no default read deadline. |
+| `OPENROUTER_TIMEOUT_SECONDS` | Optional SDK timeout in seconds. Standalone DeepSeek calls outside the pipeline and guarded reviews have no default read deadline. |
+| `ASO_RUN_MAX_CALLS` | Positive integer. A pipeline invocation can start 160 model requests by default, including retries and parallel workers. |
+| `ASO_RUN_MAX_SECONDS` | Positive seconds. The pipeline starts its clock at the first model request, steric tiling step or splice calculation. It stops starting requests after 2,700 active seconds by default. Time between controller passes, including time spent answering the CLI's questions, is excluded. |
+| `ASO_RUN_MAX_AUTO_TILES` | Positive integer. Pause for review before a steric search that includes automatically derived regions exceeds 10,000 possible starts by default. |
+| `ASO_RUN_IDLE_SECONDS` | Positive seconds allowed without response progress during a pipeline request. Defaults to 300. |
+| `ASO_REVIEW_MAX_CALLS` | Positive integer. Each automatic shortlist and safeguard review can start 64 model requests by default. Research mode allows 128. |
+| `ASO_REVIEW_MAX_SECONDS` | Positive seconds from the first model request. New calls stop after 1,200 seconds by default, or 2,700 in research mode. |
+| `ASO_REVIEW_IDLE_SECONDS` | Positive SDK inactivity timeout within a guarded review, 300 seconds by default. The shorter of this setting, the stage time allowance and any configured provider timeout applies. A stalled read leaves the turn pending without an automatic retry. |
 | `OPENROUTER_MAX_RETRIES` | SDK retries for other models. DeepSeek handles retries in the application and uses this value when the transport retry count is unset, up to 20. |
+
+The CLI and GUI share these controls on OpenRouter and direct Claude.
+The whole pipeline and each automatic review have separate allowances. A
+request must fit both. The shortest applicable network timeout wins.
+The standalone `research` command uses the review settings only.
+
+### Long local calculations
+
+Before starting any steric tiling groups, the controller checks the BED
+files it will actually use. It counts the possible starting positions for
+each interval and chemistry, before filtering. Overlapping regions may
+reduce the number of distinct entries. If the plan includes automatically
+selected regions and exceeds the review threshold, the controller pauses
+with `automatic_tiling_size`. It leaves every interval and group intact.
+This size check does not apply to a wholly user-specified set of intervals.
+
+Review the BED files under `artifacts/design/tiling/*.runtime/inputs/`.
+To change the scope, start a request that specifies the intended intervals.
+To keep the whole plan, set `ASO_RUN_MAX_AUTO_TILES` to the displayed count
+or higher and resume the saved run. Choose the active time allowance
+separately. A pause before the search produces no predictions.
+
+The same clock also covers local work when resuming without a new model
+request. The controller checks time while waiting for the splice GPU,
+between prediction rows and while reading tiling results. External steric
+tiling and splice helper processes stop when the remaining time expires.
+An in-process calculation can finish its current row before pausing. A
+partial table cannot satisfy a completed search. Restarting a paused
+local stage may repeat work since its last checkpoint.
+
+Within a controller pass, three identical calls to a state-bound tool
+that return the same value without any change to the saved state trigger
+a pause before the fourth identical call. A different request, result or
+state update resets this count. Check for a missing input or inconsistent
+instructions before resuming.
+
+When a limit is reached, the pipeline prints the reason and saved state path
+and exits with code 75. Check the last completed step before resuming with
+`--agentic-state-path`. An explicit resume starts a fresh allowance. Each
+call to the Python function `run_agentic_pipeline` starts a new allowance
+unless the caller wraps multiple passes in `aso_agents.review_limits.pipeline_window()`.
+
+The elapsed time includes waits for provider capacity and retry delays.
+The controller checks the deadline while waiting for a slot, before
+dispatch and as response data arrive. A valid cached review costs no
+additional request. These controls leave the output token allowance
+unchanged. Use an evaluation spending plan to bound cost.
+
+### When the connection stays open without a reply
+
+During a guarded request, blank packets, server-sent event comments
+and ordinary ping events do not reset the inactivity clock. An answer
+can take longer than the idle interval while data continue to arrive
+within the active time allowance. The controller checks that allowance
+on each chunk. A blocked socket can take until its read timeout to close.
+
+If a read stalls, the controller discards the partial reply and pauses.
+It does not automatically resend the request. The provider could still
+charge for the first request. A spending plan keeps its reservation
+until usage can be verified. Check the last saved step before resuming.
 
 `OPENROUTER_BASE_URL` overrides the API endpoint. Credentials are read from the environment.
 
@@ -117,7 +184,7 @@ The software releases the waiting request's slot, respects the remaining retry w
 
 ## DeepSeek capacity and interrupted runs
 
-For a model resolved to `deepseek/…`, leave the output and timeout variables unset for the full available allowance. The client reads the selected gateway's [endpoint catalog](https://openrouter.ai/docs/api/api-reference/endpoints/list-all-endpoints-for-a-model), respects the provider allowlist and uses the largest compatible published completion limit. If a retry excludes a failed endpoint, the client checks the remaining endpoints’ limits again. If the catalog is unavailable the gateway chooses the default. A built-in role suggestion such as 8,192 tokens no longer clips these replies. An explicit operator limit still applies. Very long generations and retries can cost more.
+For a model resolved to `deepseek/…`, leave the output limit unset for the full available token allowance. The pipeline's inactivity timeout still applies. The client reads the selected gateway's [endpoint catalog](https://openrouter.ai/docs/api/api-reference/endpoints/list-all-endpoints-for-a-model), respects the provider allowlist and uses the largest compatible published completion limit. If a retry excludes a failed endpoint, the client checks the remaining endpoints’ limits again. If the catalog is unavailable the gateway chooses the default. A built-in role suggestion such as 8,192 tokens no longer clips these replies. An explicit operator limit still applies. Very long generations and retries can cost more.
 
 Input, reasoning and the visible answer share a finite [context window](https://openrouter.ai/docs/api_reference/parameters). When the gateway confirms a context rejection and supplies an exact input count, the client can reduce the allowance to the remaining space. It retains the complete input. A generic HTTP 400 has no automatic context adjustment. If the model runs out of output space, the client requests a compact regeneration of that turn at most once. It retains the original instructions, model, reasoning setting and previous tool results. It never executes a partial tool batch. A response that violates a validated schema follows the normal validation process.
 

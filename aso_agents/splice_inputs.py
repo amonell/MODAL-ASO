@@ -80,6 +80,61 @@ def _coordinate(value):
     return str(int(text))
 
 
+def _site_coordinate(value):
+    if type(value) is float and value.is_integer():
+        value = int(value)
+    pos = int(_coordinate(value))
+    if pos < 1:
+        raise ValueError("Splice coordinates are one-based.")
+    return pos
+
+
+def site_position(point):
+    """Accept an explicit center or the existing interval convention. Never drop a bad center."""
+    if not isinstance(point, dict):
+        raise ValueError("Each site needs both an acceptor object and a donor object.")
+    keys = ("position", "pos", "coordinate", "bp")
+    try:
+        centers = {_site_coordinate(point[k]) for k in keys if k in point}
+        start = _site_coordinate(point["start"]) if "start" in point else None
+        end = _site_coordinate(point["end"]) if "end" in point else None
+    except (ValueError, OverflowError):
+        raise ValueError("Use positive one-based integers for splice positions.") from None
+    if len(centers) > 1 or (start and end and start > end):
+        raise ValueError("Splice coordinates disagree.")
+    if centers:
+        center = centers.pop()
+        if (start and center < start) or (end and center > end):
+            raise ValueError("The splice position is outside the supplied window.")
+        return center
+    if start and end:
+        return int(round((start + end) / 2))
+    if not (start or end):
+        raise ValueError("Each acceptor and donor must specify a position.")
+    return start or end
+
+
+def explicit_sites(payload):
+    """An explicit list is one request. Reject the whole list if a record is unusable."""
+    if isinstance(payload, dict):
+        payload = payload.get("sites", [payload])
+    if not isinstance(payload, list) or not payload:
+        raise ValueError("Supply a nonempty list of sites with both acceptor and donor objects. "
+                         "Omit splice_sites_json to use the default exon selection.")
+    validated = []
+    for index, site in enumerate(payload, 1):
+        try:
+            if not isinstance(site, dict):
+                raise ValueError("Each site must be an object with an acceptor and a donor.")
+            acceptor = site.get("acceptor") or site.get("acceptor_site")
+            donor = site.get("donor") or site.get("donor_site")
+            validated.append((site, acceptor, donor, site_position(acceptor), site_position(donor)))
+        except ValueError as exc:
+            raise ValueError(f"Splice site {index}. {exc} No sites were evaluated. "
+                             "Correct the list before resubmitting.") from None
+    return validated
+
+
 def _strand(value):
     if type(value) is float and value in (-1.0, 0.0, 1.0):
         value = int(value)
@@ -154,20 +209,26 @@ def skipped(index, name, reason, status="skipped_invalid_input"):
     }
 
 
+def tile_coordinates(row):
+    """Normalize a tool input or output to chromosome, BED endpoints and strand."""
+    if not isinstance(row, dict):
+        raise ValueError("Each row must be a JSON object.")
+    chrom = _field(row, ("chrom", "chromosome", "seq_region_name"), _text)
+    start = int(_field(row, ("start", "chromstart"), _coordinate))
+    end = int(_field(row, ("end", "chromend"), _coordinate))
+    strand = _field(row, ("strand",), _strand)
+    if end <= start:
+        raise ValueError("End must be greater than start.")
+    return chrom, start, end, strand
+
+
 def prepare_rows(rows):
     """Split before model loading. Indices always refer to the original input."""
     valid, rejected = [], []
     for index, row in enumerate(rows, 1):
         name = _name(row)
         try:
-            if not isinstance(row, dict):
-                raise ValueError("Each row must be a JSON object.")
-            chrom = _field(row, ("chrom", "chromosome", "seq_region_name"), _text)
-            start = int(_field(row, ("start", "chromstart"), _coordinate))
-            end = int(_field(row, ("end", "chromend"), _coordinate))
-            strand = _field(row, ("strand",), _strand)
-            if end <= start:
-                raise ValueError("End must be greater than start.")
+            chrom, start, end, strand = tile_coordinates(row)
             length = _sequence_length(row, end - start)
             valid.append(Tile(index, name, chrom, start, end, strand, length))
         except ValueError as exc:

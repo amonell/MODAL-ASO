@@ -11,9 +11,10 @@ from functools import wraps
 from typing import Any, Callable, Dict, Iterator, Optional
 
 from agents import Runner
-from .artifact_io import controller_json
+from .artifact_io import controller_json, file_sha256, json_sha256
 from .chemistry_contracts import UnsupportedChemistryError
-from .provider_recovery import ProviderInterruption, interruptible_turn
+from .provider_recovery import ProviderInterruption, interrupt, interruptible_turn
+from .review_limits import pipeline_window
 
 from .pipeline_controller_agent import pipeline_controller_agent
 from .pipeline_tools import (
@@ -284,11 +285,32 @@ def _execute_tool(tool, name, arguments):
         )
 
 
+def _controller_receipt(tool_name: str, result: Any) -> Any:
+    """Leave persisted routing evidence out of the controller's chat history.
+
+    The runner only dispatches the next allowed action. The tool's full return
+    value remains available to direct callers, and the host reads the plan and
+    per-goal results from the run state. Preserve errors and user questions.
+    """
+    if not isinstance(result, dict) or result.get("status") != "ok":
+        return result
+    persisted_field = {
+        "tool_build_routing_plan": "planner_plan",
+        "tool_execute_route_goal": "goal_result",
+    }.get(tool_name)
+    if not persisted_field or persisted_field not in result or not result.get("state_path"):
+        return result
+    return {key: value for key, value in result.items() if key != persisted_field}
+
+
 class _RunController:
     """Bind every model-dispatched tool and its trace to this invocation's state."""
 
     def __init__(self, state_path: str):
         self.path = _live_state_path(state_path)
+        self.last_call = None
+        self.last_reply = None
+        self.unchanged = 0
         self.agent = copy(pipeline_controller_agent)
         self.agent.tools = [self._bind(tool) for tool in pipeline_controller_agent.tools]
         self.agent.final_output_from_tool = self._verified_terminal
@@ -355,7 +377,12 @@ class _RunController:
     def _bind(self, tool: Callable[..., Dict[str, Any]]) -> Callable[..., Dict[str, Any]]:
         signature = inspect.signature(tool)
         if "state_path" not in signature.parameters:
-            return tool
+            @wraps(tool)
+            def direct(*args, **kwargs):
+                # A tool without a state file can still produce new evidence.
+                self.unchanged = 0
+                return tool(*args, **kwargs)
+            return direct
         # An old automatic runner record may still exist after an interruption.
         # The model can request a saved question, never supply its content.
         bound = set(signature.parameters) if tool is request_clarification else {"state_path"}
@@ -366,6 +393,12 @@ class _RunController:
             for key in bound:
                 arguments.pop(key, None)
             arguments["state_path"] = str(current)
+            previous = self._call_key(current, tool.__name__, arguments)
+            if previous and previous == self.last_call and self.unchanged >= 3:
+                interrupt("repeated_controller_action",
+                          f"Paused before repeating {tool.__name__} a fourth time. Three identical "
+                          "calls returned the same result without updating the saved state. "
+                          "Check the last action and any missing input before resuming.")
             result = _execute_tool(tool, tool.__name__, arguments)
             # A host tool may move a legacy state into its managed run folder.
             if not current.exists() and isinstance(result, dict) and result.get("state_path"):
@@ -374,7 +407,22 @@ class _RunController:
                     and "planning" not in result and "controller_state" not in result
                     and tool.__name__ not in {"read_run_state", "finalize_run_state"}):
                 result = {**result, **self.planning_context()}
-            return result
+            receipt = _controller_receipt(tool.__name__, result)
+            # Any saved progress, different arguments, intervening tool or
+            # changed result resets the count. Keep no second copy of the output.
+            after = self._call_key(current, tool.__name__, arguments)
+            try:
+                reply = json_sha256(receipt) if previous and previous == after else None
+            except (TypeError, ValueError, OverflowError, RecursionError):
+                reply = None
+            if not reply:
+                self.unchanged = 0
+            elif previous == self.last_call and reply == self.last_reply:
+                self.unchanged += 1
+            else:
+                self.unchanged = 1
+            self.last_call, self.last_reply = previous, reply
+            return receipt
 
         invoke.__signature__ = signature.replace(parameters=[
             param for name, param in signature.parameters.items() if name not in bound
@@ -387,6 +435,20 @@ class _RunController:
                 "required": [key for key in schema.get("required", []) if key not in bound],
             }
         return invoke
+
+    @staticmethod
+    def _call_key(path, name, arguments):
+        try:
+            info = path.stat()
+            # Some filesystems coalesce successive writes of the same size.
+            # Hash small states too. Large pipeline records are atomically
+            # replaced, so use their inode and timestamps without rereading
+            # hundreds of megabytes for each request.
+            state = file_sha256(path) if info.st_size <= 1024 * 1024 else None
+            return (name, json_sha256(arguments), info.st_dev, info.st_ino, info.st_size,
+                    info.st_mtime_ns, info.st_ctime_ns, state)
+        except (OSError, TypeError, ValueError, OverflowError, RecursionError):
+            return None
 
 
 def _infer_status_from_state(state_path: Path) -> Dict[str, Any]:
@@ -535,7 +597,9 @@ def _provider_pause(state_path: Path, exc: ProviderInterruption, tool: str = "")
     if tool:
         _mark_deterministic_tool_finished(live_path, tool, "interrupted")
     result = _infer_status_from_state(live_path)
-    interruption = {"kind": "provider_interruption", "reason": exc.reason, "message": str(exc)}
+    from .review_limits import REASONS
+    kind = "review_pause" if exc.reason in REASONS else "provider_interruption"
+    interruption = {"kind": kind, "reason": exc.reason, "message": str(exc)}
     if exc.pause_batch:
         interruption["pause_batch"] = True
     if tool:
@@ -627,7 +691,7 @@ def _run_planned_next_action_once(
     finally:
         Runner._emit_event(event_callback, {
             "type": "tool_result", "agent": "deterministic_planned_action",
-            "tool": tool_name, "arguments": arguments, "result": tool_result,
+            "tool": tool_name, "arguments": arguments, "result": _controller_receipt(tool_name, tool_result),
         })
     if not isinstance(tool_result, dict):
         tool_result = {"status": "unknown", "raw_result": tool_result}
@@ -701,6 +765,7 @@ def _write_decision_log(
     return str(decision_log_path)
 
 
+@pipeline_window()
 def run_agentic_pipeline(
     *,
     user_request: str,

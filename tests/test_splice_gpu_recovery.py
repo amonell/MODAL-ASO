@@ -64,7 +64,7 @@ def test_worker_cannot_recursively_retry(environment, monkeypatch):
 def test_worker_launch_error_is_recorded(environment, monkeypatch):
     def run(*args, **kwargs):
         raise OSError("interpreter unavailable")
-    monkeypatch.setattr(recovery.subprocess, "run", run)
+    monkeypatch.setattr(recovery, "run_local", run)
     with pytest.raises(RuntimeError, match="could not start"):
         recovery.run_in_fresh_process({"tiles_json_path": str(environment)}, "original CUDA failure")
     receipt = json.loads(next(environment.parent.glob("splice-recovery-*/receipt.json")).read_text())
@@ -88,7 +88,7 @@ def test_fresh_process_receipt_and_failed_retry(environment, monkeypatch, return
         if payload is not None:
             Path(command[-1]).write_text(json.dumps(payload))
         return SimpleNamespace(returncode=returncode)
-    monkeypatch.setattr(recovery.subprocess, "run", run)
+    monkeypatch.setattr(recovery, "run_local", run)
     arguments = {"tiles_json_path": str(environment), "transcript_id": "TX"}
     if success:
         result = recovery.run_in_fresh_process(arguments, "original CUDA failure")

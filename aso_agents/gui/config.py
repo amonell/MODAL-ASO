@@ -74,15 +74,19 @@ def configuration_preview(settings, base=None):
     default_retries = provider_retry_count(config.max_retries) if managed else 0
     transport = (env.get("ASO_LLM_TRANSPORT_RETRIES", str(default_retries))
                  if config.name in {"openrouter", "anthropic"} else "0")
-    sdk_retries = config.max_retries if config.max_retries is not None else "Existing CLI/SDK default"
-    if managed or int(transport):
-        sdk_retries = 0
-    timeout = "No read deadline" if deepseek else "Existing SDK default"
+    from aso_agents.review_limits import ReviewWindow, run_allowance
+    allowance = run_allowance(env)
+    stage = ReviewWindow("Review", env=env)
+    timeout = min(config.request_timeout_seconds or allowance.idle_seconds, allowance.idle_seconds)
     return {"Provider": config.name, "API endpoint": config.base_url,
             "Model": config.model_override or (f"{resolved} (default roles)" if managed else "Existing per-agent CLI models"),
             "Reasoning effort": config.reasoning_effort_override or "Existing per-agent CLI reasoning settings",
-            "Network timeout (seconds)": config.request_timeout_seconds or timeout,
-            "SDK retries": sdk_retries,
+            "Network timeout (seconds)": timeout,
+            "Pipeline limits": f"{allowance.max_calls} requests, {allowance.max_seconds:g} active seconds",
+            "Automatic search size": f"{allowance.max_auto_tiles:,} possible steric tiles before review",
+            "Automatic review limits": (f"{stage.max_calls} requests per review, {stage.max_seconds:g} seconds, "
+                                        f"{min(stage.idle_seconds, timeout):g} seconds of network inactivity"),
+            "SDK retries": 0,
             "Transport retries": transport,
             "Extra attempt after provider recovery": (
                 "Once after parallel recovery or repeated upstream overload"

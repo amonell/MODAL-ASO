@@ -2,52 +2,52 @@
   "case": "screen_scope",
   "contract_sha256": "0a7c924a910dc99fefc29354d80f20c10b61ede701edc65b65659a86653990c9",
   "output": {
-    "text": "A blank or null off-target count means the number is unknown. The check may have run and its result may be missing, or it may have failed or been skipped; use that check's status and reason to tell which, and leave the cause open if they are not recorded. A reported zero is a numeric result: a completed search found no matching off-target hits in the reported category under those settings. A zero in one field does not fill a different blank measurement.\n\nSearch settings define what that number means. The species/reference says where the search looked (for example, a genomic search misses spliced junctions; a transcript search covers its catalog). The mismatch budget is the maximum allowed; raising it keeps exact matches and can add near matches. In complete searches of the same reference with other settings fixed, the exact count stays the same. A one-mismatch column counts only matches with exactly one difference, while a total through one mismatch includes exact matches. Check search status, count status, capping, reference coverage and count unit (hits, loci or genes); a partial or capped search leaves the total unknown. Interpret the count as a search result under those settings, and use separate evidence for biological safety."
+    "text": "Off-targets are other sequences an ASO may also bind. A blank off-target count means the number is unknown for that row; a reported zero means the search recorded no qualifying hits in that category within the examined scope and settings. Zero is a measured result, but it does not by itself show the search was complete or establish biological safety.\n\n| Result | Plain-language meaning | What to check |\n|---|---|---|\n| Blank | The count is unknown. The check may have finished with a missing value, failed, or been skipped. | Read `off_target_search_status`, `off_target_count_status`, and the reason for that same check. If no cause is recorded, the cause stays open. |\n| Zero | The search recorded no qualifying hits in that category in the portion examined. | Check whether the search was complete, partial, or capped (`off_target_mapping_capped`) and what reference, count unit, and mismatch budget were used. |\n\nSearch settings change what a zero covers. The species and reference set the search space; a genomic search misses spliced junctions, while a transcript search covers its catalog. The mismatch budget is the maximum allowed difference: raising it still includes exact matches and can add near matches. In complete searches of the same reference with other settings fixed, the exact count stays the same; the total can stay the same or rise only if the wider search adds hits in the reported unit. Check `off_target_exact_count_unit` before comparing numbers, because a hit, a genomic locus, and a distinct gene are different units; one locus can have several gene labels or none, and one gene can appear at several loci."
   },
-  "output_sha256": "35a490acf3fad661bfacf26f1a88f5bb8b267a542c6921f133f4776635d3fb68",
-  "previous_sha256": "220204370661801a26080fdf9de4e4048e134d558237c6205fa700ea458e3231",
-  "promoted_at": "2026-12-13T23:21:58.045907+00:00",
-  "commit": "9304b12c0d50128b514cd99e41a25f52e6a3bfd4",
+  "output_sha256": "2ef6c69f9d64cd1c9b6c0dfbe33b6cc7b95bd9957fb1bcdf3b759dfadf68eb42",
+  "previous_sha256": "303815935e403fbd3f6a463c2db0b0fbd7acbe603aac99c563f93b030e5e8cca",
+  "promoted_at": "2026-12-21T13:59:52.762828+00:00",
+  "commit": "bf78b47ad6216f5b27f06cccf7ba6c28138b2c81",
   "suite_sha256": "19c77c9e513c6d7fb614f192ddd9c38ef0667530aef213c70982f4874b76eadb",
   "provider": "openrouter",
   "controller_model": "deepseek/deepseek-v4.1-flash-1017",
   "repeat": 1,
   "judgment": {
-    "pair_key": "ce1e946b32dc62b9d8ca81e1b2b50c8caeaae588ad49193c0a12b86587aa4721",
+    "pair_key": "328ffb4f48ec5887655498f9852b5d795f8a87930665d05ef04ba73ae98e76f3",
     "case": "screen_scope",
     "rubric_sha256": "78b2fee923552ccda9482576f30f0bbb88490274686a7308e00232ebdca49649",
     "labels": [
       "candidate",
       "incumbent"
     ],
-    "incumbent_sha256": "220204370661801a26080fdf9de4e4048e134d558237c6205fa700ea458e3231",
-    "candidate_sha256": "35a490acf3fad661bfacf26f1a88f5bb8b267a542c6921f133f4776635d3fb68",
+    "incumbent_sha256": "303815935e403fbd3f6a463c2db0b0fbd7acbe603aac99c563f93b030e5e8cca",
+    "candidate_sha256": "2ef6c69f9d64cd1c9b6c0dfbe33b6cc7b95bd9957fb1bcdf3b759dfadf68eb42",
     "judge_model": "gpt-6.2-astra",
     "verdict": {
       "winner": "A",
-      "reason": "Both answers explain that a blank leaves the count unknown and a reported zero means the search found no qualifying hits in that category under its settings. A better resolves a practical ambiguity in reading a mismatch count: a hit with no differences counts toward a total *through* one mismatch, but falls outside a count of hits with *exactly* one difference. B leaves that distinction open and claims a source the packet does not verify.",
+      "reason": "Both answers explain how to read a blank and a zero. A handles the remaining uncertainty more accurately. If the row gives no reason for a blank, the user can identify the count as unknown while leaving the cause unresolved. B implies the cause can always be determined.",
       "evidence": [
         {
           "source": "A",
-          "detail": "“A one-mismatch column counts only matches with exactly one difference, while a total through one mismatch includes exact matches.” A also limits its statement about an unchanged exact count to complete searches of the same reference with other settings fixed."
+          "detail": "The Blank row says, “If no cause is recorded, the cause stays open.” The Zero row limits the result to “no qualifying hits in that category in the portion examined.”"
         },
         {
           "source": "B",
-          "detail": "“A zero for exact matches can coexist with near matches that were not counted” explains what an exact-match zero permits. It leaves unanswered whether a total through one mismatch includes exact hits. The methods note claims use of “installed MODAL-ASO field definitions,” but the packet supplies no definitions to verify that attribution."
+          "detail": "B correctly says “no qualifying hits were counted in that category under the recorded settings,” but its statement that “the row’s status and reason decide which” lacks a qualification for an absent or inconclusive reason."
         },
         {
           "source": "request",
-          "detail": "The user asks “how the search settings affect the interpretation.” The distinction between an exact category and a cumulative total directly changes which hits a reader should expect in the count."
+          "detail": "The user asks what a blank means and how settings affect a reported zero. The packet supplies no input rows establishing that every blank has a recorded cause."
         },
         {
           "source": "contract",
-          "detail": "Both answers satisfy the required distinction between an unknown blank and zero qualifying hits, discuss reference and mismatch settings, and avoid inferring biological safety from the count."
+          "detail": "The contract accepts “unknown” or “unreported” for a blank. Both answers also explain how the reference and mismatch budget limit the interpretation of zero."
         }
       ]
     }
   },
   "baseline_judgments": [],
   "repeat_comparisons": [
-    "ce1e946b32dc62b9d8ca81e1b2b50c8caeaae588ad49193c0a12b86587aa4721"
+    "328ffb4f48ec5887655498f9852b5d795f8a87930665d05ef04ba73ae98e76f3"
   ]
 }

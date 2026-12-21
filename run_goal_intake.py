@@ -9864,41 +9864,51 @@ def _resolve_authoritative_transcript_exon_ordinal(
     requested_exon_label: int,
     structured_goal: Optional[Dict[str, Any]] = None,
 ) -> int:
-    from aso_agents.exon_identity_clarification import execution_exon_identity
-    identity = execution_exon_identity(transcript_entry, requested_exon_label)
-    if identity:
-        return identity['resolved_transcript_ordinal']
     from aso_agents.curated_exon_nomenclature import VERIFIED_NOMENCLATURE_STATUSES, verified_mapping_for_entry
     from aso_agents.design_event_consistency import (
         ExonConversionConflict, record_event_binding, structural_exon_resolution,
     )
+    from aso_agents.exon_identity_clarification import execution_exon_identity
+
+    identity = execution_exon_identity(transcript_entry, requested_exon_label)
     event = structural_exon_resolution(transcript_entry, requested_exon_label, structured_goal)
-    known = ((transcript_entry.get("metadata") or {}).get("exon_nomenclature_resolutions") or {}).get(
-        str(requested_exon_label), {})
-    known = known if isinstance(known, dict) else {}
-    if event and event["status"] == "verified_structural_event":
-        resolved = event["resolved_transcript_ordinal"]
+    # The execution identity covers one reference. A conversion also depends on
+    # the other transcripts and the current request, so recheck it on every plan.
+    if event:
+        if event["status"] == "verified_structural_event":
+            resolved = event["resolved_transcript_ordinal"]
+        else:
+            resolution = _cached_authoritative_exon_nomenclature_mapping(transcript_entry, requested_exon_label)
+            resolved = resolution.get("resolved_transcript_ordinal")
+            if (event["status"] != "ambiguous_structural_events"
+                    or not verified_mapping_for_entry(resolution, transcript_entry)
+                    or type(resolved) is not int
+                    or resolved not in {row["resolved_transcript_ordinal"] for row in event["candidates"]}):
+                raise ExonConversionConflict(event["reference_transcript_id"], requested_exon_label,
+                    event["candidates"], "more than one internal cassette event fits the transcript conversion")
+            event = {**event, "status": "verified_nomenclature_disambiguated_event",
+                     "resolved_transcript_ordinal": resolved}
+        if identity and (type(identity.get("resolved_transcript_ordinal")) is not int
+                         or identity["resolved_transcript_ordinal"] != resolved):
+            raise ExonConversionConflict(event["reference_transcript_id"], requested_exon_label,
+                event["candidates"], "cached exon identity disagrees with the requested structural conversion")
         if event["explicit_transcript_ordinals"] and event["explicit_transcript_ordinals"] != [resolved]:
             raise ExonConversionConflict(event["reference_transcript_id"], requested_exon_label,
                 event["candidates"], "explicit transcript ordinal disagrees with the requested structural conversion")
-        if (verified_mapping_for_entry(known, transcript_entry)
-                and known.get("resolved_transcript_ordinal") != resolved):
-            raise ExonConversionConflict(event["reference_transcript_id"], requested_exon_label,
-                event["candidates"], "verified exon naming disagrees with the requested structural conversion")
+        for source in (transcript_entry, transcript_entry.get("metadata") or {}):
+            known = (source.get("exon_nomenclature_resolutions") or {}).get(str(requested_exon_label))
+            if (verified_mapping_for_entry(known, transcript_entry)
+                    and known.get("resolved_transcript_ordinal") != resolved):
+                raise ExonConversionConflict(event["reference_transcript_id"], requested_exon_label,
+                    event["candidates"], "verified exon naming disagrees with the requested structural conversion")
         record_event_binding(structured_goal, event)
         return resolved
+    if identity:
+        return identity['resolved_transcript_ordinal']
     resolution = _cached_authoritative_exon_nomenclature_mapping(
         transcript_entry,
         requested_exon_label,
     )
-    if event and event["status"] == "ambiguous_structural_events":
-        resolved = resolution.get("resolved_transcript_ordinal")
-        if (resolution.get("status") not in VERIFIED_NOMENCLATURE_STATUSES
-                or resolved not in {row["resolved_transcript_ordinal"] for row in event["candidates"]}):
-            raise ExonConversionConflict(event["reference_transcript_id"], requested_exon_label,
-                event["candidates"], "more than one internal cassette event fits the transcript conversion")
-        record_event_binding(structured_goal, {**event, "status": "verified_nomenclature_disambiguated_event",
-                                              "resolved_transcript_ordinal": resolved})
     if resolution.get("status") not in VERIFIED_NOMENCLATURE_STATUSES:
         return int(requested_exon_label)
     resolved = resolution.get("resolved_transcript_ordinal")
@@ -9940,8 +9950,10 @@ def _compute_splice_site_plan(
     if isinstance(structured_goal, dict):
         previous_bindings = structured_goal.get("exon_conversion_bindings") or []
         structured_goal["exon_conversion_bindings"] = []
+        # A later scope can conflict with an earlier one. Publish only bindings
+        # from a complete plan, never a partially resolved or superseded set.
         planning_goal = {**structured_goal, "isoform_transcripts": isoform_transcripts,
-                         "_prior_exon_conversion_bindings": previous_bindings}
+                         "_prior_exon_conversion_bindings": previous_bindings, "exon_conversion_bindings": []}
     plan, comparisons = _compute_native_splice_site_plan(isoform_objectives, isoform_transcripts, planning_goal)
     # A subsequent plan may already contain explicit windows, so it need not
     # look up ordinals again. Revalidate any prior event against the current
@@ -9954,7 +9966,10 @@ def _compute_splice_site_plan(
         if label is not None and structural_exon_resolution(isoform_transcripts[label], requested, planning_goal):
             _resolve_authoritative_transcript_exon_ordinal(isoform_transcripts[label], requested, planning_goal)
     from aso_agents.intron_events import bind_intron_events
-    return bind_intron_events(plan, comparisons, structured_goal or {}, isoform_transcripts)
+    result = bind_intron_events(plan, comparisons, structured_goal or {}, isoform_transcripts)
+    if isinstance(structured_goal, dict):
+        structured_goal["exon_conversion_bindings"] = planning_goal["exon_conversion_bindings"]
+    return result
 
 
 def _compute_native_splice_site_plan(
@@ -28735,8 +28750,10 @@ def main(*, argv=None, clarification_resolver=None, result_callback=None, event_
                 raise SystemExit("Existing agentic state is missing request text.")
 
         from aso_agents.agentic_runner import run_agentic_pipeline
+        from aso_agents.review_limits import pipeline_window, run_allowance
         from aso_agents.runtime_warnings import warning_handler
 
+        allowance = run_allowance()
         current_state_path = existing_state_path_resolved
         pending_answers = clarification_answers
         pending_summary = agentic_answer_summary
@@ -28783,6 +28800,7 @@ def main(*, argv=None, clarification_resolver=None, result_callback=None, event_
                 with (
                     contextlib.redirect_stdout(stdout_buffer),
                     contextlib.redirect_stderr(stderr_buffer),
+                    pipeline_window(allowance),
                     warning_handler(on_event),
                     narrator._progress.running("Preparing the next step"),
                 ):
@@ -28806,6 +28824,7 @@ def main(*, argv=None, clarification_resolver=None, result_callback=None, event_
                     captured_cli_logs.append(captured_text)
             else:
                 with (
+                    pipeline_window(allowance),
                     warning_handler(on_event),
                     narrator._progress.running("Preparing the next step"),
                 ):
@@ -28989,7 +29008,9 @@ def main(*, argv=None, clarification_resolver=None, result_callback=None, event_
             elif final_status == "out_of_scope":
                 narrator.show_out_of_scope(agentic_result)
             elif final_status == "interrupted":
-                print("Model request interrupted. " + agentic_result["interruption"]["message"])
+                detail = agentic_result["interruption"]
+                prefix = "" if detail.get("kind") == "review_pause" else "Model request interrupted. "
+                print(prefix + detail["message"])
                 print("Resume with --agentic-state-path " + json.dumps(agentic_result["state_path"]))
             elif final_status in {"fatal", "failed", "error"}:
                 narrator.show_failure(agentic_result, captured_text=final_captured_text)

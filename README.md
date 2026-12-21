@@ -63,6 +63,8 @@ Open `report.html` at the path printed when the run finishes. The run folder als
 
 To see why a row meets or misses a stated cutoff, try the [offline walkthrough](docs/reviewing-splice-decisions.md). It includes a four-row example, an editable plan and a decision for every row. After installation it needs no API key or reference download.
 
+On the development branch, use [research mode](docs/research-mode.md) to explore a single gene with a fixed panel size, length and chemistry. It can read installed human or mouse annotations, compare named transcripts and verify the ranked sequences and coordinates. It preserves each draft and any corrections. The full pipeline remains the default for screening and independent review.
+
 ## More
 
 [Provider settings](docs/llm-providers.md) · [Reference setup](docs/references.md) · [Optional models](docs/installation.md#models) · [Troubleshooting](docs/installation.md#troubleshooting) · [Contributing](CONTRIBUTING.md)

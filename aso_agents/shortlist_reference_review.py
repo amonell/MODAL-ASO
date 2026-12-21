@@ -6,13 +6,14 @@ from .splice_priority_scope import product_reference_limit
 class ReferenceConflict(Exception):
     """A proposed subset was declined and the entire pool has a separate input problem."""
 
-    def __init__(self, limit, compared_ids):
+    def __init__(self, limit, compared_ids, *, detailed_ids=()):
         self.limit = limit
         self.compared_ids = list(compared_ids)
+        self.detailed_ids = list(detailed_ids)
         super().__init__(limit["message"])
 
 
-def check_empty_comparison(goal, context, eligible, projection, levels):
+def check_empty_comparison(goal, context, eligible, projection, levels, *, earlier_ids=None):
     """Require independent coverage of the conflict. An empty subset alone proves nothing."""
     if not context.get("product_reference_limit") or len(levels) != 1:
         return
@@ -40,7 +41,10 @@ def check_empty_comparison(goal, context, eligible, projection, levels):
         or answer.get("nominated_ids") != []
     ):
         return
-    if not set(compared) < {molecule_id(row) for row in eligible}:
+    available = {molecule_id(row) for row in eligible}
+    if not set(compared) < available:
+        return
+    if earlier_ids is not None and not set(earlier_ids) <= available:
         return
     programs = goal.get("design_programs") or []
     if any(not isinstance(program.get("program_id") or "", str) for program in programs):
@@ -64,6 +68,9 @@ def check_empty_comparison(goal, context, eligible, projection, levels):
         ids = {src["program_id"] for src in sources if src.get("program_id")}
         if ids - program_ids or len(ids) > 1 or (not ids and len(programs) > 1):
             return
+    if earlier_ids is not None:
+        combined = dict.fromkeys([*earlier_ids, *compared])
+        raise ReferenceConflict(limit, combined, detailed_ids=compared)
     raise ReferenceConflict(limit, compared)
 
 
@@ -123,19 +130,26 @@ def empty_selection(selection, *, requested_minimum=None, reason="review_found_n
 def unresolved_review(conflict, eligible_count, selection, configuration, pool_hash, *, requested_minimum=None):
     """Do not publish the reserve order or carry its successful selection into the result."""
     compared = len(conflict.compared_ids)
+    detailed = len(conflict.detailed_ids)
+    if detailed:
+        outcome = (f"After inspecting the detailed evidence for {detailed:,} finalists, "
+                   "the model proposed none. The same reference conflict affects every "
+                   "eligible ASO. The remaining records did not undergo detailed review.")
+    else:
+        outcome = ("The model proposed none. The reference conflict affects the entire "
+                   "pool, so the software stopped before detailed review.")
     constraints = empty_selection(selection, reason=conflict.limit["error"], requested_minimum=requested_minimum)
     return {
         "summary": (
             f"{conflict.limit['message']} The model compared {compared:,} of "
-            f"{eligible_count:,} eligible ASOs and proposed none. The reference conflict "
-            "affects the entire pool, so the software stopped before detailed review. "
-            "All candidate scores remain available."
+            f"{eligible_count:,} eligible ASOs. {outcome} All candidate scores remain available."
         ),
         "product_reference_limit": conflict.limit,
         "eligible_molecule_count": eligible_count,
         "compared_molecule_count": compared,
         "compared_ids": conflict.compared_ids,
-        "reviewed_molecule_count": 0,
+        "reviewed_molecule_count": detailed,
+        "fully_reviewed_ids": conflict.detailed_ids,
         "selection_constraints": constraints,
         "reviewer": configuration,
         "pool_sha256": pool_hash,

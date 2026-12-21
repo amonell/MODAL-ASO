@@ -231,6 +231,9 @@ def main(argv=None):
         if argv and argv[0] == "plan":
             from .review_plan import cli
             return cli(argv[1:])
+        if argv and argv[0] == "research":
+            from .research_agent import cli
+            return cli(argv[1:])
         if argv and argv[0] not in {"setup", "doctor", "assets", "--help", "-h", "--version"}:
             return _run(argv[1:] if argv[0] == "run" else argv)
         parser = argparse.ArgumentParser(prog="modal-aso", description='Design and evaluate ASOs. Run: modal-aso "your request"')
@@ -241,6 +244,7 @@ def main(argv=None):
         sub = parser.add_subparsers(dest="command")
         sub.add_parser("gui", help="Launch the optional local browser interface")
         sub.add_parser("plan", help="Audit a saved splice table offline with an editable plan")
+        sub.add_parser("research", help="Explore one annotated locus and check a ranked research panel")
         setup = sub.add_parser("setup", help="Install reusable tools, references and models")
         setup.add_argument("--data-dir", type=Path, help="Persistent data directory (saved for future sessions)")
         setup.add_argument("--species", nargs="+", choices=["human", "mouse"], default=["human"])

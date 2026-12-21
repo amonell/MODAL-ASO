@@ -6,7 +6,7 @@ from .gpu_resources import splice_resource_limited
 from .transcript_chooser_agent import get_transcript_structure
 import os
 import re
-import subprocess
+from .local_work import local_seconds, run_local
 import shutil
 import sys
 import tempfile
@@ -15,7 +15,8 @@ from Bio.Seq import Seq
 from pyfaidx import Fasta  # type: ignore
 from .species_config import get_species_config, normalize_species, try_normalize_species
 from .cryptic_splice_evidence import annotation_sites, paired_evidence
-from .splice_inputs import account_rows, prepare_rows, skipped
+from .splice_inputs import account_rows, explicit_sites, prepare_rows, skipped
+from .research_evidence import observe_predictions
 from .splice_measurement_windows import delta_metrics, separate_measurement_windows
 from .splice_prediction_records import numeric_prediction
 
@@ -299,7 +300,7 @@ def _call_openspliceai(payload: Dict[str, Any]) -> Dict[str, Any]:
         if OPENSPLICEAI_CONDA_ENV:
             helper_env = os.environ.copy()
             helper_env.pop("PYTHONPATH", None)
-        proc = subprocess.run(cmd, capture_output=True, text=True, env=helper_env)
+        proc = run_local(cmd, env=helper_env)
         if proc.returncode != 0:
             stderr = proc.stderr.strip()
             stdout = proc.stdout.strip()
@@ -380,6 +381,7 @@ def _evaluate_with_openspliceai(
     contexts: List[Dict[str, Any]] = []
 
     for tile in valid:
+        local_seconds()
         idx, chrom, start0, end_bp = tile.index, tile.chrom, tile.start, tile.end
         length = tile.length
         offset = start0 + 1
@@ -877,9 +879,10 @@ def evaluate_splice_shifts_on_tiles(
       - pad: default window radius (bp) when splice_sites_json is absent (default 50)
       - motif: replacement motif used for equal-length substitution (default 'AAA')
       - splice_sites_json: JSON payload describing splice acceptor/donor sites to score. Accepts either
-        a list of site dicts or an object with a "sites" list. Each site should include "acceptor"
+        a nonempty list of site dicts or an object with a "sites" list. Each site must include "acceptor"
         and "donor" objects with genomic coordinates (position/start/end) and may optionally specify
-        per-site window via "window_bp".
+        per-site window via "window_bp". Omit the argument to use the default exon selection.
+        A malformed explicit list returns an error without evaluating any rows.
       - site_window_bp: override default window radius (bp) when per-site window metadata is missing
 
     Output JSON:
@@ -1043,23 +1046,14 @@ def evaluate_splice_shifts_on_tiles(
 
     default_site_window = max(0, int(site_window_bp if site_window_bp is not None else pad or 50))
 
-    parsed_sites: List[Dict[str, Any]] = []
-    if splice_sites_json:
+    parsed_sites = []
+    if splice_sites_json is not None:
         try:
-            sites_payload = json.loads(splice_sites_json)
-        except Exception as e:
-            return {"error": f"splice_sites_json is not valid JSON: {e}"}
-
-        def _as_site_list(payload: Any) -> List[Dict[str, Any]]:
-            if isinstance(payload, list):
-                return [p for p in payload if isinstance(p, dict)]
-            if isinstance(payload, dict):
-                if isinstance(payload.get("sites"), list):
-                    return [p for p in payload["sites"] if isinstance(p, dict)]
-                return [payload]
-            return []
-
-        parsed_sites = _as_site_list(sites_payload)
+            parsed_sites = explicit_sites(json.loads(splice_sites_json))
+        except (TypeError, json.JSONDecodeError) as exc:
+            return {"error": f"splice_sites_json is not valid JSON: {exc}"}
+        except ValueError as exc:
+            return {"error": str(exc)}
 
     tx_chrom = tx.get("seq_region_name")
     strand_char_tx = '+' if strand_val == 1 else '-'
@@ -1081,36 +1075,8 @@ def evaluate_splice_shifts_on_tiles(
                 return str(val)
         return None
 
-    def _extract_position(info: Dict[str, Any]) -> Optional[int]:
-        if not isinstance(info, dict):
-            return None
-        for key in ("position", "pos", "coordinate", "bp"):
-            if key in info:
-                c = _safe_int(info.get(key))
-                if c is not None:
-                    return c
-        start_v = _safe_int(info.get("start"))
-        end_v = _safe_int(info.get("end"))
-        if start_v is not None and end_v is not None:
-            return int(round((start_v + end_v) / 2))
-        if start_v is not None:
-            return start_v
-        if end_v is not None:
-            return end_v
-        return None
-
     normalized_sites: List[Dict[str, Any]] = []
-    for idx_site, site in enumerate(parsed_sites, start=1):
-        if not isinstance(site, dict):
-            continue
-        acceptor_raw = site.get("acceptor") or site.get("acceptor_site")
-        donor_raw = site.get("donor") or site.get("donor_site")
-        if not (isinstance(acceptor_raw, dict) and isinstance(donor_raw, dict)):
-            continue
-        acc_pos = _extract_position(acceptor_raw)
-        don_pos = _extract_position(donor_raw)
-        if acc_pos is None or don_pos is None:
-            continue
+    for idx_site, (site, acceptor_raw, donor_raw, acc_pos, don_pos) in enumerate(parsed_sites, start=1):
         win_acc = _extract_window(acceptor_raw)
         win_don = _extract_window(donor_raw)
         combined_window = max(
@@ -1278,7 +1244,7 @@ def evaluate_splice_shifts_on_tiles(
             openspliceai_result["splice_eval_backend"] = backend_info.get("backend")
             openspliceai_result["splice_eval_species"] = species_key
             openspliceai_result["splice_eval_model"] = backend_info.get("model")
-        return openspliceai_result
+        return observe_predictions(rows, openspliceai_result)
 
     if backend_info.get("backend") != "splicetransformer":
         return {
@@ -1289,9 +1255,10 @@ def evaluate_splice_shifts_on_tiles(
 
     valid, results = prepare_rows(rows)
     if not valid:
-        return {"transcript_id": transcript_id, "splice_eval_backend": backend_info.get("backend"),
+        return observe_predictions(rows, {"transcript_id": transcript_id,
+                "splice_eval_backend": backend_info.get("backend"),
                 "splice_eval_species": species_key, "splice_eval_model": backend_info.get("model"),
-                **account_rows(rows, results)}
+                **account_rows(rows, results)})
     total_rows = len(valid)
     _log_progress(f"SpliceTransformer: evaluating {total_rows} ASOs...")
 
@@ -1367,6 +1334,8 @@ def evaluate_splice_shifts_on_tiles(
 
     if sp is None:
         return {"error": "SpliceTransformer initialization failed: unknown_error"}
+    from .inference_reuse import reuse_identical_inputs
+    reuse_identical_inputs(sp)
     try:
         sp.ref_fasta = Fasta(ref_fasta_path)
     except Exception as exc:
@@ -1386,6 +1355,7 @@ def evaluate_splice_shifts_on_tiles(
     # exons_genomic order and intervals
     ex_g: List[Dict[str, int]] = tx.get("exons_genomic") or []
     for n, tile in enumerate(_tqdm(valid, desc="SpliceTransformer: evaluating ASOs", unit="ASO"), start=1):
+        local_seconds()
         if n == 1 or n % 10 == 0 or n == total_rows:
             _log_progress(f"SpliceTransformer progress: {n}/{total_rows} ASOs", stdout=False)
         idx, chrom, start0, end_bp = tile.index, tile.chrom, tile.start, tile.end
@@ -1675,6 +1645,7 @@ def evaluate_splice_shifts_on_tiles(
 
         results.append(result_entry)
 
+    local_seconds()
     _log_progress("SpliceTransformer evaluation complete.")
 
     primary_acceptor = None
@@ -1692,7 +1663,9 @@ def evaluate_splice_shifts_on_tiles(
         primary_acceptor = fixed_acc
         primary_donor = fixed_don
 
-    return {
+    # SpliceTransformer uses strand_char_tx for both simulations, even when
+    # the caller's BED strand describes the oligo. Keep the raw row intact.
+    return observe_predictions(rows, {
         "transcript_id": transcript_id,
         "exon_index": exon_index,
         "acceptor_junction": primary_acceptor,
@@ -1708,7 +1681,7 @@ def evaluate_splice_shifts_on_tiles(
         "splice_eval_backend": backend_info.get("backend"),
         "splice_eval_species": species_key,
         "splice_eval_model": backend_info.get("model"),
-    }
+    }, prediction_strand=strand_char_tx)
 
 
 @function_tool

@@ -153,7 +153,8 @@ def test_gui_preview_describes_effective_deepseek_recovery(cli, gui, actual):
     env = {} if cli is None else {"ASO_LLM_TRANSPORT_RETRIES": cli}
     preview = configuration_preview(Settings("openrouter", "private-key", max_retries=gui), env)
     assert DEFAULT_OPENROUTER_MODEL in preview["Model"]
-    assert preview["Network timeout (seconds)"] == "No read deadline"
+    assert preview["Network timeout (seconds)"] == 300
+    assert preview["Pipeline limits"] == "160 requests, 2700 active seconds"
     assert preview["SDK retries"] == 0 and preview["Transport retries"] == actual
     assert "private-key" not in str(preview)
 
@@ -163,7 +164,7 @@ def test_gui_preview_respects_other_models_and_explicit_timeouts():
     for model in ("openai/gpt-5.2", DEFAULT_OPENROUTER_MODEL):
         preview = configuration_preview(Settings("openrouter", "private", model, timeout_seconds=93, max_retries=2), {})
         assert preview["Network timeout (seconds)"] == 93
-        assert preview["SDK retries"] == (2 if model == "openai/gpt-5.2" else 0)
+        assert preview["SDK retries"] == 0
         assert preview["Transport retries"] == ("0" if model == "openai/gpt-5.2" else "2")
 
 

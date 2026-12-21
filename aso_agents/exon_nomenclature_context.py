@@ -221,6 +221,19 @@ def resolved_exon_requests(goal):
         if ordinal is not None and len(matches) == 1:
             item.update(resolved_transcript_ordinal=ordinal, start=matches[0]['start'], end=matches[0]['end'],
                         coordinate_system='genomic_1based_inclusive')
+            # The user's position and independent naming evidence can agree.
+            # Keep the explicit position even when the label lacks corroboration.
+            if (item['status'] in {'explicit_transcript_ordinal', 'explicit_feature_coordinates'}
+                    and label is not None and not context['modified']
+                    and verified_mapping_for_entry(resolution, entry)
+                    and resolution.get('resolved_transcript_ordinal') == ordinal
+                    and resolution.get('evidence_refs')):
+                projected = next((exon for exon in project_exon_names(entry)['exons']
+                                  if exon['index'] == ordinal), None)
+                if (projected and projected.get('verified_exon_label') is not None
+                        and str(projected['verified_exon_label']).casefold() == str(label).casefold()
+                        and (projected['start'], projected['end']) == (item['start'], item['end'])):
+                    item.update(biological_label_verified=True, evidence_refs=resolution['evidence_refs'])
         elif ordinal is not None:
             item.update(status='unresolved', biological_label_verified=False,
                         reason='The mapped exon is unavailable in this reference.')
@@ -278,7 +291,8 @@ def exon_review_context(goal):
                              'naming_verified': projection['exon_naming']['verified']}
     return {'references': references, 'requested_features': resolved_exon_requests(goal),
             'confirmed_exons': confirmed_exon_assignments(goal),
-            'interpretation': 'Use verified biological labels for named-exon claims. '
+            'interpretation': 'Use verified biological labels for named-exon claims. An explicit position '
+                'and a separately verified label can agree. Check biological_label_verified independently. '
                 'For confirmed_exons the label records the original words. Use the confirmed ordinal, '
                 'transcript and coordinates for the physical target in every conclusion. '
                 'Explicit user definitions and verified structural events establish the requested physical feature; '
