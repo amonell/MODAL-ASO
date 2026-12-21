@@ -667,6 +667,16 @@ def project_run(run_dir, *, goal=None, kind='design', request=None):
         from .report_exon_names import shortlist_exon_notes
         if notes := shortlist_exon_notes(goal):
             result['shortlist_exon_notes'] = notes
+    # Validate coverage while the saved identifiers are still available.
+    # Keep the large membership lists out of the browser payload.
+    if review.get('status') == 'completed' and selected.get('records'):
+        from .report_assessment import review_coverage_summary, shared_evidence_gaps
+        records = selected['records']
+        result['selection_summary'] = {
+            'count': len(records),
+            'coverage': review_coverage_summary(review, len(records)),
+            'gaps': shared_evidence_gaps(records),
+        }
     result['recommendation_review'] = {key: review[key] for key in (
         'status', 'summary', 'size_reason', 'reviewer', 'eligible_molecule_count',
         'reviewed_molecule_count', 'compared_molecule_count', 'reviewed_binding_record_count', 'draft_molecule_count',

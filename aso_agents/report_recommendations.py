@@ -1,6 +1,7 @@
 """A compact, progressively disclosed view of the saved recommendation review."""
 import html
 
+from .report_assessment import review_coverage_summary
 from .report_values import field_label, value_html
 
 
@@ -30,6 +31,13 @@ def recommendations_html(data):
     if completed and panel:
         action = 'selected' if limit else 'recommended'
         coverage = review.get('review_coverage') or {}
+        saved = data.get('selection_summary')
+        if saved is None:
+            saved = {'count': len(panel), 'coverage': review_coverage_summary(review, len(panel))}
+        if saved.get('count') == len(panel):
+            for field in ('coverage', 'gaps'):
+                if saved.get(field):
+                    parts.append('<p>' + esc(saved[field]) + '</p>')
         if coverage:
             count = coverage.get('indexed_molecule_count', review.get('eligible_molecule_count', 0))
             parts.append('<p class="report-sub">' + f'{len(panel):,} {action} from {count:,} eligible ASOs.</p>')
