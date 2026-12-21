@@ -49,7 +49,7 @@ def _event_time(event):
     return None
 
 
-def read_events(path, provider, *, closed, seen, timeline=None):
+def read_events(path, provider, *, closed, seen, timeline=None, retry_codes=None):
     """Pair concurrent calls by ID. A retry starts a new observation."""
     counts = Counter()
     if not path.exists():
@@ -92,6 +92,13 @@ def read_events(path, provider, *, closed, seen, timeline=None):
             usage = event.get("usage", {})
             if not isinstance(usage, dict):
                 raise ValueError("Invalid usage record")
+            if retry_codes is not None and status == "transport_retry":
+                details = event.get("transport_details")
+                code = details.get("status_code") if isinstance(details, dict) else None
+                if type(code) is int and 400 <= code < 600:
+                    retry_codes[str(code)] += 1
+                if usage.get("cost") is None:
+                    counts["unpriced_transport_retries"] += 1
             if usage.get("cost") is not None:
                 counts["reported_cost_usd"] += number(usage["cost"])
                 counts["priced_calls"] += 1
@@ -210,6 +217,7 @@ def report(batch, *, progress=False):
             if any(path.exists() and not path.is_dir() for path in (parent, slot)):
                 raise ValueError("Invalid request directory")
             counts = Counter()
+            retry_codes = Counter() if progress else None
             latest_closed = False
             latest = Counter()
             last_attempt = None
@@ -241,7 +249,7 @@ def report(batch, *, progress=False):
                 timeline = {}
                 latest = read_events(
                     child(directory, "provider-events.jsonl"), provider, closed=latest_closed, seen=seen,
-                    timeline=timeline if progress else None,
+                    timeline=timeline if progress else None, retry_codes=retry_codes,
                 )
                 counts.update(latest)
                 if progress:
@@ -251,6 +259,8 @@ def report(batch, *, progress=False):
             row = {"case": case, "repeat": repeat, "latest_captured": latest_closed, **summarize(counts)}
             if progress:
                 row.update(latest_status=status, latest_calls=latest["calls"], latest_unreturned=latest["unreturned"],
+                           retry_http_statuses=dict(sorted(retry_codes.items())),
+                           unpriced_transport_retries=counts["unpriced_transport_retries"],
                            latest_tool_restarts=_tool_restarts(last_attempt) if last_attempt else None,
                            latest_event_utc=timeline.get("latest_event_utc"),
                            oldest_pending_utc=timeline.get("oldest_pending_utc"))
@@ -290,6 +300,12 @@ def display_progress(data):
             label = {"other_exit": "other exit code", "unknown_exit": "exit code unavailable",
                      "zero_exit": "exit 0", "exit_75": "exit 75", "no_capture": "without capture"}[status]
             details = f" | retries across attempts | {retries}" if retries else ""
+            if row["retry_http_statuses"]:
+                details += " | " + ", ".join(
+                    f"HTTP {code} ({n})" for code, n in row["retry_http_statuses"].items()
+                )
+            if row["unpriced_transport_retries"]:
+                details += f" | transport retries without a reported cost {row['unpriced_transport_retries']}"
             if restarts:
                 details += f" | tool restarts after errors {restarts}"
             if row["latest_event_utc"]:

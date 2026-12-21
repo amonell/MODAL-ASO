@@ -419,3 +419,66 @@ def test_optional_tool_history_never_reads_a_link_or_guesses_a_restart(batch, ki
         saved = path.rename(batch / "other")
         path.symlink_to(saved, target_is_directory=saved.is_dir())
     assert usage.report(batch, progress=True)["requests"][0]["latest_tool_restarts"] is None
+
+
+@pytest.mark.parametrize("provider,code", [("openrouter", 429), ("anthropic", 529)])
+def test_progress_identifies_transport_retries_with_missing_costs(batch, capsys, provider, code):
+    plan = batch / "batch.json"
+    info = json.loads(plan.read_text())
+    info["config"]["provider"] = provider
+    plan.write_text(json.dumps(info))
+    details = {"status_code": code, "headers": {"private": "private content"}}
+    for attempt, charge in [(1, None), (2, 0)]:
+        events = [
+            event(f"private-{attempt}"),
+            event(f"private-{attempt}", "transport_retry", transport_details=details, usage={"cost": charge}),
+            event(f"private-{attempt}-new"),
+            event(f"private-{attempt}-new", "completed", usage={"cost": 0.125}),
+        ]
+        write_attempt(batch, [{**e, "provider": provider} for e in events], attempt=attempt,
+                      exit_code=75 if attempt == 1 else 0)
+    data = usage.report(batch, progress=True)
+    row = data["requests"][0]
+    assert row["transport_retry"] == 2 and row["attempts"] == 2
+    assert row["retry_http_statuses"] == {str(code): 2}
+    assert row["unpriced_transport_retries"] == 1
+    assert row["priced_calls"] == 3 and row["reported_cost_usd"] == "0.250"
+    assert data["requests"][1]["retry_http_statuses"] == {}
+    assert "retry_http_statuses" not in usage.report(batch)["requests"][0]
+    assert "unpriced_transport_retries" not in usage.report(batch)["requests"][0]
+    usage.display_progress(data)
+    text = capsys.readouterr().out
+    assert f"HTTP {code} (2)" in text and "transport retries without a reported cost 1" in text
+    assert "private" not in text and "private" not in json.dumps(data)
+    assert "free" not in text and "quota" not in text and "capacity" not in text
+
+
+@pytest.mark.parametrize("details", [None, "private", [], {"status_code": "429"}, {"status_code": True},
+                                     {"status_code": 529.0}, {"status_code": 999}, {"status_code": 200}])
+def test_progress_only_reports_explicit_http_error_codes_on_transport_retries(batch, capsys, details):
+    events = [
+        event("a"), event("a", "transport_retry", transport_details=details, usage={"cost": 0}),
+        event("b"), event("b", "context_retry", transport_details={"status_code": 429}),
+        event("c"), event("c", "completed", transport_details={"status_code": 529}),
+    ]
+    write_attempt(batch, events, exit_code=0)
+    data = usage.report(batch, progress=True)
+    assert data["requests"][0]["retry_http_statuses"] == {}
+    assert data["requests"][0]["unpriced_transport_retries"] == 0
+    usage.display_progress(data)
+    text = capsys.readouterr().out
+    assert "transport 1" in text and "context 1" in text
+    assert "HTTP" not in text and "without a reported cost" not in text and "private" not in text
+
+
+def test_progress_keeps_all_recorded_transport_statuses_and_uncertain_costs(batch, capsys):
+    events = []
+    for i, code in enumerate([503, 429, 503, None]):
+        events.extend([event(str(i)), event(str(i), "transport_retry", transport_details={"status_code": code})])
+    write_attempt(batch, events, closed=False)
+    data = usage.report(batch, progress=True)
+    assert data["requests"][0]["unpriced_transport_retries"] == 4
+    assert data["requests"][0]["retry_http_statuses"] == {"429": 1, "503": 2}
+    usage.display_progress(data)
+    text = capsys.readouterr().out
+    assert "HTTP 429 (1), HTTP 503 (2)" in text and "transport retries without a reported cost 4" in text
