@@ -615,7 +615,15 @@ def _materialize_requested_final_outputs(state: Dict[str, Any], run_dir: str) ->
         declared["completed_run"]["design_catalog"] = design_catalog
         declared["requested_design_workbooks"] = [{"path": path, "task_id": bindings[Path(path)][0]}
                                                    for path in source_bound_workbooks]
-    (directory / "declared_inputs.json").write_text(json.dumps(declared, indent=2))
+    from ..analysis_input_paths import write_analysis_manifest
+    readonly_outputs = list(dict.fromkeys(
+        [path for path in requested if path not in pending]
+        + [Path(path) for catalog in native_sources.values() for path in catalog.values()
+           if Path(path) not in pending]
+        + [Path(source["path"]) for evidence in design_evidence for source in evidence["sources"]]
+        + evaluation_sources + supplied_sources
+        + ([Path(design_catalog["path"])] if design_catalog else [])))
+    write_analysis_manifest(directory, declared, pending, readonly_outputs)
     from ..analysis_process import analysis_timeout_seconds
     execution_timeout = analysis_timeout_seconds()
     result = execute_analysis_program(
@@ -630,13 +638,7 @@ def _materialize_requested_final_outputs(state: Dict[str, Any], run_dir: str) ->
         generate=task_tools._run_sandbox_analysis_sync, required_outputs=pending,
         review_program=task_tools._run_analysis_contract_review_sync,
         first_review_repair=True,
-        readonly_outputs=list(dict.fromkeys(
-            [path for path in requested if path not in pending]
-            + [Path(path) for catalog in native_sources.values() for path in catalog.values()
-               if Path(path) not in pending]
-            + [Path(source["path"]) for evidence in design_evidence for source in evidence["sources"]]
-            + evaluation_sources + supplied_sources
-            + ([Path(design_catalog["path"])] if design_catalog else []))),
+        readonly_outputs=readonly_outputs,
         max_attempts=3 - len(prior_attempts),
     )
     fallback_exports = []

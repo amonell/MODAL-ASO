@@ -66,6 +66,8 @@ def test_coder_and_runtime_keep_original_request_without_expanding_outputs(tmp_p
     assert manifest['task_request_text'] == payload['task_request_text']
     assert manifest['request_envelope'] == payload['request_envelope']
     assert call['required_outputs'] == [tmp_path / 'analysis.json']
+    assert manifest['requested_output_paths'] == [str(tmp_path / 'analysis.json')]
+    assert manifest['readonly_output_paths'] == []
     assert [t['task_id'] for t in payload['request_envelope']['tasks']] == ['numbers']
     assert prepared == before
 

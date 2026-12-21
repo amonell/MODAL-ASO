@@ -49,3 +49,5 @@ def test_task_scoped_supplied_files_reach_writer_without_merging_producers(tmp_p
     assert output not in captured[0]['readonly_outputs']
     saved = json.loads((tmp_path / 'requested_artifacts/declared_inputs.json').read_text())
     assert saved['task_inputs'] == declared['task_inputs']
+    assert saved['requested_output_paths'] == [str(output)]
+    assert set(saved['readonly_output_paths']) == {str(p.resolve()) for p in captured[0]['readonly_outputs']}

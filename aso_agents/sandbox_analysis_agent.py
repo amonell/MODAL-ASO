@@ -38,6 +38,10 @@ SANDBOX_ANALYSIS_SETTINGS = ModelSettings(
 
 ANALYSIS_REQUEST_SCOPE_RULES = (
     "\nRequest authority and task scope: request_text preserves the original user request. "
+    "Load declared_inputs.json as m. Read task input paths from m['declared_inputs']['artifact_refs'] "
+    "and m['declared_inputs']['provided_input_files'] using each entry's path. Only m['requested_output_paths'] "
+    "lists assigned exports. Preserve m['readonly_output_paths']. Match full paths and producer IDs when "
+    "names repeat. File previews, artifact_index, task_inputs and completed_run remain at the top level. "
     "Read pasted records directly from the top-level request_text string in declared_inputs.json. "
     "For a supplied record ID, check that text before asking for an attachment. "
     "For a short answer without a requested export, put the answer in sandbox_summary.md and its "
@@ -153,8 +157,8 @@ sandbox_analysis_agent = Agent(
         "- reference_resources lists configured local reference files and available indexes. "
         "expected_assembly is configuration, not verified identity. Read the actual sources "
         "to perform requested reference checks; file presence alone is not verification.\n"
-        "- declared_inputs.json contains the runtime manifest itself, with the keys shown in the payload's declared_inputs object. Access completed_run directly from that manifest. The outer coder payload is not nested inside it. A request_envelope describes tasks and final_outputs; read each producer's declared resolved_design_contract source for its structured scientific goal. Use the actual supplied JSON shapes.\n"
-        "- Use declared_inputs.provided_input_files and artifact_index to choose relevant files by path, kind, row counts, columns, and sample rows before opening tables.\n"
+        "- The request_envelope describes tasks and final_outputs. Read each producer's declared resolved_design_contract source for its structured scientific goal. Use the actual supplied JSON shapes.\n"
+        "- Use the full top-level provided_input_files and artifact_index to choose relevant files by path, kind, row counts, columns, and sample rows before opening tables.\n"
         "- For assembled outputs, task_inputs contains each producer's task_id and nested declared_inputs, including its artifact_refs, artifact_contents and artifact_index. Inspect those task-scoped inputs even when the outer artifact_contents is empty; an empty outer list does not establish that supplied inputs are unavailable. Preserve the producer identity when selecting or joining those sources.\n"
         "- Write sandbox_result.json and sandbox_summary.md in the current working directory.\n"
         "- Create every requested_output_paths file at its exact path, with parents as needed. CSV/TSV exports must contain the requested rows and columns; preserve IDs, sequences, zero values and missing values. Do not fabricate unavailable measurements.\n"

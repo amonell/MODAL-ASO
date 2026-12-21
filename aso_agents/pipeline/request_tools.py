@@ -1424,9 +1424,7 @@ def _execute_sandbox_analysis(
     clarification_history = clarification_rules._clarification_qa_history(state)
     if clarification_history:
         declared_inputs["clarification_history"] = clarification_history
-    declared_inputs_path = sandbox_dir / "declared_inputs.json"
-    declared_inputs_path.write_text(json.dumps(declared_inputs, ensure_ascii=False, indent=2), encoding="utf-8")
-
+    from ..analysis_input_paths import write_analysis_manifest
     from ..analysis_execution import execute_analysis_program
     requested_paths = report_exports._requested_output_paths(run_dir, response_request_envelope.get("final_outputs"))
     source_tables = [
@@ -1434,6 +1432,7 @@ def _execute_sandbox_analysis(
         for item in declared_inputs.get("completed_design_candidates", [])
         if item.get("source_csv_path")
     ]
+    declared_inputs_path = write_analysis_manifest(sandbox_dir, declared_inputs, requested_paths, source_tables)
     completed_design_count = sum(
         int(item.get("source_row_count") or 0)
         for item in declared_inputs.get("completed_design_candidates", [])

@@ -1,10 +1,36 @@
-"""Check statically known, required paths into the runtime input manifest.
+"""Publish task file paths and check required reads of the runtime manifest.
 
 Only straight-line module/with assignments are resolved. Conditional lookups,
 dynamic keys, functions and other data files remain runtime responsibilities.
 """
 import ast
 from pathlib import Path
+
+
+def write_analysis_manifest(directory: Path, declared: dict, outputs: list[Path],
+                            readonly: list[Path]) -> Path:
+    """Mirror the model's file lookups without copying rows or merging producers."""
+    from .artifact_io import write_json
+
+    path = directory / "declared_inputs.json"
+    destinations = [p.resolve() for p in outputs]
+    protected = [p.resolve() for p in readonly]
+    if set(destinations).intersection(protected) or path.resolve() in destinations:
+        raise ValueError("Generated output paths must not replace read-only input files")
+    # Keep the full original records at the root for existing programs. Only
+    # project file identities here. An output mentioned in artifact_refs is
+    # not an input, even when a previous attempt left that file on disk.
+    inputs = {}
+    for key in ("artifact_refs", "provided_input_files"):
+        inputs[key] = [
+            {field: item[field] for field in ("path", "name", "exists") if field in item}
+            for item in declared.get(key) or []
+            if isinstance(item, dict) and item.get("path") and Path(item["path"]).resolve() not in destinations
+        ]
+    write_json(path, {**declared, "declared_inputs": inputs,
+                      "requested_output_paths": list(map(str, destinations)),
+                      "readonly_output_paths": list(map(str, protected))})
+    return path
 
 
 def declared_input_path_errors(code, directory, manifest):
