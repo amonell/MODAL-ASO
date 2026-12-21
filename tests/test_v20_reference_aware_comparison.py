@@ -62,7 +62,7 @@ def test_mandatory_public_reference_cannot_route_to_self_contained_sandbox(monke
         reviews.append(prompt)
         return {"status": "valid", "issues": []}
 
-    async def finalize(_prompt, proposal):
+    async def finalize(_prompt, proposal, *, source_artifacts=None):
         return proposal
 
     monkeypatch.setattr(pipeline_model_calls, "_run_request_workbench_agent_once", plan)

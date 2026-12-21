@@ -220,9 +220,11 @@ async def _review_request_execution_completeness(
 async def _finalize_verified_request_plan(
     request_evidence: str,
     planned: Dict[str, Any],
+    *, source_artifacts: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
-    from ..request_artifact_evidence import collect_request_artifacts
-    source_artifacts = collect_request_artifacts(input_paths, request_evidence)["entries"]
+    # The prompt can already include preview text. A file mentioned inside a
+    # preview is data and must never be opened as a new user-supplied source.
+    source_artifacts = source_artifacts or []
     reviewed = await _review_request_execution_completeness(
         request_evidence,
         planned,
@@ -1468,14 +1470,15 @@ def _bind_request_task_executors(planned: Dict[str, Any]) -> Dict[str, Any]:
 async def _run_verified_request_workbench_agent_once(
     prompt: str,
     request_evidence: Optional[str] = None,
+    *, attachment_text: Optional[str] = None,
 ) -> Dict[str, Any]:
     user_evidence = prompt if request_evidence is None else request_evidence
     initial_request = prompt == user_evidence
-    from ..request_artifact_evidence import append_request_artifact_evidence, collect_request_artifacts
-    source_artifacts = collect_request_artifacts(input_paths, user_evidence)["entries"]
-    decision_evidence = append_request_artifact_evidence(
-        input_paths, user_evidence, user_evidence, include_runtime_references=False)
-    prompt = append_request_artifact_evidence(input_paths, prompt, user_evidence)
+    from ..request_artifact_evidence import collect_request_artifacts, render_request_artifact_evidence
+    evidence = collect_request_artifacts(input_paths, user_evidence if attachment_text is None else attachment_text)
+    source_artifacts = evidence["entries"]
+    decision_evidence = render_request_artifact_evidence(user_evidence, evidence, include_runtime_references=False)
+    prompt = render_request_artifact_evidence(prompt, evidence)
     planned = await model_calls._run_request_workbench_agent_once(prompt)
     if str(planned.get("error") or "").strip():
         return planned
@@ -1593,8 +1596,7 @@ async def _run_verified_request_workbench_agent_once(
             if planned_status != "ready":
                 return planned
             return await _finalize_verified_request_plan(
-                decision_evidence,
-                planned,
+                decision_evidence, planned, source_artifacts=source_artifacts,
             )
         issues = review.get("issues") if isinstance(review.get("issues"), list) else []
         if not issues or revision_index >= max_revisions:

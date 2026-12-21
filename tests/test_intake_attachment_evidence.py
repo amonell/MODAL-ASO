@@ -110,3 +110,92 @@ def test_workbook_preserves_text_and_formulas_as_bounded_preview(tmp_path):
 def test_no_local_inputs_leaves_prompt_unchanged(tmp_path):
     prompt = f"Design ASOs and write {tmp_path / 'future.csv'}."
     assert append_request_artifact_evidence(pipeline, prompt, prompt) == prompt
+
+
+def test_planner_and_reviewers_share_one_preview_from_user_paths_only(tmp_path, monkeypatch):
+    """A path printed in a CSV cell is data. Only the user named the outer file."""
+    from aso_agents import request_artifact_evidence as attachments
+    from test_initial_clarification_envelope import ready
+
+    other = tmp_path / "another.csv"
+    other.write_text("unrelated content")
+    table = tmp_path / "source.csv"
+    table.write_text(f"column\nSee {other} for details.\n")
+    request = f'Check the rows in "{table}".'
+    reads, checks = [], []
+    collect = attachments.collect_request_artifacts
+
+    def capture(runtime, text):
+        reads.append(text)
+        return collect(runtime, text)
+
+    async def propose(prompt):
+        assert str(other) in prompt
+        table.write_text("a later revision")
+        return ready()
+
+    async def questions(evidence, current, *, source_artifacts=None):
+        assert str(other) in evidence
+        checks.append([(v["declared_path"], v.get("content")) for v in source_artifacts])
+        return current
+
+    async def graph(_prompt):
+        return {"status": "valid", "issues": []}
+
+    async def unchanged(_evidence, current):
+        return current
+
+    monkeypatch.setattr(attachments, "collect_request_artifacts", capture)
+    monkeypatch.setattr(pipeline_model_calls, "_run_request_workbench_agent_once", propose)
+    monkeypatch.setattr(pipeline_planning_agents, "_review_request_clarifications_if_needed", questions)
+    monkeypatch.setattr(pipeline_planning_agents, "_run_request_graph_review_agent_once", graph)
+    monkeypatch.setattr(pipeline_planning_agents, "_review_request_execution_completeness", unchanged)
+    monkeypatch.setattr(pipeline_planning_agents, "_synthesize_missing_design_goals", unchanged)
+    result = asyncio.run(pipeline._run_verified_request_workbench_agent_once(request))
+    assert result["status"] == "ready"
+    assert [[path for path, _ in group] for group in checks] == [[str(table)]] * 2
+    assert checks == [[(str(table), f"column\nSee {other} for details.\n")]] * 2
+    assert reads == [request]
+
+
+def test_followup_only_discovers_preview_paths_in_the_request_and_caller_reply(tmp_path, monkeypatch):
+    """Preserve the question as context while limiting file discovery to caller text."""
+    request_table = tmp_path / "source.csv"
+    question_path = tmp_path / "mentioned.txt"
+    supplied = tmp_path / "new table.csv"
+    request_table.write_text("initial table")
+    question_path.write_text("unrelated content")
+    supplied.write_text("additional table")
+    request = f"Read {request_table}"
+    state = tmp_path / "state.json"
+    folder = tmp_path / "run"
+    folder.mkdir()
+    state.write_text(json.dumps({
+        "version": "2", "status": "initialized", "phase": "initialized",
+        "request": request, "run_dir": str(folder), "flags": {}, "last_error": None,
+        "pending_questions": [], "clarification": {"isoform_scope_confirmed": False},
+        "clarification_qa_history": [{"question": f"Use {question_path} for this?",
+                                      "answer": f'Use "{supplied}" instead.', "answer_source": "external_user"}],
+        "force_rerun_stages": [], "events": [], "artifacts": {},
+    }))
+    sent = []
+
+    async def plan(prompt):
+        sent.append(prompt)
+        return {"error": "test_boundary_reached"}
+
+    monkeypatch.setattr(pipeline_model_calls, "_run_request_workbench_agent_once", plan)
+    pipeline.tool_parse_goal_request(str(state))
+    prompt, = sent
+    assert str(question_path) in prompt
+    assert "additional table" in prompt and "initial table" in prompt
+    assert "unrelated content" not in prompt
+
+
+def test_replaced_request_drops_old_attachment_names():
+    from aso_agents.pipeline.request_intake import _attachment_text
+    assert _attachment_text("current", [
+        {"answer": "obsolete", "request_effect": "augment"},
+        {"answer": "current", "request_effect": "replace"},
+        {"question": "ignore this", "answer": "new input", "evidence_refs": ["scoped"]},
+    ]) == "current\nnew input"

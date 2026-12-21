@@ -227,7 +227,7 @@ def test_verified_intake_repairs_or_stops_before_executing_narrowed_work(monkeyp
         return SimpleNamespace(final_output=json.dumps({
             "status": "valid", "issues": [], "task_scope_checks": checks}))
 
-    async def finalize(_evidence, planned):
+    async def finalize(_evidence, planned, *, source_artifacts=None):
         finalized.append(deepcopy(planned))
         return planned
 
@@ -311,7 +311,7 @@ def test_dismissing_a_topology_issue_cannot_skip_operation_coverage(monkeypatch,
             return body["candidate_review"]
         return {"status": "valid", "issues": []}
 
-    async def finalize(_prompt, payload):
+    async def finalize(_prompt, payload, *, source_artifacts=None):
         finalized.append(payload)
         return payload
 

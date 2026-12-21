@@ -83,7 +83,7 @@ def test_a_partial_match_cannot_discard_a_proposed_plan(monkeypatch, tmp_path, c
 
         monkeypatch.setattr(model_calls, "_run_schema_validated_agent_once", retain_both)
 
-    async def finish(evidence, current):
+    async def finish(evidence, current, *, source_artifacts=None):
         events.append("finalize")
         return current
 

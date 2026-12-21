@@ -32,6 +32,15 @@ replace a service where its caller reads it. For example, a test that simulates 
 runner dispatching a tool replaces that name on `pipeline_tools`. A test that
 simulates a reference service replaces the binding used by the stage.
 
+## Where file previews come from
+
+Intake takes a single preview of files named in the current request and
+the caller’s answers. The planner and both clarification checks use that
+same snapshot. A path inside a table, generated question or previous draft
+cannot add an attachment. A reference supplied to support one answer stays
+with that answer. After a reply, intake reads the current files again.
+The executor still needs the original files.
+
 ## Asking for missing files
 
 If the first plan depends entirely on unavailable files, the clarification

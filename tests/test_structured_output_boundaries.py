@@ -1725,7 +1725,7 @@ def test_graph_with_retained_clarification_is_topology_reviewed_before_and_after
 
     planned.update(status="ready", questions=[], reason=None)
 
-    async def finalize(_request_evidence: str, current: dict[str, Any]) -> dict[str, Any]:
+    async def finalize(_request_evidence: str, current: dict[str, Any], *, source_artifacts=None) -> dict[str, Any]:
         return current
 
     monkeypatch.setattr(pipeline_planning_agents, "_finalize_verified_request_plan", finalize)

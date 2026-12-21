@@ -43,6 +43,21 @@ from aso_agents.async_utils import run_async_from_sync
 from aso_agents.structured_outputs import _synthesized_design_goal_schema
 
 
+def _attachment_text(request, history):
+    """Discover paths only in the current request and answers supplied by the caller.
+
+    Questions and resolved excerpts are context. Explicit evidence references
+    have their own reader and remain scoped to the answer that supplied them.
+    """
+    parts = [request]
+    for item in history:
+        if item.get("request_effect") == "replace":
+            parts = [request]
+        elif item.get("answer"):
+            parts.append(item["answer"])
+    return "\n".join(parts)
+
+
 def _review_intake_envelope(*, request_text, run_dir, structured_goal, request_envelope,
                             qa_history, state, state_path, final_payload):
     """Return a ready envelope or a tool failure. Clarifications update the payload in place."""
@@ -356,6 +371,7 @@ def tool_parse_goal_request(
                 lambda: planning_agents._run_verified_request_workbench_agent_once(
                     workbench_prompt, request_evidence=(request_text + "\n\nClarification history:\n"
                         + _render_request_workbench_history(qa_history) if qa_history else request_text),
+                    attachment_text=_attachment_text(request_text, qa_history),
                 )
             )
         except Exception as exc:
