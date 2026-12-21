@@ -215,9 +215,11 @@ def render_shortlist_markdown(shortlist, pool_molecule_count, *, include_rationa
         if groups := review_group_summary(review):
             introduction.extend([groups, ''])
     if include_rationale and review.get('status') == 'completed':
-        from .shortlist_report_sources import pool_comparison_text
-        if comparison := pool_comparison_text(shortlist):
-            introduction.extend([comparison, ''])
+        from .shortlist_report_sources import pool_comparison_view
+        comparison, details = pool_comparison_view(shortlist)
+        if comparison:
+            introduction.extend([comparison, '', '<details><summary>Scores behind the comparison</summary>',
+                                 '', details, '', '</details>', ''])
         gaps = shared_evidence_gaps(records)
         if gaps:
             introduction.extend([gaps, ''])

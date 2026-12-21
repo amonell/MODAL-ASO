@@ -102,6 +102,16 @@ The view works without external fonts or services. JavaScript adds table-column 
 
 ## Selection and interaction
 
+A site score describes one position. A paired score describes the exon.
+When the two saved simulations and the selected position agree with the
+underlying measurements, the report shows the individual changes beside
+the paired score. The labels come from the recorded simulation methods.
+Outside the binding interval, a predicted score increase in the recorded
+scan flags a position for review. The scan cannot confirm splicing there.
+A weighted match score combines sequence matches. Expression measurements
+are a separate field. A comparison requires a consistent score for every
+selected member.
+
 The report shows how the panel's paired scores compare with the rest of
 the eligible pool when the comparison is unambiguous. It counts distinct
 unselected ASOs above the lowest and highest selected scores at the displayed
@@ -115,6 +125,11 @@ To check the counts, use the rows marked eligible in
 per molecule, one matching objective, the same simulation and search settings,
 and a complete recorded pair for every member. It omits the comparison if
 any member lacks those records or if the saved membership differs.
+Open **Scores behind the comparison** for each zero-based row number
+and score. The first recommendation carries the extra references for all
+eligible alternatives after its own citations. If those extra references
+exceed 128 KiB, the report leaves out the entire pool comparison. The
+original assessment file still contains every row.
 
 Recommendation filters describe the saved recommendation panel. **In my basket**
 shows the reader's chosen molecules, including choices outside that panel.

@@ -40,6 +40,9 @@ def recommendations_html(data):
             for field in ('coverage', 'comparison', 'gaps'):
                 if saved.get(field):
                     parts.append('<p>' + esc(saved[field]) + '</p>')
+                    if field == 'comparison' and saved.get('scores'):
+                        parts.append('<details><summary>Scores behind the comparison</summary><p>'
+                                     + esc(saved['scores']) + '</p></details>')
         if coverage:
             count = coverage.get('indexed_molecule_count', review.get('eligible_molecule_count'))
             unit = 'eligible ASOs'
@@ -77,7 +80,11 @@ def recommendations_html(data):
                 parts.append('<p><strong>Values behind the rankings</strong></p><ul>')
                 parts.extend('<li>' + esc(note) + '</li>' for note in item['rank_checks'])
                 parts.append('</ul>')
-            citations = (item.get('evidence') or []) + (item.get('comparison_evidence') or [])
+            compared = item.get('comparison_evidence') or []
+            start = item.get('pool_evidence_start')
+            if type(start) is int and 0 <= start <= len(compared):
+                compared = compared[:start]
+            citations = (item.get('evidence') or []) + compared
             if citations:
                 parts.append('<details><summary>Evidence behind this choice</summary><dl>')
             for evidence in citations:

@@ -431,8 +431,14 @@ def write_assessment_artifacts(pool, selected, goal, directory, *, review=None):
         "count":len(records),"requested_count":goal.get("candidate_limit"),"minimum_count_shortfall":shortfall,"records":records}
     if limit:
         shortlist["product_reference_limit"] = limit
-    if comparison := pool_comparison(pool, shortlisted, review, recommendations):
-        shortlist["pool_comparison"] = comparison
+    if comparison := pool_comparison(pool, shortlisted, review, recommendations, with_sources=True):
+        shortlist["pool_comparison"], sources = comparison
+        # The comparison belongs to the panel. Keep its citations once, after
+        # the first member's own comparisons, without modifying the reviewer.
+        first = records[0]["recommendation_review"]
+        existing = first.get("comparison_evidence") or []
+        records[0]["recommendation_review"] = {
+            **first, "pool_evidence_start": len(existing), "comparison_evidence": [*existing, *sources]}
     write_json(shortlist_path, shortlist)
     _write_shortlist_csv(csv_path, records, shortlisted, review_status=review.get("status"), reference_limit=limit)
     from .report_assessment import render_shortlist_markdown

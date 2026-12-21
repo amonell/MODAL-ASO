@@ -1,13 +1,15 @@
 """Attach reproducible checks to a delivered shortlist, independently of model prose."""
 from collections import Counter, defaultdict
+import json
 import math
 import re
 
 from .candidate_export_evidence import candidate_context_key
 from .candidate_presentation import molecule_key
 from .shortlist_evidence import citation, digest, evidence_catalog, molecule_id
-from .shortlist_facts import _exact_match_sources, _genomic_counts
-from .splice_recommendations import objective_prediction_evidence
+from .shortlist_facts import _exact_match_sources, _genomic_counts, saved_weighted_score
+from .splice_method_report import explorer_method
+from .splice_recommendations import finite_number, objective_prediction_evidence, prediction_evidence
 
 
 def _number(value):
@@ -67,6 +69,119 @@ def _paired_changes(row, root):
             yield text, paths
 
 
+def _simulation_labels(source):
+    method = explorer_method(source)
+    first, second = method["operations"]
+    if (first in ("span_deletion_with_output_zero_padding", "length_preserving_N_mask")
+            and second == "same_length_repeat_replacement"):
+        return method["labels"]
+
+
+def _site_changes(row, root, labels):
+    """Match the selected site to one of the measurements behind the verified exon pair."""
+    effects = row.get("selected_effect_evidence")
+    kind, position = row.get("selected_site_kind"), row.get("selected_site_position")
+    if (kind not in ("donor", "acceptor") or type(position) is not int
+            or not isinstance(effects, list) or len(effects) != 1 or not isinstance(effects[0], dict)):
+        return
+    objective, = row["exon_objective_evidence"]
+    measurement, = objective["measurements"]
+    label = f"{kind}@{position}"
+    if (position != objective[kind + "_position"] or row.get("route_label") != label
+            or row.get("site_label", label) != label or effects[0].get("label") != label):
+        return
+    source = row["source_annotations"]
+    sites = source.get("splice_site_deltas")
+    if not isinstance(sites, list):
+        return
+    matches = [j for j in measurement["source_site_indices"] if sites[j].get("canonical_label") == label]
+    if len(matches) != 1:
+        return
+    index, = matches
+    site = sites[index]
+    direction = measurement["prediction"]["direction"]
+    fields = [f"delta_{kind}_{suffix}" for suffix in ("deletion", "replacement")]
+    values = [finite_number(site.get(k)) for k in fields]
+    prediction = effects[0].get("prediction")
+    expected = prediction_evidence(values, direction)
+    if (site.get("site_kind") != kind or site.get("delta_direction") != direction or None in values
+            or prediction != expected or digest(prediction) != digest(expected)):
+        return
+    first, second = (name if name.startswith("N ") else name.lower() for name in labels)
+    paths = [root + k for k in ("selected_site_kind", "selected_site_position", "route_label",
+             "selected_effect_evidence/0/label", "selected_effect_evidence/0/prediction/values",
+             "selected_effect_evidence/0/prediction/direction")]
+    paths.extend(root + f"source_annotations/splice_site_deltas/{index}/" + k for k in
+                 ["canonical_label", "site_kind", "delta_direction", "evaluation_status", *fields])
+    text = (f"At the selected {kind} (position {position}), the predicted site score changed by "
+            f"{_number(values[0])} with {first} and {_number(values[1])} with {second}.")
+    return text, paths
+
+
+def _scan_notes(row, root, labels):
+    """Display recorded positive flags only within their verified, original scan."""
+    from .report_explorer_data import coordinates
+
+    src = row["source_annotations"]
+    saved = row["candidate_assessment"].get("cryptic_splice_evidence")
+    intervals = coordinates(row)
+    if (not isinstance(saved, dict) or saved != src.get("cryptic_splice_evidence")
+            or row.get("cryptic_splice_evidence", saved) != saved or len(intervals) != 1
+            or not isinstance(saved.get("model"), str) or not saved["model"]
+            or saved["model"].lower() != str(src.get("splice_eval_backend")).lower()
+            or saved.get("first_perturbation") != src["perturbation_model"]["first"]):
+        return
+    segment, = intervals
+    pair, = row["exon_objective_evidence"]
+    interval = [segment["start"], segment["end"]]
+    base = root + "candidate_assessment/cryptic_splice_evidence/"
+    for name, label in zip(("deletion", "replacement"), labels, strict=True):
+        scan = saved.get(name)
+        if not isinstance(scan, dict) or scan.get("status") != "scanned_within_declared_scope":
+            continue
+        scope, sites = scan.get("scope"), scan.get("sites")
+        if not isinstance(scope, dict) or not isinstance(sites, dict):
+            continue
+        left, right = scope.get("start_1based"), scope.get("end_1based")
+        radius = scope.get("annotation_radius_nt")
+        if (type(radius) is not int or radius < 0
+                or type(left) is not int or type(right) is not int or not 1 <= left <= interval[0] <= interval[1] <= right
+                or scope.get("chrom") != segment["chrom"] or scope.get("chrom") != pair["chrom"]
+                or scope.get("strand") != pair["strand"] or row.get("strand", pair["strand"]) != pair["strand"]
+                or scope.get("excluded_intervals_1based_inclusive") != [interval]):
+            continue
+        path = base + name + "/"
+        available = right - left - (interval[1] - interval[0])
+        parts, paths = [], []
+        for kind in ("donor", "acceptor"):
+            site = sites.get(kind)
+            best = site.get("largest_gain") if isinstance(site, dict) else None
+            if not isinstance(best, dict):
+                continue
+            pos = best.get("position_1based")
+            distance = best.get("nearest_annotated_distance_nt")
+            n, gained = site.get("scanned_position_count"), site.get("positive_gain_position_count")
+            before, after, delta = (finite_number(best.get(k)) for k in ("reference_score", "perturbed_score", "delta"))
+            if (type(pos) is not int or not left <= pos <= right or interval[0] <= pos <= interval[1]
+                    or (distance is not None and (type(distance) is not int or distance <= radius))
+                    or type(n) is not int or type(gained) is not int or not 0 < gained <= n <= available
+                    or None in (before, after, delta) or delta <= 0 or delta != finite_number(site.get("max_delta"))
+                    or not math.isclose(delta, after - before)):
+                continue
+            parts.append(f"{kind} {_number(delta)} at position {pos}")
+            prefix = path + "sites/" + kind + "/"
+            paths.extend(prefix + key for key in ("scanned_position_count", "positive_gain_position_count",
+                         "max_delta", "largest_gain/position_1based", "largest_gain/reference_score",
+                         "largest_gain/perturbed_score", "largest_gain/delta"))
+            if distance is not None:
+                paths.append(prefix + "largest_gain/nearest_annotated_distance_nt")
+        if parts:
+            paths.extend([base + "model", base + "first_perturbation", path + "status"])
+            paths.extend(path + "scope/" + k for k in ("chrom", "strand", "start_1based", "end_1based",
+                         "annotation_radius_nt", "excluded_intervals_1based_inclusive"))
+            yield f"{label} (scan from {left} to {right}) gave " + " and ".join(parts) + ".", paths
+
+
 def _screen(row, entry, root):
     """Avoid turning incomplete counts or unsupported search assumptions into zeros."""
     from .candidate_assessment import off_target_evidence
@@ -117,10 +232,11 @@ def _comparable(row, root):
     src = row.get("source_annotations") or {}
     method = src.get("perturbation_model")
     model = src.get("splice_eval_model")
+    sizes = [name for name in ("context_len", "flanking_size_bp") if isinstance(method, dict) and name in method]
     if (not isinstance(model, str) or not model.strip() or len(model) > 100 or model.startswith("/")
             or not isinstance(method, dict) or not all(isinstance(method.get(k), str) and method[k].strip()
                                                        for k in ("first", "second"))
-            or type(method.get("context_len")) is not int or method["context_len"] < 1
+            or not sizes or any(type(method[k]) is not int or method[k] < 1 for k in sizes)
             or any(row.get(k, src[k]) != src[k] for k in ("splice_eval_model", "perturbation_model"))):
         return None
     screen = row["candidate_assessment"]["off_target"]
@@ -130,7 +246,8 @@ def _comparable(row, root):
                  window=outcome["window_bp"], budget=screen["mismatch_budget"], refs=screen["references_by_species"])
     counts = tuple(int(v) for v in screen["counts_by_mismatch"][:scope["budget"] + 1])
     paths = [root + "source_annotations/" + k for k in (
-        "splice_eval_model", "perturbation_model/first", "perturbation_model/second", "perturbation_model/context_len")]
+        "splice_eval_model", "perturbation_model/first", "perturbation_model/second")]
+    paths.extend(root + "source_annotations/perturbation_model/" + name for name in sizes)
     return (digest(scope), scope["desired_effect"], outcome["prediction"]["directional_mean"], counts), paths
 
 
@@ -160,7 +277,9 @@ def _compare_panel(result, comparisons):
 
     scores = extent(row[2] for row in comparisons.values())
     ranges = [extent(values) for values in zip(*(row[3] for row in comparisons.values()), strict=True)]
-    for owner, (_, effect, score, counts) in comparisons.items():
+    weights = [row[4] for row in comparisons.values()]
+    weighted = extent(weights) if all(value is not None for value in weights) else None
+    for owner, (_, effect, score, counts, weight) in comparisons.items():
         position = _extent(scores, score, labels=("lowest", "highest"), render=_number)
         labels = ("an exact match", "one mismatch", "two mismatches", "three mismatches")
         bins = []
@@ -169,6 +288,9 @@ def _compare_panel(result, comparisons):
                 continue
             quantity = _extent(measure, count, labels=("fewest", "most"))
             bins.append(f"With {label}, the number of other genomic loci was {quantity}.")
+        if weighted:
+            value = _extent(weighted, weight, labels=("lowest", "highest"))
+            bins.append(f"Weighted match score (combining counts of sequence matches) was {value}.")
         text = " ".join([f"The paired score toward {effect} was {position}.", *bins])
         result[owner] = {**result[owner], "report_comparison": text}
 
@@ -210,15 +332,32 @@ def _attach(item, row, group, comparisons):
             comparison = _comparable(original, root)
             if comparison:
                 values, paths = comparison
-                comparisons[item["candidate_id"]] = values
                 sources.extend(paths)
+                labels = _simulation_labels(original["source_annotations"])
+                scans = list(_scan_notes(original, root, labels)) if labels else []
+                if scans:
+                    notes.append("Outside the binding interval, the largest predicted score increases "
+                                 "are review flags. " + " ".join(text for text, _ in scans)
+                                 + " A predicted increase cannot establish that a new splice site is used.")
+                    sources.extend(path for _, refs in scans for path in refs)
+                weight, path = saved_weighted_score(entry["facts"], root, "Off_target_weighted_risk_score")
+                if path:
+                    sources.append(path)
+                comparisons[item["candidate_id"]] = (*values, weight if path else None)
+                if (labels and original.get("selected_effect_evidence") == row.get("selected_effect_evidence")
+                        and all(original.get(k) == row.get(k) for k in
+                                ("selected_site_kind", "selected_site_position", "site_label", "route_label"))):
+                    site = _site_changes(original, root, labels)
+                    if site:
+                        notes.insert(0, site[0])
+                        sources.extend(site[1])
         missing = _missing_repeat_inventory(original, root)
         if missing and original.get("source_annotations") == row.get("source_annotations"):
             notes.append("The repeat inventory was unavailable. The risk from repeated sequences remains unresolved.")
             sources.extend(missing)
         additional = [citation(entry, p) for p in dict.fromkeys(sources) if p not in original_paths]
     if reported:
-        notes.append("The score averages the two changes and reverses the sign for skipping. "
+        notes.append("The paired score averages the two inclusion changes and reverses the sign for skipping. "
                      "Positive scores favor the requested change. These predictions do not measure activity in cells.")
     if reported < expected:
         notes.append("A verified paired exon prediction is unavailable for one or more objectives or windows.")
@@ -243,7 +382,37 @@ def _pool_score(row):
     search = row["candidate_assessment"]["off_target"]
     if not _screen(row, {"facts": dict(_leaves(search, prefix))}, "/contexts/0/"):
         return None
-    return scope, effect, float(_number(score))
+    return scope, effect, score
+
+
+# Bound the auxiliary citations in a portable report. A larger comparison
+# stays in the full assessment file. Never present a partial list as complete.
+_MAX_POOL_CITATION_BYTES = 128 * 1024
+_ELIGIBLE = "candidate_assessment/selection_eligible"
+_SCORE = "exon_objective_evidence/0/measurements/0/prediction/directional_mean"
+
+
+def _pool_refs(row, owner, indices, score):
+    """Cite two leaves of an unselected row without copying its entire inventory."""
+    prefix = f"/contexts/{len(indices) - 1}/"
+    entry = {"id": owner, "identity": molecule_key(row), "row_indices": indices,
+             "facts": {prefix + _ELIGIBLE: row["candidate_assessment"]["selection_eligible"],
+                       prefix + _SCORE: score}}
+    return [citation(entry, prefix + key) for key in (_ELIGIBLE, _SCORE)]
+
+
+def _range_counts(panel, others):
+    low, high = min(panel), max(panel)
+    return {"low": low, "high": high, "unselected": len(others),
+            "above_low": sum(s > low for s in others), "above_high": sum(s > high for s in others)}
+
+
+def _selected_scores(items):
+    for item in items:
+        ref, = (r for r in item["evidence"] if r["path"].endswith("/" + _SCORE))
+        if ref["candidate_id"] != item["candidate_id"]:
+            raise ValueError("The selected evidence belongs to another member")
+        yield ref
 
 
 def _pool_context(pool, selected, review, recommendations):
@@ -258,16 +427,18 @@ def _pool_context(pool, selected, review, recommendations):
         return None
     # Different measurements or several eligible placements of the same
     # molecule make a single pool-wide comparison ambiguous. Do not sample.
-    scores = {}
+    scores, indices, refs = {}, defaultdict(list), []
+    remaining = _MAX_POOL_CITATION_BYTES - 2
     protocol = None
     members = dict(zip(ids, selected, strict=True))
-    for row in pool:
+    for i, row in enumerate(pool):
+        owner = molecule_id(row)
+        indices[owner].append(i)
         flag = (row.get("candidate_assessment") or {}).get("selection_eligible")
         if type(flag) is not bool:
             return None
         if not flag:
             continue
-        owner = molecule_id(row)
         if owner in scores or molecule_key(row)[0] == "unverified":
             return None
         if owner in members:
@@ -283,52 +454,114 @@ def _pool_context(pool, selected, review, recommendations):
         if protocol is not None and scope != protocol:
             return None
         protocol = scope
-        scores[owner] = score
+        scores[owner] = float(_number(score))
+        if owner not in members:
+            for ref in _pool_refs(row, owner, indices[owner], score):
+                remaining -= len(json.dumps(ref, ensure_ascii=False, separators=(",", ":")).encode()) + 1
+                if remaining < 0:
+                    return
+                refs.append(ref)
     if len(ranked) != len(scores) or set(ranked) != scores.keys() or not chosen <= scores.keys():
         return None
     panel = [scores[k] for k in ids]
     others = [scores[k] for k in scores.keys() - chosen]
-    low, high = min(panel), max(panel)
-    return {"effect": effect, "low": low, "high": high, "unselected": len(others),
-            "above_low": sum(s > low for s in others), "above_high": sum(s > high for s in others),
-            "protocol_sha256": protocol}
+    data = {"effect": effect, "protocol_sha256": protocol, **_range_counts(panel, others)}
+    selected_refs = list(_selected_scores(recommendations[k] for k in ids))
+    data["sources_sha256"] = digest([data, ranked, selected_refs, refs])
+    return data, refs
 
 
-def pool_comparison(pool, selected, review, recommendations):
+def pool_comparison(pool, selected, review, recommendations, *, with_sources=False):
     """Keep incomplete optional evidence from blocking an accepted list."""
     try:
-        return _pool_context(pool, selected, review, recommendations)
+        result = _pool_context(pool, selected, review, recommendations)
+        return result if with_sources or not result else result[0]
     except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError):
         return None
 
 
-def pool_comparison_text(shortlist):
-    """A single prediction cannot establish a ranking on other criteria."""
+def _score_rows(shortlist):
+    """Rebuild the comparison from the same citations supplied with the shortlist."""
+    data = shortlist["pool_comparison"]
+    review = shortlist["review"]
+    items = [r["recommendation_review"] for r in shortlist["records"]]
+    ids = [item["candidate_id"] for item in items]
+    ranked = review["ranked_ids"]
+    if (review["status"] != "completed" or len(ids) < 2 or ids != review["selected_ids"]
+            or len(set(ids)) != len(ids) or not isinstance(ranked, list)
+            or not all(isinstance(k, str) and k for k in ranked) or len(set(ranked)) != len(ranked)
+            or review["eligible_molecule_count"] != len(ranked)):
+        return
+    observed = {}
+    rows = set()
+
+    def record(ref):
+        owner, index, score = ref["candidate_id"], ref["pool_row_index"], ref["value"]
+        if (owner in observed or type(index) is not int or index < 0 or index in rows
+                or type(score) not in (int, float) or not math.isfinite(score)
+                or ref["source_pointer"] != f"/rows/{index}/{_SCORE}"):
+            raise ValueError("Inconsistent comparison evidence")
+        observed[owner] = (index, float(_number(score)))
+        rows.add(index)
+
+    selected_refs = list(_selected_scores(items))
+    for ref in selected_refs:
+        record(ref)
+    first = items[0]
+    start = first["pool_evidence_start"]
+    if type(start) is not int or start < 0:
+        return
+    refs = first["comparison_evidence"][start:]
+    summary = {k: v for k, v in data.items() if k != "sources_sha256"}
+    if digest([summary, ranked, selected_refs, refs]) != data["sources_sha256"]:
+        return
+    for eligible, score in zip(refs[::2], refs[1::2], strict=True):
+        index = score["pool_row_index"]
+        if (eligible["candidate_id"] != score["candidate_id"] or eligible["value"] is not True
+                or eligible["pool_row_index"] != index or eligible["source_pointer"] != f"/rows/{index}/{_ELIGIBLE}"):
+            return
+        record(score)
+    if observed.keys() != set(ranked) or len(observed) <= len(items):
+        return
+    values = [v for i, v in observed.values()]
+    counts = _range_counts(values[:len(items)], values[len(items):])
+    if digest(counts) != digest({k: data[k] for k in counts}):
+        return
+    return list(observed.values())
+
+
+def pool_comparison_view(shortlist):
+    """Present counts and source rows together, only after reconciling all references."""
     data = shortlist.get("pool_comparison")
-    review = shortlist.get("review") or {}
-    records = shortlist.get("records") or []
-    if not isinstance(data, dict) or review.get("status") != "completed" or len(records) < 2:
-        return ""
-    ids = [(r.get("recommendation_review") or {}).get("candidate_id") for r in records]
-    ranked = review.get("ranked_ids")
-    count, above, top = (data.get(k) for k in ("unselected", "above_low", "above_high"))
-    low, high = data.get("low"), data.get("high")
-    effect = data.get("effect")
-    if (not all(type(n) is int for n in (count, above, top)) or not 0 <= top <= above <= count or count < 1
-            or not all(type(n) is float and math.isfinite(n) for n in (low, high)) or low > high
-            or (low == high and above != top) or effect not in ("inclusion", "skipping")
-            or not isinstance(ranked, list) or len(ranked) != len(ids) + count
-            or not all(isinstance(k, str) and k for k in [*ids, *ranked])
-            or len(set(ranked)) != len(ranked) or len(set(ids)) != len(ids) or not set(ids) <= set(ranked)
-            or review.get("eligible_molecule_count") != len(ranked) or ids != review.get("selected_ids")):
-        return ""
+    if not isinstance(data, dict) or data.get("effect") not in ("inclusion", "skipping"):
+        return "", ""
+    try:
+        rows = _score_rows(shortlist)
+    except (ValueError, TypeError, KeyError, AttributeError, IndexError, OverflowError):
+        return "", ""
+    if not rows:
+        return "", ""
+
+    def display(entries):
+        return ", ".join(f"{i} = {_number(value)}" for i, value in entries)
+
+    size = len(shortlist["records"])
+    details = ("Each pair gives the row number in candidate_assessments.json and the paired score. "
+               "Row numbers start at zero. Selected rows in panel order are " + display(rows[:size])
+               + ". Other eligible rows are " + display(rows[size:]) + ".")
+    effect, low, high = data["effect"], data["low"], data["high"]
+    count, above, top = (data[k] for k in ("unselected", "above_low", "above_high"))
     span = (f"ranged from {_number(low)} to {_number(high)}" if low != high
             else f"were all {_number(low)}")
     label = "ASOs" if count != 1 else "ASO"
     return (f"Paired scores for {effect} in the selected panel {span}. "
             f"At the precision shown, {above:,} of {count:,} unselected eligible {label} scored above "
             f"the lowest selected score and {top:,} scored above the highest. "
-            "This compares one prediction across the eligible pool. It cannot establish activity in cells.")
+            "This compares one prediction across the eligible pool. It cannot establish activity in cells."), details
+
+
+def pool_comparison_text(shortlist):
+    return pool_comparison_view(shortlist)[0]
 
 
 def report_recommendations(pool, selected, review):

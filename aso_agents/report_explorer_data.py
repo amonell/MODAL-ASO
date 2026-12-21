@@ -682,10 +682,12 @@ def project_run(run_dir, *, goal=None, kind='design', request=None):
         }
         if selected.get("pool_comparison"):
             from .artifact_io import file_sha256
-            from .shortlist_report_sources import pool_comparison_text
+            from .shortlist_report_sources import pool_comparison_view
             assessment = _root_file(root, "candidate_assessments.json")
             if assessment and file_sha256(assessment) == selected.get("pool_sha256"):
-                result["selection_summary"]["comparison"] = pool_comparison_text(selected)
+                summary, details = pool_comparison_view(selected)
+                if summary:
+                    result["selection_summary"].update(comparison=summary, scores=details)
     result['recommendation_review'] = {key: review[key] for key in (
         'status', 'summary', 'size_reason', 'reviewer', 'eligible_molecule_count',
         'reviewed_molecule_count', 'compared_molecule_count', 'reviewed_binding_record_count', 'draft_molecule_count',
