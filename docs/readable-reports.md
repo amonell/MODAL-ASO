@@ -105,12 +105,17 @@ The view works without external fonts or services. JavaScript adds table-column 
 A site score describes one position. A paired score describes the exon.
 When the two saved simulations and the selected position agree with the
 underlying measurements, the report shows the individual changes beside
-the paired score. The labels come from the recorded simulation methods.
+the paired score. The labels identify the recorded simulation methods.
+The absolute difference uses the unrounded values at the selected position.
+It describes how much the simulations differ. It cannot measure accuracy.
 Outside the binding interval, a predicted score increase in the recorded
 scan flags a position for review. The scan cannot confirm splicing there.
-A weighted match score combines sequence matches. Expression measurements
-are a separate field. A comparison requires a consistent score for every
-selected member.
+A weighted match score combines counts of sequence matches. A separate
+score accounts for expression of matching RNAs in the named tissue.
+The report compares expression scores only when every selected member
+has a valid score for the same tissue. If dataset or sampling details
+are present, they must also agree across the panel. Missing scores stay
+unresolved. A recorded zero is included in the range.
 
 The report shows how the panel's paired scores compare with the rest of
 the eligible pool when the comparison is unambiguous. It counts distinct
