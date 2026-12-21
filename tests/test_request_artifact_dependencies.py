@@ -101,7 +101,7 @@ def test_future_input_is_revised_before_semantic_graph_review(monkeypatch, tmp_p
         reviews.append(prompt)
         return {"status": "valid", "issues": []}
 
-    async def unchanged(_prompt, proposal, *, source_artifacts=None):
+    async def unchanged(_prompt, proposal, *, source_artifacts=None, attachment_snapshot=None):
         return proposal
 
     monkeypatch.setattr(pipeline_model_calls, "_run_request_workbench_agent_once", plan)

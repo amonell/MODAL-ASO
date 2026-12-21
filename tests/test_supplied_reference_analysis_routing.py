@@ -87,7 +87,7 @@ def test_supplied_reference_plan_still_requires_both_independent_reviews(
             return {"error": review_error, "reason": "Required reference not resolved."}
         return {"status": "valid", "issues": []}
 
-    async def finalize(_prompt, proposed, *, source_artifacts=None):
+    async def finalize(_prompt, proposed, *, attachment_snapshot=None):
         finalized.append(proposed)
         return proposed
 

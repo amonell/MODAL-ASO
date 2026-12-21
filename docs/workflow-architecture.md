@@ -36,7 +36,9 @@ simulates a reference service replaces the binding used by the stage.
 
 Intake takes a single preview of files named in the current request and
 the caller’s answers. The planner and both clarification checks use that
-same snapshot. A path inside a table, generated question or previous draft
+same snapshot. The clarification reviewer receives the file data once,
+separately from the request, with the preview limits and omitted file count.
+A path inside a table, generated question or previous draft
 cannot add an attachment. A reference supplied to support one answer stays
 with that answer. After a reply, intake reads the current files again.
 The executor still needs the original files.

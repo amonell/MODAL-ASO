@@ -76,7 +76,7 @@ def install_reviews(monkeypatch):
         reviews.append(prompt)
         return {"status": "valid", "issues": []}
 
-    async def finalize(_prompt, planned, *, source_artifacts=None):
+    async def finalize(_prompt, planned, *, attachment_snapshot=None):
         return planned
 
     monkeypatch.setattr(pipeline_planning_agents, "_review_request_clarifications_if_needed", no_clarification)

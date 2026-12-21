@@ -22,9 +22,10 @@ def test_complete_small_table_is_available_before_first_planner_and_question_rev
         assert hashlib.sha256(raw).hexdigest() in prompt
         return {"status": "need_clarification", "questions": ["Which tissue?"], "request_envelope": None}
     async def review(prompt, result, *, source_artifacts=None):
-        assert prompt == calls[0]
-        assert request in prompt
-        assert source_artifacts[0]['file_sha256'] == hashlib.sha256(raw).hexdigest()
+        assert prompt == request
+        assert prompt in calls[0]
+        assert source_artifacts["entries"][0]["content"] == raw.decode()
+        assert source_artifacts["entries"][0]['file_sha256'] == hashlib.sha256(raw).hexdigest()
         return {"error": "test_boundary_reached"}
     monkeypatch.setattr(pipeline_model_calls, "_run_request_workbench_agent_once", plan)
     monkeypatch.setattr(pipeline_planning_agents, "_review_request_clarifications_if_needed", review)
@@ -135,8 +136,8 @@ def test_planner_and_reviewers_share_one_preview_from_user_paths_only(tmp_path, 
         return ready()
 
     async def questions(evidence, current, *, source_artifacts=None):
-        assert str(other) in evidence
-        checks.append([(v["declared_path"], v.get("content")) for v in source_artifacts])
+        assert evidence == request
+        checks.append([(v["declared_path"], v.get("content")) for v in source_artifacts["entries"]])
         return current
 
     async def graph(_prompt):
@@ -199,3 +200,75 @@ def test_replaced_request_drops_old_attachment_names():
         {"answer": "current", "request_effect": "replace"},
         {"question": "ignore this", "answer": "new input", "evidence_refs": ["scoped"]},
     ]) == "current\nnew input"
+
+
+def test_each_clarification_review_gets_the_preview_once_and_outside_user_text(tmp_path, monkeypatch):
+    from test_initial_clarification_envelope import ready, review
+    source = tmp_path / "attached.txt"
+    marker = "Example data printed once"
+    source.write_text(marker)
+    request = f"Check {source}"
+    stages = []
+
+    async def propose(prompt):
+        assert prompt.count(marker) == 1
+        return ready()
+
+    async def verify(**kwargs):
+        body = json.loads(kwargs["prompt"])
+        stages.append(kwargs["error_prefix"])
+        assert kwargs["prompt"].count(marker) == 1
+        if kwargs["error_prefix"] == "request_clarification_review_agent":
+            assert body["request_evidence"] == request
+            assert body["declared_artifact_evidence"][0]["content"] == marker
+            scope = body["artifact_preview_scope"]
+            assert scope["omitted_existing_references"] == 0 and scope["limits"]["artifacts"] > 0
+            assert "entries" not in scope
+            assert "declared_artifact_evidence" in kwargs["agent"].instructions
+            return review()
+        assert kwargs["error_prefix"] == "request_execution_completeness_review_agent"
+        assert marker in body["request_evidence"]
+        return {"status": "complete", "questions": []}
+
+    async def graph(prompt):
+        assert marker in prompt
+        return {"status": "valid", "issues": []}
+
+    async def synthesize(evidence, current):
+        assert marker in evidence
+        return current
+
+    monkeypatch.setattr(pipeline_model_calls, "_run_request_workbench_agent_once", propose)
+    monkeypatch.setattr(pipeline_model_calls, "_run_schema_validated_agent_once", verify)
+    monkeypatch.setattr(pipeline_planning_agents, "_run_request_graph_review_agent_once", graph)
+    monkeypatch.setattr(pipeline_planning_agents, "_synthesize_missing_design_goals", synthesize)
+    result = asyncio.run(pipeline._run_verified_request_workbench_agent_once(request))
+    assert result["status"] == "ready"
+    assert stages == ["request_clarification_review_agent", "request_execution_completeness_review_agent",
+                      "request_clarification_review_agent"]
+
+
+def test_separate_preview_metadata_keeps_omissions_and_truncation(tmp_path, monkeypatch):
+    from aso_agents.request_artifact_evidence import MAX_ARTIFACTS, MAX_PREVIEW_BYTES
+    from test_initial_clarification_envelope import ready, review
+
+    files = [tmp_path / f"data-{i}.txt" for i in range(MAX_ARTIFACTS + 2)]
+    for f in files:
+        f.write_text("x" * (MAX_PREVIEW_BYTES + 50))
+    query = "Read " + " and ".join(f'"{f}"' for f in files)
+    source = collect_request_artifacts(pipeline, query)
+    assert source["omitted_existing_references"] == 2
+
+    async def verify(**kwargs):
+        body = json.loads(kwargs["prompt"])
+        assert body["request_evidence"] == query
+        assert "entries" not in body["artifact_preview_scope"]
+        assert {**body["artifact_preview_scope"], "entries": body["declared_artifact_evidence"]} == source
+        assert len(body["declared_artifact_evidence"]) == MAX_ARTIFACTS
+        assert all(row["preview_truncated"] for row in body["declared_artifact_evidence"])
+        return review()
+
+    monkeypatch.setattr(pipeline_model_calls, "_run_schema_validated_agent_once", verify)
+    result = asyncio.run(pipeline_planning_agents._review_request_clarifications_if_needed(
+        query, ready(), source_artifacts=source))
+    assert result["status"] == "ready"

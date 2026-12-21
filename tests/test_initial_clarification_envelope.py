@@ -96,7 +96,7 @@ def test_rejected_question_returns_to_graph_planning_with_original_evidence(monk
     async def graph(prompt):
         graphs.append(prompt)
         return {"status": "valid", "issues": []}
-    async def finalize(_prompt, planned, *, source_artifacts=None):
+    async def finalize(_prompt, planned, *, attachment_snapshot=None):
         return planned
     monkeypatch.setattr(pipeline_model_calls, "_run_request_workbench_agent_once", plan)
     monkeypatch.setattr(pipeline_model_calls, "_run_schema_validated_agent_once", reject)
