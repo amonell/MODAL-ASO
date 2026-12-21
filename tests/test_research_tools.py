@@ -209,3 +209,30 @@ def test_failure_or_empty_result_is_not_an_inspection(value):
 ])
 def test_nonempty_results_and_measured_zero_counts_are_preserved(value):
     assert tool_returned(value) is True
+
+
+@pytest.mark.parametrize("text, expected", [
+    ('{"ok": false, "data": "partial"}', False),
+    ('{"status": "failed", "data": "partial"}', False),
+    ('{"status_code": 503, "body": "unavailable"}', False),
+    ('{"returncode": 1, "stdout": "partial"}', False),
+    ('{"error": "exception"}\n', False),
+    ('{"message":"waiting"}', False),
+    ('{"exit_code": 0, "warnings": ["diagnostic only"]}', False),
+    ('{"count":0}', True), ('{"data":[{"error":"one missing observation"}]}', True),
+    ('{"value": 0}', True), ("0", True), ("read 0 rows", True),
+    ("[]\n", False), ("null\n", False), ("{}", False), ('{"error":broken}', False),
+])
+@pytest.mark.parametrize("field", ["exit_code", "returncode"])
+def test_wrapped_process_output_matches_direct_json(text, expected, field):
+    assert tool_returned(text) is expected
+    assert tool_returned({field: 0, "stdout": text}) is expected
+    assert tool_returned({field: 0, "stdout": text.encode()}) is expected
+
+
+def test_explicit_counts_http_bodies_and_other_data_are_separate_from_process_stdout():
+    assert tool_returned({"exit_code": 0, "stdout": "", "count": 0})
+    assert tool_returned({"status_code": 200, "body": "[]"})
+    assert tool_returned({"data": [{"error": "one field unavailable"}]})
+    assert tool_returned({"exit_code": 0, "stdout": "first\n[exit 1]\nsuccess"})
+    assert tool_returned({"exit_code": 1, "stdout": '{"count":12}'}) is False

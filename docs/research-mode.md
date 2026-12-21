@@ -221,6 +221,12 @@ leaves the request open. A completed search can return a count of zero
 alongside a warning. Plain text is treated as output, so a tool should
 report failures and warning-only replies using the structured fields.
 
+When a process wrapper supplies `exit_code` or `returncode`, the checker also
+reads a single JSON object printed to `stdout`. A process that exits normally
+and prints only a failure or a pending status supplies no evidence. This
+check stops at the printed object. It leaves individual observations,
+including rows with a missing measurement, available for review.
+
 A process wrapper can append a final line such as
 `[exit 1]` after its diagnostic text. Research mode reads the last such
 line only when it ends the response. Use a result like `{"count": 0}` for a

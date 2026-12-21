@@ -60,7 +60,10 @@ def _has_payload(value):
 
 def tool_returned(value):
     """Check the tool payload and its machine-readable failure signals."""
-    value = _reported_result(value)
+    return _returned(_reported_result(value), check_stdout=True)
+
+
+def _returned(value, *, check_stdout):
     if not isinstance(value, dict):
         return _has_payload(value)
     if not value or value.get("error") or value.get("ok") is False or value.get("success") is False:
@@ -87,6 +90,13 @@ def tool_returned(value):
         item = value[name]
         if name == "count":
             if (type(item) is int and item >= 0) or (isinstance(item, str) and item.strip().isdecimal()):
+                return True
+        elif name == "stdout" and check_stdout and ("exit_code" in value or "returncode" in value):
+            # A successful launcher can print an error object from the program
+            # it called. Check that one process envelope, never individual rows.
+            if isinstance(item, bytes):
+                item = item.decode("utf-8", errors="replace")
+            if _returned(_reported_result(item), check_stdout=False):
                 return True
         elif name == "bytes" and not isinstance(item, (str, bytes)):
             continue

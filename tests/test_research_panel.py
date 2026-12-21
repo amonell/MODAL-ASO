@@ -485,6 +485,11 @@ def test_single_resubmission_after_parallel_call_is_delivered(inputs, monkeypatc
     '{"status": 404, "body": "missing"}',
     '{"error": "unavailable"}',
     {"exit_code": 2, "stdout": "partial"},
+    {"returncode": 0, "stdout": '{"error":"failed"}\n'},
+    {"exit_code": "0", "stdout": '{"status":"pending","id":"job"}'},
+    json.dumps({"exit_code": 0, "stdout": '{"ok":false,"data":"partial"}'}),
+    {"returncode": 0, "stdout": '{"warning":"still computing"}'},
+    {"returncode": 0, "stdout": "null\n"},
     {"status": "Failed", "reason": "unavailable"},
 ])
 def test_failed_tool_alone_does_not_count_as_an_inspection(
