@@ -29,6 +29,8 @@ def _reported_result(value):
         if marker[1] != "0":
             return None
         text = text[:marker.start()].strip()
+    if text in {"null", "[]"}:
+        return None
     if text.startswith("{") and text.endswith("}"):
         try:
             return json.loads(text)
@@ -37,24 +39,52 @@ def _reported_result(value):
     return text
 
 
+_TIMEOUTS = {"timeout", "timed_out", "timed out", "analysis_timeout"}
+_DIAGNOSTICS = {"exit_code", "returncode", "status", "status_code", "headers", "url", "error",
+                "stderr", "ok", "success", "elapsed", "duration", "reason", "message"}
+
+
+def _status(value):
+    return str(value.get("status", "")).strip().lower()
+
+
+def _has_payload(value):
+    if isinstance(value, (str, bytes)):
+        return bool(value.strip())
+    return bool(value) or (type(value) in (int, float) and value == 0)
+
+
 def tool_returned(value):
-    """Require a nonempty result with no explicit top-level failure."""
+    """Check the tool payload and its machine-readable failure signals."""
     value = _reported_result(value)
     if not isinstance(value, dict):
-        return bool(value)
+        return _has_payload(value)
     if not value or value.get("error") or value.get("ok") is False or value.get("success") is False:
         return False
-    if any(value[k] not in (0, "0") for k in ("exit_code", "returncode") if k in value):
-        return False
-    status = str(value.get("status", "")).strip().lower()
-    if status in {"failed", "failure", "error", "timeout", "timed_out", "interrupted", "cancelled", "canceled"}:
-        return False
-    for code in (status, str(value.get("status_code", "")).strip()):
-        if re.fullmatch(r"[1-5][0-9]{2}", code):
-            if not code.startswith("2") or code in {"204", "205"}:
+    wrapped = False
+    for key in ("returncode", "exit_code"):
+        if key in value:
+            if str(value[key]).strip() != "0":
                 return False
-            if "body" in value and value["body"] in (None, ""):
-                return False
+            wrapped = True
+    status = _status(value)
+    if status in _TIMEOUTS or status in {"failed", "failure", "error", "interrupted", "cancelled", "canceled"}:
+        return False
+    for key in ("status", "status_code"):
+        if key not in value:
+            continue
+        code = str(value[key]).strip().split(" ", 1)[0]
+        if key == "status" and isinstance(value[key], str) and not code.isdigit():
+            continue
+        if not re.fullmatch(r"2[0-9]{2}", code) or code in {"204", "205"}:
+            return False
+        wrapped = True
+    if wrapped or "ok" in value or "success" in value or status in {"ok", "completed", "success"}:
+        # A successful exit status without output may represent an empty search
+        # or a command which wrote elsewhere. Ask the tool for an explicit count.
+        fields = value.keys() - _DIAGNOSTICS
+        specific = fields & {"stdout", "body", "bytes", "data", "result", "count"}
+        return any(_has_payload(value[k]) for k in (specific or fields))
     return True
 
 
@@ -353,7 +383,8 @@ def scoped_analysis(tool):
             pass  # Neither partial stdout nor the command belongs in a reply.
         else:
             reported = _reported_result(value)
-            if not isinstance(reported, dict) or reported.get("error") != "analysis_timeout":
+            if not (isinstance(reported, dict) and
+                    (reported.get("error") == "analysis_timeout" or _status(reported) in _TIMEOUTS)):
                 local_seconds()
                 return value
         finally:

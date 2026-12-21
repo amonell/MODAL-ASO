@@ -71,7 +71,7 @@ def submit(draft, number):
 
 
 @pytest.mark.parametrize("provider", ["openrouter", "anthropic"])
-@pytest.mark.parametrize("signal", ["host", "process", "result", "json"])
+@pytest.mark.parametrize("signal", ["host", "process", "result", "json", "status", "json_exit"])
 def test_timed_out_calculation_yields_no_evidence_and_cannot_be_repeated(
         provider, signal, monkeypatch, inputs, tmp_path):
     monkeypatch.setenv("ASO_LLM_PROVIDER", provider)
@@ -88,6 +88,10 @@ def test_timed_out_calculation_yields_no_evidence_and_cannot_be_repeated(
         if signal == "process":
             raise subprocess.TimeoutExpired("private text", 10, output=b"partial")
         failed = {"error": "analysis_timeout", "details": "private text"}
+        if signal == "json_exit":
+            return json.dumps(failed) + "\n[exit 0]"
+        if signal == "status":
+            return {"status": "timed_out", "stdout": "private text"}
         return json.dumps(failed) if signal == "json" else failed
 
     seen = script(monkeypatch, [call("calculate", {"code": "slow"}, 1)],
@@ -467,6 +471,9 @@ def test_single_resubmission_after_parallel_call_is_delivered(inputs, monkeypatc
 
 @pytest.mark.parametrize("provider", ["openrouter", "anthropic"])
 @pytest.mark.parametrize("failure", [
+    '{"status": 200, "bytes": ""}',
+    {"status": "404 Not Found", "body": "unknown"},
+    {"returncode": 0, "stdout": "  "},
     "partial results\n[exit 1]",
     "stopped\n[exit -9]\n",
     '{"status": 404, "body": "missing"}',

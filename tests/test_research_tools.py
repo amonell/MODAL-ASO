@@ -156,6 +156,14 @@ def test_analysis_timeout_is_distinct_from_an_unclassified_timeout():
 @pytest.mark.parametrize("value", [
     "", "   ", "{}", "invalid\n[exit 137]", "  [exit 0]\n", '{"error":"failed"}\n[exit 0]',
     {"ok": False}, {"success": False}, {"status": "interrupted"}, {"status": " TIMEOUT "},
+    {"status": 200}, {"status": "200", "body": "  "}, {"status": 200, "bytes": ""},
+    {"status_code": 200, "headers": {}, "url": "example"}, {"status": "429 Too Many Requests"},
+    {"status_code": 600, "body": "unexpected"}, {"status_code": 0, "data": "partial"},
+    {"returncode": "0", "error": None}, {"status_code": "302 Found", "data": "redirect"},
+    {"ok": True}, {"success": True}, {"status": "completed"}, {"status": "ok"}, "null", "[]",
+    {"returncode": False}, {"exit_code": 0}, {"returncode": 0, "stdout": "  "},
+    {"returncode": 0, "stderr": "warning"}, "partial\r\n[exit 1]\r\n",
+    {"status": "timed out"}, {"status": "failure", "count": 0},
     {"status_code": "403"}, {"status": 204}, {"status": "205"},
     {"returncode": -9}, {"status": 404}, {"status": "503"}, {"status": 200, "body": ""},
     {"exit_code": "1"}, '{"status": "timed_out"}', '{"error":broken}',
@@ -165,8 +173,12 @@ def test_failure_or_empty_result_is_not_an_inspection(value):
 
 
 @pytest.mark.parametrize("value", [
+    {"status": 200, "bytes": "MA=="}, {"status_code": 200, "data": 0},
+    {"status": "200 OK", "body": "[]"}, {"exit_code": 0, "stdout": "0"},
+    "first line\r\n[exit 2]\r\nnew result\r\n[exit 0]\r\n", "0\n[exit 0]",
     "No matches.\n[exit 0]", "The output mentions [exit 1].", "[exit 2]\nactual result\n[exit 0]",
-    {"exit_code": 0, "count": 0}, {"returncode": "0", "error": None}, {"status": "completed"},
+    {"exit_code": 0, "count": 0}, {"returncode": "0", "error": None, "result": "ok"},
+    {"status": "completed", "result": 0}, {"ok": True, "count": 0}, 0, "A result in [brackets]",
     {"data": [{"error": "one missing measurement"}]}, '{"status":200,"body":"0"}',
     '{"count":0,"error":null}\n[exit 0]', "0", "No records found.",
 ])

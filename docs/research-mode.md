@@ -195,7 +195,12 @@ an empty response or a reported tool failure cannot satisfy that check.
 Return a dictionary or JSON object with an explicit top-level `error`,
 `ok: false`, `success: false`, failure `status`, nonzero `exit_code` or
 `returncode` when the tool fails. A numeric HTTP `status` or `status_code`
-must indicate success. A process wrapper can append a final line such as
+must indicate success. For HTTP and process results, supply the response data,
+a nonempty body, standard output or an explicit count. A status code and
+headers alone cannot confirm that data reached the agent. A tool that takes
+code can report a timeout through its top-level status. The same timeout
+recovery applies as when it raises a process timeout.
+A process wrapper can append a final line such as
 `[exit 1]` after its diagnostic text. Research mode reads the last such
 line only when it ends the response. Use a result like `{"count": 0}` for a
 successful search with no matches. The tool log records `returned` and
