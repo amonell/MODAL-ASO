@@ -32,6 +32,20 @@ replace a service where its caller reads it. For example, a test that simulates 
 runner dispatching a tool replaces that name on `pipeline_tools`. A test that
 simulates a reference service replaces the binding used by the stage.
 
+## Asking for missing files
+
+If the first plan depends entirely on unavailable files, the clarification
+reviewer can confirm a single question asking for them. The request and the
+question must identify every missing source. With no other supplied files to
+inspect, intake saves the question and discards the proposed plan. No tasks
+can run at this point.
+
+After the user replies, intake checks the files again and builds a new plan.
+The usual scope and coverage reviews still apply before execution. A separate
+runnable task, an ambiguous file name or a second question keeps the original
+review sequence. See `tests/test_unavailable_input_pause.py` for the pause,
+saved state, reply and subsequent reviews.
+
 ## Change a tool
 
 1. Locate the registered name in `pipeline_controller_agent.py` and follow its

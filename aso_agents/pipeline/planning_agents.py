@@ -17,7 +17,7 @@ from .review_agents import (
 )
 from agents import Agent
 from aso_agents.file_clarification import (
-    checked_input_question, compact_validation, deferred_source_questions, INPUT_REASON,
+    blocking_input_paths, checked_input_question, compact_validation, deferred_source_questions, INPUT_REASON,
 )
 from aso_agents.goal_contract import (
     canonical_goal_destination_catalog, canonical_goal_requirement_catalog,
@@ -1470,6 +1470,7 @@ async def _run_verified_request_workbench_agent_once(
     request_evidence: Optional[str] = None,
 ) -> Dict[str, Any]:
     user_evidence = prompt if request_evidence is None else request_evidence
+    initial_request = prompt == user_evidence
     from ..request_artifact_evidence import append_request_artifact_evidence, collect_request_artifacts
     source_artifacts = collect_request_artifacts(input_paths, user_evidence)["entries"]
     decision_evidence = append_request_artifact_evidence(
@@ -1539,6 +1540,17 @@ async def _run_verified_request_workbench_agent_once(
             if str(planned.get("error") or "").strip():
                 return planned
             continue
+        # The clarification reviewer has already confirmed the question. If the
+        # named file blocks every task, discard the unreviewed proposal. Intake
+        # starts again after the answer. Only a reviewed plan can reach execution.
+        if (initial_request and revision_index == 0 and not source_artifacts
+                and planned_status == "need_clarification" and len(planned.get("questions") or []) == 1
+                and all(item.get("missing_field") == "artifact_refs_unavailable"
+                        for item in planned.get("clarification_requirements") or [])):
+            validation = _compact_request_execution_validation(envelope)
+            if (len(validation["tasks"]) == len(envelope.get("tasks") or [])
+                    and blocking_input_paths(validation, user_evidence, planned["questions"])):
+                return {**planned, "request_envelope": None}
         # An adjudicator can reject a no-op issue, but that does not discharge
         # the independent coverage pass. Both reviews must accept every plan.
         for review_index, review_prompt in enumerate((
