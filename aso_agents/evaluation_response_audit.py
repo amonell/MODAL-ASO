@@ -76,6 +76,91 @@ def response_audit_schema(response):
     }
 
 
+def _question_texts(response):
+    """Identical summaries and bodies need only one check, with both paths bound for repair."""
+    fields = narrative_fields(response)
+    texts = {}
+    for path in ("/answer_summary", "/markdown"):
+        if path in fields:
+            texts.setdefault(fields[path], []).append(path)
+    return texts
+
+
+def question_audit_schema(response):
+    schema = response_audit_schema(response)
+    fields = {
+        "response_path": {"type": "string", "enum": [p[0] for p in _question_texts(response).values()]},
+        "status": {"type": "string", "enum": ["none", "stated", "missing"]},
+        "claim": {"type": "string"},
+        "definition": {"type": "string"},
+        "condition": {"type": "string"},
+    }
+    schema["properties"]["conditions"] = {"type": "array", "items": {
+        "type": "object", "properties": fields, "required": list(fields), "additionalProperties": False,
+    }}
+    schema["required"].append("conditions")
+    return schema
+
+
+def question_audit_errors(audit, response, source):
+    """Check the provenance and coverage of a schema-valid review, without guessing from prose."""
+    errors = response_audit_contract_errors(audit, response, source)
+    fields = {paths[0]: text for text, paths in _question_texts(response).items()}
+    definitions = {"/installed_report_definitions/" + _escape(k)
+                   for k, value in source["installed_report_definitions"].items()
+                   if isinstance(value, str) and value.strip()}
+    seen = {}
+    claims = set()
+    for item in audit["conditions"]:
+        path, status = item["response_path"], item["status"]
+        claim, condition, definition = item["claim"], item["condition"], item["definition"]
+        if path not in fields:
+            errors.append("Use a listed question field for the condition check.")
+            continue
+        prior = seen.setdefault(path, set())
+        if prior and (status == "none" or "none" in prior):
+            errors.append("Use none only once for a field with no conditional claims.")
+        prior.add(status)
+        if status == "none":
+            if claim or condition or definition:
+                errors.append("An inapplicable check must leave claim, condition and definition empty.")
+            continue
+        key = (path, claim, definition)
+        if key in claims:
+            errors.append(f"Give each claim in {path} a single status per definition.")
+        claims.add(key)
+        if not claim.strip() or claim not in fields[path] or definition not in definitions:
+            errors.append(f"Quote the claim from {path} and cite its installed definition.")
+        if status == "stated" and (not condition.strip() or condition not in fields[path]):
+            errors.append(f"Quote the applicable condition in {path} or mark it missing.")
+        if status == "missing" and condition:
+            errors.append("Leave the condition empty when it is missing.")
+    if fields.keys() - seen.keys():
+        errors.append("Check each distinct field including " + ", ".join(sorted(fields.keys() - seen.keys())))
+    return errors
+
+
+def question_findings(audit, response):
+    """Route missing qualifications through the normal source-bound narrative repair."""
+    findings = list(audit["findings"])
+    texts = _question_texts(response)
+    for item in audit["conditions"]:
+        if item["status"] != "missing":
+            continue
+        field = pointer_value(response, item["response_path"])
+        for path in texts[field]:
+            if any(f["response_path"] == path and f["quote"] == item["claim"]
+                   and item["definition"] in f["evidence_paths"] for f in findings):
+                continue
+            findings.append({
+                "kind": "ambiguous_evidence_scope", "response_path": path, "quote": item["claim"],
+                "evidence_paths": [item["definition"]],
+                "reason": "A required condition is missing. State it beside the claim or narrow the "
+                          "claim to what the definition supports. Preserve the requested length.",
+            })
+    return findings
+
+
 def splice_metric_index(source):
     """Expose typed prediction fields before large alignment inventories.
 

@@ -7,6 +7,11 @@ from aso_agents import llm_provider as provider, pipeline_tools as pipeline
 from aso_agents.reporting_contracts import report_field_definitions
 
 
+def unconditional(*paths):
+    return [{"response_path": path, "status": "none", "claim": "", "condition": "", "definition": ""}
+            for path in paths]
+
+
 def test_short_question_preserves_length_request_sources_and_links_on_each_client(monkeypatch):
     url = "https://example.org/guide/median"
     source = {
@@ -45,7 +50,7 @@ def test_short_question_preserves_length_request_sources_and_links_on_each_clien
         if "draft_response" in data:
             audits.append((config.name, data))
             audit_guidance.append(guidance)
-            answer = {"findings": []}
+            answer = {"findings": [], "conditions": unconditional("/answer_summary")}
         else:
             prompts.append((data, guidance))
             answer = original
@@ -116,7 +121,8 @@ def test_short_answer_checks_the_summary_even_when_the_body_is_correct(monkeypat
         if agent.name == evaluation_evidence_audit_agent.name:
             assert payload["source"] == task
             checks.append(payload["draft_response"])
-            result = {"findings": [finding] if len(checks) == 1 else []}
+            result = {"findings": [finding] if len(checks) == 1 else [],
+                      "conditions": unconditional("/answer_summary", "/markdown")}
         elif agent.name == evaluation_evidence_repair_agent.name:
             assert payload["allowed_narrative_repair_paths"] == ["/answer_summary"]
             result = {"corrections": {"/answer_summary": right}}
