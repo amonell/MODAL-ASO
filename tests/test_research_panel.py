@@ -490,6 +490,8 @@ def test_single_resubmission_after_parallel_call_is_delivered(inputs, monkeypatc
     json.dumps({"exit_code": 0, "stdout": '{"ok":false,"data":"partial"}'}),
     {"returncode": 0, "stdout": '{"warning":"still computing"}'},
     {"returncode": 0, "stdout": "null\n"},
+    {"returncode": 0, "stdout": "{'status': 'failed'}\nDetails: {}"},
+    '{"status":"pending","count":1}\nPartial results',
     {"status": "Failed", "reason": "unavailable"},
 ])
 def test_failed_tool_alone_does_not_count_as_an_inspection(
@@ -512,11 +514,15 @@ def test_failed_tool_alone_does_not_count_as_an_inspection(
 
 
 @pytest.mark.parametrize("provider", ["openrouter", "anthropic"])
+@pytest.mark.parametrize("output", [
+    '{"status":200,"body":"data"}',
+    "{'count': 0, 'note': None}\n\nReport\nRemaining: {}\n[exit 0]",
+])
 def test_one_successful_result_after_failed_tool_allows_resubmission(
-        provider, monkeypatch, inputs, tmp_path):
+        provider, output, monkeypatch, inputs, tmp_path):
     monkeypatch.setenv("ASO_LLM_PROVIDER", provider)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "fake")
-    responses = iter(['{"status":503,"body":"unavailable"}', '{"status":200,"body":"data"}'])
+    responses = iter(['{"status":503,"body":"unavailable"}', output])
 
     @function_tool
     def inspect_data():

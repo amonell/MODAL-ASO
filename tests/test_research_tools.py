@@ -236,3 +236,29 @@ def test_explicit_counts_http_bodies_and_other_data_are_separate_from_process_st
     assert tool_returned({"data": [{"error": "one field unavailable"}]})
     assert tool_returned({"exit_code": 0, "stdout": "first\n[exit 1]\nsuccess"})
     assert tool_returned({"exit_code": 1, "stdout": '{"count":12}'}) is False
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("{'count': 0, 'note': None}\n\nSummary\nGroup: {'size': 0}", True),
+    ('{"baseline": 0}\r\nMetrics: {"score": 0}', True),
+    ("{'data': [1]}\n" + "row\n" * 80 + "Last row: {}", True),
+    ("{'items': 2}\nRecords: [\n  {\n    \"x\":1\n  }\n]\nLast row: {}", True),
+    ('{"count": 0}\n  {"error": "aborted"}', False),
+    ('{"count": 0}\n  {\n    "status":"failed"\n  }', False),
+    ("{'ok': False, 'count': 4}\nPartial results: {'found': 4}", False),
+    ('{"status": "pending", "count": 0}\nDetails: {"time": 2}', False),
+    ('{"status": "failed"}\npartial report', False),
+    ("{'error': 'aborted'}\npartial report", False),
+    ('{"count": 0}\n{"error": "aborted"}', False),
+    ('{"status": "pending"}\n{"message":"waiting"}', False),
+    ('{"reported":\nno value}', False),
+    ('{\n"returncode": 12,\n"count": 3\n}', False),
+    ('{"note": broken}\nDetails: {"remaining": 0}', False),
+    ('{"count": 0}\n[exit 2]', False),
+    ('{"data": [{"warning":"partial row"}, {"count":0}]}', True),
+])
+def test_printed_record_preceding_a_text_report(text, expected):
+    assert tool_returned(text) is expected
+    assert tool_returned({"exit_code": 0, "stdout": text.encode()}) is expected
+    if "[exit " not in text:
+        assert tool_returned(text + "\n[exit 0]") is expected

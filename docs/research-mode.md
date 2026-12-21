@@ -227,6 +227,13 @@ and prints only a failure or a pending status supplies no evidence. This
 check stops at the printed object. It leaves individual observations,
 including rows with a missing measurement, available for review.
 
+For a command that prints a one-line JSON object or Python dictionary
+before a text report, the checker reads the first record. For example,
+a first line of \`{'count': 0}\` still records a result if the last line
+of the report ends in braces. A first line reporting a failure still
+blocks the check. For multiple records, return one object containing
+a list of observations so that the process status is unambiguous.
+
 A process wrapper can append a final line such as
 `[exit 1]` after its diagnostic text. Research mode reads the last such
 line only when it ends the response. Use a result like `{"count": 0}` for a

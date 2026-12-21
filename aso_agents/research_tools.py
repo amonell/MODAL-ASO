@@ -31,11 +31,22 @@ def _reported_result(value):
         text = text[:marker.start()].strip()
     if text == "null" or re.fullmatch(r"\[\s*\]", text):
         return None
-    if text.startswith("{") and text.endswith("}"):
+    if text.startswith("{"):
+        # A single object can span multiple lines. A printed dictionary can
+        # also be a complete first line followed by a human-readable report.
         try:
             return json.loads(text)
         except (ValueError, RecursionError):
-            return None
+            first, _, rest = text.partition("\n")
+            if not first.rstrip().endswith("}") or rest.lstrip().startswith("{"):
+                return None
+            if re.search(r"(?m)^\{", rest):
+                return None
+            # Use the first record's status and data. Do not let a footer
+            # override an error or treat ambiguous record streams as one.
+            from .report_values import parse_collection
+            record = parse_collection(first)
+            return record if isinstance(record, dict) else None
     return text
 
 
