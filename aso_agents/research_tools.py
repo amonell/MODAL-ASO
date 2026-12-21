@@ -42,7 +42,8 @@ def _reported_result(value):
 _TIMEOUTS = {"timeout", "timed_out", "timed out", "analysis_timeout"}
 _DIAGNOSTICS = {"exit_code", "returncode", "status", "status_code", "headers", "url", "error",
                 "stderr", "ok", "success", "elapsed", "duration", "reason", "message", "details", "pid",
-                "job_id", "request_id", "content_length"}
+                "job_id", "request_id", "content_length", "progress", "warning", "warnings",
+                "elapsed_ms", "elapsed_seconds", "duration_ms", "duration_seconds"}
 _NO_RESULT = _TIMEOUTS | {"failed", "failure", "error", "interrupted", "cancelled", "canceled", "pending",
                           "running", "queued", "in_progress", "in progress", "skipped", "unavailable"}
 

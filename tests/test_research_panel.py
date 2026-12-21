@@ -475,6 +475,8 @@ def test_single_resubmission_after_parallel_call_is_delivered(inputs, monkeypatc
     {"status": "pending", "job_id": "example"},
     '{"status": "202 Accepted", "body": "Pending"}',
     {"stderr": "diagnostic message"}, {"returncode": 0, "pid": 12},
+    {"warning": "no data"}, '{"exit_code":0,"warnings":["empty"]}',
+    {"progress": 1, "job_id": "123"}, {"status": 200, "elapsed_ms": 401},
     {"headers": {"Content-Length": "0"}},
     {"status": "404 Not Found", "body": "unknown"},
     {"returncode": 0, "stdout": "  "},

@@ -206,12 +206,21 @@ Return a dictionary or JSON object with an explicit top-level `error`,
 `returncode` when the tool fails. A numeric HTTP `status` or `status_code`
 must indicate success. For HTTP and process results, supply the response data,
 a nonempty body, standard output or an explicit nonnegative integer count.
-A pending job, HTTP 202 response, process ID, warning or numeric byte length
-alone cannot confirm that the data reached the agent. Use `bytes` for actual
-content and `content_length` for its size. Return a pending status until the
-tool has collected its result. A tool that takes
-code can report a timeout through its top-level status. The same timeout
-recovery applies as when it raises a process timeout.
+A pending job, HTTP 202 response, process ID or numeric byte length alone
+cannot confirm that the data reached the agent. Use `bytes` for actual
+content and `content_length` for its size. Return a pending status until
+the tool has collected its result. A tool that takes code can report a
+timeout through its top-level status. The same timeout recovery applies
+as when it raises a process timeout.
+
+Keep diagnostics in separate fields. The checker ignores `warning`,
+`warnings`, `stderr`, `progress`, `elapsed` and `duration` when looking for
+data. It also ignores elapsed times and durations with an `_ms` or
+`_seconds` suffix. For example, `{"exit_code": 0, "warning": "no data"}`
+leaves the request open. A completed search can return a count of zero
+alongside a warning. Plain text is treated as output, so a tool should
+report failures and warning-only replies using the structured fields.
+
 A process wrapper can append a final line such as
 `[exit 1]` after its diagnostic text. Research mode reads the last such
 line only when it ends the response. Use a result like `{"count": 0}` for a
