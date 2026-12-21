@@ -73,7 +73,8 @@ def test_delegation_needs_consistent_scope_permission_current_versions_and_membe
 def setup(monkeypatch):
     goal = {"gene_symbol": "SAMPLE", "species": "human", "intent": "splice_modulation",
             "splice_isoform_objectives": deepcopy(OBJECTIVES)}
-    for module in [intake, pipeline_tools]:
+    from aso_agents.pipeline import clarifications
+    for module in [intake_services, clarifications]:
         monkeypatch.setattr(module, "list_transcripts", lambda **kw: {"transcripts": CATALOG})
     monkeypatch.setattr(intake_strategy_report, "_generate_splice_strategy_analysis", lambda *a, **kw: None)
     monkeypatch.setattr("aso_agents.exon_nomenclature_context.annotate_goal_exon_nomenclature", lambda _: None)

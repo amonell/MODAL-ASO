@@ -86,7 +86,7 @@ def test_default_context_does_not_override_a_restricted_reference(restriction, m
 
 def test_existing_canonical_isoform_is_reused_without_duplicate_members(monkeypatch):
     goal, canonical = _setup(monkeypatch)
-    structure = intake._fetch_transcript_structure(canonical)
+    structure = intake_transcript_choice._fetch_transcript_structure(canonical)
     goal["preseeded_isoform_transcripts"]["full length"] = {
         "transcript_id": canonical, "metadata": {"id": canonical}, "chrom": "5", "strand": "+",
         "exons_tx": structure["exons_tx"], "sites": intake._extract_splice_sites(structure),

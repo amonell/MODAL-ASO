@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 from pyfaidx import Fasta
 
-import run_goal_intake as runtime
+from aso_agents.intake import runtime
 from aso_agents import pipeline_tools as pipeline
 from aso_agents import transcript_reference
 from aso_agents.evaluation_identity import (
@@ -13,7 +13,6 @@ from aso_agents.evaluation_identity import (
 
 from aso_agents.intake import services as intake_services
 from aso_agents.intake import strategy as intake_strategy
-from aso_agents.intake import transcript_choice as intake_transcript_choice
 from aso_agents.pipeline import design_goals as pipeline_design_goals
 from aso_agents.pipeline import runtime as pipeline_runtime
 from aso_agents.pipeline import screening as pipeline_screening
@@ -168,7 +167,7 @@ def test_evaluator_uses_reference_for_screening_and_preserves_foreign_mapping(
     def refresh(goal):
         refreshed.append(deepcopy(goal))
         return {'TX_SIBLING': entry('mouse', 'GENE_BETA', 'TX_SIBLING')}
-    monkeypatch.setattr(intake_transcript_choice, '_load_all_transcripts_for_gene', refresh)
+    monkeypatch.setattr(runtime, '_load_all_transcripts_for_gene', refresh)
     scores = []
     monkeypatch.setattr(pipeline_screening, '_score_provided_asos_with_existing_pipeline',
                         lambda **kwargs: scores.append({key: deepcopy(kwargs[key])

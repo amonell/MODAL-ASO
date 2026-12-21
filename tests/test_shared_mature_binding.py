@@ -3,15 +3,12 @@ import json
 from pathlib import Path
 
 import pytest
-import run_goal_intake as native
+from aso_agents.intake import runtime as native
 from aso_agents.mature_steric import compile_regions, build_tiles
 from aso_agents.mature_binding import BindingContext
 from aso_agents.candidate_region_gate import filter_final_rows_by_regions
 from aso_agents.pipeline_tools import _filter_tiles_json_to_output, _normalized_generated_candidate_row
 
-from aso_agents.intake import annotation as intake_annotation
-from aso_agents.intake import catalog as intake_catalog
-from aso_agents.intake import tile_files as intake_tile_files
 
 
 def setup(monkeypatch, secondary='TTTTTATGCAACCGG', strand='-'):
@@ -31,10 +28,10 @@ def setup(monkeypatch, secondary='TTTTTATGCAACCGG', strand='-'):
                'region_constraints': [{**r, 'rows': r['materialized_rows']} for r in rules]}
     goal = {'species': 'human', 'isoform_transcripts': entries, 'design_programs': [program],
             'materialized_region_constraints': {'global': [], 'by_program': {'panel': rules}}}
-    monkeypatch.setattr(intake_catalog, '_build_isoform_cdna_sequences',
+    monkeypatch.setattr(native, '_build_isoform_cdna_sequences',
                         lambda catalog, *a, **kw: {label: sequences[label] for label in catalog})
-    monkeypatch.setattr(intake_tile_files, '_annotate_tile_rows_with_rnafold', lambda rows: None)
-    monkeypatch.setattr(intake_annotation, '_annotate_gapmer_off_targets', lambda *a, **kw: {'status': 'complete'})
+    monkeypatch.setattr(native, '_annotate_tile_rows_with_rnafold', lambda rows: None)
+    monkeypatch.setattr(native, '_annotate_gapmer_off_targets', lambda *a, **kw: {'status': 'complete'})
     return goal, program, sequences
 
 
@@ -138,7 +135,7 @@ def test_reference_versions_are_never_collapsed(monkeypatch):
 
 def test_missing_reference_sequence_is_unresolved_not_infeasible(monkeypatch):
     goal, program, _ = setup(monkeypatch)
-    monkeypatch.setattr(intake_catalog, '_build_isoform_cdna_sequences', lambda *a, **kw: {'a': 'CCCATGCAAGGGTTT'})
+    monkeypatch.setattr(native, '_build_isoform_cdna_sequences', lambda *a, **kw: {'a': 'CCCATGCAAGGGTTT'})
     with pytest.raises(ValueError, match='sequence_unresolved'):
         context(goal, program)
 
@@ -226,7 +223,7 @@ def test_final_gate_excludes_unverified_shared_reference_and_marks_uncertainty(m
     goal, program, _ = setup(monkeypatch)
     binding, _ = context(goal, program)
     row = _normalized_generated_candidate_row(row_for(binding))
-    monkeypatch.setattr(intake_catalog, '_build_isoform_cdna_sequences', lambda *a, **kw: {})
+    monkeypatch.setattr(native, '_build_isoform_cdna_sequences', lambda *a, **kw: {})
     kept, receipt = filter_final_rows_by_regions([row], goal, native._tile_row_overlap_intervals)
     assert kept == [] and receipt['status'] == 'unresolved'
     assert receipt['unresolved_rows'][0]['reason'] == 'mature_binding_unverified'

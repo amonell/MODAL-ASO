@@ -5,7 +5,6 @@ import pytest
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.splicing_agent import _nearest_splice_site_for_mid
 
-from aso_agents.intake import transcript_choice as intake_transcript_choice
 from aso_agents.pipeline import design_goals as pipeline_design_goals
 from aso_agents.pipeline import runtime as pipeline_runtime
 from aso_agents.pipeline import scoring as pipeline_scoring
@@ -137,7 +136,7 @@ def test_evaluation_dispatches_only_declared_splice_work(scope, request_text, tm
     from pathlib import Path
     from types import SimpleNamespace
 
-    import run_goal_intake as runtime
+    from aso_agents.intake import runtime, services
     from aso_agents import transcript_reference
 
     rng = random.Random(817)
@@ -145,7 +144,7 @@ def test_evaluation_dispatches_only_declared_splice_work(scope, request_text, tm
     fasta = tmp_path / "neutral.fa"
     fasta.write_text(">chr7\n" + genome + "\n")
     config = SimpleNamespace(genome_fasta=fasta, ensembl_assembly="neutral-fixture")
-    for module in (pipeline, runtime, transcript_reference):
+    for module in (pipeline_runtime, runtime, services, transcript_reference):
         monkeypatch.setattr(module, "get_species_config", lambda *_: config)
     ref = reference()
     ref["metadata"].update(species="human", assembly_name="neutral-fixture")
@@ -160,7 +159,7 @@ def test_evaluation_dispatches_only_declared_splice_work(scope, request_text, tm
     monkeypatch.setattr(pipeline_screening, "_mapping_conservation_summary", lambda **_: {})
     planned = [s for s in pipeline._build_transcript_splice_sites_for_eval(ref)
                if s["exon_index"] == 1 and s["site_kind"] == "donor"]
-    monkeypatch.setattr(intake_transcript_choice, "_build_splice_sites_for_eval", lambda *_args, **_kwargs: planned)
+    monkeypatch.setattr(runtime, "_build_splice_sites_for_eval", lambda *_args, **_kwargs: planned)
     dispatched = []
 
     def score(**kwargs):
