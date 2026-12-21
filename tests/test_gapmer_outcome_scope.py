@@ -4,6 +4,8 @@ from copy import deepcopy
 import pytest
 import run_goal_intake as native
 
+from aso_agents.intake import construction as intake_construction
+
 
 def goal_with_isoform_outcome():
     entry = {'transcript_id': 'ENST00000000001', 'chrom': 'chr1', 'strand': '+',
@@ -58,7 +60,7 @@ def test_unrelated_isoform_outcome_does_not_change_legacy_exon_binding_scope():
 def test_outcome_context_does_not_discard_explicit_feature_scope(monkeypatch):
     goal = goal_with_isoform_outcome()
     goal['design_programs'][0]['target_region'] = 'utr3'
-    monkeypatch.setattr(native, '_build_program_target_region_rows', lambda *a, **k:
+    monkeypatch.setattr(intake_construction, '_build_program_target_region_rows', lambda *a, **k:
                         ([['ENST00000000001', 80, 100, 'utr3', 0, '+']], {'sources': ['program_target_region']}))
     rows, meta = regions(goal)
     assert rows[0][1:3] == [80, 100]

@@ -16,6 +16,9 @@ from aso_agents.goal_contract import canonical_structured_goal_schema
 from test_curated_exon_nomenclature import fixture, mock_sources
 from test_exon_nomenclature_lifecycle import goal_for
 
+from aso_agents.intake import services as intake_services
+from aso_agents.intake import splice_plan as intake_splice_plan
+from aso_agents.intake import transcript_choice as intake_transcript_choice
 from aso_agents.pipeline import recommendations as pipeline_recommendations
 from aso_agents.pipeline import runtime as pipeline_runtime
 from aso_agents.pipeline import stage as pipeline_stage
@@ -360,12 +363,12 @@ def test_native_resolution_pauses_before_strategy(monkeypatch, locked):
     goal['splice_isoform_objectives'] = [{'isoform_label': 'requested RNA',
         'transcript_id': 'ENST00000000001.2', 'desired_abundance': 'decrease'}]
     goal['isoform_resolution_locked'] = locked
-    monkeypatch.setattr(native, 'list_transcripts', lambda **_: {'transcripts': [
+    monkeypatch.setattr(intake_services, 'list_transcripts', lambda **_: {'transcripts': [
         {'id': 'ENST00000000001.2', 'biotype': 'protein_coding'}]})
-    monkeypatch.setattr(native, '_fetch_transcript_structure', lambda _: {
+    monkeypatch.setattr(intake_transcript_choice, '_fetch_transcript_structure', lambda _: {
         **entry['metadata'], 'id': 'ENST00000000001.2', 'seq_region_name': 'chr3', 'strand': 1,
         'exons_tx': deepcopy(entry['exons_tx'])})
-    monkeypatch.setattr(native, '_compute_splice_site_plan', lambda *_: pytest.fail('Strategy ran with ambiguous identity'))
+    monkeypatch.setattr(intake_splice_plan, '_compute_splice_site_plan', lambda *_: pytest.fail('Strategy ran with ambiguous identity'))
     with pytest.raises(ExonIdentityClarification):
         native._resolve_isoform_transcripts(goal, {}, allow_interactive=False)
 

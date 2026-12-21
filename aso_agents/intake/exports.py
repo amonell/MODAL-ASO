@@ -10,7 +10,10 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import intake as goal_intake, programs as program_rules, services
+from . import (
+    constraints as constraint_rules, intake as goal_intake, programs as program_rules, services,
+    splice_sites as site_mapping, transcript_choice as reference_choice,
+)
 from .normalization import _coerce_positive_int
 from .services import _export_asos_to_genbank, _GENBANK_EXPORT_IMPORT_ERROR
 from aso_agents.parameter_constraints import (
@@ -258,7 +261,6 @@ def _persist_outputs(
     final_payload: Dict[str, Any],
     qa_history: List[Dict[str, str]],
 ) -> None:
-    import run_goal_intake as intake_api
     def _normalize_embedded_goal(container: Any, key: str = "structured_goal") -> None:
         if not isinstance(container, dict):
             return
@@ -268,7 +270,7 @@ def _persist_outputs(
         try:
             normalized_goal = apply_parameter_constraints_to_goal(deepcopy(embedded), user_request)
             goal_intake._normalize_requested_accessibility_provenance(normalized_goal, user_request)
-            intake_api._normalize_region_constraints_in_goal(normalized_goal)
+            constraint_rules._normalize_region_constraints_in_goal(normalized_goal)
             from aso_agents.curated_exon_nomenclature import annotate_goal_exon_nomenclature
             annotate_goal_exon_nomenclature(normalized_goal)
             container[key] = normalized_goal
@@ -303,7 +305,7 @@ def _persist_outputs(
                 user_request,
             )
             goal_intake._normalize_requested_accessibility_provenance(normalized_goal, user_request)
-            intake_api._normalize_region_constraints_in_goal(normalized_goal)
+            constraint_rules._normalize_region_constraints_in_goal(normalized_goal)
             final_payload["structured_goal"] = normalized_goal
         except Exception as exc:
             print(f"[warn] Parameter constraint normalization before persistence failed: {exc}")
@@ -332,7 +334,7 @@ def _persist_outputs(
             if promoted:
                 try:
                     normalized_goal = apply_parameter_constraints_to_goal(structured_goal, user_request)
-                    intake_api._normalize_region_constraints_in_goal(normalized_goal)
+                    constraint_rules._normalize_region_constraints_in_goal(normalized_goal)
                     final_payload["structured_goal"] = normalized_goal
                 except Exception:
                     final_payload["structured_goal"] = structured_goal
@@ -467,7 +469,6 @@ def _run_splice_strategy_routing(
     log_tool_calls: bool = False,
     debug_dir: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
-    import run_goal_intake as intake_api
     if not isinstance(structured_goal, dict):
         return None
 
@@ -515,21 +516,21 @@ def _run_splice_strategy_routing(
 
     from aso_agents.preservation import (partition_primary_routes, preservation_conflict_message,
                                          required_routing_safeguards)
-    protected_sites, protected_labels = intake_api._routing_preservation_context(structured_goal, splice_plan)
+    protected_sites, protected_labels = site_mapping._routing_preservation_context(structured_goal, splice_plan)
     targets, excluded_preservation_routes = partition_primary_routes(
-        splice_plan, protected_sites, label_for=intake_api._canonical_site_label,
+        splice_plan, protected_sites, label_for=site_mapping._canonical_site_label,
         direction_for=lambda site: str(site.get("delta_direction") or "").strip().lower(),
     )
     safeguard_candidates = structured_goal.get("safeguard_candidates")
     from aso_agents.safeguard_coverage import MeasurementCoverage
     coverage = MeasurementCoverage.from_table(scored_path)
-    safeguard_candidates_by_target = intake_api._build_safeguard_candidates_by_target(
+    safeguard_candidates_by_target = site_mapping._build_safeguard_candidates_by_target(
         splice_plan,
         safeguard_candidates if isinstance(safeguard_candidates, list) else [],
         structured_goal=structured_goal,
         measured_site_labels=coverage.labels,
         measurement_coverage=coverage,
-        review_primary_labels={intake_api._canonical_site_label(target) for target in targets},
+        review_primary_labels={site_mapping._canonical_site_label(target) for target in targets},
     )
 
     requested_binding_limit = _extract_requested_binding_limit(structured_goal)
@@ -545,10 +546,10 @@ def _run_splice_strategy_routing(
     steps: List[Dict[str, Any]] = []
     rank = 1
     for target in targets:
-        primary_label = intake_api._canonical_site_label(target)
+        primary_label = site_mapping._canonical_site_label(target)
         primary_direction = str(target.get("delta_direction") or "").strip().lower()
 
-        safeguards = intake_api._default_safeguards_from_candidates(
+        safeguards = site_mapping._default_safeguards_from_candidates(
             safeguard_candidates_by_target.get(primary_label, []),
             default_max_abs_delta=DEFAULT_GUARD_TOLERANCE,
         )
@@ -659,7 +660,7 @@ def _run_splice_strategy_routing(
             json.dump(planner_plan.get("steps"), handle, ensure_ascii=False, indent=2)
         debug_paths["executor_plan_path"] = executor_plan_path
 
-    label_aliases = intake_api._build_strategy_label_aliases(structured_goal)
+    label_aliases = reference_choice._build_strategy_label_aliases(structured_goal)
     executor_summary = execute_router_plan(
         planner_plan,
         scored_tiles_path=scored_path,

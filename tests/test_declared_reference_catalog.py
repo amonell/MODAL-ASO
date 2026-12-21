@@ -5,6 +5,8 @@ import pytest
 import run_goal_intake as native
 from aso_agents.declared_reference_catalog import complete_target_references
 
+from aso_agents.intake import runtime as reference_runtime
+
 
 def structure(identity, strand=1):
     base, _, version = identity.rpartition(".")
@@ -62,17 +64,17 @@ def test_existing_accession_label_still_needs_attestation_before_feature_selecti
                 'requested_accession': accession}
     monkeypatch.setattr(chooser, 'resolve_external_transcript_accession', resolve)
     monkeypatch.setattr(chooser, '_get_ensembl_json', lambda *args: (None, []))
-    monkeypatch.setattr(native, '_fetch_transcript_structure', lambda *_: fetched)
+    monkeypatch.setattr(reference_runtime, '_fetch_transcript_structure', lambda *_: fetched)
     if fault:
         with pytest.raises(ValueError, match='declared_target_reference'):
-            complete_target_references(native, g)
+            complete_target_references(reference_runtime, g)
         assert g == before
     else:
-        assert complete_target_references(native, g)
+        assert complete_target_references(reference_runtime, g)
         assert native._build_utr_bed_rows(g, 'utr3') == [['chr7', 350, 400, 'utr3_nm_123456_7_exon2', 0, '+']]
         metadata = g['isoform_transcripts'][accession]['metadata']
         assert metadata['reference_accession_resolution']['exact_accession_verified'] is True
-        complete_target_references(native, g)
+        complete_target_references(reference_runtime, g)
         assert calls == [accession]
 
 
@@ -85,7 +87,7 @@ def test_native_feature_resolution_completes_cohort_without_replacing_anchor(mon
     def fetch(reference):
         seen.append(reference)
         return structure(reference)
-    monkeypatch.setattr(native, "_fetch_transcript_structure", fetch)
+    monkeypatch.setattr(reference_runtime, "_fetch_transcript_structure", fetch)
     final = {}
     native._ensure_isoform_transcripts_for_target_region(g, final)
     assert seen == ["ENST00000000002.3"]
@@ -117,9 +119,9 @@ def test_failed_declared_reference_preserves_existing_catalog_atomically(monkeyp
         record["exons_tx"][0]["end"] = 99
     elif fault == "strand":
         record["strand"] = 0
-    monkeypatch.setattr(native, "_fetch_transcript_structure", lambda reference: record)
+    monkeypatch.setattr(reference_runtime, "_fetch_transcript_structure", lambda reference: record)
     with pytest.raises(ValueError, match="declared_target_reference"):
-        complete_target_references(native, g, final)
+        complete_target_references(reference_runtime, g, final)
     assert g == previous and final == {"retained": True}
 
 
@@ -128,9 +130,9 @@ def test_declared_foreign_reference_is_left_to_its_species_resolver(monkeypatch)
     foreign = "ENSMUST00000000003.5"
     g["design_programs"][0]["transcript_ids"] = ["ENST00000000001.2", foreign]
     g["cross_species_targets"] = {"mouse": {"transcript_ids": [foreign]}}
-    monkeypatch.setattr(native, "_fetch_transcript_structure",
+    monkeypatch.setattr(reference_runtime, "_fetch_transcript_structure",
                         lambda reference: pytest.fail("Foreign reference sent to local resolver"))
-    assert complete_target_references(native, g)
+    assert complete_target_references(reference_runtime, g)
     assert set(g["isoform_transcripts"]) == {"anchor"}
     assert g["declared_target_reference_resolution"][1]["status"] == "deferred_to_declared_species"
 
@@ -143,9 +145,9 @@ def test_unrecognized_prefix_is_not_used_as_species_evidence(monkeypatch):
     def fetch(reference):
         seen.append(reference)
         return {**structure(reference), "species": "mus_musculus"}
-    monkeypatch.setattr(native, "_fetch_transcript_structure", fetch)
+    monkeypatch.setattr(reference_runtime, "_fetch_transcript_structure", fetch)
     with pytest.raises(ValueError, match="species_conflict"):
-        complete_target_references(native, g)
+        complete_target_references(reference_runtime, g)
     assert seen == [foreign]
 
 
@@ -153,9 +155,9 @@ def test_conflicting_cached_identity_is_not_overwritten(monkeypatch):
     g = goal()
     g["isoform_transcripts"]["ENST00000000002.3"] = entry("ENST00000000002.4")
     previous = deepcopy(g)
-    monkeypatch.setattr(native, "_fetch_transcript_structure", structure)
+    monkeypatch.setattr(reference_runtime, "_fetch_transcript_structure", structure)
     with pytest.raises(ValueError, match="catalog_conflict"):
-        complete_target_references(native, g)
+        complete_target_references(reference_runtime, g)
     assert g == previous
 
 
@@ -169,8 +171,8 @@ def test_programs_keep_distinct_explicit_references_and_deduplicate_fetches(monk
     def fetch(reference):
         seen.append(reference)
         return structure(reference, -1)
-    monkeypatch.setattr(native, "_fetch_transcript_structure", fetch)
-    assert complete_target_references(native, g)
+    monkeypatch.setattr(reference_runtime, "_fetch_transcript_structure", fetch)
+    assert complete_target_references(reference_runtime, g)
     assert seen == ["ENST00000000002.3", "ENST00000000003.1"]
     assert g["isoform_transcripts"]["ENST00000000003.1"]["strand"] == "-"
     assert g["declared_target_reference_resolution"][1]["program_ids"] == ["shared", "repeat"]
@@ -180,16 +182,16 @@ def test_no_declaration_does_not_change_existing_default_behavior(monkeypatch):
     g = goal()
     g["design_programs"] = [{"program_id": "ordinary", "objective": "mentions a transcript"}]
     previous = deepcopy(g)
-    monkeypatch.setattr(native, "_fetch_transcript_structure", lambda reference: pytest.fail(reference))
-    assert not complete_target_references(native, g)
+    monkeypatch.setattr(reference_runtime, "_fetch_transcript_structure", lambda reference: pytest.fail(reference))
+    assert not complete_target_references(reference_runtime, g)
     assert g == previous
 
 
 @pytest.mark.parametrize("strand", ["+", "-", "1", "-1"])
 def test_resolved_strand_notation_is_normalized_for_native_splice_sites(monkeypatch, strand):
     g = goal()
-    monkeypatch.setattr(native, "_fetch_transcript_structure", lambda reference: structure(reference, strand))
-    assert complete_target_references(native, g)
+    monkeypatch.setattr(reference_runtime, "_fetch_transcript_structure", lambda reference: structure(reference, strand))
+    assert complete_target_references(reference_runtime, g)
     assert g["isoform_transcripts"]["ENST00000000002.3"]["strand"] == ("-" if strand in {"-", "-1"} else "+")
 
 
@@ -198,9 +200,9 @@ def test_existing_reference_cannot_override_declared_species_or_gene(monkeypatch
     g = goal()
     g["isoform_transcripts"]["anchor"]["metadata"][field] = value
     previous = deepcopy(g)
-    monkeypatch.setattr(native, "_fetch_transcript_structure", lambda reference: pytest.fail(reference))
+    monkeypatch.setattr(reference_runtime, "_fetch_transcript_structure", lambda reference: pytest.fail(reference))
     with pytest.raises(ValueError, match="conflict"):
-        complete_target_references(native, g)
+        complete_target_references(reference_runtime, g)
     assert g == previous
 
 
@@ -208,9 +210,9 @@ def test_malformed_cohort_is_not_iterated_as_individual_characters(monkeypatch):
     g = goal()
     g["design_programs"][0]["transcript_ids"] = "ENST00000000002.3"
     previous = deepcopy(g)
-    monkeypatch.setattr(native, "_fetch_transcript_structure", lambda reference: pytest.fail(reference))
+    monkeypatch.setattr(reference_runtime, "_fetch_transcript_structure", lambda reference: pytest.fail(reference))
     with pytest.raises(ValueError, match="cohort_must_be_list"):
-        complete_target_references(native, g)
+        complete_target_references(reference_runtime, g)
     assert g == previous
 
 
@@ -218,8 +220,8 @@ def test_equivalent_catalog_aliases_resolve_to_one_verified_identity(monkeypatch
     g = goal()
     g["isoform_transcripts"]["duplicate"] = deepcopy(g["isoform_transcripts"]["anchor"])
     previous = deepcopy(g)
-    monkeypatch.setattr(native, "_fetch_transcript_structure", structure)
-    assert complete_target_references(native, g)
+    monkeypatch.setattr(reference_runtime, "_fetch_transcript_structure", structure)
+    assert complete_target_references(reference_runtime, g)
     assert g["declared_target_reference_resolution"][0]["catalog_label"] == "anchor"
     assert g["isoform_transcripts"]["duplicate"] == previous["isoform_transcripts"]["duplicate"]
 
@@ -228,9 +230,9 @@ def test_legacy_symbol_in_gene_id_matches_verified_reference_symbol(monkeypatch)
     g = goal()
     g['gene_id'] = 'TEST'
     g['isoform_transcripts']['anchor']['metadata']['gene_symbol'] = 'TEST'
-    monkeypatch.setattr(native, '_fetch_transcript_structure',
+    monkeypatch.setattr(reference_runtime, '_fetch_transcript_structure',
                         lambda reference: {**structure(reference), 'gene_symbol': 'TEST'})
-    assert complete_target_references(native, g)
+    assert complete_target_references(reference_runtime, g)
     assert g['isoform_transcripts']['ENST00000000002.3']['metadata']['gene_id'] == 'ENSG00000000001.4'
 
 
@@ -240,8 +242,8 @@ def test_proposed_label_never_resolves_a_conflicting_reference(monkeypatch, expe
     g['gene_id'] = expected
     g['isoform_transcripts']['anchor']['metadata']['gene_symbol'] = recorded
     before = deepcopy(g)
-    monkeypatch.setattr(native, '_fetch_transcript_structure',
+    monkeypatch.setattr(reference_runtime, '_fetch_transcript_structure',
                         lambda reference: {**structure(reference), 'gene_symbol': recorded})
     with pytest.raises(ValueError, match='gene_conflict'):
-        complete_target_references(native, g)
+        complete_target_references(reference_runtime, g)
     assert g == before

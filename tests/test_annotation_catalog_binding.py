@@ -8,6 +8,10 @@ import pytest
 from aso_agents.isoform_outcome_contract import complete_isoform_outcomes
 import run_goal_intake as intake
 
+from aso_agents.intake import services as intake_services
+from aso_agents.intake import splice_plan as intake_splice_plan
+from aso_agents.intake import strategy as intake_strategy
+from aso_agents.intake import transcript_choice as intake_transcript_choice
 from aso_agents.pipeline import runtime as pipeline_runtime
 from aso_agents.pipeline import stage as pipeline_stage
 from aso_agents.pipeline import tiling as pipeline_tiling
@@ -29,11 +33,11 @@ def fixture(tmp_path, monkeypatch):
     goal = {'gene_symbol': 'DEMO', 'species': 'human', 'intent': 'splice_modulation',
             'transcript_policy': 'agent_choice', 'splice_isoform_objectives': objectives,
             'artifact_refs': [{'path': str(path), 'artifact_type': 'transcript_models'}]}
-    monkeypatch.setattr(intake, 'list_transcripts', lambda **_: {'transcripts': deepcopy(list(listing.values()))})
-    monkeypatch.setattr(intake, '_fetch_transcript_structure', lambda tid: deepcopy(listing[tid.partition('.')[0]]))
-    monkeypatch.setattr(intake, '_should_skip_splice_strategy', lambda *_: True)
-    monkeypatch.setattr(intake, '_compute_splice_site_plan', lambda *_: pytest.fail('unexpected site selection'))
-    monkeypatch.setattr(intake, 'auto_match_isoform_transcript', lambda *a, **k: pytest.fail('unexpected matching'))
+    monkeypatch.setattr(intake_services, 'list_transcripts', lambda **_: {'transcripts': deepcopy(list(listing.values()))})
+    monkeypatch.setattr(intake_transcript_choice, '_fetch_transcript_structure', lambda tid: deepcopy(listing[tid.partition('.')[0]]))
+    monkeypatch.setattr(intake_strategy, '_should_skip_splice_strategy', lambda *_: True)
+    monkeypatch.setattr(intake_splice_plan, '_compute_splice_site_plan', lambda *_: pytest.fail('unexpected site selection'))
+    monkeypatch.setattr(intake_services, 'auto_match_isoform_transcript', lambda *a, **k: pytest.fail('unexpected matching'))
     return goal, path, records
 
 

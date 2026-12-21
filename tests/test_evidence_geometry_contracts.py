@@ -11,6 +11,8 @@ from aso_agents.mapping_evidence import annotate_reference_junctions
 from aso_agents.regulatory_feature_scope import restrict_source_rows
 from aso_agents.report_coordinates import attach_genomic_marker
 
+from aso_agents.intake import motifs as intake_motifs
+from aso_agents.intake import region_rows as intake_region_rows
 from aso_agents.intake import services as intake_services
 
 
@@ -169,11 +171,11 @@ def test_native_rbp_materializer_uses_source_assembly_and_selected_feature(tmp_p
     source={'file_format':'bed','download_url':'https://source.invalid/peaks.bed',
             'file_accession':'neutral_peaks','assembly':assembly}
     monkeypatch.setattr(intake_services,'_select_encode_rbp_dataset',lambda **_: {'selected':source})
-    monkeypatch.setattr(native,'_download_encode_peak_file',lambda _,dest: Path(dest).write_text(
+    monkeypatch.setattr(intake_region_rows,'_download_encode_peak_file',lambda _,dest: Path(dest).write_text(
         'chr8\t90\t115\tcrosses\t10\t+\nchr8\t140\t155\tinside\t10\t+\nchr8\t190\t210\toutside\t10\t+\n'))
-    monkeypatch.setattr(native,'_compute_gene_span',lambda _: {'chrom':'chr8','start0':80,'end':250})
-    monkeypatch.setattr(native,'_build_utr_bed_rows',lambda goal,region: [['chr8',100,180,region,0,'+']])
-    monkeypatch.setattr(native,'_select_isoform_for_utr',lambda *_: ('TX',{'transcript_id':'TX.4'}))
+    monkeypatch.setattr(intake_motifs,'_compute_gene_span',lambda _: {'chrom':'chr8','start0':80,'end':250})
+    monkeypatch.setattr(intake_region_rows,'_build_utr_bed_rows',lambda goal,region: [['chr8',100,180,region,0,'+']])
+    monkeypatch.setattr(intake_region_rows,'_select_isoform_for_utr',lambda *_: ('TX',{'transcript_id':'TX.4'}))
     rows,summary=native._materialize_rbp_binding_rows({'rbp':'FACTOR'},
         {'species':'human','target_region':'utr3'},str(tmp_path))
     if compatible:

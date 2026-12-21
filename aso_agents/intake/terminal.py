@@ -402,7 +402,7 @@ def _normalize_prompt_items(raw_items: Any) -> List[str]:
 
 
 def _agentic_progress_signature(state_path: Optional[str]) -> Optional[Tuple[Any, ...]]:
-    from aso_agents.pipeline_tools import _agentic_progress_signature as _impl
+    from ..pipeline.state import _agentic_progress_signature as _impl
 
     return _impl(state_path)
 

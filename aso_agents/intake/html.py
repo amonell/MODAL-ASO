@@ -9,7 +9,9 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
-from . import programs as program_rules, services
+from . import (
+    comparative, features as feature_rules, overlap as overlap_rules, programs as program_rules, services,
+)
 from .normalization import (
     _load_json_path, _normalize_safeguards, _normalize_strand, _parse_site_label, _safe_float, _safe_int,
 )
@@ -156,7 +158,6 @@ def _reported_candidate_intervals(
     row: Dict[str, Any], *, output_space: str,
 ) -> List[Tuple[str, int, int]]:
     """Keep recorded alignment blocks and original source-reference labels."""
-    import run_goal_intake as intake_api
     if output_space == "cdna":
         reference = row.get("Chrom") if row.get("Chrom") is not None else row.get("chrom")
         reference = str(reference or "").strip()
@@ -165,17 +166,17 @@ def _reported_candidate_intervals(
         # The overlap engine normalizes chromosome aliases. A report must not
         # turn a transcript/sequence identifier into an invented chromosome.
         return [(reference, start, end) for _, start, end in
-                intake_api._tile_row_overlap_intervals(row, output_space="cdna")]
+                overlap_rules._tile_row_overlap_intervals(row, output_space="cdna")]
     segments = row.get("Genomic_segments")
     if isinstance(segments, list):
         segments = json.dumps(segments)
     if segments:
-        recorded = intake_api._tile_row_overlap_intervals(
+        recorded = overlap_rules._tile_row_overlap_intervals(
             {"Genomic_segments": segments}, output_space="genomic")
         if recorded:
             # Do not fill introns with a separately recorded bounding span.
             return recorded
-    return intake_api._tile_row_overlap_intervals(row, output_space="genomic")
+    return overlap_rules._tile_row_overlap_intervals(row, output_space="genomic")
 
 
 def _collect_route_data(run_dir: str) -> Dict[str, Dict[str, Any]]:
@@ -474,7 +475,6 @@ def _build_bed_targets_from_rows(
     default_direction: str,
     output_type: str,
 ) -> List[Dict[str, Any]]:
-    import run_goal_intake as intake_api
     if not rows:
         return []
 
@@ -501,11 +501,11 @@ def _build_bed_targets_from_rows(
             if strand in {"+", "-"} and candidate_strand != strand:
                 return False
             intervals = list(aso.get("binding_intervals_bed0_half_open") or [])
-            genomic_refs = {intake_api._normalize_overlap_chromosome(block[0]) for block in intervals}
+            genomic_refs = {feature_rules._normalize_overlap_chromosome(block[0]) for block in intervals}
             # A transcript-space interval may complement genomic blocks. A
             # same-reference bounding span must never replace those blocks.
             intervals.extend(block for block in aso.get("source_intervals_bed0_half_open") or []
-                             if intake_api._normalize_overlap_chromosome(block[0]) not in genomic_refs)
+                             if feature_rules._normalize_overlap_chromosome(block[0]) not in genomic_refs)
             if not intervals:
                 intervals = _reported_candidate_intervals(aso, output_space="genomic")
             return candidate_matches_regions(intervals, [[chrom, start, end]], "any_overlap")
@@ -710,7 +710,6 @@ def _build_targets(
     ranked_asos: List[Dict[str, Any]],
     gapmer_ranked_asos: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
-    import run_goal_intake as intake_api
     targets: Dict[str, Dict[str, Any]] = {}
     site_plan = structured_goal.get("splice_site_plan") if isinstance(structured_goal, dict) else None
     gapmer_ranked_asos = gapmer_ranked_asos or []
@@ -925,7 +924,7 @@ def _build_targets(
         exon_suffix = _format_exon_suffix(target.get("exon_indices"))
         target["display_label"] = f"{target.get('label', '')}{exon_suffix}"
         attach_genomic_marker(target, structured_goal.get("isoform_transcripts") or {},
-                              intake_api._map_cdna_range_to_genomic_segments, map_chrom)
+                              comparative._map_cdna_range_to_genomic_segments, map_chrom)
 
     return sorted(targets.values(), key=_target_sort_key)
 

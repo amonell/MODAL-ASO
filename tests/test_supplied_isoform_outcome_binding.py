@@ -4,6 +4,9 @@ import pytest
 import run_goal_intake as native
 from aso_agents.isoform_outcome_contract import complete_isoform_outcomes
 
+from aso_agents.intake import catalog as intake_catalog
+from aso_agents.intake import snapgene as intake_snapgene
+
 
 def target(label, **extra):
     return {'target_type': 'isoform', 'objective_type': 'primary_outcome',
@@ -113,10 +116,10 @@ def test_typed_artifact_outcome_is_ingested_without_model_guessing(tmp_path, mon
     def ingest(p, **kwargs):
         calls.append((p, kwargs['derive_patient_variants']))
         return {'snapgene_path': p, 'exons': []}
-    monkeypatch.setattr(native, 'ingest_snapgene_file', ingest)
-    monkeypatch.setattr(native, '_select_snapgene_isoform_labels_with_llm',
+    monkeypatch.setattr(intake_snapgene, 'ingest_snapgene_file', ingest)
+    monkeypatch.setattr(intake_snapgene, '_select_snapgene_isoform_labels_with_llm',
                         lambda *a: pytest.fail('Explicit target/file bindings need no model guess'))
-    monkeypatch.setattr(native, '_build_snapgene_transcript_entry', lambda a,l: {
+    monkeypatch.setattr(intake_catalog, '_build_snapgene_transcript_entry', lambda a,l: {
         'transcript_id': 'SNAPGENE::neutral', 'metadata': {'source': 'snapgene'},
         'exons_tx': [{'start': 10, 'end': 40}], 'chrom': 'chr1', 'strand': '+'})
     final = {'snapgene_resolution_errors': {str(path): 'previous failure'}}
@@ -140,7 +143,7 @@ def test_ingestion_failure_cannot_be_accepted_as_resolved(tmp_path, monkeypatch)
     goal = {'evaluation_targets': [target('custom', artifact_ref_path=str(path))]}
     def fail(*a, **k):
         raise ValueError('invalid annotation')
-    monkeypatch.setattr(native, 'ingest_snapgene_file', fail)
+    monkeypatch.setattr(intake_snapgene, 'ingest_snapgene_file', fail)
     with pytest.raises(ValueError, match='supplied_isoform_reference_unresolved'):
         native._prepare_snapgene_objectives(goal, {})
     assert 'preseeded_isoform_transcripts' not in goal

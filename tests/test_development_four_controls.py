@@ -23,6 +23,8 @@ import hashlib
 import sys
 from types import SimpleNamespace
 
+from aso_agents.intake import strategy as intake_strategy
+from aso_agents.intake import strategy_report as intake_strategy_report
 from aso_agents.pipeline import route_planning as pipeline_route_planning
 from aso_agents.pipeline import screening as pipeline_screening
 
@@ -224,9 +226,9 @@ def test_knockdown_exon_placeholder_resolves_complete_locked_context_before_ptc(
           'transcript_policy':'user_locked','transcript_lock':{'kind':'explicit_id','value':'ENST00000000009'},
           'splice_isoform_objectives':[{'objective_scope':'default_exon_context','transcript_id':'ENST00000000009','exon_label':2,'desired_effect':'skipping'}]}
     exons=[{'index':i+1,'start':101+i*100,'end':130+i*100,'contains_coding':True,'cdna_start':1+i*30,'cdna_end':30+i*30} for i in range(3)]
-    monkeypatch.setattr(runtime,'_default_splice_context_transcript_listing',lambda *a,**k:{'transcripts':[{'id':'ENST00000000009','is_canonical':True}],
+    monkeypatch.setattr(intake_strategy,'_default_splice_context_transcript_listing',lambda *a,**k:{'transcripts':[{'id':'ENST00000000009','is_canonical':True}],
         'structures':{'ENST00000000009':{'id':'ENST00000000009','strand':1,'seq_region_name':'8','exons_tx':exons}}})
-    monkeypatch.setattr(runtime,'_generate_splice_strategy_analysis',lambda *a,**k:{})
+    monkeypatch.setattr(intake_strategy_report,'_generate_splice_strategy_analysis',lambda *a,**k:{})
     result=runtime._ensure_default_splice_context(goal,{})
     assert len(result['isoform_transcripts']['ENST00000000009']['exons_tx'])==3
     assert {i for s in result['splice_site_plan'] for i in s['exon_indices'].values()}=={2}

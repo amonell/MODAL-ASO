@@ -3,6 +3,11 @@
 from typing import Optional
 from aso_agents.llm_provider import provider_credentials_available  # noqa: F401
 from aso_agents.run_layout import resolve_run_path  # noqa: F401
+from aso_agents.species_config import get_species_config  # noqa: F401
+from aso_agents.transcript_chooser_agent import (  # noqa: F401
+    auto_match_isoform_transcript, get_gene_transcript_structures, list_transcripts, lookup_gene_by_id,
+    lookup_gene_id, resolve_external_transcript_accession,
+)
 
 
 _GENBANK_EXPORT_IMPORT_ERROR: Optional[BaseException] = None

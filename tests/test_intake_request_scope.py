@@ -10,6 +10,7 @@ import pytest
 from aso_agents import agentic_runner
 from aso_agents import pipeline_tools
 
+from aso_agents.intake import runtime as intake_runtime
 from aso_agents.pipeline import clarifications as pipeline_clarifications
 from aso_agents.pipeline import goal_audit as pipeline_goal_audit
 from aso_agents.pipeline import model_calls as pipeline_model_calls
@@ -284,7 +285,7 @@ def test_audit_transport_retry_resumes_preserved_workbench_envelope(
     async def keep_reviewed(payload, user_request, qa_history):
         return payload
 
-    monkeypatch.setattr(run_goal_intake, "_audit_request_obligations", keep_reviewed)
+    monkeypatch.setattr(intake_runtime, "_audit_request_obligations", keep_reviewed)
     monkeypatch.setenv("ASO_BINDING_CONSTRAINT_REPAIR", "0")
     goal = {
         "gene_symbol": "GENE1",
@@ -427,7 +428,7 @@ def test_native_preseeded_design_task_reconciles_quoted_obligations(
         result["request_obligation_audit"] = {"status": "accepted"}
         return result
 
-    monkeypatch.setattr(run_goal_intake, "_audit_request_obligations", reconcile)
+    monkeypatch.setattr(intake_runtime, "_audit_request_obligations", reconcile)
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     state_path = tmp_path / "run_state.json"
@@ -471,9 +472,9 @@ def test_preseeded_intake_does_not_execute_after_unresolved_obligation_audit(
         return {**payload, 'status': audit_status, 'questions': [question],
                 'reason': 'Requested target-window boundaries are underspecified.',
                 'request_obligation_audit': receipt}
-    monkeypatch.setattr(run_goal_intake, '_audit_request_obligations', reconcile)
+    monkeypatch.setattr(intake_runtime, '_audit_request_obligations', reconcile)
     persisted = []
-    monkeypatch.setattr(run_goal_intake, '_persist_outputs',
+    monkeypatch.setattr(intake_runtime, '_persist_outputs',
                         lambda _dir, _request, payload, _history: persisted.append(payload))
     run_dir = tmp_path / 'run'
     run_dir.mkdir()

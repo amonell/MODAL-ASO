@@ -27,8 +27,15 @@ from aso_agents.parameter_constraints import (
 from aso_agents import pipeline_tools
 from aso_agents.run_layout import resolve_run_path
 
+from aso_agents.intake import catalog as intake_catalog
+from aso_agents.intake import constraints as intake_constraints
 from aso_agents.intake import intake as intake_intake
 from aso_agents.intake import services as intake_services
+from aso_agents.intake import snapgene as intake_snapgene
+from aso_agents.intake import splice_plan as intake_splice_plan
+from aso_agents.intake import strategy_report as intake_strategy_report
+from aso_agents.intake import tile_files as intake_tile_files
+from aso_agents.intake import transcript_choice as intake_transcript_choice
 from aso_agents.pipeline import answers as pipeline_answers
 from aso_agents.pipeline import clarifications as pipeline_clarifications
 from aso_agents.pipeline import contracts as pipeline_contracts
@@ -1779,7 +1786,7 @@ def test_patient_variant_resolution_uses_source_backed_gene_and_refseq_mapping(
             ]
         return []
 
-    monkeypatch.setattr(run_goal_intake, "_ensembl_variant_json", fake_ensembl_json)
+    monkeypatch.setattr(intake_constraints, "_ensembl_variant_json", fake_ensembl_json)
     goal = {
         "species": "human",
         "transcript_policy": "user_locked",
@@ -1847,7 +1854,7 @@ def test_gene_qualified_cdna_variant_uses_source_backed_canonical_transcript(
             ]
         return None
 
-    monkeypatch.setattr(run_goal_intake, "_ensembl_variant_json", fake_ensembl_json)
+    monkeypatch.setattr(intake_constraints, "_ensembl_variant_json", fake_ensembl_json)
     goal = {
         "species": "human",
         "gene_symbol": "GENE_TEST",
@@ -1885,7 +1892,7 @@ def test_unresolvable_variant_query_is_semantic_not_infrastructure(
             status_code=400,
         )
 
-    monkeypatch.setattr(run_goal_intake, "_ensembl_variant_json", reject_query)
+    monkeypatch.setattr(intake_constraints, "_ensembl_variant_json", reject_query)
     goal = {
         "species": "human",
         "gene_symbol": "GENE_TEST",
@@ -2018,12 +2025,12 @@ def test_allele_specific_gapmer_tiling_keeps_only_variant_overlapping_windows(
         "exons_tx": [{"index": 1, "start": 1, "end": len(wildtype_cdna)}],
     }
     monkeypatch.setattr(
-        run_goal_intake,
+        intake_catalog,
         "_build_isoform_cdna_sequences",
         lambda *_args, **_kwargs: {"ENST_TEST": wildtype_cdna},
     )
     monkeypatch.setattr(
-        run_goal_intake,
+        intake_tile_files,
         "_annotate_tile_rows_with_rnafold",
         lambda _rows: None,
     )
@@ -6613,7 +6620,7 @@ def test_authoritative_exon_mapping_cache_survives_in_transcript_metadata(
         }
 
     monkeypatch.setattr(
-        run_goal_intake,
+        intake_splice_plan,
         "resolve_transcript_exon_nomenclature_sync",
         resolve_mapping,
     )
@@ -10082,8 +10089,8 @@ def test_refseq_transcript_resolves_by_interval_context_when_xref_has_no_enst(mo
         },
     ]
 
-    monkeypatch.setattr(run_goal_intake, "list_transcripts", lambda **kwargs: {"transcripts": transcripts})
-    monkeypatch.setattr(run_goal_intake, "resolve_external_transcript_accession", lambda *args, **kwargs: None)
+    monkeypatch.setattr(intake_services, "list_transcripts", lambda **kwargs: {"transcripts": transcripts})
+    monkeypatch.setattr(intake_services, "resolve_external_transcript_accession", lambda *args, **kwargs: None)
 
     def fake_fetch_transcript_structure(transcript_id: str) -> dict[str, Any]:
         assert transcript_id == "ENST00000228872"
@@ -10097,7 +10104,7 @@ def test_refseq_transcript_resolves_by_interval_context_when_xref_has_no_enst(mo
             ],
         }
 
-    monkeypatch.setattr(run_goal_intake, "_fetch_transcript_structure", fake_fetch_transcript_structure)
+    monkeypatch.setattr(intake_transcript_choice, "_fetch_transcript_structure", fake_fetch_transcript_structure)
 
     final_payload: dict[str, Any] = {
         "evaluation_targets": [
@@ -10151,7 +10158,7 @@ def test_resolve_isoforms_leaves_other_isoform_bucket_unresolved_without_confirm
         }
     ]
 
-    monkeypatch.setattr(run_goal_intake, "list_transcripts", lambda **kwargs: {"transcripts": transcripts})
+    monkeypatch.setattr(intake_services, "list_transcripts", lambda **kwargs: {"transcripts": transcripts})
 
     aggregate_keys = {
         "excluded_exon_7_isoform_class",
@@ -10170,8 +10177,8 @@ def test_resolve_isoforms_leaves_other_isoform_bucket_unresolved_without_confirm
             "requires_confirmation": False,
         }
 
-    monkeypatch.setattr(run_goal_intake, "auto_match_isoform_transcript", fail_on_aggregate_label)
-    monkeypatch.setattr(run_goal_intake, "_generate_splice_strategy_analysis", lambda *args, **kwargs: None)
+    monkeypatch.setattr(intake_services, "auto_match_isoform_transcript", fail_on_aggregate_label)
+    monkeypatch.setattr(intake_strategy_report, "_generate_splice_strategy_analysis", lambda *args, **kwargs: None)
 
     def fake_fetch_transcript_structure(transcript_id: str) -> dict[str, Any]:
         assert transcript_id == "ENST00000380743.9"
@@ -10181,7 +10188,7 @@ def test_resolve_isoforms_leaves_other_isoform_bucket_unresolved_without_confirm
         ]
         return {"id": "ENST00000380743", "versioned_id": "ENST00000380743.9", "seq_region_name": "5", "strand": -1, "exons_tx": exons}
 
-    monkeypatch.setattr(run_goal_intake, "_fetch_transcript_structure", fake_fetch_transcript_structure)
+    monkeypatch.setattr(intake_transcript_choice, "_fetch_transcript_structure", fake_fetch_transcript_structure)
 
     goal = {
         "gene_symbol": "SMN2",
@@ -10259,12 +10266,12 @@ def test_user_locked_transcript_anchors_aggregate_exon_objective(monkeypatch, fr
         }
     ]
     monkeypatch.setattr(
-        run_goal_intake,
+        intake_services,
         "list_transcripts",
         lambda **kwargs: {"transcripts": transcripts},
     )
     monkeypatch.setattr(
-        run_goal_intake,
+        intake_transcript_choice,
         "_fetch_transcript_structure",
         lambda observed_id: {
             "id": observed_id,
@@ -10282,7 +10289,7 @@ def test_user_locked_transcript_anchors_aggregate_exon_objective(monkeypatch, fr
         },
     )
     monkeypatch.setattr(
-        run_goal_intake,
+        intake_strategy_report,
         "_generate_splice_strategy_analysis",
         lambda *args, **kwargs: None,
     )
@@ -10495,7 +10502,7 @@ def test_co_skipping_splice_site_plan_keeps_outer_block_sites_only() -> None:
 
 def test_default_splice_context_skips_unlocked_transcript_fetch_500(monkeypatch: Any) -> None:
     monkeypatch.setattr(
-        run_goal_intake,
+        intake_services,
         "list_transcripts",
         lambda symbol, species="human", gene_id=None: {
             "transcripts": [
@@ -10531,8 +10538,8 @@ def test_default_splice_context_skips_unlocked_transcript_fetch_500(monkeypatch:
             ],
         }
 
-    monkeypatch.setattr(run_goal_intake, "_fetch_transcript_structure", fake_fetch)
-    monkeypatch.setattr(run_goal_intake, "_generate_splice_strategy_analysis", lambda *args, **kwargs: {})
+    monkeypatch.setattr(intake_transcript_choice, "_fetch_transcript_structure", fake_fetch)
+    monkeypatch.setattr(intake_strategy_report, "_generate_splice_strategy_analysis", lambda *args, **kwargs: {})
     structured_goal = {
         "gene_symbol": "MAPT",
         "species": "human",
@@ -10651,9 +10658,9 @@ def test_default_splice_context_retries_symbol_listing_after_gene_id_500(monkeyp
             ],
         }
 
-    monkeypatch.setattr(run_goal_intake, "list_transcripts", fake_list_transcripts)
-    monkeypatch.setattr(run_goal_intake, "_fetch_transcript_structure", fake_fetch)
-    monkeypatch.setattr(run_goal_intake, "_generate_splice_strategy_analysis", lambda *args, **kwargs: {})
+    monkeypatch.setattr(intake_services, "list_transcripts", fake_list_transcripts)
+    monkeypatch.setattr(intake_transcript_choice, "_fetch_transcript_structure", fake_fetch)
+    monkeypatch.setattr(intake_strategy_report, "_generate_splice_strategy_analysis", lambda *args, **kwargs: {})
 
     goal = {
         "gene_symbol": "TTN",
@@ -10704,7 +10711,7 @@ def test_default_splice_context_uses_expanded_listing_structures(monkeypatch: An
     }
 
     monkeypatch.setattr(
-        run_goal_intake,
+        intake_services,
         "get_gene_transcript_structures",
         lambda **kwargs: {"transcripts": transcripts, "structures": structures},
     )
@@ -10712,8 +10719,8 @@ def test_default_splice_context_uses_expanded_listing_structures(monkeypatch: An
     def fail_fetch(transcript_id: str) -> dict[str, Any]:
         raise AssertionError("expanded listing structure should avoid per-transcript fetch")
 
-    monkeypatch.setattr(run_goal_intake, "_fetch_transcript_structure", fail_fetch)
-    monkeypatch.setattr(run_goal_intake, "_generate_splice_strategy_analysis", lambda *args, **kwargs: {})
+    monkeypatch.setattr(intake_transcript_choice, "_fetch_transcript_structure", fail_fetch)
+    monkeypatch.setattr(intake_strategy_report, "_generate_splice_strategy_analysis", lambda *args, **kwargs: {})
 
     goal = {
         "gene_symbol": "MAPT",
@@ -10822,8 +10829,8 @@ def test_exon_only_splice_objective_seeds_default_splice_plan(monkeypatch) -> No
         }
     ]
 
-    monkeypatch.setattr(run_goal_intake, "list_transcripts", lambda **kwargs: {"transcripts": transcripts})
-    monkeypatch.setattr(run_goal_intake, "_generate_splice_strategy_analysis", lambda *args, **kwargs: {"status": "stubbed"})
+    monkeypatch.setattr(intake_services, "list_transcripts", lambda **kwargs: {"transcripts": transcripts})
+    monkeypatch.setattr(intake_strategy_report, "_generate_splice_strategy_analysis", lambda *args, **kwargs: {"status": "stubbed"})
 
     def fake_fetch_transcript_structure(transcript_id: str) -> dict[str, Any]:
         assert transcript_id == "ENSMUSTDEFAULT"
@@ -10848,7 +10855,7 @@ def test_exon_only_splice_objective_seeds_default_splice_plan(monkeypatch) -> No
             )
         return {"seq_region_name": "11", "strand": 1, "exons_tx": exons}
 
-    monkeypatch.setattr(run_goal_intake, "_fetch_transcript_structure", fake_fetch_transcript_structure)
+    monkeypatch.setattr(intake_transcript_choice, "_fetch_transcript_structure", fake_fetch_transcript_structure)
 
     goal = {
         "gene_symbol": "Mapt",
@@ -10913,8 +10920,8 @@ def test_default_splice_context_honors_locked_refseq_transcript(monkeypatch: Any
         },
     ]
 
-    monkeypatch.setattr(run_goal_intake, "list_transcripts", lambda **kwargs: {"transcripts": transcripts})
-    monkeypatch.setattr(run_goal_intake, "_generate_splice_strategy_analysis", lambda *args, **kwargs: {"status": "stubbed"})
+    monkeypatch.setattr(intake_services, "list_transcripts", lambda **kwargs: {"transcripts": transcripts})
+    monkeypatch.setattr(intake_strategy_report, "_generate_splice_strategy_analysis", lambda *args, **kwargs: {"status": "stubbed"})
 
     def fake_resolve_external(accession: str, **kwargs: Any) -> dict[str, Any]:
         assert accession == "NM_001267550.2"
@@ -10948,8 +10955,8 @@ def test_default_splice_context_honors_locked_refseq_transcript(monkeypatch: Any
             )
         return {"seq_region_name": "2", "strand": -1, "exons_tx": exons}
 
-    monkeypatch.setattr(run_goal_intake, "resolve_external_transcript_accession", fake_resolve_external)
-    monkeypatch.setattr(run_goal_intake, "_fetch_transcript_structure", fake_fetch_transcript_structure)
+    monkeypatch.setattr(intake_services, "resolve_external_transcript_accession", fake_resolve_external)
+    monkeypatch.setattr(intake_transcript_choice, "_fetch_transcript_structure", fake_fetch_transcript_structure)
 
     goal = {
         "gene_symbol": "TTN",
@@ -12229,7 +12236,7 @@ def test_snapgene_isoform_variants_do_not_generate_patient_reference_by_default(
     def fail_patient_reference_write(*_args: Any, **_kwargs: Any) -> None:
         raise AssertionError("whole-genome patient FASTA should not be generated for isoform-only SnapGene use")
 
-    monkeypatch.setattr(run_goal_intake, "_write_patient_reference", fail_patient_reference_write)
+    monkeypatch.setattr(intake_snapgene, "_write_patient_reference", fail_patient_reference_write)
 
     result = run_goal_intake._apply_patient_reference_from_snapgene_annotations(
         structured_goal,
@@ -12269,7 +12276,7 @@ def test_snapgene_patient_variant_request_can_generate_patient_reference(
     def write_stub(_reference_path: Path, _variants: list[dict[str, Any]], output_path: Path, **_kwargs: Any) -> None:
         output_path.write_text(">patient\nATGT\n", encoding="utf-8")
 
-    monkeypatch.setattr(run_goal_intake, "_write_patient_reference", write_stub)
+    monkeypatch.setattr(intake_snapgene, "_write_patient_reference", write_stub)
 
     result = run_goal_intake._apply_patient_reference_from_snapgene_annotations(
         structured_goal,
@@ -12323,9 +12330,9 @@ def test_prepare_snapgene_objectives_discovers_variants_and_clarifies_isoform_re
             "patient_variants": [{"chrom": "chr1", "pos": 2, "ref": "C", "alt": "T"}],
         }
 
-    monkeypatch.setattr(run_goal_intake, "ingest_snapgene_file", fake_ingest_snapgene_file)
+    monkeypatch.setattr(intake_snapgene, "ingest_snapgene_file", fake_ingest_snapgene_file)
     monkeypatch.setattr(
-        run_goal_intake,
+        intake_catalog,
         "_build_snapgene_transcript_entry",
         lambda annotation, label: {
             "transcript_id": "SNAPGENE::reference",
@@ -12388,9 +12395,9 @@ def test_prepare_snapgene_objectives_derives_patient_variants_for_patient_refere
             "patient_variants": [],
         }
 
-    monkeypatch.setattr(run_goal_intake, "ingest_snapgene_file", fake_ingest_snapgene_file)
+    monkeypatch.setattr(intake_snapgene, "ingest_snapgene_file", fake_ingest_snapgene_file)
     monkeypatch.setattr(
-        run_goal_intake,
+        intake_catalog,
         "_build_snapgene_transcript_entry",
         lambda annotation, label: {
             "transcript_id": "SNAPGENE::reference",

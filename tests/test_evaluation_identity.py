@@ -11,6 +11,9 @@ from aso_agents.evaluation_identity import (
     bind_primary_evaluation_identity, declared_evaluation_context, screening_catalog_labels,
 )
 
+from aso_agents.intake import services as intake_services
+from aso_agents.intake import strategy as intake_strategy
+from aso_agents.intake import transcript_choice as intake_transcript_choice
 from aso_agents.pipeline import design_goals as pipeline_design_goals
 from aso_agents.pipeline import runtime as pipeline_runtime
 from aso_agents.pipeline import screening as pipeline_screening
@@ -32,9 +35,9 @@ def references(tmp_path, monkeypatch):
         fasta.write_text('>chrA\nAACCGGTTAACCGGTT\n')
         configs[species] = SimpleNamespace(genome_fasta=fasta, ensembl_assembly=species + '-fixture')
     monkeypatch.setattr(transcript_reference, 'get_species_config', configs.__getitem__)
-    monkeypatch.setattr(runtime, 'get_species_config', configs.__getitem__)
+    monkeypatch.setattr(intake_services, 'get_species_config', configs.__getitem__)
     monkeypatch.setattr(pipeline_runtime, 'get_species_config', configs.__getitem__)
-    monkeypatch.setattr(runtime, '_load_genome_fasta', lambda species: Fasta(str(configs[species].genome_fasta)))
+    monkeypatch.setattr(intake_strategy, '_load_genome_fasta', lambda species: Fasta(str(configs[species].genome_fasta)))
     return {'TX_ALPHA': entry('human', 'GENE_ALPHA', 'TX_ALPHA'),
             'TX_BETA': entry('mouse', 'GENE_BETA')}
 
@@ -165,7 +168,7 @@ def test_evaluator_uses_reference_for_screening_and_preserves_foreign_mapping(
     def refresh(goal):
         refreshed.append(deepcopy(goal))
         return {'TX_SIBLING': entry('mouse', 'GENE_BETA', 'TX_SIBLING')}
-    monkeypatch.setattr(runtime, '_load_all_transcripts_for_gene', refresh)
+    monkeypatch.setattr(intake_transcript_choice, '_load_all_transcripts_for_gene', refresh)
     scores = []
     monkeypatch.setattr(pipeline_screening, '_score_provided_asos_with_existing_pipeline',
                         lambda **kwargs: scores.append({key: deepcopy(kwargs[key])

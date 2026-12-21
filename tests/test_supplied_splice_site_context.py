@@ -5,6 +5,7 @@ import pytest
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.splicing_agent import _nearest_splice_site_for_mid
 
+from aso_agents.intake import transcript_choice as intake_transcript_choice
 from aso_agents.pipeline import design_goals as pipeline_design_goals
 from aso_agents.pipeline import runtime as pipeline_runtime
 from aso_agents.pipeline import scoring as pipeline_scoring
@@ -159,7 +160,7 @@ def test_evaluation_dispatches_only_declared_splice_work(scope, request_text, tm
     monkeypatch.setattr(pipeline_screening, "_mapping_conservation_summary", lambda **_: {})
     planned = [s for s in pipeline._build_transcript_splice_sites_for_eval(ref)
                if s["exon_index"] == 1 and s["site_kind"] == "donor"]
-    monkeypatch.setattr(runtime, "_build_splice_sites_for_eval", lambda *_args, **_kwargs: planned)
+    monkeypatch.setattr(intake_transcript_choice, "_build_splice_sites_for_eval", lambda *_args, **_kwargs: planned)
     dispatched = []
 
     def score(**kwargs):

@@ -12,6 +12,11 @@ from aso_agents.report_exon_names import project_exon_names
 from aso_agents.shortlist_evidence import evidence_catalog, review_context
 from test_curated_exon_nomenclature import fixture, mock_sources
 
+from aso_agents.intake import services as intake_services
+from aso_agents.intake import splice_plan as intake_splice_plan
+from aso_agents.intake import strategy as intake_strategy
+from aso_agents.intake import strategy_report as intake_strategy_report
+from aso_agents.intake import transcript_choice as intake_transcript_choice
 from aso_agents.pipeline import recommendations as pipeline_recommendations
 from aso_agents.pipeline import report_payload as pipeline_report_payload
 from aso_agents.pipeline import runtime as pipeline_runtime
@@ -305,9 +310,9 @@ def test_reference_resolution_supplies_names_before_strategy(monkeypatch, locked
     goal['splice_isoform_objectives'] = [{'isoform_label': 'requested RNA',
         'transcript_id': 'ENST00000000001.2', 'desired_abundance': 'decrease'}]
     goal['isoform_resolution_locked'] = locked
-    monkeypatch.setattr(native, 'list_transcripts', lambda **_: {'transcripts': [
+    monkeypatch.setattr(intake_services, 'list_transcripts', lambda **_: {'transcripts': [
         {'id': 'ENST00000000001.2', 'biotype': 'protein_coding'}]})
-    monkeypatch.setattr(native, '_fetch_transcript_structure', lambda _: {
+    monkeypatch.setattr(intake_transcript_choice, '_fetch_transcript_structure', lambda _: {
         **entry['metadata'], 'id': 'ENST00000000001.2', 'seq_region_name': 'chr3', 'strand': 1,
         'exons_tx': deepcopy(entry['exons_tx'])})
     checked = []
@@ -316,10 +321,10 @@ def test_reference_resolution_supplies_names_before_strategy(monkeypatch, locked
         assert features[0]['resolved_transcript_ordinal'] == 3
         checked.append(True)
         return [], []
-    monkeypatch.setattr(native, '_compute_splice_site_plan', strategy)
-    monkeypatch.setattr(native, '_should_skip_splice_strategy', lambda _: False)
-    monkeypatch.setattr(native, '_compute_steric_regions', lambda *_: None)
-    monkeypatch.setattr(native, '_generate_splice_strategy_analysis', lambda *_, **__: None)
+    monkeypatch.setattr(intake_splice_plan, '_compute_splice_site_plan', strategy)
+    monkeypatch.setattr(intake_strategy, '_should_skip_splice_strategy', lambda _: False)
+    monkeypatch.setattr(intake_strategy, '_compute_steric_regions', lambda *_: None)
+    monkeypatch.setattr(intake_strategy_report, '_generate_splice_strategy_analysis', lambda *_, **__: None)
     result = native._resolve_isoform_transcripts(goal, {}, allow_interactive=False)
     assert checked == [True] and len(calls) == 2
     assert result['isoform_transcripts']['requested RNA']['metadata']['curated_exon_nomenclature']['status'] == 'verified'

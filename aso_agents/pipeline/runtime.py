@@ -1,6 +1,5 @@
 """Resolve scalar settings, paths and dependencies shared across pipeline stages."""
 
-import importlib
 from pathlib import Path
 from typing import Any, Optional
 
@@ -17,15 +16,10 @@ def _repo_root() -> Path:
     return Path.cwd()
 
 
-_GOAL_RUNTIME_MODULE: Optional[Any] = None
-
-
 def _goal_runtime_module() -> Any:
-    global _GOAL_RUNTIME_MODULE
-    if _GOAL_RUNTIME_MODULE is not None:
-        return _GOAL_RUNTIME_MODULE
-    _GOAL_RUNTIME_MODULE = importlib.import_module("run_goal_intake")
-    return _GOAL_RUNTIME_MODULE
+    from ..intake import runtime
+
+    return runtime
 
 
 def _coerce_positive_int(value: Any) -> Optional[int]:

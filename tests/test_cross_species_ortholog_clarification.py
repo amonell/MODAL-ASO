@@ -11,6 +11,8 @@ import run_goal_intake
 from aso_agents import pipeline_tools
 from aso_agents.run_layout import resolve_run_path
 
+from aso_agents.intake import comparative as intake_comparative
+from aso_agents.intake import services as intake_services
 from aso_agents.pipeline import orthologs as pipeline_orthologs
 from aso_agents.pipeline import runtime as pipeline_runtime
 
@@ -292,12 +294,12 @@ def test_intake_cross_species_targets_preserve_ambiguous_ortholog_pending_state(
     candidate = _ambiguous_mouse_candidate()
 
     monkeypatch.setattr(
-        run_goal_intake,
+        intake_services,
         "lookup_gene_by_id",
         lambda _gene_id: {"display_name": "ZNF439", "species": "homo_sapiens"},
     )
     monkeypatch.setattr(
-        run_goal_intake,
+        intake_comparative,
         "resolve_ortholog_gene",
         lambda _gene_id, _species: {
             "status": "resolved",

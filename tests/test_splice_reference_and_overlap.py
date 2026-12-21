@@ -10,6 +10,8 @@ from aso_agents import pipeline_tools
 chooser = importlib.import_module("aso_agents.transcript_chooser_agent")
 from aso_agents.region_overlap import interval_matches
 
+from aso_agents.intake import splice_plan as intake_splice_plan
+
 
 def test_nullable_goal_repair_reports_the_actual_field_error():
     schema = {"type": "object", "properties": {"structured_goal": {"anyOf": [
@@ -187,7 +189,7 @@ def test_native_bed_and_projected_genomic_coordinates_use_their_declared_convent
 @pytest.fixture
 def reference_lock_goal(tmp_path, local_reference, monkeypatch):
     tx = chooser.get_transcript_structure("ENST00000000001.2")
-    monkeypatch.setattr(runtime, "_cached_authoritative_exon_nomenclature_mapping",
+    monkeypatch.setattr(intake_splice_plan, "_cached_authoritative_exon_nomenclature_mapping",
                         lambda *args: {"status": "ordinal_default", "source": "transcript_exon_index"})
     goal = {
         "isoform_transcripts": {tx["id"]: {**tx, "transcript_id": tx["id"], "chrom": "chr1"}},

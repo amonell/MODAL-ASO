@@ -4,6 +4,7 @@ import re
 from copy import deepcopy
 from typing import Any, Dict, List, Optional, Set
 
+from . import constraints as constraint_rules, strategy as strategy_rules
 from .normalization import (
     _coerce_positive_int, _normalize_splice_aggregate_class, _normalize_splice_objective_scope,
 )
@@ -34,7 +35,6 @@ SITE_COORDINATES_REQUIRED_QUESTION = (
 
 
 def _normalize_design_programs_in_goal(structured_goal: Optional[Dict[str, Any]]) -> None:
-    import run_goal_intake as intake_api
     if not isinstance(structured_goal, dict):
         return
     raw_programs = structured_goal.get("design_programs")
@@ -61,12 +61,12 @@ def _normalize_design_programs_in_goal(structured_goal: Optional[Dict[str, Any]]
         intent = str(entry.get("intent") or "").strip().lower()
         if intent:
             entry["intent"] = intent
-        chemistry = intake_api._normalize_requested_chemistry(entry.get("chemistry"))
+        chemistry = constraint_rules._normalize_requested_chemistry(entry.get("chemistry"))
         if chemistry:
             entry["chemistry"] = chemistry
         # Preserve an unresolved description for the semantic chemistry agent.
         # Dropping it here lets a later default replace an explicit request.
-        target_region = intake_api._normalize_target_region(entry.get("target_region"))
+        target_region = strategy_rules._normalize_target_region(entry.get("target_region"))
         if target_region:
             entry["target_region"] = target_region
         elif "target_region" in entry:
@@ -95,8 +95,8 @@ def _normalize_design_programs_in_goal(structured_goal: Optional[Dict[str, Any]]
         flanks = entry.get("flanks")
         if isinstance(flanks, dict):
             flanks_norm: Dict[str, int] = {}
-            up_val = intake_api._coerce_nonnegative_int(flanks.get("up"))
-            down_val = intake_api._coerce_nonnegative_int(flanks.get("down"))
+            up_val = strategy_rules._coerce_nonnegative_int(flanks.get("up"))
+            down_val = strategy_rules._coerce_nonnegative_int(flanks.get("down"))
             if up_val is not None:
                 flanks_norm["up"] = up_val
             if down_val is not None:
@@ -275,14 +275,13 @@ def _structured_goal_requests_gapmer_knockdown(structured_goal: Optional[Dict[st
 
 
 def _synthesize_default_gapmer_program_if_needed(structured_goal: Optional[Dict[str, Any]]) -> None:
-    import run_goal_intake as intake_api
     if not isinstance(structured_goal, dict):
         return
     if not _structured_goal_requests_gapmer_knockdown(structured_goal):
         return
     constraints = structured_goal.get("constraints") if isinstance(structured_goal.get("constraints"), dict) else {}
     requested_chemistry = constraints.get("chemistry") or structured_goal.get("chemistry")
-    chemistry = intake_api._normalize_requested_chemistry(requested_chemistry) or deepcopy(requested_chemistry) or {}
+    chemistry = constraint_rules._normalize_requested_chemistry(requested_chemistry) or deepcopy(requested_chemistry) or {}
     chemistry_constraint = constraints.get("chemistry") if isinstance(constraints.get("chemistry"), dict) else {}
     length = _coerce_positive_int(
         chemistry_constraint.get("length_nt")
@@ -310,7 +309,7 @@ def _synthesize_default_gapmer_program_if_needed(structured_goal: Optional[Dict[
         program["chemistry_length"] = length
     if structured_goal.get("target_scope"):
         program["target_scope"] = structured_goal.get("target_scope")
-    target_region = intake_api._normalize_target_region(structured_goal.get("target_region"))
+    target_region = strategy_rules._normalize_target_region(structured_goal.get("target_region"))
     if target_region:
         program["target_region"] = target_region
     for field in ("region_constraints", "explicit_splice_targets"):
@@ -480,7 +479,6 @@ def _apply_explicit_transcript_lock_from_request_text(
     request_text: Any,
     final_payload: Optional[Dict[str, Any]] = None,
 ) -> bool:
-    import run_goal_intake as intake_api
     if not isinstance(structured_goal, dict):
         return False
     _remove_unquoted_user_transcript_lock(structured_goal, request_text, final_payload)
@@ -493,7 +491,7 @@ def _apply_explicit_transcript_lock_from_request_text(
     if not accession:
         return False
 
-    kind = "reference_accession" if intake_api._looks_like_refseq_transcript_accession(accession) else "explicit_id"
+    kind = "reference_accession" if strategy_rules._looks_like_refseq_transcript_accession(accession) else "explicit_id"
     lock = {
         "kind": kind,
         "value": accession,
@@ -566,13 +564,12 @@ def _design_program_text(program: Any) -> str:
 
 
 def _design_program_requires_splice_eval(program: Any) -> bool:
-    import run_goal_intake as intake_api
     if not isinstance(program, dict):
         return False
     explicit = _coerce_bool(program.get("run_splice_eval"))
     if explicit is not None:
         return explicit
-    target_region = intake_api._normalize_target_region(program.get("target_region"))
+    target_region = strategy_rules._normalize_target_region(program.get("target_region"))
     if target_region in {"utr3", "utr5", "utrs", "translation_start", "cds"}:
         return False
     if _has_splice_objective_signal(program):
@@ -582,13 +579,12 @@ def _design_program_requires_splice_eval(program: Any) -> bool:
 
 
 def _design_program_requires_splice_router(program: Any) -> bool:
-    import run_goal_intake as intake_api
     if not isinstance(program, dict):
         return False
     explicit = _coerce_bool(program.get("run_splice_router"))
     if explicit is not None:
         return explicit
-    target_region = intake_api._normalize_target_region(program.get("target_region"))
+    target_region = strategy_rules._normalize_target_region(program.get("target_region"))
     if target_region in {"utr3", "utr5", "utrs", "translation_start", "cds"}:
         return False
     if _has_splice_objective_signal(program):

@@ -7,6 +7,8 @@ import run_goal_intake as native
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.supplied_reference_role import role_question, resolved_roles, apply_role_answers
 
+from aso_agents.intake import catalog as intake_catalog
+from aso_agents.intake import snapgene as intake_snapgene
 from aso_agents.pipeline import checkpoints as pipeline_checkpoints
 from aso_agents.pipeline import runtime as pipeline_runtime
 from aso_agents.pipeline import stage as pipeline_stage
@@ -124,9 +126,9 @@ def prepare_fixture(tmp_path, monkeypatch):
         result = annotation(path)
         result["sequence_sha256"] = native.hashlib.sha256(native.Path(path).read_bytes()).hexdigest()
         return result
-    monkeypatch.setattr(native, "ingest_snapgene_file", ingest)
-    monkeypatch.setattr(native, "_build_snapgene_transcript_entry", lambda a,l: {"transcript_id": "SNAPGENE::custom", "exons_tx": [{"start": 10, "end": 30}], "chrom": "chr2", "strand": "+"})
-    monkeypatch.setattr(native, "_apply_patient_reference_from_snapgene_annotations", lambda g,f,r,a: builds.append(deepcopy(a)))
+    monkeypatch.setattr(intake_snapgene, "ingest_snapgene_file", ingest)
+    monkeypatch.setattr(intake_catalog, "_build_snapgene_transcript_entry", lambda a,l: {"transcript_id": "SNAPGENE::custom", "exons_tx": [{"start": 10, "end": 30}], "chrom": "chr2", "strand": "+"})
+    monkeypatch.setattr(intake_snapgene, "_apply_patient_reference_from_snapgene_annotations", lambda g,f,r,a: builds.append(deepcopy(a)))
     return path, goal, calls, builds
 
 

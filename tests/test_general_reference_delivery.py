@@ -11,6 +11,7 @@ from aso_agents.target_accessibility import select_panel_rows, unpaired_probabil
 from aso_agents.transcript_sequence import reference_cdna
 import aso_agents.transcript_sequence as transcript_sequence
 
+from aso_agents.intake import services as intake_services
 from aso_agents.pipeline import references as pipeline_references
 from aso_agents.pipeline import stage as pipeline_stage
 
@@ -159,7 +160,7 @@ def test_local_cdna_records_actual_reference_and_rejects_missing_exon(monkeypatc
     import run_goal_intake as runtime
     genome = tmp_path / "reference.fa"
     genome.write_text(">chrA\nAACCGGTTACGTAACCGGTT\n")
-    monkeypatch.setattr(runtime, "get_species_config", lambda _: SimpleNamespace(genome_fasta=genome))
+    monkeypatch.setattr(intake_services, "get_species_config", lambda _: SimpleNamespace(genome_fasta=genome))
     entry = {"transcript_id": "TX_A", "chrom": "chrA", "strand": "-",
              "metadata": {"versioned_id": "TX_A.3", "reference_annotation": "recorded_annotation"},
              "exons_tx": [{"index": 1, "start": 13, "end": 16}, {"index": 2, "start": 1, "end": 4}]}

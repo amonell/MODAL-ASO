@@ -5,6 +5,7 @@ import pytest
 
 from aso_agents import pipeline_tools as pipeline
 
+from aso_agents.intake import runtime as reference_runtime
 from aso_agents.pipeline import checkpoints as pipeline_checkpoints
 from aso_agents.pipeline import comparisons as pipeline_comparisons
 from aso_agents.pipeline import goal_audit as pipeline_goal_audit
@@ -79,7 +80,6 @@ def test_new_report_reviews_candidates_without_a_size_question(tmp_path, monkeyp
 
 
 def test_refseq_program_resolves_exact_xref_before_structure_fetch(monkeypatch):
-    import run_goal_intake as native
     import importlib
     chooser = importlib.import_module("aso_agents.transcript_chooser_agent")
     from aso_agents.declared_reference_catalog import complete_target_references
@@ -94,13 +94,13 @@ def test_refseq_program_resolves_exact_xref_before_structure_fetch(monkeypatch):
     def fetch(identity):
         seen.append(identity)
         return structure(identity)
-    monkeypatch.setattr(native,"_fetch_transcript_structure",fetch)
-    assert complete_target_references(native,goal)
+    monkeypatch.setattr(reference_runtime,"_fetch_transcript_structure",fetch)
+    assert complete_target_references(reference_runtime,goal)
     assert seen == ["ENST00000000002.3"]
     record = goal["isoform_transcripts"][reference]
     assert record["transcript_id"] == "ENST00000000002.3"
     assert record["metadata"]["reference_accession_resolution"]["exact_accession_verified"] is True
-    assert complete_target_references(native,goal)
+    assert complete_target_references(reference_runtime,goal)
     assert len(seen) == 1
 
 
@@ -153,16 +153,15 @@ def test_child_cannot_borrow_a_sibling_shortlist_preference():
 
 
 def test_unverified_refseq_version_never_falls_through_to_ensembl_structure(monkeypatch):
-    import run_goal_intake as native
     import importlib
     chooser = importlib.import_module("aso_agents.transcript_chooser_agent")
     from aso_agents.declared_reference_catalog import complete_target_references
     goal = {"species":"human","design_programs":[{"transcript_id":"NM_123456.7"}]}
     monkeypatch.setattr(chooser,"resolve_external_transcript_accession",lambda *args,**kwargs:{"transcript_id":"ENST00000000002"})
     monkeypatch.setattr(chooser,"_get_ensembl_json",lambda *args:(None,[{"display_id":"NM_123456.8"}]))
-    monkeypatch.setattr(native,"_fetch_transcript_structure",lambda *args:pytest.fail("Unverified version reached structure lookup"))
+    monkeypatch.setattr(reference_runtime,"_fetch_transcript_structure",lambda *args:pytest.fail("Unverified version reached structure lookup"))
     with pytest.raises(ValueError,match="exact_accession_unverified"):
-        complete_target_references(native,goal)
+        complete_target_references(reference_runtime,goal)
 
 
 def test_native_intron_plan_and_regions_use_both_actual_boundaries():

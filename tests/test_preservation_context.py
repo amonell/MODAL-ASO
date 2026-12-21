@@ -3,6 +3,11 @@ from copy import deepcopy
 import run_goal_intake as runtime
 from aso_agents.preservation_context import preservation_resolution_objectives, preservation_reference_context
 
+from aso_agents.intake import services as intake_services
+from aso_agents.intake import splice_plan as intake_splice_plan
+from aso_agents.intake import strategy_report as intake_strategy_report
+from aso_agents.intake import transcript_choice as intake_transcript_choice
+
 
 def test_preserved_transcripts_are_resolved_without_inventing_abundance_direction(monkeypatch):
     changed, protected = 'ENST00000000001', 'ENST00000000002'
@@ -16,10 +21,10 @@ def test_preserved_transcripts_are_resolved_without_inventing_abundance_directio
         return {'seq_region_name': '8', 'strand': 1, 'versioned_id': tid + '.2',
                 'exons_tx': [{'index': i, 'start': start, 'end': end, 'contains_coding': True}
                     for i, (start, end) in enumerate([(100, 150), (200, 230 if tid == changed else 260), (300, 350)], 1)]}
-    monkeypatch.setattr(runtime, 'list_transcripts', lambda **_: {'transcripts': [{'id': changed}, {'id': protected}]})
-    monkeypatch.setattr(runtime, '_fetch_transcript_structure', structure)
-    monkeypatch.setattr(runtime, '_generate_splice_strategy_analysis', lambda *_, **__: None)
-    monkeypatch.setattr(runtime, '_cached_authoritative_exon_nomenclature_mapping', lambda *_, **__: {'status': 'ordinal_default'})
+    monkeypatch.setattr(intake_services, 'list_transcripts', lambda **_: {'transcripts': [{'id': changed}, {'id': protected}]})
+    monkeypatch.setattr(intake_transcript_choice, '_fetch_transcript_structure', structure)
+    monkeypatch.setattr(intake_strategy_report, '_generate_splice_strategy_analysis', lambda *_, **__: None)
+    monkeypatch.setattr(intake_splice_plan, '_cached_authoritative_exon_nomenclature_mapping', lambda *_, **__: {'status': 'ordinal_default'})
     result = runtime._resolve_isoform_transcripts(goal, deepcopy(goal), allow_interactive=False)
     assert set(result['isoform_transcripts']) == {changed, protected}
     assert goal['splice_isoform_objectives'] == before['splice_isoform_objectives']

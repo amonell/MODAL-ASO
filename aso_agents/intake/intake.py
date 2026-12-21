@@ -7,7 +7,10 @@ from copy import deepcopy
 from dataclasses import replace as dataclass_replace
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import overlap as overlap_rules, programs as program_rules, services
+from . import (
+    constraints as constraint_rules, motifs as motif_rules, overlap as overlap_rules,
+    programs as program_rules, services, strategy as strategy_rules,
+)
 from .normalization import (
     _build_completion_prompt, _coerce_positive_int, _find_splice_objective_schema_violations,
     _GOAL_SCHEMA_ALIAS_REPLACEMENTS, _parse_agent_json,
@@ -38,7 +41,6 @@ def _goal_schema_repair_max_attempts() -> int:
 
 
 def _find_goal_schema_key_violations(payload: Any, *, limit: int = 80) -> List[Dict[str, str]]:
-    import run_goal_intake as intake_api
     violations: List[Dict[str, str]] = []
 
     def _walk(value: Any, path: str) -> None:
@@ -82,7 +84,7 @@ def _find_goal_schema_key_violations(payload: Any, *, limit: int = 80) -> List[D
                     continue
                 if str(program.get("modality") or "").strip().lower() != "steric":
                     continue
-                if intake_api._normalize_target_region(program.get("target_region") or goal.get("target_region")):
+                if strategy_rules._normalize_target_region(program.get("target_region") or goal.get("target_region")):
                     continue
                 if any(program.get(key) or goal.get(key) for key in (
                     "region_constraints", "region_rows", "explicit_splice_targets",
@@ -196,9 +198,8 @@ def _normalize_requested_accessibility_provenance(
 
 
 def _normalize_intake_output(intake_out: Dict[str, Any], request_text: Any = "") -> Dict[str, Any]:
-    import run_goal_intake as intake_api
     if isinstance(intake_out, dict):
-        intake_api._normalize_binding_site_schemas_in_intake(intake_out)
+        motif_rules._normalize_binding_site_schemas_in_intake(intake_out)
         structured_goal = intake_out.get("structured_goal") if isinstance(intake_out.get("structured_goal"), dict) else None
         overlap_rules._apply_region_overlap_hints_from_request_text(structured_goal, request_text)
     normalized = overlap_rules._apply_intake_guards(intake_out)
@@ -206,16 +207,16 @@ def _normalize_intake_output(intake_out: Dict[str, Any], request_text: Any = "")
     structured_goal = normalized.get("structured_goal") if isinstance(normalized.get("structured_goal"), dict) else None
     if structured_goal is not None:
         _normalize_requested_accessibility_provenance(structured_goal, request_text)
-        intake_api._normalize_binding_site_schemas_in_goal(structured_goal)
+        motif_rules._normalize_binding_site_schemas_in_goal(structured_goal)
         program_rules._normalize_splice_isoform_objectives_in_goal(structured_goal)
         program_rules._normalize_isoform_scope_source_in_goal(structured_goal)
         program_rules._normalize_steric_targeting_policy_in_goal(structured_goal)
         program_rules._apply_explicit_transcript_lock_from_request_text(structured_goal, request_text)
         overlap_rules._apply_region_overlap_hints_from_request_text(structured_goal, request_text)
-        intake_api._normalize_region_constraints_in_goal(structured_goal)
+        constraint_rules._normalize_region_constraints_in_goal(structured_goal)
         program_rules._normalize_design_programs_in_goal(structured_goal)
         program_rules._synthesize_default_gapmer_program_if_needed(structured_goal)
-        intake_api._supplement_splice_context_from_exon_targets(structured_goal)
+        strategy_rules._supplement_splice_context_from_exon_targets(structured_goal)
     program_rules._normalize_envelope_design_programs(normalized.get("request_envelope"))
     program_rules._normalize_envelope_user_transcript_locks(normalized.get("request_envelope"), request_text)
     return normalized
@@ -244,20 +245,19 @@ def _binding_constraint_repair_enabled() -> bool:
 
 
 def _goal_has_binding_execution_scope(structured_goal: Optional[Dict[str, Any]]) -> bool:
-    import run_goal_intake as intake_api
     if not isinstance(structured_goal, dict):
         return False
     intent = str(structured_goal.get("intent") or "").strip().lower()
     if intent == "binding":
         return True
-    target_region = intake_api._normalize_target_region(structured_goal.get("target_region"))
+    target_region = strategy_rules._normalize_target_region(structured_goal.get("target_region"))
     if target_region in {"utr3", "utr5", "utrs", "translation_start", "cds"}:
         return True
     for program in program_rules._iter_design_programs(structured_goal):
         program_intent = str(program.get("intent") or "").strip().lower()
         if program_intent == "binding":
             return True
-        program_region = intake_api._normalize_target_region(program.get("target_region"))
+        program_region = strategy_rules._normalize_target_region(program.get("target_region"))
         if program_region in {"utr3", "utr5", "utrs", "translation_start", "cds"}:
             return True
     return False
@@ -382,7 +382,6 @@ def _merge_binding_constraint_repair(
     intake_out: Dict[str, Any],
     repair_out: Dict[str, Any],
 ) -> Dict[str, Any]:
-    import run_goal_intake as intake_api
     if not isinstance(intake_out, dict) or not isinstance(repair_out, dict):
         return intake_out
     if str(repair_out.get("status") or "").strip().lower() not in {"updated", "repair", "patched"}:
@@ -390,7 +389,7 @@ def _merge_binding_constraint_repair(
     patch = repair_out.get("structured_goal_patch")
     if not isinstance(patch, dict):
         return intake_out
-    from aso_agents.pipeline_tools import _json_schema_validation_errors
+    from ..pipeline.model_calls import _json_schema_validation_errors
     errors = _json_schema_validation_errors(repair_out, _binding_constraint_repair_schema())
     if errors:
         raise ValueError('binding_constraint_repair_contract_invalid: ' + '; '.join(errors))
@@ -445,7 +444,7 @@ def _merge_binding_constraint_repair(
                 continue
             window = {
                 key: numeric for key in ("up", "down")
-                if (numeric := intake_api._coerce_nonnegative_int(value.get(key))) is not None
+                if (numeric := strategy_rules._coerce_nonnegative_int(value.get(key))) is not None
             }
             if window:
                 structured_goal[field] = window
@@ -460,8 +459,8 @@ def _merge_binding_constraint_repair(
         program = programs[0]
         if (str(program.get("intent") or structured_goal.get("intent") or "").strip().lower() == "binding"
                 and str(program.get("targeting_policy") or "").strip().lower() == "explicit_user_region"):
-            if not intake_api._normalize_target_region(program.get("target_region")):
-                region = intake_api._normalize_target_region(structured_goal.get("target_region"))
+            if not strategy_rules._normalize_target_region(program.get("target_region")):
+                region = strategy_rules._normalize_target_region(structured_goal.get("target_region"))
                 if region:
                     program["target_region"] = region
             if not isinstance(program.get("flanks"), dict) and isinstance(structured_goal.get("flanks"), dict):
@@ -485,7 +484,8 @@ async def _repair_binding_site_constraints_if_needed(prompt: str, intake_out: Di
     if not _goal_has_binding_execution_scope(structured_goal):
         return intake_out
     try:
-        from aso_agents.pipeline_tools import _run_schema_validated_agent_once, _agent_with_strict_output_schema
+        from ..pipeline.model_calls import _run_schema_validated_agent_once
+        from ..pipeline.planning_agents import _agent_with_strict_output_schema
         schema = _binding_constraint_repair_schema()
         agent = _agent_with_strict_output_schema(binding_site_constraint_repair_agent,
             schema_name='aso_binding_constraint_patch', schema=schema)
@@ -499,14 +499,13 @@ async def _repair_binding_site_constraints_if_needed(prompt: str, intake_out: Di
 
 async def _recover_explicit_physical_site_scope(prompt: str, intake_out: Dict[str, Any]) -> Dict[str, Any]:
     """Recover a quoted location restriction as an executable design field."""
-    import run_goal_intake as intake_api
     goal = intake_out.get("structured_goal") if isinstance(intake_out, dict) else None
     if not isinstance(goal, dict):
         return intake_out
     programs = goal.get("design_programs")
     if not isinstance(programs, list) or not programs or not all(isinstance(p, dict) for p in programs):
         return intake_out
-    if any(intake_api._normalize_target_region(p.get("target_region")) for p in programs):
+    if any(strategy_rules._normalize_target_region(p.get("target_region")) for p in programs):
         return intake_out
     if len(programs) > 1:
         # Intake may duplicate one panel objective into per-molecule programs.
@@ -525,13 +524,13 @@ async def _recover_explicit_physical_site_scope(prompt: str, intake_out: Dict[st
         finding = _parse_agent_json(response.final_output)
     except Exception:
         return intake_out
-    feature = intake_api._normalize_target_region(finding.get("feature_region"))
+    feature = strategy_rules._normalize_target_region(finding.get("feature_region"))
     quote = str(finding.get("evidence_quote") or "").strip()
     if feature not in {"cds", "utr5", "utr3", "utrs", "translation_start"}:
         return intake_out
     if not quote or quote.casefold() not in prompt.casefold():
         return intake_out
-    existing = intake_api._normalize_target_region(goal.get("target_region"))
+    existing = strategy_rules._normalize_target_region(goal.get("target_region"))
     if existing and existing != feature:
         return intake_out
     result = deepcopy(intake_out)
@@ -727,13 +726,12 @@ def _quoted_request_obligation(item: Any, source_text: str) -> bool:
 
 def _quoted_translation_window(value: Any, source_text: str) -> Optional[Dict[str, Any]]:
     """Accept relative start-codon offsets only with a matching user quote."""
-    import run_goal_intake as intake_api
     if not _quoted_request_obligation(value, source_text):
         return None
-    if intake_api._normalize_target_region(value.get("feature")) != "translation_start":
+    if strategy_rules._normalize_target_region(value.get("feature")) != "translation_start":
         return None
-    upstream = intake_api._coerce_nonnegative_int(value.get("upstream_nt"))
-    downstream = intake_api._coerce_nonnegative_int(value.get("downstream_nt"))
+    upstream = strategy_rules._coerce_nonnegative_int(value.get("upstream_nt"))
+    downstream = strategy_rules._coerce_nonnegative_int(value.get("downstream_nt"))
     if upstream is None or downstream is None:
         return None
     quote = str(value["quote"])
@@ -828,8 +826,7 @@ def _remove_unattested_splice_windows_for_start(goal: Dict[str, Any], source_tex
     an exon boundary. This leaves explicitly requested combined constraints
     intact while letting the annotated translation start define the window.
     """
-    import run_goal_intake as intake_api
-    if intake_api._normalize_target_region(goal.get("target_region")) != "translation_start":
+    if strategy_rules._normalize_target_region(goal.get("target_region")) != "translation_start":
         return False
     changed = False
     for container in [goal, *(item for item in goal.get("design_programs") or [] if isinstance(item, dict))]:
@@ -949,7 +946,6 @@ async def _audit_request_obligations(
     intake_out: Dict[str, Any], user_request: str, qa_history: List[Dict[str, str]],
 ) -> Dict[str, Any]:
     """Reconcile executable constraints against independent, quoted user evidence."""
-    import run_goal_intake as intake_api
     if not isinstance(intake_out, dict) or intake_out.get("status") != "ready":
         return intake_out
     goal = intake_out.get("structured_goal")
@@ -1057,7 +1053,7 @@ async def _audit_request_obligations(
 
     feature = audit.get("target_feature")
     if _quoted_request_obligation(feature, source_text) and feature.get("applies_to_all_candidates") is True:
-        region = intake_api._normalize_target_region(feature.get("feature"))
+        region = strategy_rules._normalize_target_region(feature.get("feature"))
         if region in {"cds", "utr3", "utr5", "utrs", "translation_start"}:
             synchronized_fields.add("target_region")
             goal["target_region"] = region
@@ -1070,7 +1066,7 @@ async def _audit_request_obligations(
         synchronized_fields.update({"flanks", "region_constraints", "evaluation_targets", "design_programs"})
         goal["flanks"] = {"up": window["up"], "down": window["down"]}
         for program in goal.get("design_programs") or []:
-            if isinstance(program, dict) and intake_api._normalize_target_region(program.get("target_region")) == "translation_start":
+            if isinstance(program, dict) and strategy_rules._normalize_target_region(program.get("target_region")) == "translation_start":
                 program["flanks"] = deepcopy(goal["flanks"])
         _remove_unattested_absolute_start_windows(goal, source_text)
         _remove_unattested_splice_windows_for_start(goal, source_text)

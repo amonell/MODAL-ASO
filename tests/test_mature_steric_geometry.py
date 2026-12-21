@@ -12,6 +12,9 @@ from aso_agents.candidate_region_gate import filter_final_rows_by_global_regions
 from aso_agents.binding_region_reports import memberships
 from aso_agents.mature_steric import compile_regions, build_tiles, uses_mature_rna
 
+from aso_agents.intake import annotation as intake_annotation
+from aso_agents.intake import catalog as intake_catalog
+from aso_agents.intake import tile_files as intake_tile_files
 from aso_agents.pipeline import planning_agents as pipeline_planning_agents
 
 
@@ -112,12 +115,12 @@ def test_builder_preserves_actual_steric_chemistry_and_screens_junctions(tmp_pat
     _,meta=compile_regions(native,goal,program,base)
     job={**program,'job_id':'one','selection_meta':{'region_constraints':meta}}
     seq='ACGT'*15
-    monkeypatch.setattr(native,'_build_isoform_cdna_sequences',lambda *a,**kw:{'primary':seq})
-    monkeypatch.setattr(native,'_annotate_tile_rows_with_rnafold',lambda rows:None)
+    monkeypatch.setattr(intake_catalog,'_build_isoform_cdna_sequences',lambda *a,**kw:{'primary':seq})
+    monkeypatch.setattr(intake_tile_files,'_annotate_tile_rows_with_rnafold',lambda rows:None)
     seen=[]
     def screen(path,goal,constraints):
         seen.extend(json.loads(Path(path).read_text())['rows']);return {'status':'complete'}
-    monkeypatch.setattr(native,'_annotate_gapmer_off_targets',screen)
+    monkeypatch.setattr(intake_annotation,'_annotate_gapmer_off_targets',screen)
     result=build_tiles(native,goal,job,{'recommendation':{'CHEMISTRY':chemistry,'length':20}},str(tmp_path))
     rows=json.loads(Path(result['json_path']).read_text())['rows']
     assert len(rows)==21 and len(seen)==21

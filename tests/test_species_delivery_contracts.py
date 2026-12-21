@@ -10,7 +10,13 @@ from aso_agents.design_delivery import design_delivery
 from aso_agents.analysis_runtime import describe
 from scripts import encode_rbp_peaks as encode
 
+from aso_agents.intake import catalog as intake_catalog
+from aso_agents.intake import comparative as intake_comparative
+from aso_agents.intake import explicit_targets as intake_explicit_targets
+from aso_agents.intake import motifs as intake_motifs
+from aso_agents.intake import region_rows as intake_region_rows
 from aso_agents.intake import services as intake_services
+from aso_agents.intake import transcript_choice as intake_transcript_choice
 from aso_agents.pipeline import clarifications as pipeline_clarifications
 from aso_agents.pipeline import comparisons as pipeline_comparisons
 from aso_agents.pipeline import controller as pipeline_controller
@@ -69,9 +75,9 @@ def test_explicit_reference_beats_stale_negative_homology_cache(monkeypatch):
     value = goal()
     value['gene_id'] = 'GENE_TX_A'
     value['cross_species_targets'] = {key: {'status': 'no_ortholog'} for key in ['human', 'mouse']}
-    monkeypatch.setattr(native, '_fetch_transcript_structure', structure)
-    monkeypatch.setattr(native, 'lookup_gene_by_id', gene_lookup)
-    monkeypatch.setattr(native, 'resolve_ortholog_gene', lambda *_: pytest.fail('Explicit reference replaced by homology'))
+    monkeypatch.setattr(intake_transcript_choice, '_fetch_transcript_structure', structure)
+    monkeypatch.setattr(intake_services, 'lookup_gene_by_id', gene_lookup)
+    monkeypatch.setattr(intake_comparative, 'resolve_ortholog_gene', lambda *_: pytest.fail('Explicit reference replaced by homology'))
     result = native._resolve_cross_species_gene_targets(value, ['human', 'mouse'])
     assert result['mouse']['transcript_ids'] == ['TX_B.4']
     assert all(item['status'] == 'resolved' for item in result.values())
@@ -87,13 +93,13 @@ def test_wrong_explicit_reference_never_becomes_homology_or_default(mutation, er
 
 
 def test_explicit_cdna_scope_bypasses_canonical_and_retains_organism(monkeypatch):
-    monkeypatch.setattr(native, 'list_transcripts', lambda **_: pytest.fail('Explicit transcript replaced with canonical'))
-    monkeypatch.setattr(native, '_fetch_transcript_structure', structure)
+    monkeypatch.setattr(intake_services, 'list_transcripts', lambda **_: pytest.fail('Explicit transcript replaced with canonical'))
+    monkeypatch.setattr(intake_transcript_choice, '_fetch_transcript_structure', structure)
     observed = {}
     def build(isoforms, species):
         observed.update(isoforms)
         return {key: 'ACGT' * 5 for key in isoforms}
-    monkeypatch.setattr(native, '_build_isoform_cdna_sequences', build)
+    monkeypatch.setattr(intake_catalog, '_build_isoform_cdna_sequences', build)
     sequences, error = native._resolve_cross_species_cdna_sequences('GENE', 'mouse', gene_id='GENE_TX_B', transcript_ids=['TX_B.4'])
     assert error is None and list(sequences) == ['TX_B.4']
     assert observed['TX_B.4']['metadata']['species'] == 'mus_musculus'
@@ -101,8 +107,8 @@ def test_explicit_cdna_scope_bypasses_canonical_and_retains_organism(monkeypatch
 
 
 def test_explicit_cdna_scope_rejects_wrong_organism(monkeypatch):
-    monkeypatch.setattr(native, '_fetch_transcript_structure', structure)
-    monkeypatch.setattr(native, '_build_isoform_cdna_sequences', lambda *_: pytest.fail('Extracted a mismatched reference'))
+    monkeypatch.setattr(intake_transcript_choice, '_fetch_transcript_structure', structure)
+    monkeypatch.setattr(intake_catalog, '_build_isoform_cdna_sequences', lambda *_: pytest.fail('Extracted a mismatched reference'))
     seq, error = native._resolve_cross_species_cdna_sequences('GENE', 'human', transcript_ids=['TX_B.4'])
     assert not seq and 'species' in error
 
@@ -208,11 +214,11 @@ def test_completed_empty_rbp_search_retains_dataset_and_reference_evidence(tmp_p
     monkeypatch.setattr(intake_services, '_select_encode_rbp_dataset', lambda **_: {'selected': {
         'file_format': 'bed', 'download_url': 'https://neutral.invalid/peaks.bed',
         'file_accession': 'neutral', 'assembly': 'GRCh38'}})
-    monkeypatch.setattr(native, '_download_encode_peak_file', lambda url, path: Path(path).write_text('chr9\t1\t9\tpeak\t1\t+\n'))
-    monkeypatch.setattr(native, '_ensure_isoform_transcripts_for_target_region', lambda _: None)
-    monkeypatch.setattr(native, '_compute_gene_span', lambda _: {'chrom': 'chr7', 'start0': 10, 'end': 30})
-    monkeypatch.setattr(native, '_build_utr_bed_rows', lambda *args: [['chr7', 10, 30, 'utr', 0, '+']])
-    monkeypatch.setattr(native, '_select_isoform_for_utr', lambda *args: ('TX', {'transcript_id': 'TX'}))
+    monkeypatch.setattr(intake_region_rows, '_download_encode_peak_file', lambda url, path: Path(path).write_text('chr9\t1\t9\tpeak\t1\t+\n'))
+    monkeypatch.setattr(intake_explicit_targets, '_ensure_isoform_transcripts_for_target_region', lambda _: None)
+    monkeypatch.setattr(intake_motifs, '_compute_gene_span', lambda _: {'chrom': 'chr7', 'start0': 10, 'end': 30})
+    monkeypatch.setattr(intake_region_rows, '_build_utr_bed_rows', lambda *args: [['chr7', 10, 30, 'utr', 0, '+']])
+    monkeypatch.setattr(intake_region_rows, '_select_isoform_for_utr', lambda *args: ('TX', {'transcript_id': 'TX'}))
     rows, summary = native._materialize_rbp_binding_rows({'rbp': 'FACTOR'},
         {'species': 'human', 'gene_symbol': 'GENE', 'target_region': 'utr3'}, str(tmp_path))
     assert not rows and not summary.get('error')
@@ -244,9 +250,9 @@ def test_failed_generic_constraint_materialization_cannot_claim_an_empty_search(
 
 
 def test_explicit_primary_reference_does_not_depend_on_symbol_lookup(monkeypatch):
-    monkeypatch.setattr(native, '_fetch_transcript_structure', structure)
-    monkeypatch.setattr(native, 'lookup_gene_by_id', gene_lookup)
-    monkeypatch.setattr(native, 'lookup_gene_id', lambda *_: pytest.fail('Explicit transcript required a symbol lookup'))
+    monkeypatch.setattr(intake_transcript_choice, '_fetch_transcript_structure', structure)
+    monkeypatch.setattr(intake_services, 'lookup_gene_by_id', gene_lookup)
+    monkeypatch.setattr(intake_services, 'lookup_gene_id', lambda *_: pytest.fail('Explicit transcript required a symbol lookup'))
     value = goal()
     result = native._resolve_cross_species_gene_targets(value, ['human', 'mouse'])
     assert all(item['status'] == 'resolved' for item in result.values())

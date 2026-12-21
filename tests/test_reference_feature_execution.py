@@ -10,6 +10,8 @@ from aso_agents.mature_steric import compile_regions
 from aso_agents.preservation_context import preserved_catalog_labels
 from aso_agents.transcript_features import materialize_feature
 
+from aso_agents.intake import runtime as reference_runtime
+
 
 def test_exact_accession_receipt_selects_feature_without_version_substitution():
     from test_reference_feature_constraints import reference
@@ -33,7 +35,7 @@ def test_constraint_free_gapmer_completes_exact_reference_before_region_build(tm
     physical = 'ENST00000000002.3'
     monkeypatch.setattr(chooser, 'resolve_external_transcript_accession', lambda *a, **k: {
         'transcript_id': physical, 'requested_accession': reference, 'method': 'local_gencode_refseq_xref'})
-    monkeypatch.setattr(native, '_fetch_transcript_structure', lambda _: structure(physical))
+    monkeypatch.setattr(reference_runtime, '_fetch_transcript_structure', lambda _: structure(physical))
     goal = {'gene_id': 'ENSG00000000001', 'species': 'human',
             'design_programs': [{'program_id': 'one', 'modality': 'gapmer',
                                  'intent': 'knockdown', 'transcript_id': reference}]}
@@ -48,16 +50,16 @@ def test_external_alias_keeps_existing_label_and_resolves_preservation(monkeypat
     from test_declared_reference_catalog import structure
     chooser = importlib.import_module('aso_agents.transcript_chooser_agent')
     physical = 'ENST00000000002.3'
-    monkeypatch.setattr(native, '_fetch_transcript_structure', lambda _: structure(physical))
+    monkeypatch.setattr(reference_runtime, '_fetch_transcript_structure', lambda _: structure(physical))
     goal = {'gene_id': 'ENSG00000000001', 'species': 'human',
             'design_programs': [{'program_id': 'one', 'transcript_id': physical}]}
-    assert complete_target_references(native, goal)
+    assert complete_target_references(reference_runtime, goal)
     goal['isoform_transcripts']['chosen'] = goal['isoform_transcripts'].pop(physical)
     for accession in ('NM_123456.7', 'NM_654321.2'):
         monkeypatch.setattr(chooser, 'resolve_external_transcript_accession', lambda *a, **k: {
             'transcript_id': physical, 'requested_accession': accession, 'method': 'local_gencode_refseq_xref'})
         goal['design_programs'][0]['transcript_id'] = accession
-        assert complete_target_references(native, goal)
+        assert complete_target_references(reference_runtime, goal)
     catalog = goal['isoform_transcripts']
     assert set(catalog) == {'chosen'}
     for accession in ('NM_123456.7', 'NM_654321.2'):

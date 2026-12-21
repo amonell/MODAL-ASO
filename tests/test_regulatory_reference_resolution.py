@@ -5,7 +5,11 @@ import pytest
 
 import run_goal_intake as native
 
+from aso_agents.intake import catalog as intake_catalog
+from aso_agents.intake import motifs as intake_motifs
+from aso_agents.intake import region_rows as intake_region_rows
 from aso_agents.intake import services as intake_services
+from aso_agents.intake import transcript_choice as intake_transcript_choice
 
 
 def structure(transcript_id='ENST00000999901', strand=1):
@@ -25,13 +29,13 @@ def test_native_rbp_source_path_resolves_missing_default_before_utr_projection(t
     def choose(**kwargs):
         selections.append(kwargs)
         return tx['id']
-    monkeypatch.setattr(native, '_pick_canonical_transcript_id', choose)
-    monkeypatch.setattr(native, '_fetch_transcript_structure', lambda tid: deepcopy(tx))
-    monkeypatch.setattr(native, '_compute_gene_span', lambda goal: {'chrom': 'chr8', 'start0': 100, 'end': 160})
+    monkeypatch.setattr(intake_catalog, '_pick_canonical_transcript_id', choose)
+    monkeypatch.setattr(intake_transcript_choice, '_fetch_transcript_structure', lambda tid: deepcopy(tx))
+    monkeypatch.setattr(intake_motifs, '_compute_gene_span', lambda goal: {'chrom': 'chr8', 'start0': 100, 'end': 160})
     monkeypatch.setattr(intake_services, '_select_encode_rbp_dataset', lambda **kwargs: {'selected': {
         'file_format': 'bed', 'download_url': 'https://neutral.invalid/sites.bed',
         'file_accession': 'neutral_peak', 'assembly': 'GRCh38'}})
-    monkeypatch.setattr(native, '_download_encode_peak_file', lambda url, dest: Path(dest).write_text(
+    monkeypatch.setattr(intake_region_rows, '_download_encode_peak_file', lambda url, dest: Path(dest).write_text(
         'chr8\t90\t170\tspanning_peak\t10\t'+('+' if strand == 1 else '-')+'\n'))
     goal = {'species': 'human', 'gene_symbol': 'NEUTRAL', 'target_region': 'utr3'}
     rows, summary = native._materialize_rbp_binding_rows({'rbp': 'FACTOR'}, goal, str(tmp_path))
@@ -51,8 +55,8 @@ def test_native_rbp_source_path_resolves_missing_default_before_utr_projection(t
 
 def test_exact_user_lock_precedes_default_and_retains_real_reference_metadata(monkeypatch):
     tx = structure('ENST00000999902.3')
-    monkeypatch.setattr(native, '_fetch_transcript_structure', lambda tid: deepcopy(tx))
-    monkeypatch.setattr(native, '_pick_canonical_transcript_id', lambda **_: pytest.fail('User lock replaced by default'))
+    monkeypatch.setattr(intake_transcript_choice, '_fetch_transcript_structure', lambda tid: deepcopy(tx))
+    monkeypatch.setattr(intake_catalog, '_pick_canonical_transcript_id', lambda **_: pytest.fail('User lock replaced by default'))
     goal = {'species': 'human', 'gene_symbol': 'NEUTRAL', 'target_region': 'utr3',
             'transcript_policy': 'user_locked', 'transcript_lock': {'value': 'ENST00000999902.3'}}
     final = {}
@@ -65,8 +69,8 @@ def test_exact_user_lock_precedes_default_and_retains_real_reference_metadata(mo
 
 @pytest.mark.parametrize('lock', ['ENST00000999902.4', 'unresolved_external_reference'])
 def test_unresolved_or_different_version_lock_never_becomes_a_default(monkeypatch, lock):
-    monkeypatch.setattr(native, '_fetch_transcript_structure', lambda tid: structure('ENST00000999902.3'))
-    monkeypatch.setattr(native, '_pick_canonical_transcript_id', lambda **_: pytest.fail('Unresolved lock became default'))
+    monkeypatch.setattr(intake_transcript_choice, '_fetch_transcript_structure', lambda tid: structure('ENST00000999902.3'))
+    monkeypatch.setattr(intake_catalog, '_pick_canonical_transcript_id', lambda **_: pytest.fail('Unresolved lock became default'))
     goal = {'species': 'human', 'gene_symbol': 'NEUTRAL', 'target_region': 'utr3',
             'transcript_policy': 'user_locked', 'transcript_lock': {'value': lock}}
     native._ensure_isoform_transcripts_for_target_region(goal)
@@ -76,7 +80,7 @@ def test_unresolved_or_different_version_lock_never_becomes_a_default(monkeypatc
 
 
 def test_absent_gene_reference_stays_unresolved_without_claiming_no_source_feature(monkeypatch):
-    monkeypatch.setattr(native, '_pick_canonical_transcript_id', lambda **_: None)
+    monkeypatch.setattr(intake_catalog, '_pick_canonical_transcript_id', lambda **_: None)
     goal = {'species': 'human', 'gene_symbol': 'NEUTRAL', 'target_region': 'utr3'}
     native._ensure_isoform_transcripts_for_target_region(goal)
     assert not goal.get('isoform_transcripts')
@@ -84,7 +88,7 @@ def test_absent_gene_reference_stays_unresolved_without_claiming_no_source_featu
 
 
 def test_no_reference_fetch_for_non_feature_request(monkeypatch):
-    monkeypatch.setattr(native, '_pick_canonical_transcript_id', lambda **_: pytest.fail('Unneeded reference selection'))
+    monkeypatch.setattr(intake_catalog, '_pick_canonical_transcript_id', lambda **_: pytest.fail('Unneeded reference selection'))
     goal = {'species': 'human', 'gene_symbol': 'NEUTRAL', 'target_region': 'splice'}
     before = deepcopy(goal)
     native._ensure_isoform_transcripts_for_target_region(goal)

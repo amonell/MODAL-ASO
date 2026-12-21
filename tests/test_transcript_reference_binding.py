@@ -8,6 +8,7 @@ from aso_agents import pipeline_tools as pipeline
 from aso_agents import transcript_reference as binding
 from aso_agents.reference_provenance import evaluation_catalog_provenance
 
+from aso_agents.intake import services as intake_services
 from aso_agents.pipeline import design_goals as pipeline_design_goals
 from aso_agents.pipeline import runtime as pipeline_runtime
 from aso_agents.pipeline import screening as pipeline_screening
@@ -21,7 +22,7 @@ def references(tmp_path, monkeypatch):
         fasta = tmp_path / (organism + '.fa')
         fasta.write_text('>chrA\n' + sequence + '\n')
         configs[organism] = SimpleNamespace(genome_fasta=fasta, ensembl_assembly=organism + '-assembly')
-    monkeypatch.setattr(runtime, 'get_species_config', configs.__getitem__)
+    monkeypatch.setattr(intake_services, 'get_species_config', configs.__getitem__)
     monkeypatch.setattr(binding, 'get_species_config', configs.__getitem__)
     monkeypatch.setattr(pipeline_runtime, 'get_species_config', configs.__getitem__)
     catalog = {label: {'transcript_id': label, 'chrom': 'chrA', 'strand': '+',

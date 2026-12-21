@@ -7,6 +7,8 @@ import pytest
 import run_goal_intake as intake
 from aso_agents.pipeline_tools import _clarification_qa_history
 
+from aso_agents.intake import resolution as intake_resolution
+
 
 def _goal(accession: str) -> dict:
     return {
@@ -87,7 +89,7 @@ def test_only_host_answer_carries_external_user_provenance() -> None:
 
 
 def test_unaccessioned_mane_policy_corrects_design_and_evaluation_references(monkeypatch) -> None:
-    monkeypatch.setattr(intake, 'local_reference_gene_transcripts', lambda *a, **kw: [
+    monkeypatch.setattr(intake_resolution, 'local_reference_gene_transcripts', lambda *a, **kw: [
         {'id': 'ENST00000000111', 'versioned_id': 'ENST00000000111.2',
          'is_mane_select': True, 'reference_annotation': 'pinned.gtf'}])
     goal = {'gene_symbol': 'GENE_A', 'gene_id': 'ENSG00000000111', 'species': 'human',
@@ -104,7 +106,7 @@ def test_unaccessioned_mane_policy_corrects_design_and_evaluation_references(mon
 
 
 def test_user_accession_is_not_overridden_by_mane_policy(monkeypatch) -> None:
-    monkeypatch.setattr(intake, 'local_reference_gene_transcripts', lambda *a, **kw: pytest.fail('lookup should not run'))
+    monkeypatch.setattr(intake_resolution, 'local_reference_gene_transcripts', lambda *a, **kw: pytest.fail('lookup should not run'))
     goal = {'gene_symbol': 'GENE_A', 'species': 'human',
             'design_programs': [{'transcript_id': 'ENST00000000999.4'}]}
     assert not intake._reconcile_inferred_mane_reference(
@@ -113,7 +115,7 @@ def test_user_accession_is_not_overridden_by_mane_policy(monkeypatch) -> None:
 
 
 def test_mane_policy_replaces_nonaccession_primary_target_placeholder(monkeypatch) -> None:
-    monkeypatch.setattr(intake, 'local_reference_gene_transcripts', lambda *a, **kw: [
+    monkeypatch.setattr(intake_resolution, 'local_reference_gene_transcripts', lambda *a, **kw: [
         {'versioned_id': 'ENST00000000111.2', 'is_mane_select': True}])
     goal = {'gene_symbol': 'GENE_A', 'species': 'human',
             'transcript_lock': {'kind': 'explicit_id', 'value': 'awaiting user retrieval'},
@@ -128,7 +130,7 @@ def test_mane_policy_replaces_nonaccession_primary_target_placeholder(monkeypatc
 
 
 def test_multiple_splice_objectives_are_not_collapsed_by_mane_policy(monkeypatch) -> None:
-    monkeypatch.setattr(intake, 'local_reference_gene_transcripts', lambda *a, **kw: [
+    monkeypatch.setattr(intake_resolution, 'local_reference_gene_transcripts', lambda *a, **kw: [
         {'id': 'ENST00000000111', 'versioned_id': 'ENST00000000111.2', 'is_mane_select': True}])
     goal = {'gene_symbol': 'GENE_A', 'species': 'human',
             'splice_isoform_objectives': [{'transcript_id': 'ENST00000000999.4'},
@@ -138,7 +140,7 @@ def test_multiple_splice_objectives_are_not_collapsed_by_mane_policy(monkeypatch
 
 
 def test_distinct_design_program_references_are_not_collapsed_by_mane_policy(monkeypatch) -> None:
-    monkeypatch.setattr(intake, 'local_reference_gene_transcripts', lambda *a, **kw: [
+    monkeypatch.setattr(intake_resolution, 'local_reference_gene_transcripts', lambda *a, **kw: [
         {'versioned_id': 'ENST00000000111.2', 'is_mane_select': True}])
     goal = {'gene_symbol': 'GENE_A', 'species': 'human', 'design_programs': [
         {'transcript_id': 'ENST00000000999.4'}, {'transcript_id': 'ENST00000000888.2'}]}

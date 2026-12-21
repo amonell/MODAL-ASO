@@ -8,6 +8,10 @@ import pytest
 import run_goal_intake as intake
 from aso_agents import report_explainer, pipeline_tools, transcript_rules
 
+from aso_agents.intake import services as intake_services
+from aso_agents.intake import splice_plan as intake_splice_plan
+from aso_agents.intake import strategy as intake_strategy
+from aso_agents.intake import transcript_choice as intake_transcript_choice
 from aso_agents.pipeline import checkpoints as pipeline_checkpoints
 from aso_agents.pipeline import runtime as pipeline_runtime
 from aso_agents.pipeline import stage as pipeline_stage
@@ -43,15 +47,15 @@ def structure(identifier, version=3):
 def sources(monkeypatch):
     data = {"transcripts": [{"id": A}, {"id": B}], "structures": {i: structure(i) for i in (A, B)}}
     monkeypatch.setattr(
-        intake, "_default_splice_context_transcript_listing", lambda *a, **kw: deepcopy(data)
+        intake_strategy, "_default_splice_context_transcript_listing", lambda *a, **kw: deepcopy(data)
     )
     monkeypatch.setattr(
-        intake,
+        intake_transcript_choice,
         "_fetch_transcript_structure",
         lambda *a, **kw: pytest.fail("Unexpected additional lookup"),
     )
-    monkeypatch.setattr(intake, "_compute_splice_site_plan", lambda *a, **kw: ([], []))
-    monkeypatch.setattr(intake, "_compute_steric_regions", lambda *a, **kw: [])
+    monkeypatch.setattr(intake_splice_plan, "_compute_splice_site_plan", lambda *a, **kw: ([], []))
+    monkeypatch.setattr(intake_strategy, "_compute_steric_regions", lambda *a, **kw: [])
     return data
 
 
@@ -159,8 +163,8 @@ def test_noninteractive_choice_saves_its_actual_basis(monkeypatch, flags, match,
 
     data = goal()
     listings = [{"id": A, "length": 10, **flags}, {"id": B, "length": 15}]
-    monkeypatch.setattr(intake, "list_transcripts", lambda **kw: {"transcripts": listings})
-    monkeypatch.setattr(intake, "auto_match_isoform_transcript",
+    monkeypatch.setattr(intake_services, "list_transcripts", lambda **kw: {"transcripts": listings})
+    monkeypatch.setattr(intake_services, "auto_match_isoform_transcript",
                         lambda *a, **kw: {"transcript_id": match, "rationale": "PRIVATE_MARKER"})
     selected, origin = intake._recommend_transcript_for_splice_eval(
         data, user_request="Use the listed product.", allow_interactive=False)
@@ -220,8 +224,8 @@ def test_unknown_reference_source_cannot_be_rendered_as_an_explanation():
 
 
 def test_missing_automatic_reference_does_not_claim_an_origin(monkeypatch):
-    monkeypatch.setattr(intake, "list_transcripts", lambda **kw: {"transcripts": []})
-    monkeypatch.setattr(intake, "auto_match_isoform_transcript", lambda *a, **kw: None)
+    monkeypatch.setattr(intake_services, "list_transcripts", lambda **kw: {"transcripts": []})
+    monkeypatch.setattr(intake_services, "auto_match_isoform_transcript", lambda *a, **kw: None)
     assert intake._recommend_transcript_for_splice_eval(
         goal(), user_request="Use the listed product.", allow_interactive=False
     ) == (None, None)
@@ -292,29 +296,30 @@ def test_local_report_keeps_transcript_reason_out_of_compact_manifest(
     assert expected and ("description" in expected[0]) == description
     data["isoform_transcripts"][A]["private"] = "PRIVATE_MARKER"
     saved = deepcopy(data["isoform_transcripts"])
-    tools = pipeline_tools
+    from aso_agents.pipeline import checkpoints, recommendations, report_payload, stage, state, tiling
+
     monkeypatch.setattr(
-        tools,
+        stage,
         "_prepare_execution_stage",
         lambda **kw: {"status": "ok", "state": {}, "run_dir": str(tmp_path)},
     )
-    monkeypatch.setattr(tools, "_run_path", lambda root, name: tmp_path / name)
+    monkeypatch.setattr(state, "_run_path", lambda root, name: tmp_path / name)
     monkeypatch.setattr(
-        tools,
+        tiling,
         "_load_goal_context_from_run_dir",
         lambda root: {"payload": {}, "structured_goal": data, "final_payload": final},
     )
-    monkeypatch.setattr(tools, "_emit_v2_generated_design_artifacts", lambda *a, **kw: {})
-    monkeypatch.setattr(tools, "_save_goal_payload", lambda *a: None)
-    monkeypatch.setattr(tools, "_promote_atomic_status", lambda **kw: kw)
+    monkeypatch.setattr(recommendations, "_emit_v2_generated_design_artifacts", lambda *a, **kw: {})
+    monkeypatch.setattr(checkpoints, "_save_goal_payload", lambda *a: None)
+    monkeypatch.setattr(stage, "_promote_atomic_status", lambda **kw: kw)
     monkeypatch.setattr(
-        tools,
+        report_payload,
         "_generate_report_explainer",
         lambda **kw: {
             "explainer": {"summary": {"headline": "Example"}, "key_decisions": [{"title": "Decision"}]}
         },
     )
-    result = tools.tool_write_markdown_report(str(tmp_path / "state.json"))
+    result = pipeline_tools.tool_write_markdown_report(str(tmp_path / "state.json"))
     assert result["status"] == "report_markdown_ready"
     manifest = final["report_payload"]
     assert bool(manifest.get("tiling")) == with_table
@@ -441,7 +446,7 @@ def test_a_locked_accession_is_never_replaced_silently(sources, issue, monkeypat
         if issue == "refseq_unavailable":
             match = {"transcript_id": A, "method": "external_accession_xref", "confidence": "high"}
             sources["structures"][A]["exons_tx"] = []
-        monkeypatch.setattr(intake, "resolve_external_transcript_accession", lambda *a, **kw: match)
+        monkeypatch.setattr(intake_services, "resolve_external_transcript_accession", lambda *a, **kw: match)
     before = deepcopy(g)
     outcome = {}
     with pytest.raises(ValueError, match="transcript") as problem:
@@ -452,7 +457,7 @@ def test_a_locked_accession_is_never_replaced_silently(sources, issue, monkeypat
 
 def test_refseq_keeps_the_requested_id_and_the_verified_annotation(sources, monkeypatch):
     monkeypatch.setattr(
-        intake,
+        intake_services,
         "resolve_external_transcript_accession",
         lambda *a, **kw: {"transcript_id": A, "method": "external_accession_xref", "confidence": "high"},
     )
@@ -470,7 +475,7 @@ def test_refseq_keeps_the_requested_id_and_the_verified_annotation(sources, monk
 
 def test_verified_cross_reference_survives_reuse(sources, monkeypatch):
     monkeypatch.setattr(
-        intake,
+        intake_services,
         "resolve_external_transcript_accession",
         lambda *a, **kw: {
             "transcript_id": A,
@@ -492,7 +497,7 @@ def test_cross_reference_attribution_is_separate_from_version_verification(sourc
     from aso_agents.transcript_choice import choice_summary, remember_automatic_reference
 
     monkeypatch.setattr(
-        intake, "resolve_external_transcript_accession",
+        intake_services, "resolve_external_transcript_accession",
         lambda *a, **kw: {"transcript_id": A, "method": "local_gencode_refseq_xref",
                           "requested_accession": X},
     )
@@ -529,7 +534,7 @@ def test_service_error_during_cross_reference_lookup_is_not_a_missing_user_choic
     def unavailable(*a, **kw):
         raise intake.EnsemblServiceError("service unavailable")
 
-    monkeypatch.setattr(intake, "resolve_external_transcript_accession", unavailable)
+    monkeypatch.setattr(intake_services, "resolve_external_transcript_accession", unavailable)
     with pytest.raises(intake.EnsemblServiceError):
         intake._ensure_default_splice_context(goal(X), {})
 
@@ -545,7 +550,7 @@ def test_service_error_during_cross_reference_lookup_is_not_a_missing_user_choic
 )
 def test_ambiguous_or_wrong_version_cannot_confirm_refseq_lock(sources, monkeypatch, result):
     monkeypatch.setattr(
-        intake, "resolve_external_transcript_accession", lambda *a, **kw: {"transcript_id": A, **result}
+        intake_services, "resolve_external_transcript_accession", lambda *a, **kw: {"transcript_id": A, **result}
     )
     with pytest.raises(ValueError, match=X):
         intake._ensure_default_splice_context(goal(X), {})
@@ -559,7 +564,7 @@ def test_reused_catalog_selects_the_requested_record_and_retains_others(sources,
     }
     observed = []
     monkeypatch.setattr(
-        intake, "_seed_default_splice_context_direction", lambda g, label: observed.append(label)
+        intake_strategy, "_seed_default_splice_context_direction", lambda g, label: observed.append(label)
     )
     result = intake._ensure_default_splice_context(g, {})
     assert observed == [B]

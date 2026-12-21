@@ -9,6 +9,8 @@ from aso_agents.preservation import routing_conflicts
 from aso_agents.splice_priority_scope import unresolved_product_pair
 from test_preservation_measurement_scope import fixture
 
+from aso_agents.intake import strategy_report as intake_strategy_report
+
 
 def same_record(strand):
     goal = fixture(strand)
@@ -39,8 +41,8 @@ def unexpected(*args, **kwargs):
 def test_identical_resolved_reference_blocks_only_the_conflicting_plan(monkeypatch, strand):
     goal = same_record(strand)
     before = deepcopy(goal)
-    monkeypatch.setattr(runtime, "resolve_mixed_junction_directions", unexpected)
-    monkeypatch.setattr(runtime, "generate_splice_strategy_report", unexpected)
+    monkeypatch.setattr(intake_strategy_report, "resolve_mixed_junction_directions", unexpected)
+    monkeypatch.setattr(intake_strategy_report, "generate_splice_strategy_report", unexpected)
     result = generate(goal)
     assert result["error"] == "indistinguishable_product_references"
     assert result["status"] == "no_eligible_sites"
@@ -94,8 +96,8 @@ def test_candidate_scope_after_mixed_review_cannot_repopulate_from_all_sites(mon
         trace.append({"source": "fixture"})
         return {c["label"]: {"direction": "skip"} for c in candidates}
 
-    monkeypatch.setattr(runtime, "resolve_mixed_junction_directions", skip)
-    monkeypatch.setattr(runtime, "generate_splice_strategy_report", unexpected)
+    monkeypatch.setattr(intake_strategy_report, "resolve_mixed_junction_directions", skip)
+    monkeypatch.setattr(intake_strategy_report, "generate_splice_strategy_report", unexpected)
     result = generate(goal)
     assert result["status"] == "no_eligible_sites"
     assert result["error"] == "no_eligible_splice_priorities"
@@ -117,7 +119,7 @@ def test_distinct_product_still_reaches_review_with_structured_prompt(monkeypatc
         assert len(context["safeguard_candidates"]) == 2
         return "Review of eligible priorities", []
 
-    monkeypatch.setattr(runtime, "generate_splice_strategy_report", review)
+    monkeypatch.setattr(intake_strategy_report, "generate_splice_strategy_report", review)
     result = generate(goal)
     assert result.get("analysis") == "Review of eligible priorities", result.get("error")
     assert len(calls) == 1
@@ -147,7 +149,7 @@ def test_preservation_only_sites_stay_in_monitoring_and_leave_primary_review(mon
         assert sorted(c["label"] for c in context["safeguard_candidates"]) == ["acceptor@201", "donor@250"]
         return "Reviewed the separate event", []
 
-    monkeypatch.setattr(runtime, "generate_splice_strategy_report", review)
+    monkeypatch.setattr(intake_strategy_report, "generate_splice_strategy_report", review)
     assert generate(goal)["analysis"] == "Reviewed the separate event"
     assert plan == before
 
