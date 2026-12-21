@@ -15,7 +15,7 @@ from .research_context import binding_context, product_context
 from .research_evidence import boundary_claim_issues, capture_predictions, lead_review, trace_intervals
 from .research_panel import PANEL_SCHEMA, check_panel, publish
 from .research_reference import installed_locus, open_reference
-from .research_tools import scoped_analysis
+from .research_tools import scoped_analysis, tool_returned
 from .review_limits import review_usage, review_window
 
 
@@ -228,8 +228,7 @@ def _investigate(request, reference, sources, tools, directory, guide, model, ca
                           "times for identical arguments. Inspect the saved calls before trying again.")
         if event["type"] == "tool_result" and event["tool"] != submit_research_panel.__name__:
             value = event.get("result")
-            returned = bool(value) and not (isinstance(value, dict) and (
-                value.get("error") or value.get("status") in ("error", "failed")))
+            returned = tool_returned(value)
             calls.append({"tool": event["tool"], "arguments_sha256": json_sha256(event["arguments"]),
                           "result_sha256": json_sha256(str(value)), "returned": returned})
             if isinstance(value, dict) and value.get("error") in (

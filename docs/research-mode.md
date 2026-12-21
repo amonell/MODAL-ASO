@@ -188,12 +188,22 @@ result = run_research_panel(
 )
 ```
 
-Omit `clarification_tool` when no user replies are available. A clarification
-alone cannot satisfy the scientific tool check. The log records tool names
-and digests of the arguments and results. The host is responsible for keeping
-the original analysis files. A tool returning text does not prove its
-calculations were correct. Both the CLI and the library use the same
-[review limits](llm-providers.md#common-settings).
+Omit `clarification_tool` when no user replies are available. A submission
+requires at least one scientific tool to return a result. A clarification,
+an empty response or a reported tool failure cannot satisfy that check.
+
+Return a dictionary or JSON object with an explicit top-level `error`,
+`ok: false`, `success: false`, failure `status`, nonzero `exit_code` or
+`returncode` when the tool fails. A numeric HTTP `status` or `status_code`
+must indicate success. A process wrapper can append a final line such as
+`[exit 1]` after its diagnostic text. Research mode reads the last such
+line only when it ends the response. Use a result like `{"count": 0}` for a
+successful search with no matches. The tool log records `returned` and
+digests of the arguments and results. Keep the original analysis files
+for inspection. The controller cannot check the correctness of arbitrary
+tool output or reliably recognize errors described only in prose.
+
+Both the CLI and the library use the same [review limits](llm-providers.md#common-settings).
 
 Research mode checks the `code` argument of registered Python tools for
 literal recursive searches from the filesystem root. A rejected search

@@ -71,7 +71,7 @@ def submit(draft, number):
 
 
 @pytest.mark.parametrize("provider", ["openrouter", "anthropic"])
-@pytest.mark.parametrize("signal", ["host", "process", "result"])
+@pytest.mark.parametrize("signal", ["host", "process", "result", "json"])
 def test_timed_out_calculation_yields_no_evidence_and_cannot_be_repeated(
         provider, signal, monkeypatch, inputs, tmp_path):
     monkeypatch.setenv("ASO_LLM_PROVIDER", provider)
@@ -87,7 +87,8 @@ def test_timed_out_calculation_yields_no_evidence_and_cannot_be_repeated(
             interrupt("analysis_timeout", "private text")
         if signal == "process":
             raise subprocess.TimeoutExpired("private text", 10, output=b"partial")
-        return {"error": "analysis_timeout", "details": "private text"}
+        failed = {"error": "analysis_timeout", "details": "private text"}
+        return json.dumps(failed) if signal == "json" else failed
 
     seen = script(monkeypatch, [call("calculate", {"code": "slow"}, 1)],
                   [call("calculate", {"code": "slow"}, 2)], submit(proposal(), 3),
@@ -462,6 +463,54 @@ def test_single_resubmission_after_parallel_call_is_delivered(inputs, monkeypatc
     result = run_research_panel(REQUEST, **inputs, output_dir=tmp_path / "report")
     assert "requires_single_call" in seen[1]["input"][-2]["output"]
     assert result["status"] == "completed" and result["submissions"] == 1
+
+
+@pytest.mark.parametrize("provider", ["openrouter", "anthropic"])
+@pytest.mark.parametrize("failure", [
+    "partial results\n[exit 1]",
+    "stopped\n[exit -9]\n",
+    '{"status": 404, "body": "missing"}',
+    '{"error": "unavailable"}',
+    {"exit_code": 2, "stdout": "partial"},
+    {"status": "Failed", "reason": "unavailable"},
+])
+def test_failed_tool_alone_does_not_count_as_an_inspection(
+        provider, failure, monkeypatch, inputs, tmp_path):
+    monkeypatch.setenv("ASO_LLM_PROVIDER", provider)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fake")
+
+    @function_tool
+    def inspect_data():
+        return failure
+
+    seen = script(monkeypatch, [call("inspect_data", {}, 1)], submit(proposal(), 2),
+                  [{"type": "message", "content": [{"type": "output_text", "text": "Missing data."}]}])
+    folder = tmp_path / "report"
+    result = run_research_panel(REQUEST, tools=[inspect_data], **inputs, output_dir=folder)
+    assert result["status"] == "unresolved"
+    assert result["tool_calls"][0]["returned"] is False
+    assert "inspect" in seen[-1]["input"][-1]["output"]
+    assert not (folder / "delivery").exists()
+
+
+@pytest.mark.parametrize("provider", ["openrouter", "anthropic"])
+def test_one_successful_result_after_failed_tool_allows_resubmission(
+        provider, monkeypatch, inputs, tmp_path):
+    monkeypatch.setenv("ASO_LLM_PROVIDER", provider)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "fake")
+    responses = iter(['{"status":503,"body":"unavailable"}', '{"status":200,"body":"data"}'])
+
+    @function_tool
+    def inspect_data():
+        return next(responses)
+
+    seen = script(monkeypatch, [call("inspect_data", {}, 1)], submit(proposal(), 2),
+                  [call("inspect_data", {}, 3)], submit(proposal(), 4))
+    result = run_research_panel(REQUEST, tools=[inspect_data], **inputs, output_dir=tmp_path / "report")
+    assert result["status"] == "completed" and result["submissions"] == 2
+    assert [c["returned"] for c in result["tool_calls"]] == [False, True]
+    assert "inspect" in seen[2]["input"][-1]["output"]
+    assert "unavailable" in seen[1]["input"][-1]["output"]
 
 
 def test_unrecognized_transcript_is_not_an_inspection(inputs, monkeypatch, tmp_path):

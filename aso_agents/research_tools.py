@@ -1,4 +1,4 @@
-"""Cheap checks for avoidable stalls in registered analysis tools.
+"""Check registered tool results and prevent avoidable stalls.
 
 The host still owns the sandbox, process deadlines and resource limits.
 """
@@ -6,13 +6,56 @@ import ast
 from functools import wraps
 from hashlib import sha256
 import inspect
+import json
 import posixpath
+import re
 import subprocess
 from threading import Lock
 from time import monotonic
 
 from .provider_recovery import ProviderInterruption, interruptible_turn, propagate_worker_interruptions
 from .review_limits import local_seconds
+
+
+def _reported_result(value):
+    """Read machine-readable signals without modifying the tool's output."""
+    if not isinstance(value, str):
+        return value
+    text = value.strip()
+    # Only the host's final line specifies the process status. Earlier markers
+    # can be part of diagnostic output from a nested operation.
+    marker = re.search(r"(?:^|\n)\[exit (-?[0-9]+)\]\Z", text)
+    if marker:
+        if marker[1] != "0":
+            return None
+        text = text[:marker.start()].strip()
+    if text.startswith("{") and text.endswith("}"):
+        try:
+            return json.loads(text)
+        except (ValueError, RecursionError):
+            return None
+    return text
+
+
+def tool_returned(value):
+    """Require a nonempty result with no explicit top-level failure."""
+    value = _reported_result(value)
+    if not isinstance(value, dict):
+        return bool(value)
+    if not value or value.get("error") or value.get("ok") is False or value.get("success") is False:
+        return False
+    if any(value[k] not in (0, "0") for k in ("exit_code", "returncode") if k in value):
+        return False
+    status = str(value.get("status", "")).strip().lower()
+    if status in {"failed", "failure", "error", "timeout", "timed_out", "interrupted", "cancelled", "canceled"}:
+        return False
+    for code in (status, str(value.get("status_code", "")).strip()):
+        if re.fullmatch(r"[1-5][0-9]{2}", code):
+            if not code.startswith("2") or code in {"204", "205"}:
+                return False
+            if "body" in value and value["body"] in (None, ""):
+                return False
+    return True
 
 
 def _literal(node):
@@ -309,7 +352,8 @@ def scoped_analysis(tool):
         except subprocess.TimeoutExpired:
             pass  # Neither partial stdout nor the command belongs in a reply.
         else:
-            if not isinstance(value, dict) or value.get("error") != "analysis_timeout":
+            reported = _reported_result(value)
+            if not isinstance(reported, dict) or reported.get("error") != "analysis_timeout":
                 local_seconds()
                 return value
         finally:

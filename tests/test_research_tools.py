@@ -2,7 +2,7 @@
 import pytest
 
 from agents import _build_function_schema, function_tool
-from aso_agents.research_tools import root_traversal, scoped_analysis
+from aso_agents.research_tools import root_traversal, scoped_analysis, tool_returned
 
 
 @pytest.mark.parametrize("code", [
@@ -151,3 +151,24 @@ def test_analysis_timeout_is_distinct_from_an_unclassified_timeout():
 
     with pytest.raises(TimeoutError, match="unknown cause"):
         scoped_analysis(analyze)("calculation")
+
+
+@pytest.mark.parametrize("value", [
+    "", "   ", "{}", "invalid\n[exit 137]", "  [exit 0]\n", '{"error":"failed"}\n[exit 0]',
+    {"ok": False}, {"success": False}, {"status": "interrupted"}, {"status": " TIMEOUT "},
+    {"status_code": "403"}, {"status": 204}, {"status": "205"},
+    {"returncode": -9}, {"status": 404}, {"status": "503"}, {"status": 200, "body": ""},
+    {"exit_code": "1"}, '{"status": "timed_out"}', '{"error":broken}',
+])
+def test_failure_or_empty_result_is_not_an_inspection(value):
+    assert tool_returned(value) is False
+
+
+@pytest.mark.parametrize("value", [
+    "No matches.\n[exit 0]", "The output mentions [exit 1].", "[exit 2]\nactual result\n[exit 0]",
+    {"exit_code": 0, "count": 0}, {"returncode": "0", "error": None}, {"status": "completed"},
+    {"data": [{"error": "one missing measurement"}]}, '{"status":200,"body":"0"}',
+    '{"count":0,"error":null}\n[exit 0]', "0", "No records found.",
+])
+def test_nonempty_results_and_measured_zero_counts_are_preserved(value):
+    assert tool_returned(value) is True
