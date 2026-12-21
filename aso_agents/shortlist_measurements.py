@@ -30,7 +30,7 @@ def writing_guide(evidence):
     An ID points to a column, never to a common value or a common site across
     candidates. Only the current packet can supply a citation after a repair.
     """
-    means, checks = [], {}
+    predictions, checks = [], {}
     for row in evidence.get("facts", ()):
         paths = row.get("paths") if isinstance(row, dict) else None
         if not isinstance(paths, dict):
@@ -39,24 +39,28 @@ def writing_guide(evidence):
             if not isinstance(token, str) or not re.fullmatch(r"f_[1-9][0-9]{0,8}", token) or not isinstance(path, str):
                 continue
             prefix, _, field = path.rpartition("/")
-            if field == "directional_mean" and prefix.endswith("/prediction"):
-                owner = prefix.removesuffix("/prediction")
+            owner = prefix.removesuffix("/prediction")
+            if field == "directional_mean" and prefix != owner:
                 if _EFFECT.fullmatch(owner):
-                    means.append("site mean " + token)
+                    predictions.append("site mean " + token)
                 if _EXON.fullmatch(owner):
-                    means.append("exon mean " + token)
+                    predictions.append("exon mean " + token)
+            elif field == "values" and prefix != owner and _EFFECT.fullmatch(owner):
+                predictions.append("site changes " + token)
+            elif field == "values" and _EXON.fullmatch(owner):
+                predictions.append("paired exon changes " + token)
             elif field in {"values", "note", "position"} and _SAFEGUARD.fullmatch(prefix):
                 checks.setdefault(prefix, {})[field] = token
     groups = [", ".join(name + " " + record[name] for name in ("values", "note", "position") if name in record)
               for record in checks.values() if "values" in record]
-    if not (means or groups):
+    if not (predictions or groups):
         return ""
-    index = ". ".join(means + groups)
+    index = ". ".join(predictions + groups)
     # Avoid privileging the first contexts or adding a large second directory.
     if len(index) > 650:
         return ""
     return (
-        "\nPrediction column index (directional means and safeguard records). " + index + ".\n"
+        "\nPrediction column index (changes, directional means and safeguard records). " + index + ".\n"
         "Check available_for and each candidate's own context and values before citing. "
         "Cite the site or exon column for the stated prediction even when two numbers match. "
         "Label predictions as estimates. For a change opposing the goal, check the matching "

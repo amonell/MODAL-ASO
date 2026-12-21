@@ -68,3 +68,23 @@ def test_no_instructions_from_evidence_and_no_partial_guide_if_too_large():
 def test_without_score_or_record_data_do_not_add_conditional_hints():
     guide = review._request_instructions('explain', {})
     assert 'expression alone' not in guide and 'site mean f_' not in guide
+
+
+def test_individual_simulations_keep_their_site_or_exon_identity():
+    data = packet()
+    data['evidence']['facts'].append({'paths': {
+        'f_31': '/contexts/1/selected_effect_evidence/0/prediction/values',
+        'f_32': '/contexts/1/exon_objective_evidence/2/measurements/0/values',
+        'f_33': '/contexts/1/exon_objective_evidence/2/measurements/0/prediction/values',
+        'f_34': '/contexts/1/selected_effect_evidence/0/other/values'}})
+    before = deepcopy(data)
+    for role in ('explain', 'repair'):
+        guide = review._request_instructions(role, data)
+        assert 'site changes f_31' in guide
+        assert 'paired exon changes f_32' in guide and 'paired exon changes f_33' in guide
+        assert 'f_34' not in guide
+    for role in ('audit', 'evidence_audit'):
+        guide = review._request_instructions(role, data)
+        assert 'including individual simulations' in guide and 'f_31' not in guide
+        assert 'selected_effect_evidence' in guide and 'exon_objective_evidence' in guide
+    assert data == before

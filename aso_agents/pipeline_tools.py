@@ -19646,9 +19646,13 @@ async def _compose_workbench_response_batch(payload: Dict[str, Any], *, archive=
         if errors and scoped:
             response = deepcopy(preceding_response)
             next_repair_findings = bounded_repair_findings
-        if not errors and payload.get('task_type') in {
+        # A short explanation of a saved field can make factual claims in both
+        # the summary and the body. Apply the existing source-bound repair loop.
+        guided_question = (payload.get('task_type') == 'answer_question'
+                           and bool(payload.get('installed_report_definitions')))
+        if not errors and (guided_question or payload.get('task_type') in {
             'evaluate_existing_aso_set', 'compare_aso_sets', 'build_composite_report',
-        }:
+        }):
             if payload.get('task_type') == 'evaluate_existing_aso_set':
                 corrected, chemical_corrections = correct_native_chemical_position_claims(
                     payload, response)

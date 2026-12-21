@@ -28,7 +28,7 @@ def test_short_question_preserves_length_request_sources_and_links_on_each_clien
         "installed_report_definitions": report_field_definitions(),
         "retrieval_context": {"used": True, "evidence": [source], "success": True},
     }
-    prompts = []
+    prompts, audits = [], []
 
     def reply(payload, config):
         sent, meta = provider.prepare_responses_payload(payload, config)
@@ -38,11 +38,20 @@ def test_short_question_preserves_length_request_sources_and_links_on_each_clien
             r["text"] for m in contents if m.get("role") == "user" for r in m["content"] if "text" in r
         ]
         guidance = json.dumps(sent)
-        prompts.append((json.loads(prompt), guidance))
+        from aso_agents.response_context import decode_response_context
+        data = json.loads(prompt)
+        if data.get('context_encoding'):
+            data = decode_response_context(data)
+        if "draft_response" in data:
+            audits.append((config.name, data))
+            answer = {"findings": []}
+        else:
+            prompts.append((data, guidance))
+            answer = original
         return {
             "status": "completed",
             "output": [
-                {"type": "message", "content": [{"type": "output_text", "text": json.dumps(original)}]}
+                {"type": "message", "content": [{"type": "output_text", "text": json.dumps(answer)}]}
             ],
         }
 
@@ -54,6 +63,10 @@ def test_short_question_preserves_length_request_sources_and_links_on_each_clien
         actual = pipeline._run_workbench_response_sync(deepcopy(task))
         assert actual["markdown"] == actual["answer_summary"] == text
         assert actual["evidence_refs"] == [url]
+    assert [name for name, _ in audits] == ["openrouter", "anthropic"]
+    for _, audit in audits:
+        assert audit["source"] == task
+        assert audit["draft_response"] == original
     assert len(prompts) == 2
     for request, instructions in prompts:
         assert request == task
@@ -62,7 +75,51 @@ def test_short_question_preserves_length_request_sources_and_links_on_each_clien
         assert "what stays the same" in instructions
         assert "population it is divided by" in instructions
         assert "no new observations qualify" in instructions
+        assert "A zero can occur in a partial search" in instructions
         definitions = request["installed_report_definitions"]
         assert "fraction of transcripts" in definitions["Exon inclusion"]
         assert "starting value as its denominator" in definitions["Exon inclusion"]
         assert "total can stay the same" in definitions["Search scope"]
+
+
+def test_short_answer_checks_the_summary_even_when_the_body_is_correct(monkeypatch):
+    from types import SimpleNamespace
+    from aso_agents.response_context import decode_response_context
+    from aso_agents.workbench_response_agent import (
+        evaluation_evidence_audit_agent, evaluation_evidence_repair_agent,
+    )
+
+    definitions = report_field_definitions()
+    task = {"task_type": "answer_question", "request_text": "How do I read an empty count?",
+            "installed_report_definitions": definitions}
+    wrong = "A zero proves the search finished."
+    right = "Zero means no hits were counted in that category within the part searched."
+    body = "A partial search can report zero. Read the search status separately."
+    draft = {"answer_summary": wrong, "markdown": body, "evidence_refs": [],
+             "limitations": [], "assumptions": [], "suggested_followups": []}
+    finding = {"response_path": "/answer_summary", "quote": wrong, "kind": "contradicted_fact",
+               "evidence_paths": ["/installed_report_definitions/Off-target counts"],
+               "reason": "The count alone leaves completion unknown."}
+    checks = []
+
+    async def run(agent, **kwargs):
+        payload = json.loads(kwargs["input"])
+        if payload.get("context_encoding"):
+            payload = decode_response_context(payload)
+        if agent.name == evaluation_evidence_audit_agent.name:
+            assert payload["source"] == task
+            checks.append(payload["draft_response"])
+            result = {"findings": [finding] if len(checks) == 1 else []}
+        elif agent.name == evaluation_evidence_repair_agent.name:
+            assert payload["allowed_narrative_repair_paths"] == ["/answer_summary"]
+            result = {"corrections": {"/answer_summary": right}}
+        else:
+            assert not checks
+            result = draft
+        return SimpleNamespace(final_output=json.dumps(result))
+
+    monkeypatch.setattr(Runner, "run", run)
+    result = pipeline._run_workbench_response_sync(task)
+    assert checks == [draft, {**draft, "answer_summary": right}]
+    assert result["answer_summary"] == right and result["markdown"] == body
+    assert result["native_consistency_review"]

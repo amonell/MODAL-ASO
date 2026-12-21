@@ -808,9 +808,19 @@ def _request_instructions(kind, payload):
     if kind == 'repair' and payload.get('repair_mode') == 'citations':
         return CITATION_INSTRUCTIONS
     score_guide = ''
+    if kind in {'explain', 'repair', 'audit', 'evidence_audit', 'audit_summary'}:
+        score_guide += """
+Check each prediction against its own source, including individual simulations.
+Name the site when citing selected_effect_evidence. A site change or its mean
+cannot supply the paired exon estimate. For a numerical inclusion estimate,
+use the matching exon_objective_evidence measurements. If both are present,
+label them separately in the sentence containing the numbers. Leave a missing
+estimate unknown. A confirmed transcript position can also have a verified
+biological name. Check the saved naming evidence before describing it as unknown.
+"""
     if kind in {'explain', 'repair', 'audit', 'evidence_audit'} and payload.get('weighted_score_context'):
         from .reporting_contracts import WEIGHTED_SCORE_RULE
-        score_guide = '\n' + WEIGHTED_SCORE_RULE + '''
+        score_guide += '\n' + WEIGHTED_SCORE_RULE + '''
 In weighted_score_context read weighted_match_score and expression_weighted_score
 for the same candidate and zero-based context. Null means no value was supplied
 for that score. Unresolved means conflicting or invalid values. Check the original

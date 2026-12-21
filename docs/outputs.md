@@ -150,13 +150,15 @@ The existing calculations stay with the run. Resuming keeps its original output 
 
 The answer agent uses these definitions when you ask about a report. For a particular run, check its saved settings and evidence.
 
+When these definitions accompany a question, the model checks its draft against the supplied sources in a separate call. The check covers both the summary and the detailed answer. A correction can take additional calls for the edit and another check. This review can still miss errors. Answers that the software constructs directly from saved results skip this model step.
+
 ### Missing and numeric values
 
 A blank or null field leaves the value unknown. A check can finish and its result can still be missing from the report. Use the status and reason for that same check to determine whether it ran, failed or was skipped. If the record gives no cause, leave the cause open. A reported zero is a numeric result for that field. It cannot fill another missing measurement.
 
 ### Off-target counts
 
-A zero in a completed search means no matching off-target hits were found in the reported category under those settings. Check off_target_search_status, off_target_count_status and off_target_mapping_capped. A partial or capped search cannot establish a complete result. Check off_target_exact_count_unit before comparing hits, loci or distinct genes. A genomic locus is a location. One location can have several gene labels or none. The same gene can appear at several locations.
+A reported zero means the search recorded no qualifying hits in that category within the portion examined. The number alone leaves search completion unknown. Check off_target_search_status, off_target_count_status and off_target_mapping_capped. A partial or capped search can also report zero. Only a completed search covers the full stated scope. Check off_target_exact_count_unit before comparing hits, loci or distinct genes. A genomic locus is a location. One location can have several gene labels or none. The same gene can appear at several locations.
 
 ### Weighted off-target scores
 

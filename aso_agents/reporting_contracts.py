@@ -40,10 +40,11 @@ def report_field_definitions() -> Dict[str, str]:
             "fill another missing measurement."
         ),
         "Off-target counts": (
-            "A zero in a completed search means no matching off-target hits were found in the "
-            "reported category under those settings. Check off_target_search_status, "
-            "off_target_count_status and off_target_mapping_capped. A partial or capped search "
-            "cannot establish a complete result. Check off_target_exact_count_unit before "
+            "A reported zero means the search recorded no qualifying hits in that category "
+            "within the portion examined. The number alone leaves search completion unknown. "
+            "Check off_target_search_status, off_target_count_status and off_target_mapping_capped. "
+            "A partial or capped search can also report zero. Only a completed search covers "
+            "the full stated scope. Check off_target_exact_count_unit before "
             f"comparing hits, loci or distinct genes. {LOCATION_COUNT_RULE}"
         ),
         "Weighted off-target scores": WEIGHTED_SCORE_RULE,
