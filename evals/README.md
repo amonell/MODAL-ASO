@@ -19,7 +19,9 @@ python -m pytest -q \
   tests/test_question_conditions.py tests/test_concise_answer_delivery.py \
   tests/test_research_tools.py tests/test_review_source_paths.py \
   tests/test_shortlist_field_tables.py tests/test_shortlist_wire_context.py \
-  tests/test_source_page_compression.py tests/test_response_context.py
+  tests/test_source_page_compression.py tests/test_response_context.py \
+  tests/test_analysis_file_manifest.py tests/test_analysis_python_syntax.py \
+  tests/test_analysis_provider_pauses.py tests/test_interrupted_evals.py
 ```
 
 Large final comparisons can abbreviate repeated source paths when the complete message shrinks by at least 10% in UTF-8. The model receives a key with at most eight prefixes and instructions to expand each source path before citing it. The saved record retains the full paths. The offline tests expand the message and check the source paths, values, missing entries, order and schema. Fewer bytes alone cannot establish lower token charges or better answers.
@@ -86,10 +88,10 @@ A push qualifies when every planned trial passes, every request is present, and 
 - The default is one trial per request. For a focused check of repeatability, add `--repeats 3` before starting and retain all three results.
 - To measure the change against the previous agent, run the same suite on the incumbent revision and pass `--baseline /path/to/incumbent-batch` to `review`. The evaluator pairs case IDs and repeat numbers with the same suite, provider and runtime settings. It records that baseline for subsequent reviews and the gate. A verifier can inspect the old output and its failure when a prior case missed its contract.
 - Set `--data-dir /path/to/prepared/runtime` to choose the data installation. DeepSeek and direct Claude have no default trial deadline. Other models default to one hour. Use `--timeout SECONDS` for an explicit trial deadline. Live runs use provider credentials and incur that provider's normal charges. Codex reviews use the configured Codex account. Listing, deterministic grading and running the gate are offline operations.
-- To stop after the active request, send the launcher a single `SIGTERM`. It saves the worker's exit record and stops before the next case. Use Ctrl+C to cancel the active request immediately.
+- To stop after the active request, send the launcher a single `SIGTERM`. It saves the worker's exit record, updates `report.json` and prints the first pending case and repeat before stopping. Untouched requests stay unassessed. The launcher exits with code 143. Use Ctrl+C to cancel the active request immediately.
 - The launcher stops the current worker and its local helpers on a trial timeout or Ctrl+C. This includes tools running in separate process groups. A timed-out attempt with a saved `result.json` requires inspection. The runner preserves that answer and blocks automatic resubmission.
 - Resume an incomplete batch with `python evals/run.py run --resume --out "$batch"`. This can incur new charges. The runner preserves previous attempts and starts a fresh, isolated attempt only for a missing or verified interrupted observation. It skips completed answers, including poor ones. Use a new batch to evaluate a code change.
-- If the launcher disappears, a worker can still be serving the request. The runner checks for a live worker before resubmitting. If an answer (`result.json`) survives without its exit record (`capture.json`), the runner stops for inspection. Keep both the output and the logs. Restore an authentic exit record if available. Never infer success from the text of the answer or resubmit it to seek a different result.
+- If the launcher disappears, a worker can still be serving the request. Before starting any retry, the runner checks all unfinished slots for a live worker or an answer without an exit record. It checks the affected slot again immediately before resubmitting. If an answer (`result.json`) survives without its exit record (`capture.json`), the runner stops for inspection. Keep both the output and the logs. Restore an authentic exit record if available. Never infer success from the text of the answer or resubmit it to seek a different result.
 - `python evals/run.py grade "$batch" --json` gives deterministic results, per-case evidence and failure reasons. `report.json` is the last deterministic report produced by a live batch. `gate --json` adds the current semantic and commit checks.
 - Batches contain machine-specific paths and generated reports. Keep them out of Git. Version the small gold records and the evidence for promoting them.
 
