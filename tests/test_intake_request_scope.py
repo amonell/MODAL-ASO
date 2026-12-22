@@ -10,6 +10,14 @@ import pytest
 from aso_agents import agentic_runner
 from aso_agents import pipeline_tools
 
+from aso_agents.intake import runtime as intake_runtime
+from aso_agents.pipeline import clarifications as pipeline_clarifications
+from aso_agents.pipeline import goal_audit as pipeline_goal_audit
+from aso_agents.pipeline import model_calls as pipeline_model_calls
+from aso_agents.pipeline import planning_agents as pipeline_planning_agents
+from aso_agents.pipeline import repair as pipeline_repair
+from aso_agents.pipeline import runtime as pipeline_runtime
+
 
 DESIGN_REQUEST = "design human MAPT gapmers that reduce 4R"
 
@@ -48,7 +56,7 @@ def test_missing_assay_file_can_be_supplied_without_replacing_task(tmp_path, mon
             "reason": "Only the file is needed.",
         }
 
-    monkeypatch.setattr(pipeline_tools, "_run_schema_validated_agent_once", review)
+    monkeypatch.setattr(pipeline_model_calls, "_run_schema_validated_agent_once", review)
     result = asyncio.run(pipeline_tools._review_request_clarifications_if_needed(request, proposal))
     assert result["status"] == "need_clarification"
     assert result["questions"] == [question]
@@ -114,12 +122,12 @@ def test_unreviewed_answer_cannot_close_intake(answer) -> None:
 def test_parse_greeting_pauses_for_restatement_instead_of_answering(
     tmp_path: Path, monkeypatch: Any
 ) -> None:
-    monkeypatch.setattr(pipeline_tools, "_reject_disallowed_tool_call", lambda **_kwargs: None)
+    monkeypatch.setattr(pipeline_clarifications, "_reject_disallowed_tool_call", lambda **_kwargs: None)
 
     def fail_workbench(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
         raise AssertionError("request workbench should not classify a greeting")
 
-    monkeypatch.setattr(pipeline_tools, "_run_request_workbench_agent_once", fail_workbench)
+    monkeypatch.setattr(pipeline_model_calls, "_run_request_workbench_agent_once", fail_workbench)
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     state = {
@@ -166,7 +174,7 @@ def test_parse_model_incomplete_is_retryable_failure_not_clarification(
     request_text: str,
 ) -> None:
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_clarifications,
         "_reject_disallowed_tool_call",
         lambda **_kwargs: None,
     )
@@ -180,7 +188,7 @@ def test_parse_model_incomplete_is_retryable_failure_not_clarification(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_model_calls,
         "_run_request_workbench_agent_once",
         incomplete_workbench,
     )
@@ -272,12 +280,11 @@ def test_audit_transport_retry_resumes_preserved_workbench_envelope(
     tmp_path: Path,
     monkeypatch: Any,
 ) -> None:
-    import run_goal_intake
 
     async def keep_reviewed(payload, user_request, qa_history):
         return payload
 
-    monkeypatch.setattr(run_goal_intake, "_audit_request_obligations", keep_reviewed)
+    monkeypatch.setattr(intake_runtime, "_audit_request_obligations", keep_reviewed)
     monkeypatch.setenv("ASO_BINDING_CONSTRAINT_REPAIR", "0")
     goal = {
         "gene_symbol": "GENE1",
@@ -338,12 +345,12 @@ def test_audit_transport_retry_resumes_preserved_workbench_envelope(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_verified_request_workbench_agent_once",
         fail_workbench,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_repair,
         "_repair_request_envelope_if_needed",
         accept_audit,
     )
@@ -393,7 +400,6 @@ def test_audit_transport_retry_resumes_preserved_workbench_envelope(
 def test_native_preseeded_design_task_reconciles_quoted_obligations(
     tmp_path: Path, monkeypatch: Any,
 ) -> None:
-    import run_goal_intake
 
     monkeypatch.setenv("ASO_BINDING_CONSTRAINT_REPAIR", "0")
     request = "Design four gapmers whose entire binding sites lie within one coding exon."
@@ -404,10 +410,10 @@ def test_native_preseeded_design_task_reconciles_quoted_obligations(
         request_text=request, request_id="preseeded-design", structured_goal=goal,
     )
     assert envelope["tasks"][0]["context"]["structured_goal"].get("target_region") is None
-    monkeypatch.setattr(pipeline_tools, "_request_parse_output_from_envelope_preseed",
+    monkeypatch.setattr(pipeline_clarifications, "_request_parse_output_from_envelope_preseed",
                         lambda *_args, **_kwargs: {"status": "ready", "questions": [],
                                                   "request_envelope": envelope})
-    monkeypatch.setattr(pipeline_tools, "_repair_request_envelope_if_needed",
+    monkeypatch.setattr(pipeline_repair, "_repair_request_envelope_if_needed",
                         lambda **kwargs: {"status": "ready", "request_envelope": kwargs["request_envelope"]})
     calls = []
 
@@ -420,7 +426,7 @@ def test_native_preseeded_design_task_reconciles_quoted_obligations(
         result["request_obligation_audit"] = {"status": "accepted"}
         return result
 
-    monkeypatch.setattr(run_goal_intake, "_audit_request_obligations", reconcile)
+    monkeypatch.setattr(intake_runtime, "_audit_request_obligations", reconcile)
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     state_path = tmp_path / "run_state.json"
@@ -442,7 +448,6 @@ def test_native_preseeded_design_task_reconciles_quoted_obligations(
 def test_preseeded_intake_does_not_execute_after_unresolved_obligation_audit(
     tmp_path: Path, monkeypatch: Any, audit_status: str,
 ) -> None:
-    import run_goal_intake
 
     request = 'Design three gapmers near the translation start.'
     goal = {'gene_symbol': 'GENE1', 'species': 'human', 'target_context': 'cells',
@@ -451,9 +456,9 @@ def test_preseeded_intake_does_not_execute_after_unresolved_obligation_audit(
                                  'intent': 'knockdown', 'objective': request}]}
     envelope = pipeline_tools._build_request_envelope(
         request_text=request, request_id='unresolved-preseed', structured_goal=goal)
-    monkeypatch.setattr(pipeline_tools, '_request_parse_output_from_envelope_preseed',
+    monkeypatch.setattr(pipeline_clarifications, '_request_parse_output_from_envelope_preseed',
         lambda *_args, **_kwargs: {'status': 'ready', 'questions': [], 'request_envelope': envelope})
-    monkeypatch.setattr(pipeline_tools, '_repair_request_envelope_if_needed',
+    monkeypatch.setattr(pipeline_repair, '_repair_request_envelope_if_needed',
         lambda **kwargs: {'status': 'ready', 'request_envelope': kwargs['request_envelope']})
     question = 'Which upstream and downstream boundaries should define the target window?'
     receipt = {'status': 'unresolved', 'quote_repair': {'status': 'unresolved', 'model_calls': 1}}
@@ -464,9 +469,9 @@ def test_preseeded_intake_does_not_execute_after_unresolved_obligation_audit(
         return {**payload, 'status': audit_status, 'questions': [question],
                 'reason': 'Requested target-window boundaries are underspecified.',
                 'request_obligation_audit': receipt}
-    monkeypatch.setattr(run_goal_intake, '_audit_request_obligations', reconcile)
+    monkeypatch.setattr(intake_runtime, '_audit_request_obligations', reconcile)
     persisted = []
-    monkeypatch.setattr(run_goal_intake, '_persist_outputs',
+    monkeypatch.setattr(intake_runtime, '_persist_outputs',
                         lambda _dir, _request, payload, _history: persisted.append(payload))
     run_dir = tmp_path / 'run'
     run_dir.mkdir()
@@ -591,9 +596,9 @@ def test_apply_clarification_closes_out_of_scope_on_non_aso_answer(
     }
     state_path = tmp_path / "run_state.json"
     state_path.write_text(json.dumps(state), encoding="utf-8")
-    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: True)
+    monkeypatch.setattr(pipeline_runtime, "provider_credentials_available", lambda: True)
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_goal_audit,
         "_run_clarification_request_scope_sync",
         lambda _payload: {
             "decision": "close_out_of_scope",
@@ -638,9 +643,9 @@ def test_apply_clarification_pivots_later_design_answer(
     }
     state_path = tmp_path / "run_state.json"
     state_path.write_text(json.dumps(state), encoding="utf-8")
-    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: True)
+    monkeypatch.setattr(pipeline_runtime, "provider_credentials_available", lambda: True)
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_goal_audit,
         "_run_clarification_request_scope_sync",
         lambda _payload: {
             "decision": "replace_current_request",
@@ -685,9 +690,9 @@ def test_target_mapping_clarification_augments_original_request(
     }
     state_path = tmp_path / "run_state.json"
     state_path.write_text(json.dumps(state), encoding="utf-8")
-    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: True)
+    monkeypatch.setattr(pipeline_runtime, "provider_credentials_available", lambda: True)
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_goal_audit,
         "_run_clarification_request_scope_sync",
         lambda _payload: {
             "decision": "augment_current_request",
@@ -730,9 +735,9 @@ def test_fact_answer_cannot_replace_full_request_when_scope_model_misclassifies(
         "pending_questions": [question], "clarification_qa_history": [],
         "force_rerun_stages": [],
     }), encoding="utf-8")
-    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: True)
+    monkeypatch.setattr(pipeline_runtime, "provider_credentials_available", lambda: True)
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_goal_audit,
         "_run_clarification_request_scope_sync",
         lambda _payload: {
             "decision": "replace_current_request",

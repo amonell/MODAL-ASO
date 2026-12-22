@@ -10,6 +10,13 @@ from aso_agents.evaluation_evidence import attach_measurement_references
 from aso_agents.evaluation_report import evaluation_markdown
 from aso_agents.evaluation_response_audit import splice_metric_index
 
+from aso_agents.pipeline import comparisons as pipeline_comparisons
+from aso_agents.pipeline import design_goals as pipeline_design_goals
+from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import scoring as pipeline_scoring
+from aso_agents.pipeline import screening as pipeline_screening
+from aso_agents.pipeline import tasks as pipeline_tasks
+
 
 def method(mask):
     return {
@@ -92,20 +99,20 @@ def test_scoring_method_reaches_both_report_and_audit_with_the_source_row(mask):
 def test_previous_candidate_match_alone_cannot_pass_a_splice_check(
     source, expected, splice, tmp_path, monkeypatch
 ):
-    monkeypatch.setattr(pipeline, "_goal_runtime_module", lambda: SimpleNamespace())
-    monkeypatch.setattr(pipeline, "_candidate_run_dirs_for_task", lambda *_: [str(tmp_path)])
-    monkeypatch.setattr(pipeline, "_reference_goal_context_for_request", lambda *_: {})
-    monkeypatch.setattr(pipeline, "_ensure_eval_transcript_catalog", lambda *_: ({}, {}, []))
-    monkeypatch.setattr(pipeline, "_choose_eval_transcript", lambda *_: ("T.2", "T", {}))
-    monkeypatch.setattr(pipeline, "_build_sequence_mapping_hits", lambda **kw: [])
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: SimpleNamespace())
+    monkeypatch.setattr(pipeline_tasks, "_candidate_run_dirs_for_task", lambda *_: [str(tmp_path)])
+    monkeypatch.setattr(pipeline_design_goals, "_reference_goal_context_for_request", lambda *_: {})
+    monkeypatch.setattr(pipeline_screening, "_ensure_eval_transcript_catalog", lambda *_: ({}, {}, []))
+    monkeypatch.setattr(pipeline_screening, "_choose_eval_transcript", lambda *_: ("T.2", "T", {}))
+    monkeypatch.setattr(pipeline_screening, "_build_sequence_mapping_hits", lambda **kw: [])
     monkeypatch.setattr(
-        pipeline, "_collect_generated_stage_sets", lambda *_: {"sources": {"scored": ["fixture"]}}
+        pipeline_comparisons, "_collect_generated_stage_sets", lambda *_: {"sources": {"scored": ["fixture"]}}
     )
     history = {"Sequence": "GGTTACGT", **method(True), **source}
-    monkeypatch.setattr(pipeline, "_collect_generated_candidate_rows", lambda *_: [deepcopy(history)])
-    monkeypatch.setattr(pipeline, "_score_provided_asos_with_existing_pipeline", lambda **kw: {})
+    monkeypatch.setattr(pipeline_comparisons, "_collect_generated_candidate_rows", lambda *_: [deepcopy(history)])
+    monkeypatch.setattr(pipeline_screening, "_score_provided_asos_with_existing_pipeline", lambda **kw: {})
     monkeypatch.setattr(
-        pipeline, "_run_splice_eval_on_tiles_json", lambda **kw: pytest.fail("Unexpected scoring")
+        pipeline_scoring, "_run_splice_eval_on_tiles_json", lambda **kw: pytest.fail("Unexpected scoring")
     )
     result = pipeline._evaluate_existing_asos_payload(
         state={"request": "Check the supplied record."},

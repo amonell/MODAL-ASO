@@ -4,6 +4,8 @@ import pytest
 
 from aso_agents import pipeline_tools
 
+from aso_agents.pipeline import planning_agents as pipeline_planning_agents
+
 
 @pytest.mark.parametrize("field,correct,incorrect", [
     ("intent", "knockdown", "splice_modulation"),
@@ -62,7 +64,7 @@ def test_existing_verification_sees_actual_repair_not_just_claim(
         return dict(status="repairable", patches=patches,
                     goal_replacements=[], field_dispositions=[], unresolved=[])
 
-    monkeypatch.setattr(pipeline_tools, "_run_goal_contract_audit_agent_once", audit)
+    monkeypatch.setattr(pipeline_planning_agents, "_run_goal_contract_audit_agent_once", audit)
     result = pipeline_tools._repair_request_envelope_if_needed(
         request_text=request, run_dir="", structured_goal={},
         request_envelope=envelope, qa_history=[], semantic_audit=True,

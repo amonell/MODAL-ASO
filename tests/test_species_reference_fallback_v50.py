@@ -1,6 +1,9 @@
 """Cross-species design can continue with independently resolved references."""
 import run_goal_intake as native
 
+from aso_agents.intake import comparative as intake_comparative
+from aso_agents.intake import services as intake_services
+
 
 def _goal():
     return {"species": "human", "gene_symbol": "GENE", "gene_id": "ENSG1",
@@ -8,11 +11,11 @@ def _goal():
 
 
 def test_homology_outage_uses_exact_independent_species_gene(monkeypatch):
-    monkeypatch.setattr(native, "lookup_gene_by_id", lambda gene_id: {
+    monkeypatch.setattr(intake_services, "lookup_gene_by_id", lambda gene_id: {
         "gene_id": gene_id, "display_name": "GENE", "species": "homo_sapiens"})
-    monkeypatch.setattr(native, "resolve_ortholog_gene", lambda *_: {
+    monkeypatch.setattr(intake_comparative, "resolve_ortholog_gene", lambda *_: {
         "status": "error", "error": "ortholog_lookup_failed:Ensembl REST unavailable (HTTP 500)"})
-    monkeypatch.setattr(native, "lookup_gene_id", lambda symbol, species: {
+    monkeypatch.setattr(intake_services, "lookup_gene_id", lambda symbol, species: {
         "gene_id": "ENSMUSG2", "display_name": "GENE", "ensembl_species": "mus_musculus",
         "assembly": "GRCm39", "resolution_source": "local_gtf_gene_symbol"})
     targets = native._resolve_cross_species_gene_targets(_goal(), ["human", "mouse"])
@@ -24,21 +27,21 @@ def test_homology_outage_uses_exact_independent_species_gene(monkeypatch):
 
 
 def test_homology_outage_rejects_ambiguous_or_wrong_species_gene(monkeypatch):
-    monkeypatch.setattr(native, "lookup_gene_by_id", lambda gene_id: {
+    monkeypatch.setattr(intake_services, "lookup_gene_by_id", lambda gene_id: {
         "gene_id": gene_id, "display_name": "GENE", "species": "homo_sapiens"})
-    monkeypatch.setattr(native, "resolve_ortholog_gene", lambda *_: {
+    monkeypatch.setattr(intake_comparative, "resolve_ortholog_gene", lambda *_: {
         "status": "error", "error": "ortholog_lookup_failed:Ensembl REST unavailable (HTTP 500)"})
-    monkeypatch.setattr(native, "lookup_gene_id", lambda symbol, species: {
+    monkeypatch.setattr(intake_services, "lookup_gene_id", lambda symbol, species: {
         "gene_id": "ENSMUSG2", "display_name": "PARALOG", "ensembl_species": "mus_musculus",
         "assembly": "GRCm39"})
     targets = native._resolve_cross_species_gene_targets(_goal(), ["human", "mouse"])
     assert targets["mouse"]["status"] == "error"
-    monkeypatch.setattr(native, "lookup_gene_id", lambda symbol, species: {
+    monkeypatch.setattr(intake_services, "lookup_gene_id", lambda symbol, species: {
         "gene_id": "ENSMUSG2", "display_name": "GENE", "ensembl_species": "homo_sapiens",
         "assembly": "GRCm39"})
     targets = native._resolve_cross_species_gene_targets(_goal(), ["human", "mouse"])
     assert targets["mouse"]["status"] == "error"
-    monkeypatch.setattr(native, "lookup_gene_id", lambda symbol, species: {
+    monkeypatch.setattr(intake_services, "lookup_gene_id", lambda symbol, species: {
         "gene_id": "ENSMUSG2", "display_name": "GENE", "ensembl_species": "mus_musculus",
         "assembly": "GRCm38"})
     targets = native._resolve_cross_species_gene_targets(_goal(), ["human", "mouse"])

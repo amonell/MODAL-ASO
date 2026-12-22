@@ -30,47 +30,9 @@ from .pipeline_tools import (
 )
 
 
+# The host can read state during planning. Only actions may be dispatched.
 _DETERMINISTIC_CONTROLLER_TOOL_NAMES = {
-    "apply_clarification_to_goal",
-    "evaluate_step_output",
-    "finalize_run_state",
-    "inspect_run_outputs",
-    "request_clarification",
-    "restart_from_stage",
-    "tool_analyze_artifact",
-    "tool_annotate_offtarget_expression",
-    "tool_answer_question",
-    "tool_apply_gapmer_constraints",
-    "tool_build_composite_report",
-    "tool_build_gapmer_regions",
-    "tool_build_report_payload",
-    "tool_build_routing_plan",
-    "tool_build_steric_regions",
-    "tool_collect_steric_results",
-    "tool_compare_aso_sets",
-    "tool_derive_exploratory_steric_regions",
-    "tool_download_reference_assets",
-    "tool_emit_tiling_config",
-    "tool_evaluate_existing_aso_set",
-    "tool_execute_design_task",
-    "tool_execute_route_goal",
-    "tool_filter_steric_tiles",
-    "tool_materialize_region_constraints",
-    "tool_parse_goal_request",
-    "tool_persist_run_outputs",
-    "tool_reference_preflight",
-    "tool_resolve_isoforms_and_sites",
-    "tool_run_gapmer_tiling",
-    "tool_run_sandbox_analysis",
-    "tool_run_splice_eval",
-    "tool_run_steric_tiling",
-    "tool_score_gapmer_uniqueness",
-    "tool_score_steric_uniqueness",
-    "tool_summarize_routes",
-    "tool_trace_filter_decisions",
-    "tool_validate_goal_schema",
-    "tool_write_aux_exports",
-    "tool_write_markdown_report",
+    tool._tool_name for tool in pipeline_controller_agent.tools if tool is not read_run_state
 }
 
 

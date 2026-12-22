@@ -8,6 +8,7 @@ from typing import Any, Callable
 import pytest
 
 from aso_agents import llm_provider, pipeline_tools
+from aso_agents.pipeline import model_calls, runtime
 
 
 transcript_chooser_agent = importlib.import_module("aso_agents.transcript_chooser_agent")
@@ -122,7 +123,8 @@ def _install_fake_facade(
         calls["response_config"].append(config)
         return copy.deepcopy(responder(payload))
 
-    monkeypatch.setattr(module, "get_provider_config", fake_get_provider_config)
+    config_owner = runtime if module is model_calls else module
+    monkeypatch.setattr(config_owner, "get_provider_config", fake_get_provider_config)
     monkeypatch.setattr(module, "build_hosted_web_search_tool", fake_build_hosted_web_search_tool)
     monkeypatch.setattr(module, "create_response", fake_create_response)
     return calls
@@ -218,7 +220,7 @@ def test_answer_workbench_search_uses_facade_tool_and_normalizes_provider_citati
     )
     calls = _install_fake_facade(
         monkeypatch,
-        pipeline_tools,
+        model_calls,
         hosted_search_case,
         lambda _payload: response,
     )
@@ -356,7 +358,7 @@ def test_answer_workbench_search_preserves_retry_and_incomplete_behavior(
     )
     calls = _install_fake_facade(
         monkeypatch,
-        pipeline_tools,
+        model_calls,
         hosted_search_case,
         lambda _payload: next(responses),
     )

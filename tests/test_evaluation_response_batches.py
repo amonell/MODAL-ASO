@@ -13,6 +13,8 @@ from aso_agents.response_context import (
     decode_response_context, evaluation_response_batches, merge_evaluation_responses,
 )
 
+from aso_agents.pipeline import workbench as pipeline_workbench
+
 
 def panel(count=3):
     rows = []
@@ -121,7 +123,7 @@ def test_report_components_keep_provider_pauses_pending(monkeypatch, reason):
         finished.add(row)
         return {"finished": row}
 
-    monkeypatch.setattr(pipeline_tools, "_run_workbench_response_batch_once", compose)
+    monkeypatch.setattr(pipeline_workbench, "_run_workbench_response_batch_once", compose)
     with pytest.raises(ProviderInterruption) as paused, interruptible_turn():
         asyncio.run(pipeline_tools._run_workbench_response_agent_once(panel()))
     assert paused.value.reason == reason
@@ -140,7 +142,7 @@ def test_parallel_report_distinguishes_cancellation_pause_and_invalid_response(m
             raise outcomes[row]
         return {}
 
-    monkeypatch.setattr(pipeline_tools, "_run_workbench_response_batch_once", compose)
+    monkeypatch.setattr(pipeline_workbench, "_run_workbench_response_batch_once", compose)
     with pytest.raises(ProviderInterruption, match="No answer"):
         asyncio.run(pipeline_tools._run_workbench_response_agent_once(panel()))
     outcomes["row_1"] = asyncio.CancelledError()

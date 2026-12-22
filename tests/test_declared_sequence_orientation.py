@@ -9,6 +9,9 @@ from aso_agents import pipeline_tools as pipeline
 from aso_agents.goal_contract import canonical_task_context_schema
 from aso_agents.sequence_orientation import interpret_orientation, preferred_binding_hits
 
+from aso_agents.intake import annotation as intake_annotation
+from aso_agents.intake import strategy as intake_strategy
+
 
 ASO = "AACCGGTA"
 TARGET = "TACCGGTT"
@@ -145,8 +148,8 @@ def test_query_role_survives_scoring_enrichment_and_export(tmp_path):
 @pytest.mark.parametrize("strand,genome_sequence", [("+", "TACCNNNNGGTT"), ("-", "AACCNNNNGGTA")])
 def test_unmapped_declared_aso_finds_actual_antisense_junction_off_target(monkeypatch, strand, genome_sequence):
     import run_goal_intake as runtime
-    monkeypatch.setattr(runtime, "_load_genome_fasta", lambda _: {"synthetic": genome_sequence})
-    monkeypatch.setattr(runtime, "_load_gtf_transcript_exons", lambda _: {"transcripts": {
+    monkeypatch.setattr(intake_strategy, "_load_genome_fasta", lambda _: {"synthetic": genome_sequence})
+    monkeypatch.setattr(intake_annotation, "_load_gtf_transcript_exons", lambda _: {"transcripts": {
         "synthetic_tx": {"gene_id": "synthetic_offtarget", "chrom": "synthetic",
                          "strand": strand, "exons": [(0, 4), (8, 12)]}}})
     rows = pipeline._normalize_provided_asos({"provided_sequence_role": "antisense_oligo_sequence",

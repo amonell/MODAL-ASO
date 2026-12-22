@@ -9,6 +9,9 @@ import run_goal_intake as runtime
 from aso_agents import pipeline_tools as pipe
 from aso_agents.delegated_site_choice import quoted_delegation, saved_delegation, verified_alternatives
 
+from aso_agents.pipeline import clarifications as pipeline_clarifications
+from aso_agents.pipeline import stage as pipeline_stage
+
 QUOTE = "Please decide which junction to investigate."
 REQUEST = f"Change the relative isoform abundance. {QUOTE} Retain the other transcript."
 
@@ -240,9 +243,9 @@ def test_real_audit_and_file_backed_derivation(tmp_path, monkeypatch, answer):
             )
         )
     )
-    monkeypatch.setattr(pipe, "_reject_disallowed_tool_call", lambda **kw: None)
-    monkeypatch.setattr(pipe, "_resolve_intent_steric", lambda *_: True)
-    monkeypatch.setattr(pipe, "_resolve_run_splice_eval", lambda *_: True)
+    monkeypatch.setattr(pipeline_clarifications, "_reject_disallowed_tool_call", lambda **kw: None)
+    monkeypatch.setattr(pipeline_stage, "_resolve_intent_steric", lambda *_: True)
+    monkeypatch.setattr(pipeline_stage, "_resolve_run_splice_eval", lambda *_: True)
     response = pipe.tool_derive_exploratory_steric_regions(str(state))
     assert response["status"] == "ok"
     updated = pipe._load_goal_context_from_run_dir(str(run))

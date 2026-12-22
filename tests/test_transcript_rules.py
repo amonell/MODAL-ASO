@@ -6,6 +6,12 @@ import pytest
 
 from aso_agents import transcript_rules as rules
 
+from aso_agents.pipeline import checkpoints as pipeline_checkpoints
+from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import stage as pipeline_stage
+from aso_agents.pipeline import state as pipeline_state
+from aso_agents.pipeline import tiling as pipeline_tiling
+
 
 RULE = "canonical protein-coding transcript"
 PLAN = {"filters": {"is_canonical": True, "biotype": "protein_coding"},
@@ -208,16 +214,16 @@ def test_public_resolution_binds_rule_before_resolving_features(monkeypatch, tmp
         return {}
     rt._resolve_gene_id = lambda *_a, **_k: "GENE1"
     rt._resolve_isoform_transcripts = resolve
-    monkeypatch.setattr(pipeline, "_prepare_execution_stage", lambda **kwargs: {
+    monkeypatch.setattr(pipeline_stage, "_prepare_execution_stage", lambda **kwargs: {
         "status": "ok", "state": state, "run_dir": str(tmp_path)})
-    monkeypatch.setattr(pipeline, "_load_goal_context_from_run_dir", lambda path: {
+    monkeypatch.setattr(pipeline_tiling, "_load_goal_context_from_run_dir", lambda path: {
         "payload": payload, "final_payload": final, "structured_goal": source})
-    monkeypatch.setattr(pipeline, "_goal_runtime_module", lambda: rt)
-    monkeypatch.setattr(pipeline, "_save_state", lambda *_a, **_k: None)
-    monkeypatch.setattr(pipeline, "_save_goal_payload", lambda *_a, **_k: None)
-    monkeypatch.setattr(pipeline, "_maybe_rename_run_dir_with_gene", lambda **kwargs: (
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: rt)
+    monkeypatch.setattr(pipeline_state, "_save_state", lambda *_a, **_k: None)
+    monkeypatch.setattr(pipeline_checkpoints, "_save_goal_payload", lambda *_a, **_k: None)
+    monkeypatch.setattr(pipeline_checkpoints, "_maybe_rename_run_dir_with_gene", lambda **kwargs: (
         str(tmp_path), payload, source, final, False, kwargs["state_path"]))
-    monkeypatch.setattr(pipeline, "_promote_atomic_status", lambda **kwargs: kwargs)
+    monkeypatch.setattr(pipeline_stage, "_promote_atomic_status", lambda **kwargs: kwargs)
     result = pipeline.tool_resolve_isoforms_and_sites(str(tmp_path / "run_state.json"))
     assert result["status"] == "resolution_ready"
     assert seen == [CANDIDATES[0]["id"]]
@@ -435,7 +441,7 @@ def test_stale_job_is_reconciled_on_a_copy(monkeypatch):
     job = {"exon_label": 1, "exon_index": 1, "desired_effect": "inclusion"}
     source["design_programs"][0]["exon_index"] = 1
     original = deepcopy(source)
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: SimpleNamespace())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: SimpleNamespace())
     scoped = pipeline_tools._goal_for_routing_job(structured_goal=source, job=job)
     assert scoped["routing_job"]["exon_index"] == 2
     assert scoped["design_programs"][0]["exon_index"] == 2

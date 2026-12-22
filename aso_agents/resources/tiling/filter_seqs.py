@@ -15,17 +15,11 @@ https://globus-sdk-python.readthedocs.io/en/stable/examples/minimal_transfer_scr
 '''
 import sys
 import os
-import glob
 import math
 import json
-import pybedtools
 import pandas as pd
-import gzip
 from collections import defaultdict
-from Bio import SeqIO, bgzf
-from Bio.SeqRecord import SeqRecord
-from Bio.Seq import Seq
-from Bio.SeqUtils import gc_fraction as GC
+from Bio import SeqIO
 from datetime import datetime
 from pytz import timezone, utc
 from argparse import ArgumentParser

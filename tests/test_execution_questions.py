@@ -8,6 +8,13 @@ import pytest
 from agents import Runner, _build_function_schema
 from aso_agents import agentic_runner, llm_provider, pipeline_tools as pipeline
 
+from aso_agents.pipeline import checkpoints as pipeline_checkpoints
+from aso_agents.pipeline import planning as pipeline_planning
+from aso_agents.pipeline import references as pipeline_references
+from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import stage as pipeline_stage
+from aso_agents.pipeline import tiling as pipeline_tiling
+
 
 RESOLVE = "tool_resolve_isoforms_and_sites"
 
@@ -21,18 +28,18 @@ def unresolved(tmp_path, monkeypatch):
         "flags": {}, "events": [], "stage_attempts": {}, "pending_questions": [],
     }
     path.write_text(json.dumps(record))
-    monkeypatch.setattr(pipeline, "_preflight_species_keys", lambda goal: [])
-    monkeypatch.setattr(pipeline, "_save_goal_payload", lambda *args: None)
-    monkeypatch.setattr(pipeline, "_prepare_execution_stage", lambda **kw: {
+    monkeypatch.setattr(pipeline_references, "_preflight_species_keys", lambda goal: [])
+    monkeypatch.setattr(pipeline_checkpoints, "_save_goal_payload", lambda *args: None)
+    monkeypatch.setattr(pipeline_stage, "_prepare_execution_stage", lambda **kw: {
         "status": "ok", "run_dir": str(tmp_path), "state": json.loads(path.read_text())})
     goal = {"species": "human", "gene_symbol": "UNRESOLVED"}
-    monkeypatch.setattr(pipeline, "_load_goal_context_from_run_dir", lambda _: {
+    monkeypatch.setattr(pipeline_tiling, "_load_goal_context_from_run_dir", lambda _: {
         "payload": {}, "final_payload": {"structured_goal": goal}, "structured_goal": goal})
     runtime = SimpleNamespace(
         _resolve_gene_id=lambda *args, **kwargs: None,
         _resolve_patient_variant_context=lambda *args: {
             "status": "unresolved", "reason": "ambiguous_input"})
-    monkeypatch.setattr(pipeline, "_goal_runtime_module", lambda: runtime)
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: runtime)
     plan = {"next_actions": [{"tool": RESOLVE}], "allowed_next_tools": [RESOLVE],
             "terminal_status": "in_progress"}
     original = pipeline._derive_next_actions
@@ -122,7 +129,7 @@ def test_model_requests_the_question_without_copying_saved_content(unresolved, m
             "clarification_request": {"questions": ["Which source?"], "reason": "Two sources.",
                                       "kind": "goal_intake", "restart_stage": "intake"}}
     previous = pipeline._derive_next_actions
-    monkeypatch.setattr(pipeline, "_derive_next_actions",
+    monkeypatch.setattr(pipeline_planning, "_derive_next_actions",
                         lambda state: previous(state) if state.get("pending_questions") else plan)
     controller = agentic_runner._RunController(str(path))
     ask = next(t for t in controller.agent.tools if t.__name__ == "request_clarification")
@@ -140,7 +147,7 @@ def test_unsupported_request_asks_user_once_in_controller_mode(unresolved, monke
     def unsupported(**kwargs):
         raise UnsupportedChemistryError("The requested combination is unavailable.")
 
-    monkeypatch.setattr(pipeline, "_prepare_execution_stage", unsupported)
+    monkeypatch.setattr(pipeline_stage, "_prepare_execution_stage", unsupported)
     final = dispatch_once(path, provider, monkeypatch, "tool_build_gapmer_regions")
     stored = json.loads(path.read_text())
     assert final["status"] == stored["status"] == "needs_user_input"
@@ -154,7 +161,7 @@ def test_other_tool_errors_do_not_become_questions(unresolved, monkeypatch):
     def unexpected(**kw):
         raise RuntimeError("Backend unavailable")
 
-    monkeypatch.setattr(pipeline, "_prepare_execution_stage", unexpected)
+    monkeypatch.setattr(pipeline_stage, "_prepare_execution_stage", unexpected)
     tools = {tool.__name__: tool for tool in agentic_runner._RunController(str(path)).agent.tools}
     with pytest.raises(RuntimeError, match="Backend unavailable"):
         tools[RESOLVE]()

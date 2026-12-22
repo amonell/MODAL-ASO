@@ -8,6 +8,10 @@ import pytest
 
 from aso_agents import pipeline_tools as pipeline
 
+from aso_agents.pipeline import model_calls as pipeline_model_calls
+from aso_agents.pipeline import request_tools as pipeline_request_tools
+from aso_agents.pipeline import tasks as pipeline_tasks
+
 
 ROUTES = {
     "answer_question": (pipeline.tool_answer_question, "answer_question"),
@@ -44,8 +48,8 @@ def test_question_uses_installed_field_meanings_without_an_external_lookup(tmp_p
         calls.append(payload["installed_report_definitions"])
         return {"answer_summary": "The unit here is loci.", "markdown": "The unit here is loci."}
 
-    monkeypatch.setattr(pipeline, "_run_workbench_response_sync", answer)
-    monkeypatch.setattr(pipeline, "_run_answer_web_retrieval", lambda **kw: pytest.fail("web search"))
+    monkeypatch.setattr(pipeline_request_tools, "_run_workbench_response_sync", answer)
+    monkeypatch.setattr(pipeline_model_calls, "_run_answer_web_retrieval", lambda **kw: pytest.fail("web search"))
     assert pipeline.tool_answer_question(str(state))["status"] == "ok"
     assert calls == [report_field_definitions()]
     calls[0].clear()
@@ -81,8 +85,8 @@ def test_required_web_evidence_still_blocks_answer_when_missing(tmp_path, monkey
     request = "Look up the current external guidance and cite the official source."
     state, _ = make_task(tmp_path, "answer_question", request, [],
                          context={"web_retrieval": {"needed": True, "required": True}})
-    monkeypatch.setattr(pipeline, "_run_workbench_response_sync", lambda *_: pytest.fail("answer"))
-    monkeypatch.setattr(pipeline, "_run_answer_web_retrieval",
+    monkeypatch.setattr(pipeline_request_tools, "_run_workbench_response_sync", lambda *_: pytest.fail("answer"))
+    monkeypatch.setattr(pipeline_model_calls, "_run_answer_web_retrieval",
                         lambda **kw: {"used": True, "required": True, "success": False})
     result = pipeline.tool_answer_question(str(state))
     assert result["needs_user_input"] is True
@@ -124,9 +128,9 @@ def test_lookup_reads_final_row_and_keeps_response_contract(tmp_path, monkeypatc
             Path("sandbox_summary.md").write_text(f"Readings: {count}. Last signal: {last}.")
         """)}
 
-    monkeypatch.setattr(pipeline, "_run_sandbox_analysis_sync", generate)
-    monkeypatch.setattr(pipeline, "_run_analysis_contract_review_sync", lambda _: {})
-    monkeypatch.setattr(pipeline, "_run_workbench_response_sync", lambda *_: pytest.fail("preview-only response"))
+    monkeypatch.setattr(pipeline_request_tools, "_run_sandbox_analysis_sync", generate)
+    monkeypatch.setattr(pipeline_request_tools, "_run_analysis_contract_review_sync", lambda _: {})
+    monkeypatch.setattr(pipeline_request_tools, "_run_workbench_response_sync", lambda *_: pytest.fail("preview-only response"))
     tool, basename = ROUTES[kind]
     result = tool(str(state))
     assert result["status"] == "ok", result
@@ -165,8 +169,8 @@ def test_required_optional_and_disappearing_files(tmp_path, kind, monkeypatch):
             missing.unlink()
         return scoped
 
-    monkeypatch.setattr(pipeline, "_task_scoped_child_preseed_envelope", remove_after_planning)
-    monkeypatch.setattr(pipeline, "_run_sandbox_analysis_sync", lambda *_: pytest.fail("Missing input"))
+    monkeypatch.setattr(pipeline_tasks, "_task_scoped_child_preseed_envelope", remove_after_planning)
+    monkeypatch.setattr(pipeline_request_tools, "_run_sandbox_analysis_sync", lambda *_: pytest.fail("Missing input"))
     result = ROUTES[kind][0](str(state))
     saved = json.loads(state.read_text())
     # Both planning and execution route to clarification when the file disappears.
@@ -199,7 +203,7 @@ def test_clarification_withholds_partial_export_and_restores_prior_delivery(tmp_
             Path("sandbox_summary.md").write_text({question!r})
         """)}
 
-    monkeypatch.setattr(pipeline, "_run_sandbox_analysis_sync", generate)
+    monkeypatch.setattr(pipeline_request_tools, "_run_sandbox_analysis_sync", generate)
     result = pipeline.tool_run_sandbox_analysis(str(state))
     saved = json.loads(state.read_text())
     assert question in saved["pending_questions"], result
@@ -219,8 +223,8 @@ def test_file_backed_answer_retains_external_evidence(tmp_path, monkeypatch):
                                                     "queries": ["official definition"]}})
     evidence = {"used": True, "required": True, "success": True,
                 "sources": [{"url": "https://example.org/definition", "title": "Recorded definition"}]}
-    monkeypatch.setattr(pipeline, "_run_answer_web_retrieval", lambda **_: evidence)
-    monkeypatch.setattr(pipeline, "_run_analysis_contract_review_sync", lambda _: {})
+    monkeypatch.setattr(pipeline_model_calls, "_run_answer_web_retrieval", lambda **_: evidence)
+    monkeypatch.setattr(pipeline_request_tools, "_run_analysis_contract_review_sync", lambda _: {})
 
     def generate(payload):
         assert payload["declared_inputs"]["retrieval_context"] == evidence
@@ -236,7 +240,7 @@ def test_file_backed_answer_retains_external_evidence(tmp_path, monkeypatch):
             Path("sandbox_summary.md").write_text(f"{count} records. [Recorded definition]({url})")
         """)}
 
-    monkeypatch.setattr(pipeline, "_run_sandbox_analysis_sync", generate)
+    monkeypatch.setattr(pipeline_request_tools, "_run_sandbox_analysis_sync", generate)
     result = pipeline.tool_answer_question(str(state))
     assert result["status"] == "ok"
     assert any(key.startswith("retrieval_") for key in result["artifacts"])

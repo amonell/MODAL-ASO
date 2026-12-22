@@ -11,6 +11,10 @@ from aso_agents import pipeline_tools
 from aso_agents.clarification_identity import declared_product_ids, declared_product_scope
 from aso_agents.run_layout import resolve_run_path
 
+from aso_agents.intake import services as intake_services
+from aso_agents.intake import strategy_report as intake_strategy_report
+from aso_agents.intake import transcript_choice as intake_transcript_choice
+
 chooser = importlib.import_module("aso_agents.transcript_chooser_agent")
 A, B, OTHER = "ENST00000123450.4", "ENST00000123451.2", "ENST00000123452.5"
 CATALOG = [{"id": t.partition(".")[0], "version": int(t.partition(".")[2]), "is_canonical": t == OTHER}
@@ -69,16 +73,17 @@ def test_delegation_needs_consistent_scope_permission_current_versions_and_membe
 def setup(monkeypatch):
     goal = {"gene_symbol": "SAMPLE", "species": "human", "intent": "splice_modulation",
             "splice_isoform_objectives": deepcopy(OBJECTIVES)}
-    for module in [intake, pipeline_tools]:
+    from aso_agents.pipeline import clarifications
+    for module in [intake_services, clarifications]:
         monkeypatch.setattr(module, "list_transcripts", lambda **kw: {"transcripts": CATALOG})
-    monkeypatch.setattr(intake, "_generate_splice_strategy_analysis", lambda *a, **kw: None)
+    monkeypatch.setattr(intake_strategy_report, "_generate_splice_strategy_analysis", lambda *a, **kw: None)
     monkeypatch.setattr("aso_agents.exon_nomenclature_context.annotate_goal_exon_nomenclature", lambda _: None)
     def reference(tid):
         assert tid in {A, B}
         record = next(c for c in CATALOG if c["id"] == tid.partition(".")[0])
         return {**record, "seq_region_name": "1", "strand": -1,
                 "exons_tx": [{"index": i, "start": 500-100*i, "end": 520-100*i} for i in [1, 2]]}
-    monkeypatch.setattr(intake, "_fetch_transcript_structure", reference)
+    monkeypatch.setattr(intake_transcript_choice, "_fetch_transcript_structure", reference)
     return goal
 
 
@@ -96,7 +101,7 @@ def test_assignment_and_delegation_survive_a_resume_without_a_third_reference(tm
         assert context["labels"] == ["long form", "short form"]
         return dict(transcript_id=B if label == "long form" else A, confidence="high",
                     requires_confirmation=False, method="llm")
-    monkeypatch.setattr(intake, "auto_match_isoform_transcript", propose)
+    monkeypatch.setattr(intake_services, "auto_match_isoform_transcript", propose)
     pending = resolve(goal)["pending_isoform_transcript_confirmations"]
     assert seen == {"long form": {A[:-2], B[:-2]}, "short form": {A[:-2]}}
     assert [row["suggested_transcript_id"] for row in pending] == [B, A]
@@ -145,10 +150,10 @@ def test_unverifiable_sets_require_clarification_before_any_routing(monkeypatch,
     def choose(gene, label, options, **kwargs):
         tid = {"duplicate": B, "outsider": OTHER, "version": A[:-1] + "7", "missing": A}[failure]
         return {"transcript_id": tid, "confidence": "high", "requires_confirmation": False}
-    monkeypatch.setattr(intake, "auto_match_isoform_transcript", choose)
+    monkeypatch.setattr(intake_services, "auto_match_isoform_transcript", choose)
     if failure == "missing":
-        monkeypatch.setattr(intake, "list_transcripts", lambda **kw: {"transcripts": CATALOG[:2]})
-    monkeypatch.setattr(intake, "_generate_splice_strategy_analysis", lambda *a, **k: pytest.fail("Routed"))
+        monkeypatch.setattr(intake_services, "list_transcripts", lambda **kw: {"transcripts": CATALOG[:2]})
+    monkeypatch.setattr(intake_strategy_report, "_generate_splice_strategy_analysis", lambda *a, **k: pytest.fail("Routed"))
     with pytest.raises(RuntimeError, match="isoform_resolution_failed"):
         resolve(goal)
 

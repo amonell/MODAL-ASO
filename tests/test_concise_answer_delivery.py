@@ -7,6 +7,11 @@ from aso_agents import llm_provider as provider, pipeline_tools as pipeline
 from aso_agents.reporting_contracts import report_field_definitions
 
 
+def unconditional(*paths):
+    return [{"response_path": path, "status": "none", "claim": "", "condition": "", "definition": ""}
+            for path in paths]
+
+
 def test_short_question_preserves_length_request_sources_and_links_on_each_client(monkeypatch):
     url = "https://example.org/guide/median"
     source = {
@@ -28,7 +33,7 @@ def test_short_question_preserves_length_request_sources_and_links_on_each_clien
         "installed_report_definitions": report_field_definitions(),
         "retrieval_context": {"used": True, "evidence": [source], "success": True},
     }
-    prompts, audits = [], []
+    prompts, audits, audit_guidance = [], [], []
 
     def reply(payload, config):
         sent, meta = provider.prepare_responses_payload(payload, config)
@@ -44,7 +49,8 @@ def test_short_question_preserves_length_request_sources_and_links_on_each_clien
             data = decode_response_context(data)
         if "draft_response" in data:
             audits.append((config.name, data))
-            answer = {"findings": []}
+            audit_guidance.append(guidance)
+            answer = {"findings": [], "conditions": unconditional("/answer_summary")}
         else:
             prompts.append((data, guidance))
             answer = original
@@ -67,7 +73,10 @@ def test_short_question_preserves_length_request_sources_and_links_on_each_clien
     for _, audit in audits:
         assert audit["source"] == task
         assert audit["draft_response"] == original
-    assert len(prompts) == 2
+    assert len(prompts) == len(audit_guidance) == 2
+    for guidance in audit_guidance:
+        assert "Flag an unconditional count comparison" in guidance
+        assert "changing eligibility alone" in guidance
     for request, instructions in prompts:
         assert request == task
         assert "one short sentence" in instructions and "estimation method" in instructions
@@ -75,6 +84,9 @@ def test_short_question_preserves_length_request_sources_and_links_on_each_clien
         assert "what stays the same" in instructions
         assert "population it is divided by" in instructions
         assert "no new observations qualify" in instructions
+        assert "both searches must be complete" in instructions
+        assert "same reference, counting unit and other settings" in instructions
+        assert "partial or capped" in instructions
         assert "A zero can occur in a partial search" in instructions
         definitions = request["installed_report_definitions"]
         assert "fraction of transcripts" in definitions["Exon inclusion"]
@@ -109,7 +121,8 @@ def test_short_answer_checks_the_summary_even_when_the_body_is_correct(monkeypat
         if agent.name == evaluation_evidence_audit_agent.name:
             assert payload["source"] == task
             checks.append(payload["draft_response"])
-            result = {"findings": [finding] if len(checks) == 1 else []}
+            result = {"findings": [finding] if len(checks) == 1 else [],
+                      "conditions": unconditional("/answer_summary", "/markdown")}
         elif agent.name == evaluation_evidence_repair_agent.name:
             assert payload["allowed_narrative_repair_paths"] == ["/answer_summary"]
             result = {"corrections": {"/answer_summary": right}}

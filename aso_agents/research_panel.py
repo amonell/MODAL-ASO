@@ -9,9 +9,10 @@ from jsonschema import Draft7Validator
 
 from .artifact_io import atomic_text, file_sha256, write_json
 from .research_context import binding_context, exon_overlap_text, intron_location, junction_report, product_report
-from .research_evidence import (boundary_note, boundary_role_check, coverage_report, lead_junction_report,
-                                prediction_report, trace_intervals)
-from .research_measurements import measurement_rows, prediction_coverage, summary as measurement_summary
+from .research_evidence import (boundary_coverage, boundary_note, boundary_role_check, coverage_report,
+                                lead_junction_report, prediction_report, trace_intervals)
+from .research_measurements import (input_warning, measurement_rows, prediction_coverage, prediction_detail,
+                                    summary as measurement_summary)
 
 
 def _object(**fields):
@@ -216,6 +217,10 @@ def publish(directory, draft, reference, proofs, *, context=None, observations=(
             warning = ("**Boundary check for the first choice.** A calculation used the opposite "
                        "splice-site label at an annotated boundary. See the calls and rows below. "
                        "Those values cannot establish preservation of that boundary.\n\n")
+        if runs and (note := boundary_coverage(coverage[0], predictions["ranked"][0])):
+            warning += note + "\n\n"
+        if check := input_warning(predictions["ranked"][0]):
+            warning += f"**Input check for the first choice.** {check}\n\n"
         handle.write(f"# {reference.gene} research shortlist\n\n"
                      f"All {len(rows)} ranked sequences match their stated binding blocks on "
                      f"{reference.assembly} ({reference.annotation}). {coverage_report(predictions)} "
@@ -224,7 +229,8 @@ def publish(directory, draft, reference, proofs, *, context=None, observations=(
                      f"## Preferred site and alternative\n\n{draft['decision']}\n\n")
         handle.write(f"## Evidence and open questions\n\n{draft['limitations']}\n\n")
         if runs:
-            handle.write("## Splice predictions for the first choice\n\n" + rows[0]["prediction_coverage"] + "\n\n")
+            detail = prediction_detail(predictions["ranked"][0], runs)
+            handle.write("## Splice predictions for the first choice\n\n" + detail + "\n\n")
             first_calls = sorted({item["call"] for item in predictions["ranked"][0]["observations"]})
             if 0 < len(first_calls) <= 4:
                 for call in first_calls:
@@ -237,12 +243,14 @@ def publish(directory, draft, reference, proofs, *, context=None, observations=(
                          "in the [measurement table](splice_measurements.csv). These predictions cannot "
                          "establish preservation of normal splicing.\n\n")
         handle.write(f"## Ranked hypotheses\n\n{draft['chemistry']}\n\n")
-        for entry, item, row in zip(draft["entries"], coverage, rows, strict=True):
+        for entry, item, row, trace in zip(draft["entries"], coverage, rows, predictions["ranked"], strict=True):
             handle.write(f"### Rank {row['rank']} · {row['transcript_id']}\n\n"
                          f"{_location(entry, item)}\n\n"
                          f"{row['site']}\n\n{row['rationale']}\n\n{row['preservation']}\n\n")
             if row["rank"] != 1 and row["boundary_check"]:
                 handle.write(f"**Boundary check.** {row['boundary_check']}\n\n")
+            if row["rank"] != 1 and (check := input_warning(trace)):
+                handle.write(f"**Input check.** {check}\n\n")
         handle.write(product_report(context))
         handle.write("## Where the submitted blocks occur\n\n"
                      "An exact match requires the same genomic blocks to form one continuous "

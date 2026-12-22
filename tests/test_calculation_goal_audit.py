@@ -4,6 +4,9 @@ import pytest
 
 from aso_agents import pipeline_tools as pipeline
 
+from aso_agents.pipeline import goal_audit as pipeline_goal_audit
+from aso_agents.pipeline import goal_validation as pipeline_goal_validation
+
 
 def calculation_graph(tmp_path, with_report):
     supplied = tmp_path / "target.fasta"
@@ -63,7 +66,7 @@ def test_compiler_checked_calculations_do_not_enter_native_aso_goal_audit(
     def wrong_audit(*args, **kwargs):
         raise AssertionError("A calculation graph has no native ASO goal to synthesize")
 
-    monkeypatch.setattr(pipeline, "_run_goal_audit_sync", wrong_audit)
+    monkeypatch.setattr(pipeline_goal_audit, "_run_goal_audit_sync", wrong_audit)
     result = pipeline._repair_request_envelope_if_needed(
         request_text=request,
         run_dir=str(tmp_path),
@@ -101,12 +104,12 @@ def test_native_molecule_tasks_still_enter_semantic_goal_audit(tmp_path, monkeyp
     def required_audit(*args, **kwargs):
         raise RuntimeError("native goal audit retained")
 
-    monkeypatch.setattr(pipeline, "_run_goal_audit_sync", required_audit)
+    monkeypatch.setattr(pipeline_goal_audit, "_run_goal_audit_sync", required_audit)
     # Isolate the existing semantic-audit boundary from native field repair;
     # native execution/schema controls have their own full regression suite.
-    monkeypatch.setattr(pipeline, "_request_envelope_validation_issues", lambda e: [])
-    monkeypatch.setattr(pipeline, "_goal_contract_issue_records", lambda *a: [])
-    monkeypatch.setattr(pipeline, "_request_validation_summary", lambda e: {"tasks": {}})
+    monkeypatch.setattr(pipeline_goal_validation, "_request_envelope_validation_issues", lambda e: [])
+    monkeypatch.setattr(pipeline_goal_audit, "_goal_contract_issue_records", lambda *a: [])
+    monkeypatch.setattr(pipeline_goal_validation, "_request_validation_summary", lambda e: {"tasks": {}})
     with pytest.raises(RuntimeError, match="native goal audit retained"):
         pipeline._repair_request_envelope_if_needed(
             request_text=request, run_dir=str(tmp_path), structured_goal={},

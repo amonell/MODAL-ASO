@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from aso_agents.reporting_contracts import generated_sequence_fields, exact_gene_count, ISOFORM_SCORE_DEFINITION
 
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 from aso_agents.run_layout import resolve_run_path
 from aso_agents.route_checks import empty_route_reason, no_panel_reason
@@ -2641,16 +2641,6 @@ def _cross_species_report_evidence(
         "nonmatching": nonmatching,
         "unknown": len(rows) - exact - nonmatching,
     }
-
-
-def _artifact_if_exists(path_value: Any, run_root: Optional[Path]) -> str:
-    path_text = _stringify(path_value)
-    if not path_text:
-        return ""
-    path = Path(path_text).expanduser()
-    if path.exists():
-        return _relative_report_path(str(path), run_root)
-    return ""
 
 
 def _sibling_artifact(path_value: Any, suffix: str, run_root: Optional[Path]) -> str:

@@ -8,6 +8,9 @@ import pytest
 from aso_agents.mismatch_screening import MismatchQueryIndex, reference_incomplete_reasons
 from aso_agents.reference_gap_recovery import recover_exons
 
+from aso_agents.intake import annotation as intake_annotation
+from aso_agents.intake import strategy as intake_strategy
+
 
 @pytest.mark.parametrize("budget", range(4))
 def test_ambiguous_reference_matches_independent_expansion_oracle(budget):
@@ -30,8 +33,8 @@ def test_recovery_requires_lengths_and_all_known_genomic_bases():
 def reference(monkeypatch, genome, exons, *, strand="+", sequence=None, failure=None):
     import run_goal_intake as native
     from aso_agents import reference_gap_recovery
-    monkeypatch.setattr(native, "_load_genome_fasta", lambda _: {"chrT": genome})
-    monkeypatch.setattr(native, "_load_gtf_transcript_exons", lambda _: {"transcripts": {
+    monkeypatch.setattr(intake_strategy, "_load_genome_fasta", lambda _: {"chrT": genome})
+    monkeypatch.setattr(intake_annotation, "_load_gtf_transcript_exons", lambda _: {"transcripts": {
         "tx": {"gene_id": "OTHER", "chrom": "chrT", "strand": strand, "exons": exons}}})
     def recover(species, entries):
         assert set(entries) == {"tx"}

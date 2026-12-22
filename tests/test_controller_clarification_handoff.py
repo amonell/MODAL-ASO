@@ -7,6 +7,8 @@ import pytest
 from agents import Runner, function_tool
 from aso_agents import agentic_runner as runtime, llm_provider, pipeline_tools
 
+from aso_agents.pipeline import runtime as pipeline_runtime
+
 
 def state(path, *, pending=True, kind="general"):
     record = {
@@ -141,7 +143,7 @@ def test_previous_answer_cannot_resolve_a_different_pending_question(tmp_path, m
         last_answers=[{"question": "Which worksheet?", "answer": "Sheet 1"}],
     )
     path.write_text(json.dumps(record))
-    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: False)
+    monkeypatch.setattr(pipeline_runtime, "provider_credentials_available", lambda: False)
     controller = runtime._RunController(str(path))
     reply = controller._bind(pipeline_tools.apply_clarification_to_goal)()
     assert reply["status"] == "needs_user_input"

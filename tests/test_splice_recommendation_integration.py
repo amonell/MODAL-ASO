@@ -14,6 +14,9 @@ import run_goal_intake as runtime
 
 from test_splice_recommendation_evidence import annotated, goal, site
 
+from aso_agents.pipeline import route_planning as pipeline_route_planning
+from aso_agents.pipeline import scoring as pipeline_scoring
+
 
 def sequence(index):
     return 'ACGTACGTACG' + ''.join('ACGT'[(index >> shift) & 3] for shift in (6, 4, 2, 0))
@@ -98,8 +101,8 @@ def test_scoring_persistence_keeps_reference_bound_raw_pairs_without_job_outcome
     raw = {'results': [{'splice_site_deltas': [pair], 'delta_inclusion_deletion': .03,
                         'delta_inclusion_replacement': .02, 'splice_eval_status': 'evaluated'}]}
     unchanged = deepcopy(raw)
-    monkeypatch.setattr(pipeline, 'evaluate_splice_shifts_on_tiles', lambda **kwargs: deepcopy(raw))
-    monkeypatch.setattr(pipeline, '_annotate_repeat_risk_json', lambda **kwargs: {})
+    monkeypatch.setattr(pipeline_scoring, 'evaluate_splice_shifts_on_tiles', lambda **kwargs: deepcopy(raw))
+    monkeypatch.setattr(pipeline_scoring, '_annotate_repeat_risk_json', lambda **kwargs: {})
     tiles = tmp_path/'input.json'
     tiles.write_text(json.dumps({'rows': [{'Sequence': sequence(1), 'Chrom': 'chr8',
         'Start': 180, 'End': 195, 'Strand': '+'}]}))
@@ -126,8 +129,8 @@ def test_atomic_plan_executor_transmits_the_resolved_job_objective(tmp_path, mon
     source = tmp_path/'scores.json'
     source.write_text(json.dumps({'rows': [{'Sequence': sequence(1), 'delta_names': 'acceptor@201',
         'delta_deletion': '.03', 'delta_replacement': '.02', 'splice_site_deltas': [site()]}]}))
-    monkeypatch.setattr(pipeline, '_routing_target_entries', lambda *args, **kwargs: [entry])
-    monkeypatch.setattr(pipeline, '_rank_routing_entries_with_llm', lambda **kwargs: {'ranked_entries': [entry]})
+    monkeypatch.setattr(pipeline_route_planning, '_routing_target_entries', lambda *args, **kwargs: [entry])
+    monkeypatch.setattr(pipeline_route_planning, '_rank_routing_entries_with_llm', lambda **kwargs: {'ranked_entries': [entry]})
     plan = pipeline._build_atomic_routing_plan(structured_goal=payload, scored_path=str(source),
         run_dir=str(tmp_path), flags={})
     assert 'error' not in plan, plan

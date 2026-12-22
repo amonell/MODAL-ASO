@@ -1089,13 +1089,6 @@ def _emit_variant_records(
     return variants
 
 
-def _fetch_base(fasta: Fasta, chrom: str, pos: int) -> Optional[str]:
-    try:
-        return fasta[chrom][pos - 1 : pos].seq.upper()
-    except Exception:
-        return None
-
-
 def _write_patient_vcf(
     variants: List[Dict[str, object]],
     reference_fasta_path: Path,

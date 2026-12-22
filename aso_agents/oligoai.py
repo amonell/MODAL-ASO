@@ -13,7 +13,6 @@ import math
 import os
 from pathlib import Path
 import subprocess
-import sys
 
 from .response_artifacts import digest, write_json
 from .oligoai_readiness import OligoAIUnavailable

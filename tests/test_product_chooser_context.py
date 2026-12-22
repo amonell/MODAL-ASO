@@ -9,6 +9,9 @@ import pytest
 import run_goal_intake as intake
 from aso_agents import preservation_context as scope
 
+from aso_agents.intake import services as intake_services
+from aso_agents.intake import transcript_choice as intake_transcript_choice
+
 chooser = import_module("aso_agents.transcript_chooser_agent")
 
 
@@ -62,8 +65,8 @@ def test_product_mapper_receives_both_roles_and_prior_proposal_without_filtering
             "confidence": "medium",
         }
 
-    monkeypatch.setattr(intake, "list_transcripts", lambda **kw: {"transcripts": deepcopy(CATALOG)})
-    monkeypatch.setattr(intake, "auto_match_isoform_transcript", map_form)
+    monkeypatch.setattr(intake_services, "list_transcripts", lambda **kw: {"transcripts": deepcopy(CATALOG)})
+    monkeypatch.setattr(intake_services, "auto_match_isoform_transcript", map_form)
     with pytest.raises(SecondChoice):
         intake._resolve_isoform_transcripts(
             goal, {}, allow_interactive=False, user_request="Compare the forms."
@@ -128,10 +131,10 @@ def test_shared_reference_asks_for_confirmation_even_when_second_mapper_is_confi
             rationale="Original rationale.",
         )
 
-    monkeypatch.setattr(intake, "list_transcripts", lambda **kw: {"transcripts": deepcopy(CATALOG)})
-    monkeypatch.setattr(intake, "auto_match_isoform_transcript", propose)
+    monkeypatch.setattr(intake_services, "list_transcripts", lambda **kw: {"transcripts": deepcopy(CATALOG)})
+    monkeypatch.setattr(intake_services, "auto_match_isoform_transcript", propose)
     monkeypatch.setattr(
-        intake, "get_transcript_structure", lambda *a, **kw: pytest.fail("Unexpected fetch")
+        intake_transcript_choice, "get_transcript_structure", lambda *a, **kw: pytest.fail("Unexpected fetch")
     )
     result = intake._resolve_isoform_transcripts(
         goal, {}, allow_interactive=False, user_request="Compare the forms."

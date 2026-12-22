@@ -4,6 +4,10 @@ import pytest
 
 from aso_agents.analysis_execution import execute_analysis_program, _inexact_decimal_boundary_lines
 
+from aso_agents.intake import strategy as intake_strategy
+from aso_agents.pipeline import provided_inputs as pipeline_provided_inputs
+from aso_agents.pipeline import request_tools as pipeline_request_tools
+
 
 def test_report_rejects_failure_reasons_for_pass_or_unknown(tmp_path):
     import pytest
@@ -659,8 +663,8 @@ def test_comparison_preserves_arbitrary_supplied_metadata(monkeypatch):
     row['input_metadata']['custom_metric'] = 'changed'
     assert supplied['input_metadata']['custom_metric'] == '0'
     captured = []
-    monkeypatch.setattr(tools, '_normalize_provided_asos', lambda _: [supplied])
-    monkeypatch.setattr(tools, '_run_workbench_response_sync', lambda payload: captured.append(payload) or {'markdown':'A comparison'})
+    monkeypatch.setattr(pipeline_provided_inputs, '_normalize_provided_asos', lambda _: [supplied])
+    monkeypatch.setattr(pipeline_request_tools, '_run_workbench_response_sync', lambda payload: captured.append(payload) or {'markdown':'A comparison'})
     tools._build_compare_aso_sets_response(state={'request':'Compare my supplied table'}, request_envelope={},
         comparison_payload={}, evaluated_payload={}, generated_rows=[])
     assert captured[0]['provided_aso_evaluation']['provided_asos'][0]['input_metadata'] == supplied['input_metadata']
@@ -668,7 +672,7 @@ def test_comparison_preserves_arbitrary_supplied_metadata(monkeypatch):
 
 def test_knockdown_by_exon_skipping_gets_context_without_affecting_plain_gapmers(monkeypatch):
     import run_goal_intake as cli
-    monkeypatch.setattr(cli, '_resolve_run_splice_eval', lambda goal: any(p.get('run_splice_eval') for p in goal.get('design_programs', [])))
+    monkeypatch.setattr(intake_strategy, '_resolve_run_splice_eval', lambda goal: any(p.get('run_splice_eval') for p in goal.get('design_programs', [])))
     goal = {'gene_symbol':'NEUTRAL', 'intent':'knockdown', 'exon_label':3, 'desired_effect':'skipping',
             'splice_isoform_objectives':[{'desired_effect':'skipping','exon_label':3,'objective_scope':'default_exon_context','role':'pathogenic'}],
             'design_programs':[{'modality':'steric','run_splice_eval':True}]}

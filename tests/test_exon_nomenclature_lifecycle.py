@@ -12,6 +12,16 @@ from aso_agents.report_exon_names import project_exon_names
 from aso_agents.shortlist_evidence import evidence_catalog, review_context
 from test_curated_exon_nomenclature import fixture, mock_sources
 
+from aso_agents.intake import services as intake_services
+from aso_agents.intake import splice_plan as intake_splice_plan
+from aso_agents.intake import strategy as intake_strategy
+from aso_agents.intake import strategy_report as intake_strategy_report
+from aso_agents.intake import transcript_choice as intake_transcript_choice
+from aso_agents.pipeline import recommendations as pipeline_recommendations
+from aso_agents.pipeline import report_payload as pipeline_report_payload
+from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import stage as pipeline_stage
+
 
 def goal_for(entry, *, label=2, modality='gapmer'):
     return {'gene_symbol': 'TEST', 'species': 'human', 'intent': 'knockdown',
@@ -276,16 +286,16 @@ def test_resumed_report_resolves_before_shortlist_and_persists_before_render(mon
     goal = goal_for(entry)
     final = {'structured_goal': goal}; payload = {'final_payload': final}
     pipeline._save_goal_payload(str(tmp_path), payload, goal, final)
-    monkeypatch.setattr(pipeline, '_prepare_execution_stage', lambda **_: {
+    monkeypatch.setattr(pipeline_stage, '_prepare_execution_stage', lambda **_: {
         'status': 'ok', 'state': {}, 'run_dir': str(tmp_path)})
-    monkeypatch.setattr(pipeline, '_promote_atomic_status', lambda **kw: kw)
+    monkeypatch.setattr(pipeline_stage, '_promote_atomic_status', lambda **kw: kw)
     observed = []
     def review(run_dir, **kwargs):
         stored = pipeline._goal_payload_context(run_dir)['structured_goal']
         observed.extend(identity.resolved_exon_requests(stored))
         return {}
-    monkeypatch.setattr(pipeline, '_emit_v2_generated_design_artifacts', review)
-    monkeypatch.setattr(pipeline, '_build_report_payload_manifest', lambda **kw: {'ready': True})
+    monkeypatch.setattr(pipeline_recommendations, '_emit_v2_generated_design_artifacts', review)
+    monkeypatch.setattr(pipeline_report_payload, '_build_report_payload_manifest', lambda **kw: {'ready': True})
     pipeline.tool_build_report_payload(str(tmp_path/'state.json'))
     assert len(calls) == 2 and observed[0]['resolved_transcript_ordinal'] == 3
     saved = pipeline._goal_payload_context(str(tmp_path))['structured_goal']
@@ -300,9 +310,9 @@ def test_reference_resolution_supplies_names_before_strategy(monkeypatch, locked
     goal['splice_isoform_objectives'] = [{'isoform_label': 'requested RNA',
         'transcript_id': 'ENST00000000001.2', 'desired_abundance': 'decrease'}]
     goal['isoform_resolution_locked'] = locked
-    monkeypatch.setattr(native, 'list_transcripts', lambda **_: {'transcripts': [
+    monkeypatch.setattr(intake_services, 'list_transcripts', lambda **_: {'transcripts': [
         {'id': 'ENST00000000001.2', 'biotype': 'protein_coding'}]})
-    monkeypatch.setattr(native, '_fetch_transcript_structure', lambda _: {
+    monkeypatch.setattr(intake_transcript_choice, '_fetch_transcript_structure', lambda _: {
         **entry['metadata'], 'id': 'ENST00000000001.2', 'seq_region_name': 'chr3', 'strand': 1,
         'exons_tx': deepcopy(entry['exons_tx'])})
     checked = []
@@ -311,10 +321,10 @@ def test_reference_resolution_supplies_names_before_strategy(monkeypatch, locked
         assert features[0]['resolved_transcript_ordinal'] == 3
         checked.append(True)
         return [], []
-    monkeypatch.setattr(native, '_compute_splice_site_plan', strategy)
-    monkeypatch.setattr(native, '_should_skip_splice_strategy', lambda _: False)
-    monkeypatch.setattr(native, '_compute_steric_regions', lambda *_: None)
-    monkeypatch.setattr(native, '_generate_splice_strategy_analysis', lambda *_, **__: None)
+    monkeypatch.setattr(intake_splice_plan, '_compute_splice_site_plan', strategy)
+    monkeypatch.setattr(intake_strategy, '_should_skip_splice_strategy', lambda _: False)
+    monkeypatch.setattr(intake_strategy, '_compute_steric_regions', lambda *_: None)
+    monkeypatch.setattr(intake_strategy_report, '_generate_splice_strategy_analysis', lambda *_, **__: None)
     result = native._resolve_isoform_transcripts(goal, {}, allow_interactive=False)
     assert checked == [True] and len(calls) == 2
     assert result['isoform_transcripts']['requested RNA']['metadata']['curated_exon_nomenclature']['status'] == 'verified'
@@ -327,11 +337,11 @@ def test_final_artifact_publication_preserves_native_nomenclature(monkeypatch, t
     pipeline._save_goal_payload(str(tmp_path), {'request': 'Design ASOs', 'final_payload': final}, goal, final)
     (tmp_path/'report.md').write_text('Report')
     (tmp_path/'report.html').write_text('<html>Report</html>')
-    monkeypatch.setattr(pipeline, '_prepare_execution_stage', lambda **_: {
+    monkeypatch.setattr(pipeline_stage, '_prepare_execution_stage', lambda **_: {
         'status': 'ok', 'state': {'request': 'Design ASOs'}, 'run_dir': str(tmp_path)})
-    monkeypatch.setattr(pipeline, '_goal_runtime_module', lambda: SimpleNamespace(_persist_outputs=native._persist_outputs))
-    monkeypatch.setattr(pipeline, '_emit_v2_generated_design_artifacts', lambda *_: {'generated_aso_set_json': str(tmp_path/'generated.json')})
-    monkeypatch.setattr(pipeline, '_promote_atomic_status', lambda **kw: kw)
+    monkeypatch.setattr(pipeline_runtime, '_goal_runtime_module', lambda: SimpleNamespace(_persist_outputs=native._persist_outputs))
+    monkeypatch.setattr(pipeline_recommendations, '_emit_v2_generated_design_artifacts', lambda *_: {'generated_aso_set_json': str(tmp_path/'generated.json')})
+    monkeypatch.setattr(pipeline_stage, '_promote_atomic_status', lambda **kw: kw)
     pipeline.tool_persist_run_outputs(str(tmp_path/'state.json'))
     saved = pipeline._goal_payload_context(str(tmp_path))['structured_goal']
     assert saved['isoform_transcripts']['requested RNA']['metadata']['curated_exon_nomenclature']['status'] == 'verified'

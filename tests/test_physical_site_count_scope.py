@@ -7,6 +7,9 @@ import pytest
 from aso_agents.candidate_minimums import belongs_to_region, region_minimum_delivery, requested_region_minimums
 from aso_chemistry import encode_idt_oligo
 
+from aso_agents.pipeline import comparisons as pipeline_comparisons
+from aso_agents.pipeline import stage as pipeline_stage
+
 
 def fixture():
     goal = {"species": "human", "genome_assembly": "fixture-assembly",
@@ -57,9 +60,9 @@ def test_length_and_chemistry_variants_share_physical_minimum_without_mutation()
 def test_native_export_respects_physical_minimum_and_global_cap(tmp_path, monkeypatch):
     from aso_agents import pipeline_tools as pipeline
     goal, rows = fixture()
-    monkeypatch.setattr(pipeline, "_collect_generated_candidate_rows", lambda *a, **k: rows)
-    monkeypatch.setattr(pipeline, "_collect_generated_stage_sets", lambda *a: {})
-    monkeypatch.setattr(pipeline, "_goal_payload_context", lambda *a: {"structured_goal": goal})
+    monkeypatch.setattr(pipeline_comparisons, "_collect_generated_candidate_rows", lambda *a, **k: rows)
+    monkeypatch.setattr(pipeline_comparisons, "_collect_generated_stage_sets", lambda *a: {})
+    monkeypatch.setattr(pipeline_stage, "_goal_payload_context", lambda *a: {"structured_goal": goal})
     artifacts = pipeline._emit_v2_generated_design_artifacts(str(tmp_path))
     panel = json.loads(Path(artifacts["generated_aso_set_json"]).read_text())
     assert len(panel["rows"]) == 6

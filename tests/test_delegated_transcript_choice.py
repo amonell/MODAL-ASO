@@ -10,6 +10,11 @@ import run_goal_intake as intake
 from aso_agents import pipeline_tools
 from aso_agents.run_layout import resolve_run_path
 
+from aso_agents.intake import services as intake_services
+from aso_agents.intake import strategy_report as intake_strategy_report
+from aso_agents.intake import transcript_choice as intake_transcript_choice
+from aso_agents.pipeline import clarifications as pipeline_clarifications
+
 chooser = importlib.import_module("aso_agents.transcript_chooser_agent")
 REFERENCE = "ENST00000123456.7"
 ALTERNATE = "ENST00000123457.8"
@@ -129,13 +134,13 @@ def setup(monkeypatch):
     source = {"gene_symbol": "EXAMPLE", "species": "human", "intent": "splice_modulation",
               "splice_isoform_objectives": [{"objective_scope": "specific_isoform", "isoform_label": "form",
                                              "desired_abundance": "increase", "role": "beneficial"}]}
-    monkeypatch.setattr(intake, "list_transcripts", lambda **_: {"transcripts": CATALOG})
-    monkeypatch.setattr(intake, "_generate_splice_strategy_analysis", lambda *_, **__: None)
+    monkeypatch.setattr(intake_services, "list_transcripts", lambda **_: {"transcripts": CATALOG})
+    monkeypatch.setattr(intake_strategy_report, "_generate_splice_strategy_analysis", lambda *_, **__: None)
     def reference(tid):
         assert tid == REFERENCE
         return {**CATALOG[0], "seq_region_name": "1", "strand": 1,
                 "exons_tx": [{"index": i, "start": 100*i, "end": 100*i+20} for i in [1, 2]]}
-    monkeypatch.setattr(intake, "_fetch_transcript_structure", reference)
+    monkeypatch.setattr(intake_transcript_choice, "_fetch_transcript_structure", reference)
     monkeypatch.setattr("aso_agents.exon_nomenclature_context.annotate_goal_exon_nomenclature", lambda _: None)
     return source, proposed
 
@@ -156,7 +161,7 @@ def test_applied_and_resumed_delegation_keeps_method_uncertainty_and_version(tmp
     state_path = tmp_path / "run_state.json"
     state_path.write_text(json.dumps(state))
     stub(monkeypatch)
-    monkeypatch.setattr(pipeline_tools, "list_transcripts", lambda **_k: {"transcripts": CATALOG})
+    monkeypatch.setattr(pipeline_clarifications, "list_transcripts", lambda **_k: {"transcripts": CATALOG})
     result = pipeline_tools.apply_clarification_to_goal(str(state_path))
     assert result["status"] == "ok" and result["applied_transcript_confirmations"] == 1
     saved = json.loads(resolve_run_path(run, "structured_goal.json").read_text())
@@ -176,13 +181,13 @@ def test_resume_revalidates_delegation_against_current_sources(monkeypatch, fail
     source, proposed = setup(monkeypatch)
     record = dict(proposed, decision="delegate", raw_answer=ANSWER, delegation_quote=QUOTE, transcript_id=REFERENCE)
     if failure == "changed":
-        monkeypatch.setattr(intake, "list_transcripts", lambda **_: {"transcripts": [CATALOG[1]]})
+        monkeypatch.setattr(intake_services, "list_transcripts", lambda **_: {"transcripts": [CATALOG[1]]})
     if failure == "explicit":
         source["splice_isoform_objectives"][0]["transcript_id"] = ALTERNATE
     if failure == "lost_quote":
         record.pop("delegation_quote")
     source["isoform_transcript_confirmations"] = [record]
-    monkeypatch.setattr(intake, "auto_match_isoform_transcript", lambda *a, **kw: pytest.fail("Unexpected remap"))
+    monkeypatch.setattr(intake_services, "auto_match_isoform_transcript", lambda *a, **kw: pytest.fail("Unexpected remap"))
     result = intake._resolve_isoform_transcripts(source, deepcopy(source), allow_interactive=False)
     assert result["pending_isoform_transcript_confirmations"][0]["error"]
     assert "form" not in result.get("isoform_transcripts", {})

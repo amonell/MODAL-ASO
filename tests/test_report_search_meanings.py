@@ -40,6 +40,8 @@ def test_guide_states_what_is_held_fixed_and_how_to_read_one_bin():
     assert "less exact matches" not in scope
     assert "maximum" in scope and "exact matches still qualify" in scope
     assert "same reference" in scope and "complete" in scope
+    assert "same counting unit" in scope and "all other settings fixed" in scope
+    assert "reporting cap may leave out qualifying hits" in scope
     assert "one mismatch" in scope and "exactly one" in scope
     assert "near matches" in scope
     assert "what stays the same" in workbench_response_agent.instructions

@@ -4,12 +4,19 @@ from types import SimpleNamespace
 import pytest
 from pyfaidx import Fasta
 
-import run_goal_intake as runtime
+from aso_agents.intake import runtime
 from aso_agents import pipeline_tools as pipeline
 from aso_agents import transcript_reference
 from aso_agents.evaluation_identity import (
     bind_primary_evaluation_identity, declared_evaluation_context, screening_catalog_labels,
 )
+
+from aso_agents.intake import services as intake_services
+from aso_agents.intake import strategy as intake_strategy
+from aso_agents.pipeline import design_goals as pipeline_design_goals
+from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import screening as pipeline_screening
+from aso_agents.pipeline import tasks as pipeline_tasks
 
 
 def entry(species, gene, transcript='TX_BETA'):
@@ -27,9 +34,9 @@ def references(tmp_path, monkeypatch):
         fasta.write_text('>chrA\nAACCGGTTAACCGGTT\n')
         configs[species] = SimpleNamespace(genome_fasta=fasta, ensembl_assembly=species + '-fixture')
     monkeypatch.setattr(transcript_reference, 'get_species_config', configs.__getitem__)
-    monkeypatch.setattr(runtime, 'get_species_config', configs.__getitem__)
-    monkeypatch.setattr(pipeline, 'get_species_config', configs.__getitem__)
-    monkeypatch.setattr(runtime, '_load_genome_fasta', lambda species: Fasta(str(configs[species].genome_fasta)))
+    monkeypatch.setattr(intake_services, 'get_species_config', configs.__getitem__)
+    monkeypatch.setattr(pipeline_runtime, 'get_species_config', configs.__getitem__)
+    monkeypatch.setattr(intake_strategy, '_load_genome_fasta', lambda species: Fasta(str(configs[species].genome_fasta)))
     return {'TX_ALPHA': entry('human', 'GENE_ALPHA', 'TX_ALPHA'),
             'TX_BETA': entry('mouse', 'GENE_BETA')}
 
@@ -149,20 +156,20 @@ def test_evaluator_uses_reference_for_screening_and_preserves_foreign_mapping(
         references, tmp_path, monkeypatch, conflict):
     catalog = deepcopy(references)
     earlier = {'species': 'human', 'gene_id': 'GENE_ALPHA', 'gene_symbol': 'EarlierGene'}
-    monkeypatch.setattr(pipeline, '_goal_runtime_module', lambda: runtime)
-    monkeypatch.setattr(pipeline, '_candidate_run_dirs_for_task', lambda *_: [])
-    monkeypatch.setattr(pipeline, '_reference_goal_context_for_request', lambda *_: {'structured_goal': earlier})
-    monkeypatch.setattr(pipeline, '_ensure_eval_transcript_catalog', lambda *_: (catalog, catalog, []))
-    monkeypatch.setattr(pipeline, '_choose_eval_transcript',
+    monkeypatch.setattr(pipeline_runtime, '_goal_runtime_module', lambda: runtime)
+    monkeypatch.setattr(pipeline_tasks, '_candidate_run_dirs_for_task', lambda *_: [])
+    monkeypatch.setattr(pipeline_design_goals, '_reference_goal_context_for_request', lambda *_: {'structured_goal': earlier})
+    monkeypatch.setattr(pipeline_screening, '_ensure_eval_transcript_catalog', lambda *_: (catalog, catalog, []))
+    monkeypatch.setattr(pipeline_screening, '_choose_eval_transcript',
                         lambda *_: ('TX_BETA', 'TX_BETA', deepcopy(catalog['TX_BETA'])))
-    monkeypatch.setattr(pipeline, '_mapping_conservation_summary', lambda **_: {})
+    monkeypatch.setattr(pipeline_screening, '_mapping_conservation_summary', lambda **_: {})
     refreshed = []
     def refresh(goal):
         refreshed.append(deepcopy(goal))
         return {'TX_SIBLING': entry('mouse', 'GENE_BETA', 'TX_SIBLING')}
     monkeypatch.setattr(runtime, '_load_all_transcripts_for_gene', refresh)
     scores = []
-    monkeypatch.setattr(pipeline, '_score_provided_asos_with_existing_pipeline',
+    monkeypatch.setattr(pipeline_screening, '_score_provided_asos_with_existing_pipeline',
                         lambda **kwargs: scores.append({key: deepcopy(kwargs[key])
                                                        for key in ('eval_goal', 'cdna_map')}) or {})
     context = {'transcript_id': 'TX_BETA.2', 'gene_symbol': 'CurrentGene'}

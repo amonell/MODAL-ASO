@@ -16,6 +16,8 @@ from aso_agents.evaluation_report import write_evaluation_evidence
 from aso_agents.tabular_reports import render_report_tables
 import run_goal_intake as runtime
 
+from aso_agents.pipeline import target_questions as pipeline_target_questions
+
 
 @pytest.mark.parametrize("w,g,v", [(2,8,5),(4,10,4),(6,8,3),(3,12,4),(5,10,5),(3,10,3)])
 def test_requested_architecture_is_preserved_across_native_boundaries(w,g,v):
@@ -81,7 +83,7 @@ def test_canonical_windows_cannot_be_augmented_by_legacy_prose_inference(monkeyp
         "constraint_id":"exact","source_type":"splice_relative_window","aso_overlap_requirement":"full_containment",
         "splice_relative_window":{"anchor_site":"donor","exon_label":4,"relative_start_nt":1,"relative_end_nt":60,"feature_name":"named feature"}}]}]}
     before=deepcopy(goal)
-    monkeypatch.setattr(pipeline,"_request_splice_relative_window_programs_from_text",lambda *a:pytest.fail("must not reinterpret an authoritative structured window"))
+    monkeypatch.setattr(pipeline_target_questions,"_request_splice_relative_window_programs_from_text",lambda *a:pytest.fail("must not reinterpret an authoritative structured window"))
     assert not pipeline._apply_request_splice_relative_window_programs({"request":"a descriptive request"},goal,{})
     assert goal==before
 

@@ -9,6 +9,9 @@ import pytest
 from aso_agents import agentic_runner
 from aso_agents import pipeline_tools
 
+from aso_agents.pipeline import controller as pipeline_controller
+from aso_agents.pipeline import runtime as pipeline_runtime
+
 
 def test_unsupported_chemistry_pauses_for_a_user_decision(tmp_path, monkeypatch):
     from aso_agents.chemistry_contracts import UnsupportedChemistryError
@@ -363,7 +366,7 @@ def test_fresh_controller_binds_all_tools_and_final_status_to_its_own_state(tmp_
     answer.parent.mkdir()
     answer.write_text('{"answer_summary": "There were six rows."}')
     original = answer.read_bytes()
-    monkeypatch.setattr(pipeline_tools, "_make_managed_run_dir", lambda _: str(run))
+    monkeypatch.setattr(pipeline_controller, "_make_managed_run_dir", lambda _: str(run))
 
     def dispatch(agent, *, input, **kwargs):
         canonical = Path(json.loads(input)["existing_state_path"])
@@ -405,7 +408,7 @@ def test_answer_artifact_cannot_be_resumed_as_a_run(tmp_path, monkeypatch):
 def test_simultaneous_new_runs_get_distinct_controller_states(tmp_path, monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
 
-    monkeypatch.setattr(pipeline_tools, "managed_runs_root", lambda: tmp_path)
+    monkeypatch.setattr(pipeline_runtime, "managed_runs_root", lambda: tmp_path)
     monkeypatch.setattr(pipeline_tools.time, "time", lambda: 111)
     requests = ["First saved table", "Second saved table"]
     with ThreadPoolExecutor(max_workers=2) as executor:

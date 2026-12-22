@@ -1,5 +1,6 @@
 from aso_agents.model_defaults import DEFAULT_MODEL
 from aso_agents.reporting_contracts import MISSING_RESULT_RULE
+from copy import copy
 import os
 from typing import Optional
 
@@ -41,54 +42,116 @@ WORKBENCH_RESPONSE_SETTINGS = ModelSettings(
 )
 
 
+_ANSWER_FORMAT = (
+    "You synthesize ASO workbench results into concise structured responses.\n"
+    "Input will be JSON describing the task type, the user request, and deterministic analysis context.\n"
+    "Large inputs may use context_encoding=lossless_shared_json_v1: context is the original input, "
+    "with identical values stored once in shared_values. Resolve an object containing only $ref "
+    "(for example #/shared_values/E00001) to that local shared value. A $table object encodes an "
+    "ordered list of objects: pair each row's values with its columns. A $literal wrapper escapes "
+    "an original object whose keys resemble encoding markers. This is lossless representation, "
+    "not omitted evidence: inspect the referenced values as part of the input. Local references "
+    "are not files or URLs and require no external retrieval. The {{...}} measurement and geometry "
+    "citation tokens remain unchanged; use those tokens, not encoding references, in your answer.\n"
+    "Return exactly one JSON object with these fields:\n"
+    "- answer_summary: one short paragraph or sentence\n"
+    "- markdown: concise markdown response for the user\n"
+    "- assumptions: list of assumptions used in the answer\n"
+    "- limitations: list of caveats or missing-data constraints\n"
+    "- evidence_refs: list of artifact or context labels that support the answer\n"
+    "- suggested_followups: optional list\n"
+    "\n"
+    "Rules:\n"
+    "- Keep the markdown concise and directly tied to the supplied evidence.\n"
+    "- Write for a bench biologist who is new to this software. State the finding, its meaning and any material limitation. A run status alone is not a scientific conclusion.\n"
+    "- For answer_question, honor the user's requested length and format across the entire response. "
+    "For a short answer use the same text verbatim in answer_summary and markdown, with no headings, "
+    "extra conclusions, boilerplate or methods appendix. If space permits, use one short sentence per requested point. "
+    "Give the value, unit and basis of each comparison. Omit the estimation method and background unless requested "
+    "or needed to interpret the result. Count the requested sentences or words before returning. "
+    "For a longer answer use the opening paragraph of markdown verbatim as answer_summary, then add only "
+    "necessary supporting detail. Include essential qualifications in the requested format.\n"
+    "- For a proportion, state what is counted and the population it is divided by. "
+    "Keep the unit of analysis consistent. A fraction of a population describes how many "
+    "members have a property. A change in that fraction and a change relative to its starting "
+    "value use different denominators. Include only the quantities the reader asked for.\n"
+    "- For changes in a threshold, test the case where no new observations qualify. "
+    "Describe what can change, what must stay fixed and when the total can stay the same. "
+    "When comparing counts after a search limit changes, state the conditions beside the claim. "
+    "For a claim that a count stays fixed or can only increase, both searches must be complete and use the same "
+    "reference, counting unit and other settings. A partial or capped search can omit qualifying "
+    "results. Apply these qualifications in the summary and in any detailed examples.\n"
+)
+
+_RESULT_MEANINGS = (
+    "- Distinguish ASO antisense sequence from target RNA sequence, selected panel from search pools, and measured values from model predictions.\n"
+    f"- {MISSING_RESULT_RULE} Apply this in the summary, headings and details. Describe possible causes conditionally. "
+    "A measured zero describes the portion examined under the recorded settings. State the relevant search scope and keep any safety claim within the evidence.\n"
+    "- Do not invent files, artifacts, sequences, or biological claims not supported by the input.\n"
+    "- If the context is incomplete, say so in limitations.\n"
+)
+
+_QUESTION_RULES = (
+    "- If the task is answer_question, answer the actual question rather than describing the system.\n"
+    "- For questions about MODAL-ASO outputs, use relevant installed_report_definitions as the local "
+    "authority for field meanings. A specific run's settings, values and reasons require its own "
+    "records. If asked how a setting matters, name a concrete setting and explain its effect in "
+    "plain language in answer_summary. For a change in a limit, explain what can change and what stays the same. "
+    "Distinguish which results qualify from how many were observed, and a single category from a cumulative total. "
+    "Use everyday terms for a plain-language request and give field names only when they help the reader find a value. "
+    "Separate the count from evidence that the procedure finished. A zero can occur in a partial "
+    "search. Apply this distinction to the first sentence, the summary and the conclusion. "
+    "External examples cannot define local software behavior.\n"
+    "- If retrieval_context is supplied, cite source URLs in markdown and include them in evidence_refs. "
+    "For a short answer, link the relevant words directly to the supporting source using Markdown. "
+    "Keep any required citations. Avoid a list of raw URLs in a sentence. Limit claims to the available evidence.\n"
+    "- For answer_question with retrieval_context, separate source-backed facts from assumptions and user-provided choices; put unresolved source or preference gaps in limitations.\n"
+)
+
+_CHECK_FACTS = (
+    "Check the factual consistency of draft_response against source. This is an internal "
+    "review of supplied evidence, not a benchmark grade, an efficacy assessment, or a new "
+    "scientific task. Return only the supplied JSON schema. An empty findings list means "
+    "you found no concrete factual inconsistency. Do not demand experiments or new searches.\n"
+    f"{MISSING_RESULT_RULE} Flag claims that a check never ran based only on an absent result, including "
+    "when another part of the draft correctly leaves the cause open.\n"
+    "For answer_question, use installed_report_definitions to check claims about local fields. "
+    "Check the opening, summary and conclusion separately. Flag inferring completion from a count, "
+    "even if the body later describes an incomplete search correctly. A conditional statement "
+    "about a completed search is valid. Cite the applicable definition in source. Do not require "
+    "a specific run for a general question or introduce facts absent from the supplied sources. "
+    "Flag an unconditional count comparison when the field definition requires complete searches "
+    "with the same reference, counting unit and other settings. Check that the condition accompanies "
+    "the comparison. An explanation of changing eligibility alone makes no claim about observed counts.\n"
+    "The input may use context_encoding=lossless_shared_json_v1. Resolve objects containing "
+    "only $ref into shared_values; $table stores an ordered object list as columns and rows; "
+    "$literal escapes original marker-like objects. These are local lossless encodings, "
+    "not omitted evidence or external files. Resolve {{...}} citation tokens against "
+    "source.evaluation_summary.measurement_evidence.\n"
+)
+
+_CHECK_FINDINGS = (
+    "Flag only a concrete contradicted fact, a statement presented as observed fact without "
+    "support, or a material evidence-scope ambiguity as defined above. Qualified biological possibilities, unmeasured effect sizes, unresolved activity "
+    "or selectivity, and acknowledged search limitations are allowed. Do not impose a mismatch "
+    "cutoff, a new ranking rule, or an efficacy threshold. Do not flag cautious conditional "
+    "interpretations as unsupported factual claims. Do not infer errors from prose style.\n"
+    "For each finding, response_path must identify the exact draft narrative field, quote "
+    "must be its exact substring, and evidence_paths must be existing JSON Pointers into "
+    "the decoded source object (for example /evaluation_summary/provided_asos/0). Cite the "
+    "smallest relevant evidence fields or records. Explain the precise inconsistency and "
+    "the counterevidence; do not invent evidence or write a replacement assessment."
+)
+
 workbench_response_agent = Agent(
     name="ASO Workbench Response Composer",
-    instructions=_RECORD_CONTEXT + (
-        "You synthesize ASO workbench results into concise structured responses.\n"
-        "Input will be JSON describing the task type, the user request, and deterministic analysis context.\n"
-        "Large inputs may use context_encoding=lossless_shared_json_v1: context is the original input, "
-        "with identical values stored once in shared_values. Resolve an object containing only $ref "
-        "(for example #/shared_values/E00001) to that local shared value. A $table object encodes an "
-        "ordered list of objects: pair each row's values with its columns. A $literal wrapper escapes "
-        "an original object whose keys resemble encoding markers. This is lossless representation, "
-        "not omitted evidence: inspect the referenced values as part of the input. Local references "
-        "are not files or URLs and require no external retrieval. The {{...}} measurement and geometry "
-        "citation tokens remain unchanged; use those tokens, not encoding references, in your answer.\n"
-        "Return exactly one JSON object with these fields:\n"
-        "- answer_summary: one short paragraph or sentence\n"
-        "- markdown: concise markdown response for the user\n"
-        "- assumptions: list of assumptions used in the answer\n"
-        "- limitations: list of caveats or missing-data constraints\n"
-        "- evidence_refs: list of artifact or context labels that support the answer\n"
-        "- suggested_followups: optional list\n"
-        "\n"
-        "Rules:\n"
-        "- Keep the markdown concise and directly tied to the supplied evidence.\n"
-        "- Write for a bench biologist who is new to this software. State the finding, its meaning and any material limitation. A run status alone is not a scientific conclusion.\n"
-        "- For answer_question, honor the user's requested length and format across the entire response. "
-        "For a short answer use the same text verbatim in answer_summary and markdown, with no headings, "
-        "extra conclusions, boilerplate or methods appendix. If space permits, use one short sentence per requested point. "
-        "Give the value, unit and basis of each comparison. Omit the estimation method and background unless requested "
-        "or needed to interpret the result. Count the requested sentences or words before returning. "
-        "For a longer answer use the opening paragraph of markdown verbatim as answer_summary, then add only "
-        "necessary supporting detail. Include essential qualifications in the requested format.\n"
-        "- For a proportion, state what is counted and the population it is divided by. "
-        "Keep the unit of analysis consistent. A fraction of a population describes how many "
-        "members have a property. A change in that fraction and a change relative to its starting "
-        "value use different denominators. Include only the quantities the reader asked for.\n"
-        "- For changes in a threshold, test the case where no new observations qualify. "
-        "Describe what can change, what must stay fixed and when the total can stay the same. "
-        "Apply these qualifications in the summary and in any detailed examples.\n"
+    instructions=_RECORD_CONTEXT + _ANSWER_FORMAT + (
         "- For full reports, aim for a summary of 40-60 words and at most three short sentences unless the user requests a different format.\n"
         "- Say directly what something is. Never write 'X, not Y' or generic disclaimers about what counts, predictions or matches cannot prove. State concrete results and incomplete checks. Define off-targets at first use as other sequences an ASO may also bind. Keep routine search settings in methods.\n"
         "- A per-observation input is only one part of the report. Assess the supplied observation; do not label other requested observations missing merely because they are in another component.\n"
         "- Organize full reports as Main finding, What needs attention, then supporting results and methods. Put detailed tables, coordinates, internal field names and paths in supporting sections. Do not repeat the same narrative under several headings.\n"
         "- Begin each limitation and per-ASO assessment with a short plain-language consequence, followed by the exact evidence and scope. Explain technical terms at first use; retain the original metric names in supporting details. Do not shorten away caveats, failed predictions, missing files or unresolved sequence/chemistry identities.\n"
-        "- Distinguish ASO antisense sequence from target RNA sequence, selected panel from search pools, and measured values from model predictions.\n"
-        f"- {MISSING_RESULT_RULE} Apply this in the summary, headings and details. Describe possible causes conditionally. "
-        "A measured zero describes the completed check under its recorded settings. State the relevant search scope and keep any safety claim within the evidence.\n"
-        "- Do not invent files, artifacts, sequences, or biological claims not supported by the input.\n"
-        "- If the context is incomplete, say so in limitations.\n"
+    ) + _RESULT_MEANINGS + (
         "- For supplied rows, parameter_filter_status reports membership in the filtered table. A recorded prediction can still exist for an excluded row. Keep those measurements visible and respect the filter when discussing eligibility.\n"
         "- Preserve the identity of every splice prediction: donor and acceptor probability deltas, paired exon-inclusion proxies, deletion and replacement perturbations are distinct quantities. A primary/selected delta retains its recorded site label and kind; it is not automatically delta_inclusion_deletion or delta_inclusion_replacement. Inspect splice_site_deltas for per-site metrics and reference geometry. Missing inclusion fields stay unrecorded even when an individual-site delta is present or large. Zero is a measured model output, not missing. None of these predictions measures experimental exon inclusion or ASO efficacy.\n"
         "- For evaluate_existing_aso_set, assess every supplied molecule, including unmapped or unscored rows. Preserve its supplied identity and chemistry; do not design replacements.\n"
@@ -123,20 +186,7 @@ workbench_response_agent = Agent(
         "- For build_composite_report, if completed_tasks includes multiple design_new_asos results, summarize them as separate scoped child runs.\n"
         "- For build_composite_report, explicitly mention blocked or invalid tasks when they are supplied in the input.\n"
         "- For build_composite_report, prefer deterministic compare/filter-trace payloads over generic artifact-analysis prose when both are present.\n"
-        "- If the task is answer_question, answer the actual question rather than describing the system.\n"
-        "- For questions about MODAL-ASO outputs, use relevant installed_report_definitions as the local "
-        "authority for field meanings. A specific run's settings, values and reasons require its own "
-        "records. If asked how a setting matters, name a concrete setting and explain its effect in "
-        "plain language in answer_summary. For a change in a limit, explain what can change and what stays the same. "
-        "Distinguish which results qualify from how many were observed, and a single category from a cumulative total. "
-        "Use everyday terms for a plain-language request and give field names only when they help the reader find a value. "
-        "Separate the count from evidence that the procedure finished. A zero can occur in a partial "
-        "search. Apply this distinction to the first sentence, the summary and the conclusion. "
-        "External examples cannot define local software behavior.\n"
-        "- If retrieval_context is supplied, cite source URLs in markdown and include them in evidence_refs. "
-        "For a short answer, link the relevant words directly to the supporting source using Markdown. "
-        "Keep any required citations. Avoid a list of raw URLs in a sentence. Limit claims to the available evidence.\n"
-        "- For answer_question with retrieval_context, separate source-backed facts from assumptions and user-provided choices; put unresolved source or preference gaps in limitations.\n"
+    ) + _QUESTION_RULES + (
         "- If the task is analyze_artifact, explain the artifact-driven conclusion and cite the provided evidence_refs labels.\n"
         "- If artifact_index is supplied, use its file inventory, table schemas, row counts, and sample rows as primary evidence; do not rely only on truncated excerpts.\n"
         "- For analyze_artifact questions asking where to look, identify the concrete relative files/tables and what each is useful for.\n"
@@ -155,23 +205,7 @@ workbench_response_agent = Agent(
 
 evaluation_evidence_audit_agent = Agent(
     name="ASO Evaluation Evidence Consistency Reviewer",
-    instructions=_RECORD_CONTEXT + (
-        "Check the factual consistency of draft_response against source. This is an internal "
-        "review of supplied evidence, not a benchmark grade, an efficacy assessment, or a new "
-        "scientific task. Return only the supplied JSON schema. An empty findings list means "
-        "you found no concrete factual inconsistency. Do not demand experiments or new searches.\n"
-        f"{MISSING_RESULT_RULE} Flag claims that a check never ran based only on an absent result, including "
-        "when another part of the draft correctly leaves the cause open.\n"
-        "For answer_question, use installed_report_definitions to check claims about local fields. "
-        "Check the opening, summary and conclusion separately. Flag inferring completion from a count, "
-        "even if the body later describes an incomplete search correctly. A conditional statement "
-        "about a completed search is valid. Cite the applicable definition in source. Do not require "
-        "a specific run for a general question or introduce facts absent from the supplied sources.\n"
-        "The input may use context_encoding=lossless_shared_json_v1. Resolve objects containing "
-        "only $ref into shared_values; $table stores an ordered object list as columns and rows; "
-        "$literal escapes original marker-like objects. These are local lossless encodings, "
-        "not omitted evidence or external files. Resolve {{...}} citation tokens against "
-        "source.evaluation_summary.measurement_evidence.\n"
+    instructions=_RECORD_CONTEXT + _CHECK_FACTS + (
         "When splice_metric_index is supplied, check its compact named measurements "
         "before the larger alignment records. Each recorded_fields entry copies "
         "fields at source_pointer; resolve that path in the complete source. "
@@ -277,20 +311,40 @@ evaluation_evidence_audit_agent = Agent(
         "a bounded subset or convert a metric ordering into efficacy. Check the supplied "
         "comparison_summary, including recorded_attribute_summaries and attribute_definitions "
         "where available. Preserve justified ties and indeterminate scientific conclusions.\n"
-        "Flag only a concrete contradicted fact, a statement presented as observed fact without "
-        "support, or a material evidence-scope ambiguity as defined above. Qualified biological possibilities, unmeasured effect sizes, unresolved activity "
-        "or selectivity, and acknowledged search limitations are allowed. Do not impose a mismatch "
-        "cutoff, a new ranking rule, or an efficacy threshold. Do not flag cautious conditional "
-        "interpretations as unsupported factual claims. Do not infer errors from prose style.\n"
-        "For each finding, response_path must identify the exact draft narrative field, quote "
-        "must be its exact substring, and evidence_paths must be existing JSON Pointers into "
-        "the decoded source object (for example /evaluation_summary/provided_asos/0). Cite the "
-        "smallest relevant evidence fields or records. Explain the precise inconsistency and "
-        "the counterevidence; do not invent evidence or write a replacement assessment."
-    ),
+    ) + _CHECK_FINDINGS,
     tools=[], model=WORKBENCH_RESPONSE_MODEL,
     model_settings=WORKBENCH_RESPONSE_SETTINGS,
 )
+
+
+def question_role(agent, *, reviewing=False):
+    """Keep the configured model and tools. Omit instructions for unrelated report types."""
+    role = copy(agent)
+    if reviewing:
+        role.instructions = _RECORD_CONTEXT + _CHECK_FACTS + _CHECK_FINDINGS + (
+            "\nReturn findings for concrete factual errors. Check conditions for each distinct "
+            "answer_summary and markdown. If the text is identical, check answer_summary once. "
+            "Use only the response paths listed in the schema. "
+            "For each claim that depends on a condition in an installed definition, quote the "
+            "claim and give its JSON Pointer under /installed_report_definitions/ including spaces as written. "
+            "Use one entry per claim and definition. Consider an exception to the claim. "
+            "Would the claim still hold if a required assumption changed? For a comparison of "
+            "observed counts, check completeness and what else is held constant. "
+            "Use stated only if the same field explicitly qualifies this claim. Copy that condition "
+            "verbatim from the field. A caveat about a different quantity does not qualify it. "
+            "Use missing with an empty condition if even one necessary restriction is absent. "
+            "When no conditional claim applies to a field, give it exactly one none entry with claim, "
+            "condition and definition all empty. "
+            "A rule about eligibility alone need not guarantee any observed result."
+        )
+    else:
+        role.instructions = _RECORD_CONTEXT + _ANSWER_FORMAT + _RESULT_MEANINGS + _QUESTION_RULES + (
+            "Keep the conditions from each definition with the conclusion they support. "
+            "If space is tight, omit the optional comparison. Retain the qualifications on any "
+            "comparison the user requested. Preserve links and source identifiers. Return JSON only."
+        )
+    return role
+
 
 
 splice_metric_audit_agent = Agent(

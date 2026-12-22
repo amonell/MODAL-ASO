@@ -16,6 +16,14 @@ from aso_agents.goal_contract import canonical_structured_goal_schema
 from test_curated_exon_nomenclature import fixture, mock_sources
 from test_exon_nomenclature_lifecycle import goal_for
 
+from aso_agents.intake import services as intake_services
+from aso_agents.intake import splice_plan as intake_splice_plan
+from aso_agents.intake import transcript_choice as intake_transcript_choice
+from aso_agents.pipeline import recommendations as pipeline_recommendations
+from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import stage as pipeline_stage
+from aso_agents.pipeline import tiling as pipeline_tiling
+
 
 def unavailable(monkeypatch):
     monkeypatch.setattr(naming, '_read', lambda *_: (_ for _ in ()).throw(OSError('source unavailable')))
@@ -35,7 +43,7 @@ def test_only_a_confirmed_offered_ordinal_reuses_the_reviewed_goal(
 
     root, entry = fixture()
     mock_sources(monkeypatch, root)
-    monkeypatch.setattr(pipeline, "provider_credentials_available", lambda: False)
+    monkeypatch.setattr(pipeline_runtime, "provider_credentials_available", lambda: False)
     goal = goal_for(entry)
     rule = "canonical protein-coding transcript"
     request = f"Review exon 2. Use the {rule} and its exon numbering."
@@ -285,11 +293,11 @@ def test_resolution_tool_converts_identity_blocker_into_a_user_question(monkeypa
              'run_dir': str(run_dir), 'active_runner': {'tool': 'tool_resolve_isoforms_and_sites'}, 'force_rerun_stages': []}
     state_path.write_text(json.dumps(state))
     context = {'payload': {}, 'structured_goal': goal, 'final_payload': {'structured_goal': goal}, 'request_envelope': {}}
-    monkeypatch.setattr(pipeline, 'provider_credentials_available', lambda: False)
-    monkeypatch.setattr(pipeline, '_prepare_execution_stage', lambda **_: {'status': 'ok', 'state': state, 'run_dir': str(run_dir)})
-    monkeypatch.setattr(pipeline, '_load_goal_context_from_run_dir', lambda _: context)
+    monkeypatch.setattr(pipeline_runtime, 'provider_credentials_available', lambda: False)
+    monkeypatch.setattr(pipeline_stage, '_prepare_execution_stage', lambda **_: {'status': 'ok', 'state': state, 'run_dir': str(run_dir)})
+    monkeypatch.setattr(pipeline_tiling, '_load_goal_context_from_run_dir', lambda _: context)
     def resolve(*_, **__): require_resolved_exon_identities(goal)
-    monkeypatch.setattr(pipeline, '_goal_runtime_module', lambda: SimpleNamespace(_resolve_isoform_transcripts=resolve))
+    monkeypatch.setattr(pipeline_runtime, '_goal_runtime_module', lambda: SimpleNamespace(_resolve_isoform_transcripts=resolve))
     result = pipeline.tool_resolve_isoforms_and_sites(str(state_path))
     assert result['needs_user_input'] and 'exon 2' in result['questions'][0]
     assert result['clarification_kind'] == 'goal_intake'
@@ -355,12 +363,12 @@ def test_native_resolution_pauses_before_strategy(monkeypatch, locked):
     goal['splice_isoform_objectives'] = [{'isoform_label': 'requested RNA',
         'transcript_id': 'ENST00000000001.2', 'desired_abundance': 'decrease'}]
     goal['isoform_resolution_locked'] = locked
-    monkeypatch.setattr(native, 'list_transcripts', lambda **_: {'transcripts': [
+    monkeypatch.setattr(intake_services, 'list_transcripts', lambda **_: {'transcripts': [
         {'id': 'ENST00000000001.2', 'biotype': 'protein_coding'}]})
-    monkeypatch.setattr(native, '_fetch_transcript_structure', lambda _: {
+    monkeypatch.setattr(intake_transcript_choice, '_fetch_transcript_structure', lambda _: {
         **entry['metadata'], 'id': 'ENST00000000001.2', 'seq_region_name': 'chr3', 'strand': 1,
         'exons_tx': deepcopy(entry['exons_tx'])})
-    monkeypatch.setattr(native, '_compute_splice_site_plan', lambda *_: pytest.fail('Strategy ran with ambiguous identity'))
+    monkeypatch.setattr(intake_splice_plan, '_compute_splice_site_plan', lambda *_: pytest.fail('Strategy ran with ambiguous identity'))
     with pytest.raises(ExonIdentityClarification):
         native._resolve_isoform_transcripts(goal, {}, allow_interactive=False)
 
@@ -368,7 +376,7 @@ def test_native_resolution_pauses_before_strategy(monkeypatch, locked):
 def test_resumed_report_asks_before_shortlist_and_answer_restarts_intake(monkeypatch, tmp_path):
     # Use the deterministic continuation in this offline report/resume test.
     # The synthetic credential used during imports cannot adjudicate scope.
-    monkeypatch.setattr(pipeline, 'provider_credentials_available', lambda: False)
+    monkeypatch.setattr(pipeline_runtime, 'provider_credentials_available', lambda: False)
     unavailable(monkeypatch)
     _, entry = fixture(); goal = goal_for(entry)
     run_dir = tmp_path/'run'; run_dir.mkdir()
@@ -377,8 +385,8 @@ def test_resumed_report_asks_before_shortlist_and_answer_restarts_intake(monkeyp
              'phase': 'report_ready', 'active_runner': {'tool': 'tool_build_report_payload'}, 'force_rerun_stages': []}
     state_path.write_text(json.dumps(state))
     pipeline._save_goal_payload(str(run_dir), {}, goal, {'structured_goal': goal})
-    monkeypatch.setattr(pipeline, '_prepare_execution_stage', lambda **_: {'status': 'ok', 'state': state, 'run_dir': str(run_dir)})
-    monkeypatch.setattr(pipeline, '_emit_v2_generated_design_artifacts', lambda *_, **__: pytest.fail('Shortlist ran'))
+    monkeypatch.setattr(pipeline_stage, '_prepare_execution_stage', lambda **_: {'status': 'ok', 'state': state, 'run_dir': str(run_dir)})
+    monkeypatch.setattr(pipeline_recommendations, '_emit_v2_generated_design_artifacts', lambda *_, **__: pytest.fail('Shortlist ran'))
     result = pipeline.tool_build_report_payload(str(state_path))
     assert result['needs_user_input'] and len(result['questions']) == 1
     assert not (run_dir/'report.html').exists()

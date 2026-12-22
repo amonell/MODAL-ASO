@@ -5,13 +5,18 @@ import run_goal_intake as native
 from aso_agents.junction_products import boundary_position, materialize_junction_products
 from aso_agents import pipeline_tools
 
+from aso_agents.intake import services as intake_services
+from aso_agents.intake import splice_plan as intake_splice_plan
+from aso_agents.intake import strategy_report as intake_strategy_report
+from aso_agents.intake import transcript_choice as intake_transcript_choice
+
 
 REFERENCE = "ENST00000000001.2"
 
 
 @pytest.fixture(autouse=True)
 def ordinal_reference(monkeypatch):
-    monkeypatch.setattr(native, "resolve_transcript_exon_nomenclature_sync", lambda **kw: {
+    monkeypatch.setattr(intake_splice_plan, "resolve_transcript_exon_nomenclature_sync", lambda **kw: {
         "status": "verified_transcript_ordinal", "resolved_transcript_ordinal": kw["requested_exon_label"]})
 
 
@@ -210,13 +215,13 @@ def test_native_resolver_constructs_product_without_matching_parent_as_outcome(m
     # Its typed aggregate scope must still prevent a concrete abundance route.
     goal["splice_isoform_objectives"][1]["isoform_label"] = REFERENCE
     goal["preseeded_isoform_transcripts"] = deepcopy(goal["isoform_transcripts"])
-    monkeypatch.setattr(native, "list_transcripts", lambda **kw: {"transcripts": [
+    monkeypatch.setattr(intake_services, "list_transcripts", lambda **kw: {"transcripts": [
         {"id": REFERENCE, "versioned_id": REFERENCE, "is_canonical": True}]})
-    monkeypatch.setattr(native, "_generate_splice_strategy_analysis", lambda *a, **kw: {})
+    monkeypatch.setattr(intake_strategy_report, "_generate_splice_strategy_analysis", lambda *a, **kw: {})
     record = goal["isoform_transcripts"][REFERENCE]
-    monkeypatch.setattr(native, "_fetch_transcript_structure", lambda *_: {
+    monkeypatch.setattr(intake_transcript_choice, "_fetch_transcript_structure", lambda *_: {
         **record["metadata"], "exons_tx": record["exons_tx"], "strand": 1})
-    monkeypatch.setattr(native, "auto_match_isoform_transcript", lambda *a, **kw: pytest.fail("Product sent to transcript matcher"))
+    monkeypatch.setattr(intake_services, "auto_match_isoform_transcript", lambda *a, **kw: pytest.fail("Product sent to transcript matcher"))
     result = native._resolve_isoform_transcripts(goal, {}, allow_interactive=False)
     assert goal["aggregate_isoform_classes"]
     assert goal["isoform_transcripts"]["shorter_exon_product"]["metadata"]["junction_defined_product"]

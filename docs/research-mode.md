@@ -116,6 +116,15 @@ directory. The original request and saved proposals may contain sensitive data.
   happens at two splice junctions. Check each internal boundary separately.
   An unresolved annotation leaves the scope uncertain. The original numbers
   remain available at full precision in the table and the evidence file.
+* A single prediction linked to a ranked interval counts toward interval coverage.
+  The opening paragraph also tells you which nearby splice boundaries have
+  site-specific predictions for the first choice. It counts both ends of
+  an intron for an intronic site. Elsewhere it counts the nearest internal
+  donor and acceptor, including ties. The same position on two transcripts
+  counts separately for each transcript. A window can be centered at the
+  edge or one base into the intron. A paired score alone cannot fill a gap.
+  The text flags values from only one simulation or from separate records.
+  The list below the measurement table gives the individual records.
 * The `prediction_coverage` column puts the available and missing values
   together. The report repeats this summary for the first choice. It gives
   a paired change only for two distinct centers at the internal edges of
@@ -196,10 +205,35 @@ Return a dictionary or JSON object with an explicit top-level `error`,
 `ok: false`, `success: false`, failure `status`, nonzero `exit_code` or
 `returncode` when the tool fails. A numeric HTTP `status` or `status_code`
 must indicate success. For HTTP and process results, supply the response data,
-a nonempty body, standard output or an explicit count. A status code and
-headers alone cannot confirm that data reached the agent. A tool that takes
-code can report a timeout through its top-level status. The same timeout
-recovery applies as when it raises a process timeout.
+a nonempty body, standard output or an explicit nonnegative integer count.
+A pending job, HTTP 202 response, process ID or numeric byte length alone
+cannot confirm that the data reached the agent. Use `bytes` for actual
+content and `content_length` for its size. Return a pending status until
+the tool has collected its result. A tool that takes code can report a
+timeout through its top-level status. The same timeout recovery applies
+as when it raises a process timeout.
+
+Keep diagnostics in separate fields. The checker ignores `warning`,
+`warnings`, `stderr`, `progress`, `elapsed` and `duration` when looking for
+data. It also ignores elapsed times and durations with an `_ms` or
+`_seconds` suffix. For example, `{"exit_code": 0, "warning": "no data"}`
+leaves the request open. A completed search can return a count of zero
+alongside a warning. Plain text is treated as output, so a tool should
+report failures and warning-only replies using the structured fields.
+
+When a process wrapper supplies `exit_code` or `returncode`, the checker also
+reads a single JSON object printed to `stdout`. A process that exits normally
+and prints only a failure or a pending status supplies no evidence. This
+check stops at the printed object. It leaves individual observations,
+including rows with a missing measurement, available for review.
+
+For a command that prints a one-line JSON object or Python dictionary
+before a text report, the checker reads the first record. For example,
+a first line of \`{'count': 0}\` still records a result if the last line
+of the report ends in braces. A first line reporting a failure still
+blocks the check. For multiple records, return one object containing
+a list of observations so that the process status is unambiguous.
+
 A process wrapper can append a final line such as
 `[exit 1]` after its diagnostic text. Research mode reads the last such
 line only when it ends the response. Use a result like `{"count": 0}` for a
@@ -324,6 +358,28 @@ transcript, reference scope and two simulations in order. A different
 genome path is labeled unverified. A matching span alone cannot establish
 that the prediction used the requested allele. Check the underlying input
 files for variant-dependent claims.
+
+### Check the sequence field separately from the location
+
+Two input rows can refer to the same position and strand and contain different
+text. In `splice_measurements.csv`, `input_sequence_check` compares the original
+input field with the ranked entry. It ignores case and surrounding whitespace
+and treats U and T as equivalent.
+
+- **Same or different antisense text** refers to a field labeled as antisense.
+- **Same or different text, role unspecified** compares a generic sequence
+  field as written. This field might describe the opposite strand.
+- **Target field only** means the supplied field describes the target strand.
+- **Unverified** means the text could not be compared. A blank cell means no
+  input row was linked to this rank.
+
+A warning counts differing input rows once, even if each row has many sites.
+Use the call and input row numbers to inspect the original data. These
+predictors use the genomic interval and the genome file. Text agreement
+cannot verify that the genome contained a requested variant. A difference
+keeps the original site values, scores and row order visible.
+
+### Check the span
 
 The span column shows the genomic region evaluated for that row. It comes
 from the stored bounds for both simulations. It stays blank when the

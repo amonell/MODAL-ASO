@@ -5,6 +5,8 @@ import pytest
 
 import run_goal_intake as runtime
 
+from aso_agents.intake import splice_plan as intake_splice_plan
+
 
 def conversion_fixture(strand='+'):
     physical = [(100, 130), (1000, 1030), (2000, 2030), (3000, 3030), (4000, 4030)]
@@ -43,7 +45,7 @@ def conversion_fixture(strand='+'):
 @pytest.fixture(autouse=True)
 def no_reference_evidence_cache(monkeypatch, tmp_path):
     monkeypatch.setenv('MODAL_ASO_CACHE_DIR', str(tmp_path / 'empty-cache'))
-    monkeypatch.setattr(runtime, 'resolve_transcript_exon_nomenclature_sync',
+    monkeypatch.setattr(intake_splice_plan, 'resolve_transcript_exon_nomenclature_sync',
                         lambda **kwargs: {'status': 'unresolved', 'reason': 'No nomenclature evidence supplied'})
 
 
@@ -147,7 +149,7 @@ def test_cached_identity_without_conversion_does_not_invent_a_binding(monkeypatc
     entry = goal['isoform_transcripts']['included']
     assert cache_execution_exon(goal)['resolved_transcript_ordinal'] == 3
     goal['splice_isoform_objectives'].pop()
-    monkeypatch.setattr(runtime, '_cached_authoritative_exon_nomenclature_mapping',
+    monkeypatch.setattr(intake_splice_plan, '_cached_authoritative_exon_nomenclature_mapping',
                         lambda *_: pytest.fail('A current execution identity needs no public lookup'))
     assert runtime._resolve_authoritative_transcript_exon_ordinal(entry, 5, goal) == 3
     assert not goal.get('exon_conversion_bindings')
@@ -247,7 +249,7 @@ def test_replanning_explicit_windows_preserves_only_current_conversion_evidence(
     original = deepcopy(goal['exon_conversion_bindings'])
     # Explicit, already-derived windows need no further ordinal lookup inside
     # the native planner. Their original physical-event evidence is still valid.
-    monkeypatch.setattr(runtime, '_compute_native_splice_site_plan', lambda *a: ([], []))
+    monkeypatch.setattr(intake_splice_plan, '_compute_native_splice_site_plan', lambda *a: ([], []))
     runtime._compute_splice_site_plan(goal['splice_isoform_objectives'], goal['isoform_transcripts'], goal)
     assert goal['exon_conversion_bindings'] == original
     goal['splice_isoform_objectives'][1]['desired_abundance'] = 'decrease'

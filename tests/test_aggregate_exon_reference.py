@@ -4,6 +4,10 @@ import pytest
 
 import run_goal_intake as intake
 
+from aso_agents.intake import services as intake_services
+from aso_agents.intake import strategy_report as intake_strategy_report
+from aso_agents.intake import transcript_choice as intake_transcript_choice
+
 
 def _goal():
     return {
@@ -20,16 +24,16 @@ def _goal():
 
 def _catalog(monkeypatch, *, annotated=True, exon_count=6):
     transcript_id = "ENST00000000001"
-    monkeypatch.setattr(intake, "list_transcripts", lambda **_: {"transcripts": [
+    monkeypatch.setattr(intake_services, "list_transcripts", lambda **_: {"transcripts": [
         {"id": "ENST00000000002", "length": 999999, "biotype": "protein_coding"},
         {"id": transcript_id, "is_canonical": annotated, "biotype": "protein_coding"},
     ]})
-    monkeypatch.setattr(intake, "_fetch_transcript_structure", lambda observed_id: {
+    monkeypatch.setattr(intake_transcript_choice, "_fetch_transcript_structure", lambda observed_id: {
         "id": observed_id, "seq_region_name": "7", "strand": 1,
         "exons_tx": [{"index": i, "start": i * 100, "end": i * 100 + 49,
                       "contains_coding": True} for i in range(1, exon_count + 1)],
     })
-    monkeypatch.setattr(intake, "_generate_splice_strategy_analysis", lambda *_, **__: None)
+    monkeypatch.setattr(intake_strategy_report, "_generate_splice_strategy_analysis", lambda *_, **__: None)
     from aso_agents import exon_nomenclature_context
     def verified_names(goal):
         # This suite isolates reference selection. Source verification and
@@ -40,7 +44,7 @@ def _catalog(monkeypatch, *, annotated=True, exon_count=6):
     monkeypatch.setattr(exon_nomenclature_context, 'annotate_goal_exon_nomenclature', verified_names)
     def no_class_matching(*_, **__):
         raise AssertionError("An aggregate biological class must not be matched to a representative transcript.")
-    monkeypatch.setattr(intake, "auto_match_isoform_transcript", no_class_matching)
+    monkeypatch.setattr(intake_services, "auto_match_isoform_transcript", no_class_matching)
     return transcript_id
 
 

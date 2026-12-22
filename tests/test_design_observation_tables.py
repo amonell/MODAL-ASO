@@ -9,6 +9,8 @@ from aso_agents import pipeline_tools as native
 from aso_agents.design_export_evidence import design_export_evidence
 from aso_agents.design_observation_tables import write_design_observations
 
+from aso_agents.pipeline import request_tools as pipeline_request_tools
+
 
 def write(root, name, payload):
     path = native._write_run_path(root, name)
@@ -210,7 +212,7 @@ def test_custom_writer_receives_and_protects_observation_table(tmp_path, monkeyp
         code += f"Path({str(destination)!r}).write_text(json.dumps(source))\n"
         code += "Path('sandbox_result.json').write_text('{}')\nPath('sandbox_summary.md').write_text('All observations exported.')\n"
         return {"python_code": code}
-    monkeypatch.setattr(native, "_run_sandbox_analysis_sync", generate)
+    monkeypatch.setattr(pipeline_request_tools, "_run_sandbox_analysis_sync", generate)
     result = native._materialize_requested_final_outputs(state, str(tmp_path))
     assert result["ok"]
     exported = json.loads(destination.read_text())["rows"][0]

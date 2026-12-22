@@ -15,8 +15,6 @@ https://globus-sdk-python.readthedocs.io/en/stable/examples/minimal_transfer_scr
 '''
 import sys
 import os
-import glob
-import pybedtools
 import pandas as pd
 import gzip
 import hashlib

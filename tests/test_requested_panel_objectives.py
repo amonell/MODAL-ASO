@@ -12,6 +12,9 @@ import pytest
 
 from aso_agents.region_panel_selection import select_region_minimum_panel
 
+from aso_agents.pipeline import comparisons as pipeline_comparisons
+from aso_agents.pipeline import stage as pipeline_stage
+
 
 def row(index, gc_count, start, length=20):
     # GC counts are controlled; distinct placements do not create molecule IDs.
@@ -212,9 +215,9 @@ def test_requested_ranking_reaches_native_selection_and_export(tmp_path, monkeyp
             item["IDT"] = encode_idt_oligo(item["Synthesis"], "steric-hindrance")
             chrom, start, end = blocks(item)[0]
             item.update(Chrom=chrom, Start=start, End=end, Strand="-", source_modality="steric")
-        monkeypatch.setattr(pipeline, "_collect_generated_candidate_rows", lambda *a, **k: rows)
-        monkeypatch.setattr(pipeline, "_collect_generated_stage_sets", lambda *a: {})
-        monkeypatch.setattr(pipeline, "_goal_payload_context", lambda *a: {"structured_goal": goal})
+        monkeypatch.setattr(pipeline_comparisons, "_collect_generated_candidate_rows", lambda *a, **k: rows)
+        monkeypatch.setattr(pipeline_comparisons, "_collect_generated_stage_sets", lambda *a: {})
+        monkeypatch.setattr(pipeline_stage, "_goal_payload_context", lambda *a: {"structured_goal": goal})
         result = pipeline._emit_v2_generated_design_artifacts(str(tmp_path))
         panel = json.loads(Path(result["generated_aso_set_json"]).read_text())
         selected, summary = panel["rows"], panel["candidate_selection"]

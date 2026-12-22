@@ -6,6 +6,9 @@ import pytest
 from aso_agents import agentic_runner, pipeline_tools
 import run_goal_intake as runtime
 
+from aso_agents.pipeline import planning as pipeline_planning
+from aso_agents.pipeline import stage as pipeline_stage
+
 
 def run(monkeypatch, tmp_path, rounds, *, interactive=False):
     path = tmp_path / "run_state.json"
@@ -67,12 +70,12 @@ def test_choices_survive_a_saved_request_and_are_cleared_for_other_questions(mon
     state = {"run_dir": str(tmp_path)}
     state_path.write_text(json.dumps(state))
     proposed = [{"isoform_label": "form", "suggested_transcript_id": "ENST00000123456.1"}]
-    monkeypatch.setattr(pipeline_tools, "_goal_payload_context", lambda _: {
+    monkeypatch.setattr(pipeline_stage, "_goal_payload_context", lambda _: {
         "final_payload": {},
         "structured_goal": {"pending_isoform_transcript_confirmations": proposed},
     })
     request = pipeline_tools._clarification_request_from_state(state)
-    monkeypatch.setattr(pipeline_tools, "_derive_next_actions", lambda _: {"clarification_request": request})
+    monkeypatch.setattr(pipeline_planning, "_derive_next_actions", lambda _: {"clarification_request": request})
 
     def persisted():
         result = pipeline_tools.request_clarification(state_path=str(state_path))

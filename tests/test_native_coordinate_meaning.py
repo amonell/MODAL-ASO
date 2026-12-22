@@ -4,6 +4,8 @@ import pytest
 
 from aso_agents.coordinate_contract import coordinate_execution_summary
 
+from aso_agents.pipeline import planning_agents as pipeline_planning_agents
+
 
 def goal_for(row, *, convention="bed0_half_open", space="genomic"):
     return {"design_programs": [{"program_id": "branch", "label": "branch",
@@ -99,7 +101,7 @@ def test_existing_post_repair_review_sees_actual_endpoint_and_length(monkeypatch
             "evidence_quote": request, "reason": "Preserve the requested inclusive endpoint."}],
             goal_replacements=[], field_dispositions=[], unresolved=[])
 
-    monkeypatch.setattr(p, "_run_goal_contract_audit_agent_once", audit)
+    monkeypatch.setattr(pipeline_planning_agents, "_run_goal_contract_audit_agent_once", audit)
     result = p._repair_request_envelope_if_needed(request_text=request, run_dir="", structured_goal={},
         request_envelope=envelope, qa_history=[], semantic_audit=True)
     assert result["status"] == "ready", result

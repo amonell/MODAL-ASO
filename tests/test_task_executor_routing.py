@@ -8,6 +8,9 @@ import pytest
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.goal_contract import CANONICAL_TASK_TYPES
 
+from aso_agents.pipeline import model_calls as pipeline_model_calls
+from aso_agents.pipeline import planning_agents as pipeline_planning_agents
+
 
 def proposal(task_type="analyze_artifact", native=False):
     return {
@@ -73,12 +76,12 @@ def install_reviews(monkeypatch):
         reviews.append(prompt)
         return {"status": "valid", "issues": []}
 
-    async def finalize(_prompt, planned):
+    async def finalize(_prompt, planned, *, attachment_snapshot=None):
         return planned
 
-    monkeypatch.setattr(pipeline, "_review_request_clarifications_if_needed", no_clarification)
-    monkeypatch.setattr(pipeline, "_run_request_graph_review_agent_once", review)
-    monkeypatch.setattr(pipeline, "_finalize_verified_request_plan", finalize)
+    monkeypatch.setattr(pipeline_planning_agents, "_review_request_clarifications_if_needed", no_clarification)
+    monkeypatch.setattr(pipeline_planning_agents, "_run_request_graph_review_agent_once", review)
+    monkeypatch.setattr(pipeline_planning_agents, "_finalize_verified_request_plan", finalize)
     return reviews
 
 
@@ -92,7 +95,7 @@ def test_verified_pipeline_does_not_spend_revision_on_execution_metadata(monkeyp
         assert len(calls) == 1, "Execution metadata must not trigger another planner call"
         return raw
 
-    monkeypatch.setattr(pipeline, "_run_request_workbench_agent_once", planner)
+    monkeypatch.setattr(pipeline_model_calls, "_run_request_workbench_agent_once", planner)
     reviews = install_reviews(monkeypatch)
     result = asyncio.run(pipeline._run_verified_request_workbench_agent_once("Use the supplied table."))
     assert result == pipeline._bind_request_task_executors(raw)
@@ -109,7 +112,7 @@ def test_binding_does_not_allow_reference_lookup_in_self_contained_executor(monk
         calls.append(prompt)
         return raw
 
-    monkeypatch.setattr(pipeline, "_run_request_workbench_agent_once", planner)
+    monkeypatch.setattr(pipeline_model_calls, "_run_request_workbench_agent_once", planner)
     reviews = install_reviews(monkeypatch)
     result = asyncio.run(pipeline._run_verified_request_workbench_agent_once("Retrieve a biological reference."))
     assert result["error"] == "request_graph_verification_no_progress"
@@ -128,7 +131,7 @@ def test_each_revised_graph_binds_metadata_without_overriding_scientific_repair(
     async def planner(_prompt):
         return proposals.pop(0)
 
-    monkeypatch.setattr(pipeline, "_run_request_workbench_agent_once", planner)
+    monkeypatch.setattr(pipeline_model_calls, "_run_request_workbench_agent_once", planner)
     reviews = install_reviews(monkeypatch)
     result = asyncio.run(pipeline._run_verified_request_workbench_agent_once("Retrieve the requested reference."))
     assert result == pipeline._bind_request_task_executors(corrected)

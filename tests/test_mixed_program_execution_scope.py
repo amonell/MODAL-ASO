@@ -5,6 +5,8 @@ import json
 import pytest
 from aso_agents import pipeline_tools as pipeline
 
+from aso_agents.pipeline import stage as pipeline_stage
+
 
 @pytest.mark.parametrize('stage', ['eval', 'router'])
 @pytest.mark.parametrize('persist_jobs', [False, True])
@@ -21,7 +23,7 @@ def test_requested_splice_branch_is_not_disabled_by_aggregate_flag(monkeypatch, 
         final['steric_design_jobs'] = [{**programs[1], 'job_id':'job-splice'}]
     context = {'structured_goal':goal,'final_payload':final,'payload':{}}
     before = deepcopy(context)
-    monkeypatch.setattr(pipeline, '_goal_payload_context', lambda _:context)
+    monkeypatch.setattr(pipeline_stage, '_goal_payload_context', lambda _:context)
     assert getattr(pipeline, '_resolve_run_splice_'+stage)('unused') is True
     assert context == before
 
@@ -33,7 +35,7 @@ def test_disabled_local_splice_branch_is_not_enabled_by_sibling_context(monkeypa
     context = {'structured_goal':{'design_programs':[program],
                                  'run_splice_eval':True,'run_splice_router':True},
                'final_payload':{},'payload':{}}
-    monkeypatch.setattr(pipeline, '_goal_payload_context', lambda _:context)
+    monkeypatch.setattr(pipeline_stage, '_goal_payload_context', lambda _:context)
     assert getattr(pipeline, '_resolve_run_splice_'+stage)('unused') is False
 
 

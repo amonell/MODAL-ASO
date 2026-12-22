@@ -9,6 +9,8 @@ from aso_agents.transcript_features import feature_interval, materialize_feature
 from aso_agents.transcript_metadata import resolved_transcript_metadata
 from aso_agents.transcript_chooser_agent import _transcript_structure_from_payload
 
+from aso_agents.intake import runtime as reference_runtime
+
 
 def reference(strand="+", split=False):
     exons = [{"index": 1, "start": 101, "end": 110},
@@ -189,8 +191,8 @@ def test_feature_reference_is_loaded_even_without_a_program_transcript_list(monk
         return {"id":"TXA", "version":3, "versioned_id":"TXA.3", "gene_id":"GENE",
                 "species":"homo_sapiens", "seq_region_name":"chr8", "strand":1,
                 "exons_tx":reference()["exons_tx"]}
-    monkeypatch.setattr(runtime, "_fetch_transcript_structure", fetch)
-    assert complete_target_references(runtime, goal)
+    monkeypatch.setattr(reference_runtime, "_fetch_transcript_structure", fetch)
+    assert complete_target_references(reference_runtime, goal)
     assert seen == ["TXA.3"] and "TXA.3" in goal["isoform_transcripts"]
 
 

@@ -75,14 +75,9 @@ def checked_input_question(item, validation, request):
     return {**item, "question": input_access_question(matched), "reason": INPUT_REASON}
 
 
-def deferred_source_questions(validation, request, retained, additional):
-    """Return the indices of reviewer additions to revisit after file intake.
-
-    The reviewer's original questions and the task graph stay intact. Only a
-    confirmed request for every unavailable source can defer metadata. When a
-    separate task could need the same field, leave all questions in place.
-    """
-    if not retained or not additional or validation.get("orphan_blocked_task_ids"):
+def blocking_input_paths(validation, request, questions):
+    """Return named missing inputs only if they block all independent work."""
+    if not questions or validation.get("orphan_blocked_task_ids"):
         return set()
     tasks = validation.get("tasks", {})
     waiting = {key for key, row in tasks.items() if row.get("unavailable_input_paths")
@@ -100,11 +95,23 @@ def deferred_source_questions(validation, request, retained, additional):
 
     paths = {path for key in waiting for path in tasks[key]["unavailable_input_paths"]}
     counts = Counter(Path(path).name for path in paths)
-    asked = "\n".join(retained)
+    asked = "\n".join(questions)
     for path in paths:
         name = Path(path).name
         if not name or not _mentions(request, path):
             return set()
         if not _mentions(asked, path) and not (counts[name] == 1 and _mentions(asked, name)):
             return set()
+    return paths
+
+
+def deferred_source_questions(validation, request, retained, additional):
+    """Return the indices of reviewer additions to revisit after file intake.
+
+    The reviewer's original questions and the task graph stay intact. Only a
+    confirmed request for every unavailable source can defer metadata. When a
+    separate task could need the same field, leave all questions in place.
+    """
+    if not additional or not blocking_input_paths(validation, request, retained):
+        return set()
     return {i for i, question in enumerate(additional) if question["missing_field"] in _SOURCE_FIELDS}

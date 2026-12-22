@@ -7,6 +7,8 @@ import pytest
 
 from aso_agents import pipeline_tools as pipeline
 
+from aso_agents.pipeline import planning_agents as pipeline_planning_agents
+
 
 def design_goal():
     return {"gene_symbol": "NEUTRAL", "species": "human", "target_context": "cultured cells",
@@ -158,7 +160,7 @@ def test_species_disagreement_reaches_evidence_repair_without_becoming_an_automa
                 "value": "human", "evidence_refs": ["request"], "evidence_quote": "human anchor",
                 "reason": "Use the explicitly supplied anchor while retaining both targets."}], "unresolved": []}
         return {"status": "valid", "patches": [], "unresolved": []}
-    monkeypatch.setattr(pipeline, "_run_goal_contract_audit_agent_once", audit)
+    monkeypatch.setattr(pipeline_planning_agents, "_run_goal_contract_audit_agent_once", audit)
     result = pipeline._repair_request_envelope_if_needed(request_text="Use a human anchor and mouse comparator in cultured cells.",
         run_dir="", structured_goal={}, request_envelope=current, qa_history=[], semantic_audit=True)
     assert result["status"] == "ready", result
@@ -182,7 +184,7 @@ def test_missing_goal_stays_an_open_repair_obligation_after_a_valid_verdict(monk
                 "task_id": "design", "structured_goal": design_goal(), "evidence_refs": ["request"],
                 "evidence_quote": "Conserved design", "reason": "Compile the supplied design intent."}], "unresolved": []}
         return {"status": "valid", "patches": [], "unresolved": []}
-    monkeypatch.setattr(pipeline, "_run_goal_contract_audit_agent_once", audit)
+    monkeypatch.setattr(pipeline_planning_agents, "_run_goal_contract_audit_agent_once", audit)
     result = pipeline._repair_request_envelope_if_needed(request_text="Conserved design in human and mouse cultured cells.",
         run_dir="", structured_goal={}, request_envelope=current, qa_history=[], semantic_audit=True)
     assert result["status"] == "ready", result
@@ -358,7 +360,7 @@ def test_required_field_loss_is_repaired_before_audited_envelope_can_execute(mon
         return {"status": "repairable", "patches": [{"op": "remove" if len(calls) == 1 else "add",
             "path": pointer, "value": None if len(calls) == 1 else 0, "evidence_refs": ["request"],
             "evidence_quote": "empty result", "reason": "Preserve the requested empty-result option"}], "unresolved": []}
-    monkeypatch.setattr(pipeline, "_run_goal_contract_audit_agent_once", audit)
+    monkeypatch.setattr(pipeline_planning_agents, "_run_goal_contract_audit_agent_once", audit)
     result = pipeline._repair_request_envelope_if_needed(request_text="An empty result is acceptable in cultured cells.",
         run_dir="", structured_goal={}, request_envelope=current, qa_history=[], semantic_audit=True,
         required_goal_fields=pipeline._synthesized_design_goal_schema()["required"])

@@ -7,6 +7,8 @@ import pytest
 
 from aso_agents.analysis_repair import apply_program_repair, code_digest, plan_digest, repair_schema
 
+from aso_agents.pipeline import model_calls as pipeline_model_calls
+
 
 def test_line_repair_preserves_scientific_plan_and_untouched_program():
     code = "criterion = 0.5\nvalue = None\nprint(f'{value:.3f}')\n"
@@ -116,7 +118,7 @@ def test_native_repair_contract_requires_both_bindings_and_validates_updates(mon
         assert kwargs['contract_validator'](stale)
         called.append(True)
         return repair
-    monkeypatch.setattr(pipeline, '_run_schema_validated_agent_once', generate)
+    monkeypatch.setattr(pipeline_model_calls, '_run_schema_validated_agent_once', generate)
     result = asyncio.run(pipeline._run_sandbox_analysis_agent_once({
         'execution_repair': {'previous_code': code, 'previous_plan': plan}}))
     assert called and result['analysis_plan'] == 'Write requested.csv.'

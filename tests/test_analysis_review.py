@@ -6,6 +6,9 @@ import pytest
 from aso_agents.analysis_execution import execute_analysis_program
 from aso_agents.analysis_review import assess_review, program_digest
 
+from aso_agents.pipeline import request_tools as pipeline_request_tools
+from aso_agents.pipeline import workbench as pipeline_workbench
+
 
 REQUEST = "Return the exact sum of the supplied numbers in totals.json."
 
@@ -245,8 +248,8 @@ def test_requested_delivery_uses_late_review_repair_without_bypassing_review(tmp
         return {"program_sha256": payload["program_sha256"],
                 "checks": [satisfied()] if total == 5 else [finding()]}
 
-    monkeypatch.setattr(pipeline, "_run_sandbox_analysis_sync", generate)
-    monkeypatch.setattr(pipeline, "_run_analysis_contract_review_sync", review)
+    monkeypatch.setattr(pipeline_request_tools, "_run_sandbox_analysis_sync", generate)
+    monkeypatch.setattr(pipeline_request_tools, "_run_analysis_contract_review_sync", review)
     state = {"request": REQUEST, "request_envelope": {
         "schema_version": "v3", "tasks": [{"task_id": "sum", "task_type": "sandbox_analysis"}],
         "final_outputs": [{"path": str(output), "kind": "custom", "task_id": "sum"}]}}
@@ -284,16 +287,15 @@ def test_unverified_requirement_is_not_converted_to_a_violation():
 
 @pytest.mark.real_runtime
 def test_production_review_receives_actual_bounded_output_preview(tmp_path, monkeypatch):
-    from aso_agents import pipeline_tools as pipeline
     output = tmp_path / "totals.csv"
     output.write_text("total\n5\n")
     captured = []
     async def review(payload):
         captured.append(payload)
         return {"program_sha256": payload["program_sha256"], "checks": [satisfied()]}
-    monkeypatch.setattr(pipeline, "_run_analysis_contract_review_agent_once", review)
+    monkeypatch.setattr(pipeline_workbench, "_run_analysis_contract_review_agent_once", review)
     code = "print(5)"
-    result = pipeline._run_analysis_contract_review_sync({
+    result = pipeline_request_tools._run_analysis_contract_review_sync({
         "program": code, "program_sha256": program_digest(code),
         "request_text": REQUEST, "output_paths": [str(output)]})
     assert result["checks"][0]["status"] == "satisfied"

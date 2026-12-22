@@ -7,6 +7,13 @@ import run_goal_intake as native
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.supplied_reference_role import role_question, resolved_roles, apply_role_answers
 
+from aso_agents.intake import catalog as intake_catalog
+from aso_agents.intake import snapgene as intake_snapgene
+from aso_agents.pipeline import checkpoints as pipeline_checkpoints
+from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import stage as pipeline_stage
+from aso_agents.pipeline import tiling as pipeline_tiling
+
 
 def annotation(path, variants=True):
     return {"snapgene_path": str(path), "sequence_sha256": "sequence-identity",
@@ -119,9 +126,9 @@ def prepare_fixture(tmp_path, monkeypatch):
         result = annotation(path)
         result["sequence_sha256"] = native.hashlib.sha256(native.Path(path).read_bytes()).hexdigest()
         return result
-    monkeypatch.setattr(native, "ingest_snapgene_file", ingest)
-    monkeypatch.setattr(native, "_build_snapgene_transcript_entry", lambda a,l: {"transcript_id": "SNAPGENE::custom", "exons_tx": [{"start": 10, "end": 30}], "chrom": "chr2", "strand": "+"})
-    monkeypatch.setattr(native, "_apply_patient_reference_from_snapgene_annotations", lambda g,f,r,a: builds.append(deepcopy(a)))
+    monkeypatch.setattr(intake_snapgene, "ingest_snapgene_file", ingest)
+    monkeypatch.setattr(intake_catalog, "_build_snapgene_transcript_entry", lambda a,l: {"transcript_id": "SNAPGENE::custom", "exons_tx": [{"start": 10, "end": 30}], "chrom": "chr2", "strand": "+"})
+    monkeypatch.setattr(intake_snapgene, "_apply_patient_reference_from_snapgene_annotations", lambda g,f,r,a: builds.append(deepcopy(a)))
     return path, goal, calls, builds
 
 
@@ -154,11 +161,11 @@ def test_native_resolution_guard_and_answer_restart(tmp_path, monkeypatch):
     state = {"run_dir": str(tmp_path), "request": "Increase the supplied isoform", "status": "goal_schema_ready", "phase": "goal_schema_ready", "force_rerun_stages": []}
     state_path.write_text(json.dumps(state))
     context = {"payload": {}, "structured_goal": goal, "final_payload": {"structured_goal": goal}}
-    monkeypatch.setattr(pipeline, "provider_credentials_available", lambda: False)
-    monkeypatch.setattr(pipeline, "_prepare_execution_stage", lambda **kw: {"status": "ok", "state": pipeline._load_state(str(state_path)), "run_dir": str(tmp_path)})
-    monkeypatch.setattr(pipeline, "_load_goal_context_from_run_dir", lambda _: context)
-    monkeypatch.setattr(pipeline, "_save_goal_payload", lambda *args: None)
-    monkeypatch.setattr(pipeline, "_goal_runtime_module", lambda: SimpleNamespace(_prepare_snapgene_objectives=native._prepare_snapgene_objectives))
+    monkeypatch.setattr(pipeline_runtime, "provider_credentials_available", lambda: False)
+    monkeypatch.setattr(pipeline_stage, "_prepare_execution_stage", lambda **kw: {"status": "ok", "state": pipeline._load_state(str(state_path)), "run_dir": str(tmp_path)})
+    monkeypatch.setattr(pipeline_tiling, "_load_goal_context_from_run_dir", lambda _: context)
+    monkeypatch.setattr(pipeline_checkpoints, "_save_goal_payload", lambda *args: None)
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: SimpleNamespace(_prepare_snapgene_objectives=native._prepare_snapgene_objectives))
     result = pipeline.tool_resolve_isoforms_and_sites(str(state_path))
     assert result["needs_user_input"] and not builds
     assert pipeline._derive_next_actions(pipeline._load_state(str(state_path)))["clarification_request"]["kind"] == "supplied_reference_background"

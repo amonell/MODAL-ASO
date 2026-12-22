@@ -7,6 +7,8 @@ import run_goal_intake as intake
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.reference_exon_identity import verified_reference_exon
 
+from aso_agents.intake import catalog as intake_catalog
+
 
 def records(strand="+"):
     def transcript(stable, version, spans):
@@ -50,7 +52,7 @@ def test_ordinal_stays_with_named_reference_without_lock_or_rewrite(strand, sour
             goal, {"evaluation_targets": goal["evaluation_targets"]}, ""
         )
     before = deepcopy(goal["evaluation_targets"])
-    monkeypatch.setattr(intake, "_pick_canonical_transcript_id",
+    monkeypatch.setattr(intake_catalog, "_pick_canonical_transcript_id",
                         lambda **kwargs: pytest.fail("Do not guess a temporary reference"))
     goal["gene_symbol"] = "EXAMPLE"
     intake._ensure_explicit_splice_target_context(goal, {})

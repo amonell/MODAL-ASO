@@ -5,6 +5,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from aso_agents.pipeline import expression as pipeline_expression
+from aso_agents.pipeline import runtime as pipeline_runtime
+
 
 def _old_row():
     return {
@@ -23,10 +26,10 @@ def test_missing_species_makes_aggregate_unknown(tmp_path, monkeypatch, primary,
 
     path = tmp_path / "tiles.json"
     path.write_text(json.dumps({"rows": [_old_row()]}))
-    monkeypatch.setattr(pipeline, "get_species_config", lambda species: SimpleNamespace(
+    monkeypatch.setattr(pipeline_runtime, "get_species_config", lambda species: SimpleNamespace(
         bowtie_prefix=tmp_path / species / "index", gtf_path=tmp_path / species / "ref.gtf",
         genome_fasta=tmp_path / species / "genome.fa", ensembl_assembly=species))
-    monkeypatch.setattr(pipeline, "_run_offtarget_expression_with_timeout", lambda **kwargs: {})
+    monkeypatch.setattr(pipeline_expression, "_run_offtarget_expression_with_timeout", lambda **kwargs: {})
     calls = []
 
     def mapping(filename, goal, constraints):

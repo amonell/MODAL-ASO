@@ -5,6 +5,11 @@ import pytest
 
 import run_goal_intake as runtime
 
+from aso_agents.intake import splice_plan as intake_splice_plan
+from aso_agents.intake import strategy as intake_strategy
+from aso_agents.intake import strategy_report as intake_strategy_report
+from aso_agents.intake import transcript_choice as intake_transcript_choice
+
 
 def goal():
     return {
@@ -39,15 +44,15 @@ def test_excluded_prediction_keeps_locked_reference_geometry(monkeypatch, strand
     structure = {'id': reference_id, 'version': 3, 'seq_region_name': '1', 'strand': strand,
         'exons_tx': [{'index': i + 1, 'start': start, 'end': start + 49, 'contains_coding': True}
                      for i, start in enumerate([101, 201, 301] if strand == 1 else [301, 201, 101])]}
-    monkeypatch.setattr(runtime, '_default_splice_context_transcript_listing',
+    monkeypatch.setattr(intake_strategy, '_default_splice_context_transcript_listing',
         lambda *a, **k: {'transcripts': [alternative, transcript], 'structures': {reference_id: structure}})
     def fail_fetch(*args, **kwargs):
         raise AssertionError('The explicitly locked supplied reference should be used without another fetch.')
-    monkeypatch.setattr(runtime, '_fetch_transcript_structure', fail_fetch)
-    monkeypatch.setattr(runtime, '_cached_authoritative_exon_nomenclature_mapping',
+    monkeypatch.setattr(intake_transcript_choice, '_fetch_transcript_structure', fail_fetch)
+    monkeypatch.setattr(intake_splice_plan, '_cached_authoritative_exon_nomenclature_mapping',
         lambda entry, label: {'status': 'not_attempted', 'source': 'transcript_exon_index',
                              'requested_exon_label': label})
-    monkeypatch.setattr(runtime, '_generate_splice_strategy_analysis', lambda *a, **k: {})
+    monkeypatch.setattr(intake_strategy_report, '_generate_splice_strategy_analysis', lambda *a, **k: {})
     payload = {}
     result = runtime._ensure_default_splice_context(current, payload, user_request='Design exon-skipping ASOs; skip effect prediction.')
     assert result['resolved_transcript_strategy']['transcript_ids'] == [reference_id]

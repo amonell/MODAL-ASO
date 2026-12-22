@@ -6,6 +6,8 @@ import pytest
 import run_goal_intake as runtime
 from aso_agents.region_projection import genomic_sources
 
+from aso_agents.intake import runtime as reference_runtime
+
 
 def reference(strand):
     exons = [{"index": 1, "start": 101, "end": 130},
@@ -48,7 +50,7 @@ def test_declared_window_loads_reference_before_validation_and_projects_both_str
         calls.append(identity)
         return reference(strand)
 
-    monkeypatch.setattr(runtime, "_fetch_transcript_structure", fetch)
+    monkeypatch.setattr(reference_runtime, "_fetch_transcript_structure", fetch)
     final = {}
     runtime._materialize_region_constraints(g, final, str(tmp_path))
     result = g["materialized_region_constraints"]["by_program"]["design"][0]
@@ -81,7 +83,7 @@ def test_invalid_declared_reference_cannot_publish_empty_success_or_use_a_defaul
         record["species"] = "mus_musculus"
     else:
         record["exons_tx"] = []
-    monkeypatch.setattr(runtime, "_fetch_transcript_structure", lambda _: record)
+    monkeypatch.setattr(reference_runtime, "_fetch_transcript_structure", lambda _: record)
     final = {}
     with pytest.raises(ValueError, match="declared_target_reference"):
         runtime._materialize_region_constraints(g, final, str(tmp_path))
@@ -94,7 +96,7 @@ def test_invalid_declared_reference_cannot_publish_empty_success_or_use_a_defaul
 def test_reference_resolution_does_not_relax_out_of_bounds_window(tmp_path, monkeypatch):
     g = goal()
     g["design_programs"][0]["region_constraints"][0]["intervals_bed0_half_open"][0]["end"] = 81
-    monkeypatch.setattr(runtime, "_fetch_transcript_structure", lambda _: reference(1))
+    monkeypatch.setattr(reference_runtime, "_fetch_transcript_structure", lambda _: reference(1))
     runtime._materialize_region_constraints(g, {}, str(tmp_path))
     result = g["materialized_region_constraints"]["by_program"]["design"][0]
     assert result["materialized_rows"] == []
@@ -104,7 +106,7 @@ def test_reference_resolution_does_not_relax_out_of_bounds_window(tmp_path, monk
 def test_genomic_only_constraint_does_not_request_a_transcript(tmp_path, monkeypatch):
     g = {"region_constraints": [{"source_type": "explicit_rows", "coordinate_space": "genomic",
           "intervals_bed0_half_open": [{"chrom": "chr7", "start": 20, "end": 60}]}]}
-    monkeypatch.setattr(runtime, "_fetch_transcript_structure", lambda _: pytest.fail("Unrequested reference"))
+    monkeypatch.setattr(reference_runtime, "_fetch_transcript_structure", lambda _: pytest.fail("Unrequested reference"))
     runtime._materialize_region_constraints(g, {}, str(tmp_path))
     result = g["materialized_region_constraints"]["global"][0]
     assert result["materialized_rows"][0][:3] == ["chr7", 20, 60]

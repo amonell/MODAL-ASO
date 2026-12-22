@@ -167,6 +167,23 @@ def test_analysis_timeout_is_distinct_from_an_unclassified_timeout():
     {"status_code": "403"}, {"status": 204}, {"status": "205"},
     {"returncode": -9}, {"status": 404}, {"status": "503"}, {"status": 200, "body": ""},
     {"exit_code": "1"}, '{"status": "timed_out"}', '{"error":broken}',
+    {"status": "pending", "job_id": "123"}, {"status": "RUNNING", "data": "partial"},
+    {"status": "unavailable", "details": "none"}, {"status": "skipped"}, {"status": "in_progress"},
+    {"status_code": 202, "job_id": "123"}, {"status": "202 Accepted", "body": "queued"},
+    {"stderr": "warning"}, {"headers": {"Content-Type": "text"}, "url": "example"},
+    {"warning": "the source file was missing"}, {"warnings": ["unreadable"]},
+    '{"status":"completed","warnings":["check logs"]}\n[exit 0]',
+    {"progress": 1, "job_id": "123"}, {"elapsed_seconds": 0, "returncode": 0},
+    {"status_code": 200, "elapsed_ms": 18}, {"duration_ms": 23, "duration_seconds": 0.023},
+    {"exit_code": 0, "warning": "only a warning", "stderr": "no output"},
+    {"returncode": 0, "pid": 912}, {"status": 200, "bytes": 0}, {"status_code": 200, "bytes": 127},
+    {"status_code": 200, "content_length": 17}, {"status": 200, "body": "", "bytes": 16},
+    {"data": None}, {"data": []}, {"stdout": " "}, {"result": None},
+    {"ok": True, "data": None, "request_id": "abc"}, {"job_id": 0}, {"error": None},
+    {"status": "queued", "count": 0}, " [  ] ", "[\n  ]\n[exit 0]", {"message": "OK"},
+    {"exit_code": 0, "stdout": None, "status": "pending"}, {"count": False}, {"count": True},
+    {"status": "200 OK", "count": -2}, {"status_code": "403\tForbidden", "data": 1},
+    {"status": "503\tService Unavailable", "body": "temporary failure"},
 ])
 def test_failure_or_empty_result_is_not_an_inspection(value):
     assert tool_returned(value) is False
@@ -180,7 +197,68 @@ def test_failure_or_empty_result_is_not_an_inspection(value):
     {"exit_code": 0, "count": 0}, {"returncode": "0", "error": None, "result": "ok"},
     {"status": "completed", "result": 0}, {"ok": True, "count": 0}, 0, "A result in [brackets]",
     {"data": [{"error": "one missing measurement"}]}, '{"status":200,"body":"0"}',
+    {"status": "no_matches", "count": 0}, {"count": 0, "data": []},
+    {"status": "200\tOK", "body": "0"}, {"status": "ok", "count": "0"},
+    {"status": "200", "bytes": b"0"}, {"returncode": 0, "stderr": "warning", "stdout": "found"},
+    {"status": "ok", "score": 0}, {"count": 23}, {"result": 0}, {"data": 0}, {"response": [0]},
+    {"warning": "check coverage", "count": 0}, {"warnings": ["partial"], "records": [0]},
+    {"returncode": 0, "warning": "check logs", "stdout": "result"},
+    {"progress": 1, "score": 0}, {"elapsed_ms": 12, "status": 200, "body": "data"},
+    {"status": "200", "body": "OK", "bytes": 2}, {"sequence": "A"}, {"records": [0]},
     '{"count":0,"error":null}\n[exit 0]', "0", "No records found.",
 ])
 def test_nonempty_results_and_measured_zero_counts_are_preserved(value):
     assert tool_returned(value) is True
+
+
+@pytest.mark.parametrize("text, expected", [
+    ('{"ok": false, "data": "partial"}', False),
+    ('{"status": "failed", "data": "partial"}', False),
+    ('{"status_code": 503, "body": "unavailable"}', False),
+    ('{"returncode": 1, "stdout": "partial"}', False),
+    ('{"error": "exception"}\n', False),
+    ('{"message":"waiting"}', False),
+    ('{"exit_code": 0, "warnings": ["diagnostic only"]}', False),
+    ('{"count":0}', True), ('{"data":[{"error":"one missing observation"}]}', True),
+    ('{"value": 0}', True), ("0", True), ("read 0 rows", True),
+    ("[]\n", False), ("null\n", False), ("{}", False), ('{"error":broken}', False),
+])
+@pytest.mark.parametrize("field", ["exit_code", "returncode"])
+def test_wrapped_process_output_matches_direct_json(text, expected, field):
+    assert tool_returned(text) is expected
+    assert tool_returned({field: 0, "stdout": text}) is expected
+    assert tool_returned({field: 0, "stdout": text.encode()}) is expected
+
+
+def test_explicit_counts_http_bodies_and_other_data_are_separate_from_process_stdout():
+    assert tool_returned({"exit_code": 0, "stdout": "", "count": 0})
+    assert tool_returned({"status_code": 200, "body": "[]"})
+    assert tool_returned({"data": [{"error": "one field unavailable"}]})
+    assert tool_returned({"exit_code": 0, "stdout": "first\n[exit 1]\nsuccess"})
+    assert tool_returned({"exit_code": 1, "stdout": '{"count":12}'}) is False
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("{'count': 0, 'note': None}\n\nSummary\nGroup: {'size': 0}", True),
+    ('{"baseline": 0}\r\nMetrics: {"score": 0}', True),
+    ("{'data': [1]}\n" + "row\n" * 80 + "Last row: {}", True),
+    ("{'items': 2}\nRecords: [\n  {\n    \"x\":1\n  }\n]\nLast row: {}", True),
+    ('{"count": 0}\n  {"error": "aborted"}', False),
+    ('{"count": 0}\n  {\n    "status":"failed"\n  }', False),
+    ("{'ok': False, 'count': 4}\nPartial results: {'found': 4}", False),
+    ('{"status": "pending", "count": 0}\nDetails: {"time": 2}', False),
+    ('{"status": "failed"}\npartial report', False),
+    ("{'error': 'aborted'}\npartial report", False),
+    ('{"count": 0}\n{"error": "aborted"}', False),
+    ('{"status": "pending"}\n{"message":"waiting"}', False),
+    ('{"reported":\nno value}', False),
+    ('{\n"returncode": 12,\n"count": 3\n}', False),
+    ('{"note": broken}\nDetails: {"remaining": 0}', False),
+    ('{"count": 0}\n[exit 2]', False),
+    ('{"data": [{"warning":"partial row"}, {"count":0}]}', True),
+])
+def test_printed_record_preceding_a_text_report(text, expected):
+    assert tool_returned(text) is expected
+    assert tool_returned({"exit_code": 0, "stdout": text.encode()}) is expected
+    if "[exit " not in text:
+        assert tool_returned(text + "\n[exit 0]") is expected

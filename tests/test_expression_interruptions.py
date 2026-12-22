@@ -12,6 +12,8 @@ import requests
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.provider_recovery import ProviderInterruption, interrupt, interruptible_turn
 
+from aso_agents.pipeline import runtime as pipeline_runtime
+
 expression = importlib.import_module("aso_agents.off_target_expression_agent")
 PRIVATE = "https://service.invalid/?token=PRIVATE"
 
@@ -94,7 +96,7 @@ def pause_within_worker(**kwargs):
 
 
 def test_expression_worker_relays_only_pause_metadata(monkeypatch):
-    monkeypatch.setattr(pipeline, "annotate_off_target_expression", pause_within_worker)
+    monkeypatch.setattr(pipeline_runtime, "annotate_off_target_expression", pause_within_worker)
     messages = Queue()
     with interruptible_turn():
         pipeline._offtarget_expression_worker("unused", "{}", messages)
@@ -110,7 +112,7 @@ def test_parent_pauses_the_turn_without_saving_a_false_failure(monkeypatch, scop
     def pause(**kwargs):
         interrupt(reason, PRIVATE, pause_batch=reason == "upstream_unavailable")
 
-    monkeypatch.setattr(pipeline, "annotate_off_target_expression", pause)
+    monkeypatch.setattr(pipeline_runtime, "annotate_off_target_expression", pause)
     with pytest.raises(ProviderInterruption) as caught:
         with interruptible_turn() if scoped else nullcontext():
             pipeline._run_offtarget_expression_with_timeout(
@@ -121,7 +123,7 @@ def test_parent_pauses_the_turn_without_saving_a_false_failure(monkeypatch, scop
 
 
 def test_ordinary_worker_failure_does_not_publish_a_request_url(monkeypatch):
-    monkeypatch.setattr(pipeline, "annotate_off_target_expression", fail_with(RuntimeError(PRIVATE)))
+    monkeypatch.setattr(pipeline_runtime, "annotate_off_target_expression", fail_with(RuntimeError(PRIVATE)))
     messages = Queue()
     pipeline._offtarget_expression_worker("unused", "{}", messages)
     payload = messages.get_nowait()

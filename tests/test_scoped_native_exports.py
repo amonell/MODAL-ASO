@@ -6,6 +6,8 @@ import pytest
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.requested_artifacts import copy_native_export
 
+from aso_agents.pipeline import exports as pipeline_exports
+
 
 def test_scoped_export_filters_recorded_programs_without_rewriting_evidence(tmp_path):
     source = tmp_path/'source.csv'
@@ -55,7 +57,7 @@ def test_final_output_scope_survives_normalization_and_delivery(tmp_path,monkeyp
              for name in ['gapmer','steric']]
     normalized=pipeline._normalize_final_outputs(outputs,'design')
     assert [spec.get('source_scope') for spec in normalized] == [spec['source_scope'] for spec in outputs]
-    monkeypatch.setattr(pipeline,'_native_export_catalog',lambda *a: {'design_panel_csv':str(source)})
+    monkeypatch.setattr(pipeline_exports,'_native_export_catalog',lambda *a: {'design_panel_csv':str(source)})
     state={'request_envelope':{'tasks':[{'task_id':'design','task_type':'design_new_asos'}],
                                'final_outputs':normalized}}
     result=pipeline._materialize_requested_final_outputs(state,str(tmp_path))

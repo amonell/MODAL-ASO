@@ -7,6 +7,10 @@ import pytest
 
 from aso_agents.evaluation_execution_scope import complete_evaluation_scope, scope_input, scope_errors
 
+from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import screening as pipeline_screening
+from aso_agents.pipeline import tasks as pipeline_tasks
+
 
 REQUEST = "Evaluate the supplied panel against its named references. Skip external transcriptome screening."
 TASK = {"task_id": "evaluate", "task_type": "evaluate_existing_aso_set", "label": "Evaluate the supplied panel"}
@@ -96,7 +100,7 @@ def test_task_and_clarification_changes_are_separately_bound(tmp_path):
 
 def test_native_scope_completion_reaches_runtime_without_external_calls(tmp_path, monkeypatch):
     from aso_agents import pipeline_tools as pipeline
-    monkeypatch.setattr(pipeline, "_run_evaluation_screening_scope_sync", decision)
+    monkeypatch.setattr(pipeline_screening, "_run_evaluation_screening_scope_sync", decision)
     state = {"request": REQUEST, "request_envelope": {"tasks": [TASK]}}
     context = {"num_mismatches": 0}
     completed = pipeline._complete_task_evaluation_scope(state, context, str(tmp_path), TASK["task_id"])
@@ -113,7 +117,7 @@ def test_native_scope_completion_reaches_runtime_without_external_calls(tmp_path
         @staticmethod
         def _annotate_gapmer_uniqueness(path, *args, **kwargs):
             return path
-    monkeypatch.setattr(pipeline, "annotate_off_target_expression", lambda **_: pytest.fail("Excluded expression lookup"))
+    monkeypatch.setattr(pipeline_runtime, "annotate_off_target_expression", lambda **_: pytest.fail("Excluded expression lookup"))
     rows = [{"name": "x", "sequence": "AACCGGTA", "alignments": [{"target_sequence": "TACCGGTT", "mismatches": 0}]}]
     before = deepcopy(rows[0]["alignments"])
     result = pipeline._score_provided_asos_with_existing_pipeline(rows=rows, eval_goal=goal,
@@ -126,8 +130,8 @@ def test_native_scope_completion_reaches_runtime_without_external_calls(tmp_path
 
 def test_native_evaluation_checks_scope_before_runtime_dispatch(tmp_path, monkeypatch):
     from aso_agents import pipeline_tools as pipeline
-    monkeypatch.setattr(pipeline, "_run_evaluation_screening_scope_sync", lambda p: {"error": "unavailable"})
-    monkeypatch.setattr(pipeline, "_candidate_run_dirs_for_task", lambda *a: pytest.fail("Evaluation proceeded with unresolved scope"))
+    monkeypatch.setattr(pipeline_screening, "_run_evaluation_screening_scope_sync", lambda p: {"error": "unavailable"})
+    monkeypatch.setattr(pipeline_tasks, "_candidate_run_dirs_for_task", lambda *a: pytest.fail("Evaluation proceeded with unresolved scope"))
     result = pipeline._evaluate_existing_asos_payload(state={"request": REQUEST},
         request_envelope={"provided_asos": [{"name": "x", "sequence": "ACGTACGT"}]},
         run_dir=str(tmp_path), task_id="evaluate")

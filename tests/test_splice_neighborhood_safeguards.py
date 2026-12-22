@@ -12,6 +12,8 @@ from aso_agents.splice_recommendations import (
 )
 from test_structural_event_binding import conversion_fixture
 
+from aso_agents.intake import splice_plan as intake_splice_plan
+
 
 def resolved_goal(monkeypatch, strand='+', effect='inclusion'):
     goal, program = conversion_fixture(strand)
@@ -19,7 +21,7 @@ def resolved_goal(monkeypatch, strand='+', effect='inclusion'):
     for objective in goal['splice_isoform_objectives']:
         included = objective['isoform_label'] == 'included'
         objective['desired_abundance'] = 'increase' if included == (effect == 'inclusion') else 'decrease'
-    monkeypatch.setattr(runtime, 'resolve_transcript_exon_nomenclature_sync',
+    monkeypatch.setattr(intake_splice_plan, 'resolve_transcript_exon_nomenclature_sync',
                         lambda **kwargs: {'status': 'unresolved'})
     goal['splice_site_plan'], _ = runtime._compute_splice_site_plan(
         goal['splice_isoform_objectives'], goal['isoform_transcripts'], goal)

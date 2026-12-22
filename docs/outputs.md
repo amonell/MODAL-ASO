@@ -150,7 +150,9 @@ The existing calculations stay with the run. Resuming keeps its original output 
 
 The answer agent uses these definitions when you ask about a report. For a particular run, check its saved settings and evidence.
 
-When these definitions accompany a question, the model checks its draft against the supplied sources in a separate call. The check covers both the summary and the detailed answer. A correction can take additional calls for the edit and another check. This review can still miss errors. Answers that the software constructs directly from saved results skip this model step.
+When these definitions accompany a question, the model checks its draft against the supplied sources in a separate call. It checks the summary and the full answer separately when their wording differs. For a claim that depends on a condition, the review identifies the relevant definition and quotes the claim and its qualification. For example, a wider filter can make more records eligible even if the observed total stays the same.
+
+If the reviewer finds an error or a missing condition, the software asks for a correction in each affected field and checks the revised answer. When the summary and full answer are identical, a correction applies to both copies. This can take additional calls. If the corrections fail repeatedly, the software marks the disputed explanation as withheld. Look in `native_consistency_review.conditions` in `answer_question.json` for the checks on the final wording. The model can still overlook an error. Answers that the software constructs directly from saved results skip this model step.
 
 ### Missing and numeric values
 
@@ -166,7 +168,7 @@ Off_target_weighted_risk_score combines match counts. Off_target_expression_weig
 
 ### Search scope
 
-The species and reference determine where the search looks. A genomic search misses spliced junctions. A transcript search covers its catalog. Off_target_mismatch_budget is the maximum number of mismatches allowed. When the maximum rises, exact matches still qualify and near matches can qualify too. In complete searches of the same reference with all other settings fixed, the exact count stays the same. The total can stay the same too. It increases only when the wider search finds additional hits in the reported unit. A column for one mismatch counts only matches with exactly one difference. A total through one mismatch also includes exact matches. Check off_target_reference_coverage and the count unit. Counts alone cannot establish biological safety.
+The species and reference determine where the search looks. A genomic search misses spliced junctions. A transcript search covers its catalog. Off_target_mismatch_budget is the maximum number of mismatches allowed. When the maximum rises, exact matches still qualify and near matches can qualify too. In complete searches of the same reference with the same counting unit and all other settings fixed, the exact count stays the same. The total can stay the same too. It increases only when the wider search finds additional hits in the reported unit. A partial search or a reporting cap may leave out qualifying hits. A column for one mismatch counts only matches with exactly one difference. A total through one mismatch also includes exact matches. Check off_target_reference_coverage and the count unit. Counts alone cannot establish biological safety.
 
 ### Sequence roles
 
@@ -179,6 +181,13 @@ PSI means percent spliced in. It describes the fraction of transcripts that incl
 ### Splice predictions
 
 Read each predicted change with its transcript, site, prediction model and simulated perturbation. Deletion and masking can yield different estimates. A single site score cannot establish the measured change in exon inclusion.
+
+One splice site can participate in several junctions. A change in its score
+alone cannot tell you which partner it joined or whether the transcript
+included the requested exon. For a nearby site monitored only for context,
+the report checks changes in both directions and leaves the effect on the
+requested outcome unresolved. Explicit limits and sites with their own
+objectives retain their separate checks.
 
 Open the details for a row to see how the two predictions were made. The browser keeps
 a measured zero visible. It shows **Unavailable** for a skipped calculation and excludes

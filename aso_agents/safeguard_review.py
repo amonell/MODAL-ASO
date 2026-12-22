@@ -45,6 +45,9 @@ common boundary needed by the desired product. Shared membership alone cannot
 make an increase at that common boundary unwanted. Consider the requested exon
 retention or skipping goal and any explicit preservation constraints. A single
 site score does not determine the proportions of competing transcript products.
+For a nearby site monitored only for context, either outcome can use the same
+boundary. A change in its score cannot identify the partner or support a specific
+junction. Keep both directions uncertain unless the site has a separate objective.
 Keep uncertainty visible when evidence is incomplete. Each site's prediction is
 measured separately. Model scores describe computational perturbations.
 Choose protect_both when both directions are unwanted or uncertain;
@@ -101,7 +104,8 @@ def _site_context(site):
     fields = ('label', 'site', 'site_kind', 'position', 'chrom', 'strand', 'delta_direction',
         'decision_direction', 'exon_indices', 'reference_scope', 'beneficial_isoforms',
         'pathogenic_isoforms', 'preserved_isoforms', 'objective_membership_complete',
-        'unresolved_objective_transcript_ids', 'conflict_between_objectives', 'monitoring_purpose')
+        'unresolved_objective_transcript_ids', 'conflict_between_objectives', 'monitoring_purpose',
+        'explicit_exon_objective_ids')
     return {key: deepcopy(site[key]) for key in fields if key in site}
 
 
@@ -183,6 +187,24 @@ def _validate(response, cases):
 
 def _digest(value):
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
+
+
+def _scope_neighbor_decision(case, decision):
+    """A context score alone provides no evidence about the other end of a junction."""
+    site = case['candidate']
+    if (case['proposal_reason'] != 'nearby_reference_junction' or case['locked']
+            or case['paired_exon'] or case['required'] or case['explicit_bounds']
+            or site.get('monitoring_purpose') != 'splice_neighborhood' or site.get('delta_direction') != 'context'
+            or any(site.get(key) for key in ('decision_direction', 'explicit_exon_objective_ids',
+                   'beneficial_isoforms', 'pathogenic_isoforms', 'preserved_isoforms'))):
+        return decision
+    # Preserve the original reply in the batch audit. Only the supported
+    # interpretation can reach the applied policy, explanations and exports.
+    return {**decision, 'source': 'site_evidence', 'policy': 'protect_both',
+            'increase_role': 'uncertain', 'decrease_role': 'uncertain',
+            'rationale': (f"The score at {case['candidate_label']} cannot identify the other end of "
+                          "the splice junction. Its effect on the requested outcome is uncertain. "
+                          "The check covers changes in either direction.")}
 
 
 def _review_checkpoint(directory, reviewer, provider, payload):
@@ -280,6 +302,10 @@ def _review_plan(goal, cases, traces, checkpoint_directory, measurement_coverage
     accepted, receipts, oversized = _review_batches(
         separate, context, reviewer, provider, traces, checkpoint_directory)
     accepted.update(shared)
+    for case in cases:
+        key = case['case_id']
+        if key in accepted:
+            accepted[key] = _scope_neighbor_decision(case, accepted[key])
     missing = [case['case_id'] for case in cases if case['case_id'] not in accepted]
     status = 'completed' if cases and not missing else 'partial' if accepted else 'unavailable' if cases else 'not_needed'
     return {'status': status, 'reviewer': reviewer, 'case_count': len(cases), 'reviewed_count': len(accepted),
@@ -411,7 +437,7 @@ def apply_decision(candidate, decision, *, locked=False):
         policy = decision['policy']
         result.update(suggested_guard={'protect_both': 'neutral', 'limit_increase': 'no_increase',
             'limit_decrease': 'no_decrease', 'observe': 'observe'}[policy],
-            guard_policy_source='model_review', target_guard_reason=decision['rationale'],
+            guard_policy_source=decision.get('source', 'model_review'), target_guard_reason=decision['rationale'],
             safeguard_review={'status': 'reviewed', **decision})
     else:
         result['safeguard_review'] = {'status': 'unavailable', 'policy': 'retained_default'}

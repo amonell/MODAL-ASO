@@ -4,6 +4,8 @@ import pytest
 import run_goal_intake as native
 from aso_agents.intron_events import program_intron_sites
 
+from aso_agents.intake import splice_plan as intake_splice_plan
+
 
 def intron_goal(kind):
     program = {'program_id': 'intron', 'modality': 'steric', 'intent': 'splice_modulation',
@@ -17,7 +19,7 @@ def intron_goal(kind):
 
 @pytest.mark.parametrize('kind,direction', [('intron_retention', 'decrease'), ('intron_excision', 'increase')])
 def test_intron_flank_numbers_do_not_synthesize_exon_isoforms(monkeypatch, kind, direction):
-    monkeypatch.setattr(native, 'resolve_transcript_exon_nomenclature_sync',
+    monkeypatch.setattr(intake_splice_plan, 'resolve_transcript_exon_nomenclature_sync',
                         lambda **kwargs: {'status': 'unresolved', 'source': 'neutral_test_annotation'})
     goal = intron_goal(kind)
     catalog = {'ref': {'transcript_id': 'ENST00000000001.2', 'chrom': 'chr7', 'strand': '+',

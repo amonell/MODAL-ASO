@@ -305,3 +305,123 @@ def test_an_unverified_flag_does_not_become_a_negative_or_an_observation(tmp_pat
     _, md, page = export(tmp_path, rows)
     for text in (md, page):
         assert "Outside the binding interval" not in text and "no review flags" not in text.lower()
+
+
+def with_expression(values, tissue="Dataset A (sample)"):
+    from aso_agents.candidate_assessment import off_target_evidence
+    rows = examples()
+    for row, value in zip(rows, values):
+        row.update(Off_target_expression_weighted_risk=value, Off_target_expression_tissue=tissue)
+        row["candidate_assessment"]["off_target"] = off_target_evidence(row)
+    return rows
+
+
+def test_report_compares_expression_over_the_whole_selected_panel_and_cites_each_value(tmp_path):
+    rows = with_expression([0, 2.25, 4, 2.75])
+    # The other type of site is still part of the selected panel.
+    rows[-1] = examples("donor")[-1]
+    rows[-1].update(Off_target_expression_weighted_risk=2.75, Off_target_expression_tissue="Dataset A (sample)")
+    from aso_agents.candidate_assessment import off_target_evidence
+    rows[-1]["candidate_assessment"]["off_target"] = off_target_evidence(rows[-1])
+    result, markdown, html = export(tmp_path, rows, selected=(1, 2, 3, 0))
+    for text in (markdown, html):
+        assert "Expression-weighted score" in text
+        assert "4 (highest, panel range 0 to 4)" in text
+        assert "0 (lowest, panel range 0 to 4)" in text
+        assert "2.75 (panel range 0 to 4)" in text
+        assert "Dataset A (sample)" in text and "Weighted match score" in text
+    for i, item in zip((1, 2, 3, 0), sources(tmp_path, result), strict=True):
+        assert item["own"][f"/rows/{i}/Off_target_expression_weighted_risk"] == [0, 2.25, 4, 2.75][i]
+        assert item["own"][f"/rows/{i}/candidate_assessment/off_target/expression_tissue"] == "Dataset A (sample)"
+
+
+@pytest.mark.parametrize("change", ["missing", "unknown", "invalid", "different_tissue", "unrecorded_tissue",
+                                    "ambiguous_tissue", "conflicting_score", "unavailable", "unsafe_tissue"])
+def test_reject_incomplete_or_incompatible_expression_comparison(tmp_path, change):
+    from aso_agents.candidate_assessment import off_target_evidence
+    rows = with_expression([0, 15])
+    if change == "missing":
+        rows[1].pop("Off_target_expression_weighted_risk")
+    elif change == "unknown":
+        rows[1]["Off_target_expression_weighted_risk"] = "unknown"
+    elif change == "invalid":
+        rows[1]["Off_target_expression_weighted_risk"] = -1
+    elif change == "different_tissue":
+        rows[1]["Off_target_expression_tissue"] = "Dataset B"
+    elif change == "unrecorded_tissue":
+        for row in rows:
+            row.pop("Off_target_expression_tissue", None)
+    elif change == "ambiguous_tissue":
+        rows[1]["off_target_expression_tissue"] = "Dataset B"
+    elif change == "conflicting_score":
+        rows[1]["off_target_expression_weighted_risk"] = 18
+    elif change == "unavailable":
+        for row in rows:
+            row["Off_target_expression_tissue"] = "unavailable"
+    else:
+        for row in rows:
+            row["Off_target_expression_tissue"] = "<a>bad</a>"
+    for row in rows:
+        row["candidate_assessment"]["off_target"] = off_target_evidence(row)
+    data, _, _ = export(tmp_path, rows)
+    for member in data["records"]:
+        text = member["recommendation_review"]["report_comparison"]
+        assert "Expression-weighted score" not in text
+        assert "Weighted match score" in text
+
+
+def test_expression_comparison_retains_ties_and_small_values(tmp_path):
+    rows = with_expression([1.0000000000001, 1.0000000000002, .000000002, .000000002])
+    data, _, _ = export(tmp_path, rows, selected=(0, 1, 2, 3))
+    parts = [r["recommendation_review"]["report_comparison"].split("Expression-weighted score", 1)[1]
+             for r in data["records"]]
+    assert all("highest" not in t for t in parts[:2])
+    assert all("tied for lowest" in t and "2e-09" in t for t in parts[2:])
+
+
+def test_show_absolute_difference_between_the_two_values_without_changing_order(tmp_path):
+    rows = examples()
+    for row, vals in zip(rows, [[-.2, .15], [.03, .03], [.100001, .100002]]):
+        site, = row["source_annotations"]["splice_site_deltas"]
+        site["delta_acceptor_deletion"], site["delta_acceptor_replacement"] = vals
+        row["selected_effect_evidence"][0]["prediction"] = prediction_evidence(vals, "increase")
+    result, md, html = export(tmp_path, rows, selected=(2, 1, 0))
+    for text in (md, html):
+        assert "absolute difference between the two predictions was 0.3500" in text
+        assert "absolute difference between the two predictions was 0.0000" in text
+        assert "absolute difference between the two predictions was 1e-06" in text
+    for i, item in zip((2, 1, 0), sources(tmp_path, result), strict=True):
+        assert item["own"][f"/rows/{i}/selected_effect_evidence/0/prediction/values"] == rows[i]["selected_effect_evidence"][0]["prediction"]["values"]
+
+
+@pytest.mark.parametrize("change", ["dataset", "samples", "label", "ambiguous", "missing", "multiple",
+                                    "no_id", "different_hits"])
+def test_comparison_checks_expression_dataset_when_supplied(tmp_path, change):
+    rows = with_expression([1, 3])
+    for index, row in enumerate(rows[:2]):
+        row["Off_target_expression_details"] = [dict(
+            dataset_id="d1", tissue_label="Dataset A (sample)", cells_sampled=50, matched_genes=index)]
+    details = rows[0]["Off_target_expression_details"]
+    if change == "dataset":
+        details[0]["dataset_id"] = "d2"
+    elif change == "samples":
+        details[0]["cells_sampled"] = 10
+    elif change == "label":
+        details[0]["tissue_label"] = "another tissue"
+    elif change == "ambiguous":
+        rows[0]["off_target_expression_details"] = [dict(details[0], dataset_id="d2")]
+    elif change == "missing":
+        del rows[0]["Off_target_expression_details"]
+    elif change == "multiple":
+        details.append(dict(details[0]))
+    elif change == "no_id":
+        for row in rows[:2]:
+            row["Off_target_expression_details"][0].pop("dataset_id")
+    data, _, _ = export(tmp_path, rows)
+    for index, item in enumerate(data["records"]):
+        text = item["recommendation_review"]["report_comparison"]
+        assert ("Expression-weighted score" in text) == (change == "different_hits")
+        assert "Weighted match score" in text
+        if change == "different_hits":
+            facts = sources(tmp_path, data)[index]["own"]
+            assert facts[f"/rows/{index}/Off_target_expression_details/0/dataset_id"] == "d1"

@@ -150,7 +150,7 @@ async def recover_existing_aso_report(*, response_input_path, computed_evaluatio
                                       previous_history, output_run_dir, assembly_only=False,
                                       retain_drafts=True):
     """Native report continuation; previous artifacts remain untouched."""
-    from . import pipeline_tools as p
+    from .pipeline import comparisons, exports, provided_inputs, workbench
     from .evaluation_evidence import bind_assessment_measurements
     if assembly_only and not retain_drafts:
         raise ValueError('Assembly-only recovery requires retained accepted components.')
@@ -158,7 +158,7 @@ async def recover_existing_aso_report(*, response_input_path, computed_evaluatio
     computed = json.loads(Path(computed_evaluation_path).read_text())
     if source.get('task_type') != 'evaluate_existing_aso_set':
         raise ValueError('This report recovery entrypoint requires a supplied-ASO evaluation.')
-    compact = p._compact_existing_aso_evaluation_for_response(deepcopy(computed))
+    compact = comparisons._compact_existing_aso_evaluation_for_response(deepcopy(computed))
     if digest(compact) != digest(source.get('evaluation_summary')):
         raise ValueError('Computed evaluation does not reproduce the saved response evidence.')
     output = Path(output_run_dir)
@@ -196,12 +196,12 @@ async def recover_existing_aso_report(*, response_input_path, computed_evaluatio
         response = await review_assembled_response(source, assembled,
             artifact_dir=history / 'assembly')
     else:
-        response = await p._run_workbench_response_agent_once(source, artifact_dir=history,
+        response = await workbench._run_workbench_response_agent_once(source, artifact_dir=history,
             initial_drafts={key:item['draft'] for key,item in retained.items()},
             initial_findings={key:item['unresolved_findings'] for key,item in retained.items()})
     response = bind_assessment_measurements(response, compact)
     markdown = str(response.get('markdown') or response.get('answer_summary') or '').strip()
-    orientation = p._provided_aso_orientation_markdown(computed)
+    orientation = provided_inputs._provided_aso_orientation_markdown(computed)
     if orientation:
         markdown = '\n\n'.join(part for part in (orientation, markdown) if part)
     final = {**response, 'evaluation_summary': computed, 'response_evaluation_summary': compact,
@@ -209,7 +209,7 @@ async def recover_existing_aso_report(*, response_input_path, computed_evaluatio
                 'scientific_analysis_recomputed': False, 'retained_drafts_reaudited': retain_drafts and not assembly_only,
                 'components_regenerated': not retain_drafts,
                 'accepted_scientific_reviews_reused': assembly_only}}
-    artifacts = p._write_v2_response_outputs(run_dir=str(output), markdown_text=markdown,
+    artifacts = exports._write_v2_response_outputs(run_dir=str(output), markdown_text=markdown,
         response_payload=final, response_basename='existing_aso_evaluation', title='ASO Evaluation',
         requested_outputs=(source.get('request_envelope') or {}).get('final_outputs'))
     artifacts['response_history'] = str(history)

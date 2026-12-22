@@ -4,6 +4,8 @@ import json
 from aso_agents.route_audit import write_route_audit
 from aso_agents import pipeline_tools as pipeline
 
+from aso_agents.pipeline import route_planning as pipeline_route_planning
+
 
 def test_excluded_route_keeps_signed_evidence_without_entering_design_panel(tmp_path):
     source=tmp_path/'scored.json'
@@ -45,8 +47,8 @@ def test_native_planner_preserves_conflicting_secondary_measurements(monkeypatch
     source=tmp_path/'scored.json';source.write_text(json.dumps({'rows':[
         {'delta_names':['acceptor@100','acceptor@9000'],
          'delta_deletion':[-0.6,-0.8], 'delta_replacement':[-0.5,-0.7]}]}))
-    monkeypatch.setattr(pipeline,'_routing_target_entries',lambda *a,**k:[first,shared])
-    monkeypatch.setattr(pipeline,'_rank_routing_entries_with_llm',lambda **k:{'ranked_entries':[first]})
+    monkeypatch.setattr(pipeline_route_planning,'_routing_target_entries',lambda *a,**k:[first,shared])
+    monkeypatch.setattr(pipeline_route_planning,'_rank_routing_entries_with_llm',lambda **k:{'ranked_entries':[first]})
     result=pipeline._build_atomic_routing_plan(structured_goal=goal,scored_path=str(source),
                                                run_dir=str(tmp_path),flags={})
     plan=result['planner_plan']

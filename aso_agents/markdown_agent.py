@@ -1,5 +1,4 @@
 from aso_agents.model_defaults import DEFAULT_SMALL_MODEL
-from typing import Dict, Any
 from agents import Agent
 
 markdown_agent = Agent(

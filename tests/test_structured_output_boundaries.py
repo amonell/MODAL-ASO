@@ -27,6 +27,11 @@ from aso_agents.structured_outputs import (
     openai_strict_json_schema,
 )
 
+from aso_agents.pipeline import goal_audit as pipeline_goal_audit
+from aso_agents.pipeline import model_calls as pipeline_model_calls
+from aso_agents.pipeline import planning_agents as pipeline_planning_agents
+from aso_agents.pipeline import repair as pipeline_repair
+
 
 def _valid_workbench_payload() -> dict[str, Any]:
     return {
@@ -148,12 +153,12 @@ def test_design_goal_synthesis_recompiles_nonempty_stale_goal(
         return {"blocked": False}
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_design_goal_synthesis_agent_once",
         fake_synthesis,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_design_goal_revision_feedback",
         no_revision_needed,
     )
@@ -226,12 +231,12 @@ def test_design_goal_synthesis_retries_from_schema_derived_validation_feedback(
         return {"blocked": False}
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_design_goal_synthesis_agent_once",
         fake_synthesis,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_design_goal_revision_feedback",
         fake_feedback,
     )
@@ -458,32 +463,32 @@ def test_verified_workbench_regenerates_graph_before_goal_synthesis(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_model_calls,
         "_run_request_workbench_agent_once",
         fake_planner,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_request_graph_review_agent_once",
         fake_review,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_request_graph_review_adjudicator_once",
         fake_adjudicator,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_design_goal_synthesis_agent_once",
         fake_synthesis,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_review_request_execution_completeness",
         _passthrough_completeness_review,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_review_request_clarifications_if_needed",
         _passthrough_completeness_review,
     )
@@ -604,12 +609,12 @@ def test_goal_audit_retries_when_open_validation_obligation_is_omitted(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_goal_audit,
         "_run_goal_validation_issue_localization_sync",
         fake_localization,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
@@ -728,7 +733,7 @@ def test_clarification_reviewer_keeps_only_blocking_questions(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_model_calls,
         "_run_schema_validated_agent_once",
         fake_run,
     )
@@ -767,7 +772,7 @@ def test_clarification_reviewer_rejects_structurally_invalid_proposals(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_model_calls,
         "_run_schema_validated_agent_once",
         completeness_agent_call,
     )
@@ -805,7 +810,7 @@ def test_clarification_reviewer_adds_omitted_blocker_to_ready_plan(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_model_calls,
         "_run_schema_validated_agent_once",
         fake_run,
     )
@@ -915,7 +920,7 @@ def test_clarification_reviewer_receives_current_execution_blockers(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_model_calls,
         "_run_schema_validated_agent_once",
         fake_run,
     )
@@ -994,7 +999,7 @@ def test_execution_completeness_reviewer_can_request_absent_user_input(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_model_calls,
         "_run_schema_validated_agent_once",
         fake_run,
     )
@@ -1042,17 +1047,17 @@ def test_execution_completeness_stops_before_goal_synthesis(
         return current
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_review_request_execution_completeness",
         needs_input,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_synthesize_missing_design_goals",
         fail_synthesis,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_review_request_clarifications_if_needed",
         retain_question,
     )
@@ -1106,13 +1111,13 @@ def test_execution_completeness_questions_are_necessity_reviewed(
         return current
 
     monkeypatch.setattr(
-        pipeline_tools, "_review_request_execution_completeness", proposes_question
+        pipeline_planning_agents, "_review_request_execution_completeness", proposes_question
     )
     monkeypatch.setattr(
-        pipeline_tools, "_review_request_clarifications_if_needed", drops_question
+        pipeline_planning_agents, "_review_request_clarifications_if_needed", drops_question
     )
     monkeypatch.setattr(
-        pipeline_tools, "_synthesize_missing_design_goals", synthesize
+        pipeline_planning_agents, "_synthesize_missing_design_goals", synthesize
     )
 
     result = asyncio.run(
@@ -1246,22 +1251,22 @@ def test_graph_review_retries_unverifiable_evidence_once(
         return {"status": "valid", "issues": []}
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_model_calls,
         "_run_request_workbench_agent_once",
         fake_planner,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_request_graph_review_agent_once",
         fake_review,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_review_request_execution_completeness",
         _passthrough_completeness_review,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_review_request_clarifications_if_needed",
         _passthrough_completeness_review,
     )
@@ -1353,25 +1358,25 @@ def test_graph_review_adjudicator_can_reject_a_no_op_revision(
         assert "Reject no-op issues" in prompt
         return {"status": "valid", "issues": []}
 
-    monkeypatch.setattr(pipeline_tools, "_run_request_workbench_agent_once", fake_planner)
-    monkeypatch.setattr(pipeline_tools, "_run_request_graph_review_agent_once", fake_review)
+    monkeypatch.setattr(pipeline_model_calls, "_run_request_workbench_agent_once", fake_planner)
+    monkeypatch.setattr(pipeline_planning_agents, "_run_request_graph_review_agent_once", fake_review)
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_request_graph_review_adjudicator_once",
         fake_adjudicator,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_synthesize_missing_design_goals",
         lambda _prompt, payload: asyncio.sleep(0, result=payload),
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_review_request_execution_completeness",
         _passthrough_completeness_review,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_review_request_clarifications_if_needed",
         _passthrough_completeness_review,
     )
@@ -1701,13 +1706,13 @@ def test_graph_with_retained_clarification_is_topology_reviewed_before_and_after
         return {"status": "valid", "issues": []}
 
     monkeypatch.setattr(
-        pipeline_tools, "_run_request_workbench_agent_once", fake_planner
+        pipeline_model_calls, "_run_request_workbench_agent_once", fake_planner
     )
     monkeypatch.setattr(
-        pipeline_tools, "_review_request_clarifications_if_needed", retain
+        pipeline_planning_agents, "_review_request_clarifications_if_needed", retain
     )
     monkeypatch.setattr(
-        pipeline_tools, "_run_request_graph_review_agent_once", review
+        pipeline_planning_agents, "_run_request_graph_review_agent_once", review
     )
 
     result = asyncio.run(
@@ -1720,10 +1725,10 @@ def test_graph_with_retained_clarification_is_topology_reviewed_before_and_after
 
     planned.update(status="ready", questions=[], reason=None)
 
-    async def finalize(_request_evidence: str, current: dict[str, Any]) -> dict[str, Any]:
+    async def finalize(_request_evidence: str, current: dict[str, Any], *, attachment_snapshot=None) -> dict[str, Any]:
         return current
 
-    monkeypatch.setattr(pipeline_tools, "_finalize_verified_request_plan", finalize)
+    monkeypatch.setattr(pipeline_planning_agents, "_finalize_verified_request_plan", finalize)
     result = asyncio.run(
         pipeline_tools._run_verified_request_workbench_agent_once("request with answered user input")
     )
@@ -2161,7 +2166,7 @@ def test_goal_parse_fails_closed_on_invalid_planner_contract(
         return {"gene_symbol": "GENE1"}
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_model_calls,
         "_run_request_workbench_agent_once",
         invalid_workbench,
     )
@@ -2251,12 +2256,12 @@ def test_goal_parse_preserves_a_reviewed_semantic_clarification(
         raise AssertionError("a reviewed clarification must stop before goal audit")
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_verified_request_workbench_agent_once",
         fake_workbench,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_repair,
         "_repair_request_envelope_if_needed",
         fail_audit,
     )
@@ -2303,7 +2308,7 @@ def test_cached_ready_request_resumes_without_reclassifying_user_text(
     async def fail_workbench(*args: Any, **kwargs: Any) -> None:
         pytest.fail("resuming a reviewed request must use the saved result")
 
-    monkeypatch.setattr(pipeline_tools, "_run_verified_request_workbench_agent_once", fail_workbench)
+    monkeypatch.setattr(pipeline_planning_agents, "_run_verified_request_workbench_agent_once", fail_workbench)
     for _ in range(2):
         result = pipeline_tools.tool_parse_goal_request(str(state_path))
         assert result["status"] == "ok" and result["idempotent"] and result["intake_ready"]
@@ -2343,7 +2348,7 @@ def test_cached_goal_parse_preserves_a_reviewed_semantic_clarification(
         raise AssertionError("cached intake must not rerun the workbench")
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_verified_request_workbench_agent_once",
         fail_workbench,
     )
@@ -2430,7 +2435,7 @@ def test_semantic_audit_repairs_non_design_task_literals(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
@@ -2567,12 +2572,12 @@ def test_goal_audit_adjudicator_routes_model_authored_issue_back_to_repair(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_goal_audit,
         "_run_goal_unresolved_adjudication_sync",
         fake_adjudication,
     )
@@ -2645,12 +2650,12 @@ def test_goal_audit_adjudicator_preserves_genuine_user_input_question(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_goal_audit,
         "_run_goal_unresolved_adjudication_sync",
         lambda _payload: {
             "verdicts": [
@@ -2774,12 +2779,12 @@ def test_goal_audit_adjudicates_unresolved_items_before_applying_other_repairs(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_goal_audit,
         "_run_goal_unresolved_adjudication_sync",
         fake_adjudication,
     )

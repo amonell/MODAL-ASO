@@ -13,6 +13,9 @@ from aso_agents.task_scope_review import (
     scope_evidence_errors,
 )
 
+from aso_agents.pipeline import model_calls as pipeline_model_calls
+from aso_agents.pipeline import planning_agents as pipeline_planning_agents
+
 
 PCCA_REQUEST = (
     "Design 18-nt steric-blocking splice-switching ASOs with full 2'-MOE sugar "
@@ -224,13 +227,13 @@ def test_verified_intake_repairs_or_stops_before_executing_narrowed_work(monkeyp
         return SimpleNamespace(final_output=json.dumps({
             "status": "valid", "issues": [], "task_scope_checks": checks}))
 
-    async def finalize(_evidence, planned):
+    async def finalize(_evidence, planned, *, attachment_snapshot=None):
         finalized.append(deepcopy(planned))
         return planned
 
-    monkeypatch.setattr(pipeline, "_run_request_workbench_agent_once", planner)
-    monkeypatch.setattr(pipeline, "_review_request_clarifications_if_needed", no_clarification)
-    monkeypatch.setattr(pipeline, "_finalize_verified_request_plan", finalize)
+    monkeypatch.setattr(pipeline_model_calls, "_run_request_workbench_agent_once", planner)
+    monkeypatch.setattr(pipeline_planning_agents, "_review_request_clarifications_if_needed", no_clarification)
+    monkeypatch.setattr(pipeline_planning_agents, "_finalize_verified_request_plan", finalize)
     monkeypatch.setattr(pipeline.Runner, "run", respond)
     result = asyncio.run(pipeline._run_verified_request_workbench_agent_once(PCCA_REQUEST))
     assert len(proposals) == 2
@@ -269,9 +272,9 @@ def test_accepted_intake_keeps_two_review_calls_and_original_scientific_fields(m
                 "reason": "This operation exactly preserves the requested result.",
             } for pointer in declared_task_scopes(input)}}))
 
-    monkeypatch.setattr(pipeline, "_run_request_workbench_agent_once", planner)
-    monkeypatch.setattr(pipeline, "_review_request_clarifications_if_needed", passthrough)
-    monkeypatch.setattr(pipeline, "_finalize_verified_request_plan", passthrough)
+    monkeypatch.setattr(pipeline_model_calls, "_run_request_workbench_agent_once", planner)
+    monkeypatch.setattr(pipeline_planning_agents, "_review_request_clarifications_if_needed", passthrough)
+    monkeypatch.setattr(pipeline_planning_agents, "_finalize_verified_request_plan", passthrough)
     monkeypatch.setattr(pipeline.Runner, "run", respond)
     result = asyncio.run(pipeline._run_verified_request_workbench_agent_once("Perform the specified operation."))
     assert result == before and planned == before
@@ -308,15 +311,15 @@ def test_dismissing_a_topology_issue_cannot_skip_operation_coverage(monkeypatch,
             return body["candidate_review"]
         return {"status": "valid", "issues": []}
 
-    async def finalize(_prompt, payload):
+    async def finalize(_prompt, payload, *, attachment_snapshot=None):
         finalized.append(payload)
         return payload
 
-    monkeypatch.setattr(pipeline, "_run_request_workbench_agent_once", planner)
-    monkeypatch.setattr(pipeline, "_review_request_clarifications_if_needed", passthrough)
-    monkeypatch.setattr(pipeline, "_run_request_graph_review_agent_once", review)
-    monkeypatch.setattr(pipeline, "_run_request_graph_review_adjudicator_once", adjudicate)
-    monkeypatch.setattr(pipeline, "_finalize_verified_request_plan", finalize)
+    monkeypatch.setattr(pipeline_model_calls, "_run_request_workbench_agent_once", planner)
+    monkeypatch.setattr(pipeline_planning_agents, "_review_request_clarifications_if_needed", passthrough)
+    monkeypatch.setattr(pipeline_planning_agents, "_run_request_graph_review_agent_once", review)
+    monkeypatch.setattr(pipeline_planning_agents, "_run_request_graph_review_adjudicator_once", adjudicate)
+    monkeypatch.setattr(pipeline_planning_agents, "_finalize_verified_request_plan", finalize)
     result = asyncio.run(pipeline._run_verified_request_workbench_agent_once(text))
     assert reviews == [False, True]
     if coverage_preserved:

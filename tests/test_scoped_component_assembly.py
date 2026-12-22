@@ -8,6 +8,8 @@ from aso_agents import response_context
 from aso_agents.response_artifacts import digest
 from aso_agents.response_assembly import review_assembled_response, scoped_component_response
 
+from aso_agents.pipeline import model_calls as pipeline_model_calls
+
 
 def reviewed_fixture(monkeypatch):
     original_batches = response_context.evaluation_response_batches
@@ -88,12 +90,11 @@ def test_unreviewed_components_do_not_take_the_scoped_acceptance_path(monkeypatc
 
 
 def test_archived_scoped_assembly_never_recalls_or_claims_a_native_review(monkeypatch, tmp_path):
-    from aso_agents import pipeline_tools as p
     from aso_agents.report_recovery import retained_assembled_report
     payload, response = reviewed_fixture(monkeypatch)
     async def unexpected(**kwargs):
         raise AssertionError('No additional scientific or assembly model call is permitted.')
-    monkeypatch.setattr(p, '_run_schema_validated_agent_once', unexpected)
+    monkeypatch.setattr(pipeline_model_calls, '_run_schema_validated_agent_once', unexpected)
     result = asyncio.run(review_assembled_response(payload, response, artifact_dir=tmp_path/'assembly'))
     receipt = result['native_assembly_review']
     assert receipt['status'] == 'component_scopes_preserved'

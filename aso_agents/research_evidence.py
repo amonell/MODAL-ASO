@@ -15,7 +15,7 @@ from .artifact_io import json_sha256
 from .research_context import boundary_context, exon_overlap_summary
 from .research_measurements import end_pairs, rank_comparison
 from .splice_coverage import align_results, measured_site
-from .splice_inputs import tile_coordinates
+from .splice_inputs import input_sequence_field, tile_coordinates
 from .splice_method_report import explorer_method
 from .splice_prediction_records import SITE_METRICS, explicitly_unscored, numeric_prediction
 
@@ -73,6 +73,13 @@ def observe_predictions(tiles, result, *, prediction_strand=None):
             continue
         key = (*submitted[:3], strand)
         receipt = {"row": index, "input_strand": submitted[-1], "prediction_strand": strand}
+        try:
+            text, role = input_sequence_field(tile, submitted[2] - submitted[1] + 1)
+        except ValueError:
+            # A skipped or historical row may lack a usable sequence field.
+            pass
+        else:
+            receipt["input_text"] = (role, json_sha256(text))
         missing = explicitly_unscored(row.get("splice_eval_status"))
         if not missing and _interval(row) != submitted:
             run["rows"].setdefault(key, []).append({**receipt, "reason": "interval mismatch", "sites": []})
@@ -126,6 +133,20 @@ def _site(site, missing, key):
             "label": site.get("label"), "scores": scores}
 
 
+def _input_check(field, ranked):
+    """Compare literal fields without treating a text match as a reference check."""
+    if not field or not isinstance(ranked, str) or not ranked.strip():
+        return "unverified"
+    role, digest = field
+    if role == "target":
+        return "target field only"
+    if role not in {"antisense", "unspecified"}:
+        return "unverified"
+    same = digest == json_sha256(ranked.strip().upper().replace("U", "T"))
+    kind = "antisense text" if role == "antisense" else "text, role unspecified"
+    return ("same " if same else "different ") + kind
+
+
 def trace_intervals(entries, observations, *, reference=None):
     """Link by exact footprint and strand. This is a span perturbation only."""
     runs = [{k: v for k, v in call.items() if k != "rows"} for call in observations]
@@ -144,6 +165,8 @@ def trace_intervals(entries, observations, *, reference=None):
                 trace.setdefault("opposite_strand_calls", []).append(run["call"])
             for item in run["rows"].get(key, []):
                 match = {"call": run["call"], **deepcopy(item)}
+                match["input_sequence_check"] = _input_check(
+                    match.pop("input_text", None), entry.get("antisense_5to3"))
                 if reference is not None:
                     for site in match["sites"]:
                         site["annotation"] = {
@@ -241,6 +264,43 @@ def _lead_edges(lead):
         for kind, side in sides.items():
             for edge in [flanks[kind]] if flanks else side["nearest"]:
                 yield transcript, kind, {**edge, "distance_bp": edge.get("distance_bp", side["distance_bp"])}
+
+
+def boundary_coverage(lead, trace):
+    """Count each edge per transcript, even if it has several windows or calls."""
+    total = partial = separate = 0
+    missing = []
+    for transcript, kind, edge in _lead_edges(lead):
+        total += 1
+        metrics = {f"delta_{kind}_{k}" for k in ("deletion", "replacement")}
+        seen = set()
+        for _, site, _ in _edge_values(trace["observations"], transcript, kind, edge):
+            if metrics <= site["scores"].keys():
+                break
+            seen.update(metrics.intersection(site["scores"]))
+        else:
+            if not seen:
+                missing.append(f"{transcript} exon {edge['exon']} {kind}")
+            elif seen == metrics:
+                separate += 1
+            else:
+                partial += 1
+    if not total:
+        return ""
+    notes = [f"The first choice has a site-specific prediction at {total - len(missing)} of {total} "
+             "nearby splice boundaries, counted separately per transcript. "
+             "The window can be centered on the exon edge or one base into the intron."]
+    if len(missing) > 4:
+        notes.append("See the missing values in the boundary list below.")
+    elif missing:
+        notes.append("No site-specific value was recorded for " + ", ".join(missing) + ".")
+    if partial:
+        noun = "boundary" if partial == 1 else "boundaries"
+        notes.append(f"Only one simulation supplied a value at {partial} {noun}.")
+    if separate:
+        noun = "boundary" if separate == 1 else "boundaries"
+        notes.append(f"At {separate} {noun} the two simulations never appear in the same record.")
+    return " ".join(notes)
 
 
 def _opposite_channels(coverage, observations):

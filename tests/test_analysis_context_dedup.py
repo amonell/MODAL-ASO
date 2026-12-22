@@ -10,6 +10,8 @@ from aso_agents.analysis_execution import execute_analysis_program
 from aso_agents.analysis_repair import code_digest, plan_digest
 from aso_agents.analysis_review import program_digest, review_schema
 
+from aso_agents.pipeline import model_calls as pipeline_model_calls
+
 
 def context_payload():
     context = {
@@ -82,7 +84,7 @@ def test_executed_review_keeps_program_results_and_binding(monkeypatch):
         assert kwargs['schema'] == review_schema(payload['program'])
         return reply
 
-    monkeypatch.setattr(pipeline, '_run_schema_validated_agent_once', generate)
+    monkeypatch.setattr(pipeline_model_calls, '_run_schema_validated_agent_once', generate)
     assert asyncio.run(pipeline._run_analysis_contract_review_agent_once(payload)) == reply
     assert payload == before
 
@@ -107,7 +109,7 @@ def test_repair_keeps_original_code_and_plan_hashes(monkeypatch):
         assert kwargs['contract_validator'](repair) == []
         return repair
 
-    monkeypatch.setattr(pipeline, '_run_schema_validated_agent_once', generate)
+    monkeypatch.setattr(pipeline_model_calls, '_run_schema_validated_agent_once', generate)
     result = asyncio.run(pipeline._run_sandbox_analysis_agent_once(payload))
     assert result['python_code'].splitlines() == ['value = None', 'print(value is None)']
     assert payload == before

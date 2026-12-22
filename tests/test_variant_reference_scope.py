@@ -5,6 +5,10 @@ from copy import deepcopy
 import pytest
 import run_goal_intake as intake
 
+from aso_agents.intake import constraints as intake_constraints
+from aso_agents.intake import services as intake_services
+from aso_agents.intake import transcript_choice as intake_transcript_choice
+
 
 def objective():
     return {
@@ -145,13 +149,13 @@ def test_product_matching_is_reached_when_only_a_coordinate_was_supplied(monkeyp
     source["transcript_policy"] = "user_locked"
     result = intake._normalize_intake_output({"structured_goal": source}, text)
     choices = [{"id": "ENST00000000123", "version": 5}, {"id": "ENST00000000987", "version": 2}]
-    monkeypatch.setattr(intake, "list_transcripts", lambda **kw: {"transcripts": choices})
+    monkeypatch.setattr(intake_services, "list_transcripts", lambda **kw: {"transcripts": choices})
 
     def unexpected(*args, **kwargs):
         pytest.fail("Coordinate alone bypassed matching by product name")
 
-    monkeypatch.setattr(intake, "resolve_external_transcript_accession", unexpected)
-    monkeypatch.setattr(intake, "_fetch_transcript_structure", unexpected)
+    monkeypatch.setattr(intake_services, "resolve_external_transcript_accession", unexpected)
+    monkeypatch.setattr(intake_transcript_choice, "_fetch_transcript_structure", unexpected)
 
     class ReachedMatching(BaseException):
         pass
@@ -162,7 +166,7 @@ def test_product_matching_is_reached_when_only_a_coordinate_was_supplied(monkeyp
         assert "transcript_id" not in kw["objective"]
         raise ReachedMatching()
 
-    monkeypatch.setattr(intake, "auto_match_isoform_transcript", match)
+    monkeypatch.setattr(intake_services, "auto_match_isoform_transcript", match)
     with pytest.raises(ReachedMatching):
         intake._resolve_isoform_transcripts(
             result["structured_goal"], result, allow_interactive=False, user_request=text
@@ -316,7 +320,7 @@ def test_source_resolution_is_bound_to_the_annotation_and_cannot_create_a_design
         assert "/xrefs/id/ENST00000000001" in url
         return [{"display_id": ref, "primary_id": "NM_123456", "version": "1", "dbname": "RefSeq_mRNA"}]
 
-    monkeypatch.setattr(intake, "_ensembl_variant_json", fake)
+    monkeypatch.setattr(intake_constraints, "_ensembl_variant_json", fake)
     envelope = {}
     result = intake._resolve_patient_variant_context(goal, envelope)
     assert result["status"] == "resolved"
@@ -382,7 +386,7 @@ def test_independent_design_lock_cannot_stand_in_for_a_missing_variant_reference
         assert "/xrefs/" in url
         return [{"display_id": "NM_123456.2", "primary_id": "NM_123456", "version": "2"}]
 
-    monkeypatch.setattr(intake, "_ensembl_variant_json", fake)
+    monkeypatch.setattr(intake_constraints, "_ensembl_variant_json", fake)
     result = intake._resolve_patient_variant_context(goal, {})
     assert goal["transcript_lock"] == lock
     if expected:
@@ -405,6 +409,6 @@ def test_independent_design_lock_cannot_stand_in_for_a_missing_variant_reference
     ],
 )
 def test_versioned_accession_requires_consistent_source_evidence(monkeypatch, entry, matches):
-    monkeypatch.setattr(intake, "_ensembl_variant_json", lambda *_: [entry])
+    monkeypatch.setattr(intake_constraints, "_ensembl_variant_json", lambda *_: [entry])
     result = intake._matching_refseq_transcript_from_vep("NM_987654.3", ["ENST00000000001"])
     assert bool(result) is matches

@@ -6,6 +6,9 @@ import run_goal_intake as intake
 from aso_agents.design_delivery import write_design_panel
 from aso_agents.pipeline_tools import _normalized_generated_candidate_row
 
+from aso_agents.intake import region_rows as intake_region_rows
+from aso_agents.intake import tile_files as intake_tile_files
+
 
 def test_accessibility_is_mandatory_only_with_exact_user_provenance():
     request = "Design three ASOs and report sequence-based target RNA accessibility predictions."
@@ -34,9 +37,9 @@ def test_inferred_accessibility_does_not_block_an_unrelated_splice_request():
 
 
 def test_coding_feature_requires_complete_site_containment(monkeypatch):
-    monkeypatch.setattr(intake, "_build_cds_bed_rows",
+    monkeypatch.setattr(intake_region_rows, "_build_cds_bed_rows",
                         lambda goal: [["chr1", 100, 120, "coding", 0, "+"]])
-    monkeypatch.setattr(intake, "_map_genomic_bed_rows_to_cdna",
+    monkeypatch.setattr(intake_tile_files, "_map_genomic_bed_rows_to_cdna",
                         lambda rows, transcript, label: [[label, 200, 220, "coding", 0, "+"]])
     goal = {"isoform_transcripts": {"TX": {"transcript_id": "TX", "strand": "+"}}}
     rows, meta = intake._build_program_target_region_rows(

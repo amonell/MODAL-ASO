@@ -94,8 +94,13 @@ def collect_request_artifacts(runtime, request):
 
 
 def append_request_artifact_evidence(runtime, prompt, request, *, include_runtime_references=True):
-    from .species_config import available_reference_files
     evidence = collect_request_artifacts(runtime, request)
+    return render_request_artifact_evidence(prompt, evidence, include_runtime_references=include_runtime_references)
+
+
+def render_request_artifact_evidence(prompt, evidence, *, include_runtime_references=True):
+    """Render the same initial file snapshot for the planner and its reviewers."""
+    from .species_config import available_reference_files
     references = available_reference_files() if include_runtime_references else []
     if references:
         prompt = str(prompt) + (
