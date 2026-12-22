@@ -287,7 +287,6 @@ def test_unverified_requirement_is_not_converted_to_a_violation():
 
 @pytest.mark.real_runtime
 def test_production_review_receives_actual_bounded_output_preview(tmp_path, monkeypatch):
-    from aso_agents import pipeline_tools as pipeline
     output = tmp_path / "totals.csv"
     output.write_text("total\n5\n")
     captured = []
@@ -296,7 +295,7 @@ def test_production_review_receives_actual_bounded_output_preview(tmp_path, monk
         return {"program_sha256": payload["program_sha256"], "checks": [satisfied()]}
     monkeypatch.setattr(pipeline_workbench, "_run_analysis_contract_review_agent_once", review)
     code = "print(5)"
-    result = pipeline._run_analysis_contract_review_sync({
+    result = pipeline_request_tools._run_analysis_contract_review_sync({
         "program": code, "program_sha256": program_digest(code),
         "request_text": REQUEST, "output_paths": [str(output)]})
     assert result["checks"][0]["status"] == "satisfied"

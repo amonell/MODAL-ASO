@@ -373,7 +373,13 @@ def execute_analysis_program(
         clarification = None
         input_recheck = None
         plan = generate(request)
+        from .analysis_repair import normalize_fstring_quotes
         code = str(plan.get('python_code') or '').strip()
+        code, quote_lines = normalize_fstring_quotes(code)
+        if quote_lines:
+            original_plan = local / 'original_plan.json'
+            original_plan.write_text(json.dumps(plan, indent=2))
+            plan = {**plan, 'python_code': code}
         (local / 'plan.json').write_text(json.dumps(plan, indent=2))
         code_path = directory / 'generated_code.py'
         code_path.write_text(code)
@@ -600,6 +606,12 @@ def execute_analysis_program(
                    'plan_file_sha256': hashlib.sha256((local / 'plan.json').read_bytes()).hexdigest(),
                    'runtime_diagnostics': diagnostics,
                    'required_outputs':[str(p) for p in required_outputs]}
+        if quote_lines:
+            receipt['python_compatibility'] = {
+                'original_plan_path': str(original_plan),
+                'original_plan_sha256': file_digest(original_plan),
+                'fstring_quote_lines': quote_lines,
+            }
         if input_recheck is not None:
             receipt['input_recheck'] = input_recheck
         if clarification and error is None:

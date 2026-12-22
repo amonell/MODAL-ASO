@@ -3,7 +3,9 @@ from copy import deepcopy
 import ast
 from collections import Counter
 import hashlib
+import io
 import json
+import tokenize
 
 
 _DESCRIPTIVE_FIELDS = ('analysis_plan', 'assumptions', 'limitations', 'expected_outputs')
@@ -16,6 +18,53 @@ def code_digest(code):
 def plan_digest(plan):
     return hashlib.sha256(json.dumps(plan, sort_keys=True, separators=(',', ':'),
                                      ensure_ascii=False).encode()).hexdigest()
+
+
+def normalize_fstring_quotes(code: str) -> tuple[str, list[int]]:
+    """Make an unambiguous nested separator or key literal legal on Python 3.11.
+
+    The tokenizer sees a pair of strings when an inner quote prematurely ends
+    an f-string. Only change those two inner delimiters at the compiler error.
+    If the whole program cannot be validated, leave it to the repair agent.
+    """
+    candidate, changed = code, []
+    while True:
+        try:
+            compile(candidate, "generated_code.py", "exec")
+        except SyntaxError as error:
+            if len(changed) >= 8 or error.msg not in {"f-string: expecting '}'", "f-string: unmatched '['"}:
+                break
+            target = (error.lineno, (error.offset or 0) - 1)
+        else:
+            return candidate, changed
+        try:
+            tokens = tokenize.generate_tokens(io.StringIO(candidate).readline)
+            first = next(t for t in tokens if t.end == target and t.type == tokenize.STRING)
+            last = next(t for t in tokens if t.type == tokenize.STRING)
+        except (StopIteration, tokenize.TokenError, IndentationError):
+            break
+        row, start = target
+        if first.start[0] != row or last.end[0] != row or first.string[:2].lower() not in {"f'", 'f"'}:
+            break
+        quote = first.string[1]
+        if not last.string.startswith(quote) or not last.string.endswith(quote):
+            break
+        stop = last.start[1]
+        line = first.line
+        if '\r' in line:
+            break
+        text = line[start:stop]
+        if any(c in text for c in "'\"\\{}") or '\n' in text:
+            break
+        if not ((first.string.endswith("{" + quote) and last.string.startswith(quote + ".join("))
+                or (first.string.endswith("[" + quote) and last.string.startswith(quote + "]"))):
+            break
+        other = '"' if quote == "'" else "'"
+        lines = candidate.split("\n")
+        lines[row - 1] = line[:start-1] + other + text + other + line[stop+1:].rstrip("\n")
+        candidate = "\n".join(lines)
+        changed.append(row)
+    return code, []
 
 
 def repair_schema(code, previous_plan):

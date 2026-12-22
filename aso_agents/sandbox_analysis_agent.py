@@ -38,6 +38,9 @@ SANDBOX_ANALYSIS_SETTINGS = ModelSettings(
 
 ANALYSIS_REQUEST_SCOPE_RULES = (
     "\nRequest authority and task scope: request_text preserves the original user request. "
+    "Target Python 3.11. Use different quote marks for nested f-string expressions. "
+    "Before JSON export, convert Fraction and Decimal values, including nested rows, to the "
+    "requested display format or exact text. Keep null values separate from zero. "
     "Load declared_inputs.json as m. Read task input paths from m['declared_inputs']['artifact_refs'] "
     "and m['declared_inputs']['provided_input_files'] using each entry's path. Only m['requested_output_paths'] "
     "lists assigned exports. Preserve m['readonly_output_paths']. Match full paths and producer IDs when "
