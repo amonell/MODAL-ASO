@@ -9,6 +9,8 @@ Run `modal-aso gui` to open the local interface, or `modal-aso gui --test` for a
 The GUI uses the same CLI controller, reference configuration and analysis outputs.
 Reports retain working relative output links in the Results tab.
 
+For a shared lab deployment, see the [private Hugging Face Space guide](hugging-face.md).
+
 ## Prerequisites
 
 **Ubuntu / WSL2**
