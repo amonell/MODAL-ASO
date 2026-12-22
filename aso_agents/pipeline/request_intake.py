@@ -39,6 +39,7 @@ from .tasks import (
 )
 from .tiling import _request_text_from_payload
 from agents import function_tool
+from aso_agents.provider_recovery import ProviderInterruption
 from aso_agents.async_utils import run_async_from_sync
 from aso_agents.structured_outputs import _synthesized_design_goal_schema
 
@@ -374,6 +375,8 @@ def tool_parse_goal_request(
                     attachment_text=_attachment_text(request_text, qa_history),
                 )
             )
+        except ProviderInterruption:
+            raise
         except Exception as exc:
             return checkpoint_store._tool_failure(
                 state=state,
@@ -582,6 +585,8 @@ def tool_parse_goal_request(
                 intake_out = run_async_from_sync(
                     lambda: run_intake_step(request_text, qa_history)
                 )
+            except ProviderInterruption:
+                raise
             except Exception as exc:
                 return checkpoint_store._tool_failure(
                     state=state,

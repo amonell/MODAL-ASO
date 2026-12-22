@@ -14,6 +14,7 @@ from . import (
 )
 from .controller_policy import _is_execution_tool_name
 from agents import function_tool
+from aso_agents.provider_recovery import ProviderInterruption
 
 
 def _make_managed_run_dir(structured_goal: Optional[Dict[str, Any]] = None) -> str:
@@ -651,6 +652,8 @@ def finalize_run_state(state_path: str) -> Dict[str, Any]:
     if requested_outputs or any(error.startswith("requested_output_") for error in blocking_outputs):
         try:
             delivery = report_exports._materialize_requested_final_outputs(state, run_dir)
+        except ProviderInterruption:
+            raise
         except Exception as exc:
             delivery = {"ok": False, "error": str(exc)}
         state["requested_output_delivery"] = delivery

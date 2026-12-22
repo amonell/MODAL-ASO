@@ -2,7 +2,27 @@
 
 MODAL-ASO defaults to `deepseek/deepseek-v4.1-flash-1017` through OpenRouter for every built-in language-model role, including intake, design, review and reporting. Your provider bills API usage directly. The CLI prints the resolved default model at startup and any separate intake-model override.
 
+## Planning and clarification
+
+When the planner asks twice whether the user needs to supply more information,
+MODAL-ASO reuses a clear answer only within the same request. The model, settings,
+instructions, plan, file previews and availability checks must match. New questions
+receive a fresh review. The checks for missing work and for incorrect task assignments
+still run separately.
+
 ## Generated analysis programs
+
+Generated programs read `declared_inputs.json` in their working directory. The
+`declared_inputs` field lists paths from `artifact_refs` and `provided_input_files`
+for this task. Use `requested_output_paths` for files to create and preserve
+`readonly_output_paths`. The original top-level records retain the full metadata.
+For combined exports, use `task_inputs` to distinguish producers of same-named files.
+
+Python 3.11 rejects a quoted string that reuses the outer quote in an f-string.
+For simple joins and key lookups the runner can change just the two inner quote
+marks before execution. It checks that the entire program compiles, retains the
+original plan in `original_plan.json` and records the changed lines in
+`execution.json`. The usual checks and review run on the code that actually ran.
 
 The controller keeps the provider credentials. Generated analysis programs inherit
 only the runtime, data, cache, locale and resource settings listed in
@@ -197,6 +217,14 @@ When one worker schedules a retry, other DeepSeek and direct Claude workers usin
 For streamed replies, the client waits for the final event before using any text or tool request. If a direct Claude stream closes before `message_stop`, the client can retry the same turn within the configured allowance. It discards the partial reply. A completed refusal remains a refusal. If you supplied a spending plan, a missing final event leaves the full cost of that attempt reserved because the actual charge is unknown.
 
 An unresolved interruption returns `status=interrupted`, a reason, a state path and CLI exit code 75. After resolving the provider issue, use the path from that receipt to resume the last saved stage.
+
+If the provider pauses before returning a program, no execution attempt is spent.
+During a file review the runner moves unfinished exports to the attempt's
+`unfinished_exports` folder and restores earlier deliveries. It records the
+interruption in `execution.json`. A verified pause on an intact program preserves
+the export retry allowance. Program errors and changes to protected files still
+count. Resuming can generate and check a new program. A saved draft alone cannot
+satisfy the review.
 
 If OpenRouter or Claude stops while the model is choosing the tissue or cell type, the run pauses. The parent process keeps the reason for the interruption, including any instruction to pause the batch. Use the same resume command as for other interrupted model calls.
 

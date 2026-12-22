@@ -395,7 +395,7 @@ def _bounded_completed_evaluation_evidence(
 def _materialize_requested_final_outputs(state: Dict[str, Any], run_dir: str) -> Dict[str, Any]:
     """Render explicit files from native results without replacing those results."""
     from . import request_tools as task_tools
-    from ..analysis_execution import execute_analysis_program
+    from ..analysis_execution import execute_analysis_program, used_analysis_attempts
     from ..requested_artifacts import (
         requested_artifact_errors, requested_artifact_sha256,
         native_export_key, copy_native_export,
@@ -497,8 +497,8 @@ def _materialize_requested_final_outputs(state: Dict[str, Any], run_dir: str) ->
                        output_sha256={str(path): requested_artifact_sha256(path) for path in requested})
         receipt_path.write_text(json.dumps(receipt, indent=2))
         return receipt
-    prior_attempts = [p for p in (directory / "execution_attempts").glob("*") if p.is_dir() and p.name.isdigit()]
-    if len(prior_attempts) >= 3:
+    prior_attempts = used_analysis_attempts(directory)
+    if prior_attempts >= 3:
         return {"ok": False, "error": "requested_output_execution_budget_exhausted"}
     declared = task_results._build_sandbox_declared_inputs(state, envelope)
     # Inputs can belong to individual task contexts rather than the outer
@@ -639,10 +639,10 @@ def _materialize_requested_final_outputs(state: Dict[str, Any], run_dir: str) ->
         review_program=task_tools._run_analysis_contract_review_sync,
         first_review_repair=True,
         readonly_outputs=readonly_outputs,
-        max_attempts=3 - len(prior_attempts),
+        max_attempts=3 - prior_attempts,
     )
     fallback_exports = []
-    if not result["ok"] and len(prior_attempts) + len(result["attempts"]) >= 3:
+    if not result["ok"] and prior_attempts + len(result["attempts"]) >= 3:
         # A failed custom writer must not make an otherwise completed native
         # design disappear. For an unambiguous single design producer, deliver
         # its existing panel/report under the requested filenames. This is a
