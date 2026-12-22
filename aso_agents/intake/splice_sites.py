@@ -1454,7 +1454,7 @@ def _build_safeguard_candidates_by_target(
             mapping[label].append(apply_decision(cand, decision, locked=case['locked']))
             action = 'observe' if decision and decision['policy'] == 'observe' else 'keep'
         selections.append({'primary_label': label, 'candidate_label': cand['label'],
-            'action': action, 'source': 'model_review' if decision else 'default_fallback',
+            'action': action, 'source': decision.get('source', 'model_review') if decision else 'default_fallback',
             'reason': decision['rationale'] if decision else reason,
             'case_id': case['case_id'], 'locked': case['locked'],
             **({'shared_review_id': decision['shared_review_id']} if decision and decision.get('shared_review_id') else {}),
@@ -1488,7 +1488,7 @@ def _routing_preservation_context(structured_goal: Dict[str, Any], splice_plan: 
 def _format_safeguard_reason(candidate: Optional[Dict[str, Any]]) -> Optional[str]:
     if not isinstance(candidate, dict):
         return None
-    if candidate.get("guard_policy_source") == "model_review":
+    if candidate.get("guard_policy_source") in {"model_review", "site_evidence"}:
         return candidate.get("target_guard_reason")
     if candidate.get("paired_exon_objective"):
         return candidate.get("target_guard_reason")

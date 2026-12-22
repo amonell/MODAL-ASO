@@ -67,6 +67,58 @@ def test_model_can_change_automatic_direction_and_reason(monkeypatch):
     assert all(g['note'] == 'The requested outcome favors a decrease here.' for g in guards)
 
 
+@pytest.mark.parametrize('strand', ['+', '-'])
+@pytest.mark.parametrize('effect', ['inclusion', 'skipping'])
+def test_neighbor_site_alone_cannot_establish_which_junction_changed(monkeypatch, strand, effect):
+    goal = exon_goal(strand, effect)
+    goal['splice_isoform_objectives'] = []
+    calls = []
+
+    def respond(payload, traces=None):
+        calls.append(payload)
+        return {'decisions': [
+            decision(item, 'limit_decrease', increase_role='acceptable',
+                     rationale='An increase supports the desired junction.')
+            if item['proposal_reason'] == 'nearby_reference_junction' else decision(item, item['proposed_policy'])
+            for item in payload['cases']]}
+
+    monkeypatch.setattr(review, '_review_batch', respond)
+    guards = guards_for(goal)
+    assert len(calls) == 1
+    audit = goal['safeguard_selection_audit']
+    raw = audit['model_review']['batches'][0]['attempts'][0]['response']['decisions']
+    assert sum('supports' in item['rationale'] for item in raw) == 4
+    partner = runtime._canonical_site_label(goal['splice_site_plan'][1])
+    neighbors = [g for g in guards if g['label'] != partner]
+    assert len(neighbors) == 2
+    assert {g['label'].split('@')[0] for g in neighbors} == {'donor', 'acceptor'}
+    for guard in neighbors:
+        assert guard['max_abs_delta'] == .05
+        assert 'max_decrease' not in guard and 'max_increase' not in guard
+        assert 'supports' not in guard['note'] and 'junction' in guard['note']
+        assert guard['review']['increase_role'] == guard['review']['decrease_role'] == 'uncertain'
+        rows = [r for r in audit['selections'] if r['candidate_label'] == guard['label']]
+        assert len(rows) == 2
+        assert all(r['source'] == 'site_evidence' and r['reason'] == guard['note'] for r in rows)
+    bound = 'max_decrease' if effect == 'inclusion' else 'max_increase'
+    assert next(g for g in guards if g['label'] == partner)[bound] == .05
+
+
+def test_context_check_preserves_explicit_limits_and_other_objectives():
+    item = case(700, monitoring_purpose='splice_neighborhood', delta_direction='context')
+    item['proposal_reason'] = 'nearby_reference_junction'
+    proposed = decision(item, 'observe')
+    assert review._scope_neighbor_decision(item, proposed)['policy'] == 'protect_both'
+    assert proposed['policy'] == 'observe'
+    for change in ({'locked': True}, {'explicit_bounds': {'max_increase': .02}}, {'required': True},
+                   {'paired_exon': {'direction': 'increase'}}):
+        assert review._scope_neighbor_decision({**item, **change}, proposed) == proposed
+    for change in ({'explicit_exon_objective_ids': ['second']}, {'decision_direction': 'decrease'},
+                   {'preserved_isoforms': ['A']}, {'pathogenic_isoforms': ['B']}):
+        other = {**item, 'candidate': {**item['candidate'], **change}}
+        assert review._scope_neighbor_decision(other, proposed) == proposed
+
+
 def test_review_receives_paired_geometry_even_when_objectives_conflict(monkeypatch):
     from aso_agents.splice_safeguards import paired_exon_guard, target_exon_pairs
     goal = exon_goal()

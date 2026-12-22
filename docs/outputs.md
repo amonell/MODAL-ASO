@@ -180,6 +180,13 @@ PSI means percent spliced in. It describes the fraction of transcripts that incl
 
 ### Splice predictions
 
+One splice site can participate in several junctions. A change in its score
+alone cannot tell you which partner it joined or whether the transcript
+included the requested exon. For a nearby site monitored only for context,
+the report checks changes in both directions and leaves the effect on the
+requested outcome unresolved. Explicit limits and sites with their own
+objectives retain their separate checks.
+
 Read each predicted change with its transcript, site, prediction model and simulated perturbation. Deletion and masking can yield different estimates. A single site score cannot establish the measured change in exon inclusion.
 
 Open the details for a row to see how the two predictions were made. The browser keeps
