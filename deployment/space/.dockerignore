@@ -1,0 +1,9 @@
+*
+!Dockerfile
+!server.py
+!requirements.txt
+!site/
+site/*
+!site/index.html
+!site/app.js
+!site/style.css

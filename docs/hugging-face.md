@@ -1,0 +1,142 @@
+# Run a private MODAL-ASO Space
+
+A lab member opens a private browser page, writes a research question, answers any
+follow-up questions and downloads a Markdown report. The pilot handles one request
+at a time. It uses the normal MODAL-ASO command line on a Linux machine with human
+references and SpliceTransformer. The Space hosts the page and relays messages.
+The Linux worker contacts the Space over HTTPS, so the lab does not need to expose
+a port or upload reference data.
+
+Use this setup with **trusted collaborators and public research data only**.
+Requests and answers pass through Hugging Face and can reach OpenRouter and the
+model provider. Keep patient data, confidential sequences and credentials out of
+the form. Review the results before using them. This pilot has no uploads, file
+browser, local artifact downloads, mouse models or GPU services. Use the
+[local interface](installation.md#optional-browser-interface) for full run folders.
+
+## Preview without spending credits
+
+Run these commands in a Git checkout. The export reads nine files from the current
+commit. It excludes uncommitted edits, the worker, local settings, logs and data.
+
+```bash
+python3 deployment/prepare_space.py --output ../modal-space-preview
+docker build -t modal-space-preview ../modal-space-preview
+docker run --rm -p 127.0.0.1:7860:7860 modal-space-preview
+```
+
+Open <http://127.0.0.1:7860>. The page says **Worker offline** and disables
+submission. Previewing the interface needs no API credentials.
+
+## Prepare the worker
+
+Use an unprivileged account on a dedicated Linux x86-64 host with Python 3.11,
+[uv](https://docs.astral.sh/uv/), the [installation prerequisites](installation.md#prerequisites),
+and Bubblewrap at `/usr/bin/bwrap`. The kernel must allow nested unprivileged
+user namespaces. Keep the checkout, Python installation and environment free of
+unrelated files and secrets. Run from the repository root.
+
+```bash
+umask 077
+export PILOT="$HOME/modal-space-worker"
+mkdir -p "$PILOT/state"
+uv sync --frozen --extra splice
+source .venv/bin/activate
+MODAL_ASO_DATA_DIR="$PILOT/data" modal-aso setup --species human --features tools references splice
+python deployment/worker/worker.py --data "$PILOT/data" --state "$PILOT/state"
+```
+
+The last command runs offline. It verifies the human assets, command-line tools,
+model and isolation of a test program, then exits. Resolve any errors before
+connecting. Keep all data links inside the data directory. The worker mounts
+that directory read-only and creates a separate temporary folder for each run.
+The controller has network access for external services. Generated Python runs
+in a second namespace without network access, provider keys, reference mounts
+or the spending record. These checks complement host resource limits and access
+controls. Keep the pilot private.
+
+## Set the project limit once
+
+Create a dedicated inference key in [OpenRouter](https://openrouter.ai/settings/keys).
+Set a **$50 total limit** and **no reset**. Use only this key for the pilot and
+only the pilot for this key. Leave automatic credit purchases off. Never reuse
+a personal, benchmark or management key. Avoid other routing rules and external
+provider keys on this project.
+
+The worker checks [the key limit and balance](https://openrouter.ai/docs/api/reference/limits)
+and the published model prices before each job. It uses DeepSeek V4.1 Flash
+through Pearl Research at the revision and rates in
+[the spending plan](../deployment/worker/budget.py). It reserves about $0.336
+before **each model call** and charges the larger of the reported cost and a
+conservative token estimate. A single request can include many calls. An
+unconfirmed charge keeps its reservation. New calls stop when a full reservation
+would exceed the remaining budget. This can leave some credits unused.
+
+Preserve the entire `$PILOT/state/budget` directory across upgrades and restarts.
+Back it up when the worker is idle. Changing the plan, replacing the key or
+clearing the ledger can invalidate the accounting. No scheduled top-up or
+budget reset is included. The $50 covers OpenRouter calls only. Hugging Face
+membership, hosting and lab hardware are separate.
+
+## Connect a private Docker Space
+
+1. Create a new **private Docker Space** using the blank template. Check
+   [the current plan requirements](https://huggingface.co/docs/hub/spaces-overview)
+   before creating it. A protected Space exposes its running app to visitors.
+   Use a single replica and one server worker on port 7860.
+2. Generate a random token with `openssl rand -hex 32` in a private terminal.
+   Save it in your secret manager. Set it as the Space **secret**
+   `MODAL_WORKER_TOKEN`. This is the only secret the Space needs.
+3. In a separate publishing shell, set `HF_TOKEN` from a fine-grained token with
+   write access to this Space. Review the preview, then publish the committed
+   files. The command refuses public Spaces, the wrong SDK and unrelated files.
+   It checks the remote commit before writing and never deletes files.
+
+   ```bash
+   uv run --no-project --with huggingface_hub==1.33.0 python deployment/prepare_space.py --publish OWNER/NAME
+   unset HF_TOKEN
+   ```
+
+4. Wait for the build to finish. In a clean worker shell, set the following
+   variables through a secret manager or a mode-0600 file outside the checkout.
+   Keep the worker credentials off Hugging Face.
+
+   | Worker variable | Value |
+   | --- | --- |
+   | `MODAL_SPACE_ID` | The exact `OWNER/NAME` of the private Space |
+   | `MODAL_SPACE_HF_TOKEN` | A separate fine-grained token with read access to this Space |
+   | `MODAL_WORKER_TOKEN` | The random token shared with the Space |
+   | `MODAL_PROJECT_OPENROUTER_KEY` | The dedicated non-renewing $50 key |
+
+5. Use the same Python environment, data and state directories as in the offline
+   check. Start the worker and confirm that the page shows **Ready for requests**.
+
+   ```bash
+   python deployment/worker/worker.py --data "$PILOT/data" --state "$PILOT/state" --serve
+   ```
+
+Only submission starts a paid analysis. Try a public example first. Keep the
+tab open for questions. A refresh in the same tab can recover the active request.
+Cancellation stops the job at the next worker exchange. Calls already sent may
+still be billed. A request can run for up to one hour, including user input.
+
+Download the report before closing the tab. The Space keeps up to 24 jobs in
+memory. Reports become unavailable after an hour, on eviction or on restart.
+The worker removes the job folder when it exits normally. After a host crash,
+check for abandoned temporary folders before restarting. Preserve the budget.
+
+## Update or recover
+
+Wait for an idle worker before an update. A GitHub merge leaves this deployment
+unchanged. To change the browser app, rerun the publish command from the
+reviewed commit. Hugging Face [rebuilds and restarts](https://huggingface.co/docs/hub/spaces-overview)
+the Space on each new commit. To change the harness, stop the worker, update the
+checkout and environment, repeat the offline checks and restart with the same
+state. For a rollback, repeat these steps from the last working revision.
+
+**Worker offline** means the Space has no recent worker connection. Check the
+worker process, private Space visibility, token permissions and network.
+**Requests paused** means the worker cannot take a new job. Check the dedicated
+key, project balance, price and local reservations. If a request disconnects,
+verify the prior charges before resubmitting. The pilot never replays an
+interrupted job automatically.
