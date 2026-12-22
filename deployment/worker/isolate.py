@@ -37,7 +37,7 @@ def namespace(python, base, *, network):
     return args, mount
 
 
-def controller(directory, data, budget):
+def controller(directory, data, budget, log_path=None):
     if sys.prefix == sys.base_prefix or not (Path(sys.prefix) / "pyvenv.cfg").is_file():
         raise ValueError("Run the worker in a dedicated Python 3.11 virtual environment.")
     args, mount = namespace(sys.prefix, sys.base_prefix, network=True)
@@ -46,8 +46,10 @@ def controller(directory, data, budget):
     for source in ("aso_agents", "agents.py", "aso_chemistry.py", "aso_molecule.py",
                    "aso_recipient_report.py", "run_goal_intake.py"):
         mount(ROOT / source, APP / source)
-    for name in ("isolate.py", "run.py"):
+    for name in ("isolate.py", "run.py", "journal.py", "activity.py"):
         mount(HERE / name, APP / name)
+    if log_path is not None:
+        mount(log_path, "/pilot.jsonl", writable=True)
     mount(data, "/data")
     # The installer can link model inputs to absolute locations under the data root.
     if data != Path("/data"):

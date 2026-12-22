@@ -4,8 +4,14 @@ import os
 from pathlib import Path
 import sys
 
+if __package__:
+    from . import activity, journal
+else:
+    import activity
+    import journal
 
-def deliver(result):
+
+def deliver(result, log=journal.OFF):
     from aso_agents.recommendation_status import review_notice
     status = result.get("status")
     if status in {"interrupted", "needs_user_input"}:
@@ -19,44 +25,62 @@ def deliver(result):
     base = Path.cwd() / "runs"
     if (not root.is_absolute() or not report.resolve().is_relative_to(base) or not root.resolve().is_relative_to(base)
             or report.is_symlink() or not report.is_file() or report.stat().st_size > 500000):
+        log.record("report_unavailable", exists=report.is_file(), symlink=report.is_symlink(),
+                   oversized=report.is_file() and report.stat().st_size > 500000)
         return {"status": "failed"}
     text = report.read_text(encoding="utf8").replace(str(root) + "/", "")
     if not text.strip():
+        log.record("report_empty")
         return {"status": "failed"}
     review = result.get("recommendation_review") or {}
     notice = review.get("completion_notice") or review_notice(review, review.get("panel_count"))
     report_text = (notice + "\n\n" if notice else "") + text
     if len(report_text) > 500000:
+        log.record("report_too_large")
         return {"status": "failed"}
     return {"status": "complete", "report": report_text}
 
 
 def main(send, receive):
     initial = receive()
+    log = journal.OFF
+    if initial.get("session"):
+        log = journal.Journal(Path("/pilot.jsonl"), initial["session"], initial.get("run"))
+    with log.stage("controller"):
+        execute(initial, send, receive, log)
+
+
+def execute(initial, send, receive, log):
     os.environ.update(ASO_LLM_PROVIDER="openrouter", OPENROUTER_MODEL=initial["model"],
                       OPENROUTER_ONLY_PROVIDERS=initial["endpoint"], OPENROUTER_PROVIDER_ORDER=initial["endpoint"],
                       OPENROUTER_REASONING_EFFORT="high", MODAL_ASO_DATA_DIR="/data",
                       ASO_EVAL_BUDGET_FILE="/budget/plan.json", ASO_ANALYSIS_LAUNCHER="/app/isolate.py",
                       MODAL_ASO_SKIP_RUNTIME_INSTALL="1")
     if initial.get("check"):
+        log.record("checking_runtime")
         from aso_agents.analysis_process import analysis_launcher, run_program
         from aso_agents.runtime_binaries import ensure_run_runtime
         if not analysis_launcher() or ensure_run_runtime(install=False)["status"] != "ok":
             raise RuntimeError("Missing runtime or launcher")
+        log.record("checking_references")
         from aso_agents.reference_assets import inventory
         from aso_agents.model_assets import inventory as model_inventory
         if any(row["status"] != "verified" for row in inventory("human")):
             raise RuntimeError("Install and verify the human references.")
+        log.record("checking_model_files")
         models = {row["name"]: row["status"] for row in model_inventory(["human"])}
         if any(models.get("SpliceTransformer " + item) != "verified" for item in ("checkpoint", "source")):
             raise RuntimeError("Install and verify the splice model.")
+        log.record("checking_entrypoint")
         from run_goal_intake import main as intake
         if not callable(intake):
             raise RuntimeError("Missing MODAL-ASO entry point")
+        log.record("checking_program_isolation")
         cwd = Path.cwd()
         script = cwd / "probe.py"
         script.write_text("from pathlib import Path\nimport os, socket\n"
                           "assert not Path('/budget').exists() and not Path('/data').exists()\n"
+                          "assert not Path('/pilot.jsonl').exists()\n"
                           "assert 'OPENROUTER_API_KEY' not in os.environ\n"
                           "assert all(name == 'lo' for _, name in socket.if_nameindex())\n"
                           "Path('ok').write_text('isolated')\n")
@@ -69,6 +93,7 @@ def main(send, receive):
         return
     os.environ["OPENROUTER_API_KEY"] = initial["key"]
     from aso_agents.cli import _run
+    from aso_agents.telemetry import provider_events
 
     def clarify(*, questions, context):
         send({"status": "question", "questions": questions})
@@ -77,12 +102,14 @@ def main(send, receive):
 
     result = {}
     try:
-        _run(["--output-dir", "/work/runs", "--", initial["request"]], clarification_resolver=clarify,
-             result_callback=result.update, event_callback=lambda event: False)
+        with provider_events(activity.provider_observer(log)):
+            _run(["--output-dir", "/work/runs", "--", initial["request"]], clarification_resolver=clarify,
+                 result_callback=result.update, event_callback=lambda event: activity.activity(log, event))
     except SystemExit:
         if not result:
             raise
-    send(deliver(result))
+    activity.outcome(log, result)
+    send(deliver(result, log))
 
 
 if __name__ == "__main__":

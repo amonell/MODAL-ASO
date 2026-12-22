@@ -42,9 +42,12 @@ def test_worker_and_browser_do_not_share_tokens():
             headers = {"X-Modal-ASO": "1"}
             response = await client.post("/api/submit", headers=headers, json={"key": KEY, "request": "Test"})
             assert response.headers["cache-control"] == "no-store"
-            assert response.json() == {"status": "waiting", "questions": [], "report": ""}
+            run_id = response.json()["run"]
+            assert len(run_id) == 12
+            assert response.json() == {"status": "waiting", "questions": [], "report": "", "run": run_id}
             claim = (await client.post("/api/worker", headers=auth, json=body)).json()
             assert claim["ticket"] != KEY and claim["request"] == "Test"
+            assert claim["run"] == run_id
             assert (await client.post("/api/status", headers=headers, json={"key": claim["ticket"]})).status_code == 404
             assert (await client.post("/api/cancel", headers=headers, content="x")).status_code == 415
             for data in [[], {"key": 42}, {"key": "a" * 63}]:
@@ -102,7 +105,8 @@ def test_cancel_wins_race_with_completion():
     desk.browser("cancel", {"key": KEY})
     assert desk.worker({"ticket": claim["ticket"], "status": "running"}) == {"cancel": True}
     desk.worker({"ticket": claim["ticket"], "status": "complete", "report": "late"})
-    assert desk.browser("status", {"key": KEY}) == {"status": "cancelled", "report": "", "questions": []}
+    assert desk.browser("status", {"key": KEY}) == {
+        "status": "cancelled", "report": "", "questions": [], "run": claim["run"]}
 
 
 def test_worker_disconnect_expires_job_and_refuses_late_reply(monkeypatch):
@@ -262,7 +266,7 @@ def test_private_worker_rechecks_budget_and_separates_credentials(monkeypatch, t
         return httpx.Response(200, json={})
 
     @contextmanager
-    def offline_job(state, data, private):
+    def offline_job(state, data, private, *, log):
         assert len(key_checks) == 2
         launches.append(private)
         with subprocess.Popen([sys.executable, "-c",

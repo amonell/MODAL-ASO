@@ -9,8 +9,8 @@ const states = {
   question: ["More information needed", "Answer each question to continue."],
   cancelled: ["Request cancelled", "Calls already sent may incur charges."],
   complete: ["Report ready", "Save your text report now. Reports expire within an hour or when this Space restarts. Local artifact links require the original run folder."],
-  paused: ["Analysis paused", "The worker could not finish. Ask the operator to check provider access and project credits before starting a new request."],
-  failed: ["Analysis incomplete", "The worker could not return a complete text report. Contact the project operator."],
+  paused: ["Analysis paused", "Give the run ID to the operator to check why the request stopped before starting another."],
+  failed: ["Analysis incomplete", "The worker could not return a complete report. Give the run ID to the operator to check the log."],
   disconnected: ["Connection lost", "The worker stopped responding. Check with the operator before submitting again."],
   out_of_scope: ["Outside the scope of MODAL-ASO", "Try a question about ASO research or interpreting a result."],
   timeout: ["Time limit reached", "The pilot allows up to one hour per request, including follow-up questions."],
@@ -23,6 +23,13 @@ const availability = {
   ready: ["Ready for requests", ""],
 };
 const storageKey = "modal-job";
+const localSite = location.hostname === "127.0.0.1";
+const access = localSite && new URLSearchParams(location.hash.slice(1)).get("pilot");
+if (access && /^[a-f0-9]{64}$/.test(access)) {
+  sessionStorage.setItem("pilot-access", access);
+  history.replaceState(null, "", location.pathname);
+}
+const localAccess = localSite && sessionStorage.getItem("pilot-access");
 let key = sessionStorage.getItem(storageKey);
 let timer;
 let sending = false;
@@ -31,13 +38,17 @@ let lastQuestions;
 async function api(action, body) {
   const reply = await fetch("/api/" + action, {
     method: "POST",
-    headers: {"Content-Type": "application/json", "X-Modal-ASO": "1"},
+    headers: {"Content-Type": "application/json", "X-Modal-ASO": "1",
+              ...(localAccess ? {"X-Local-Access": localAccess} : {})},
     body: JSON.stringify({...body, key}),
     cache: "no-store",
     signal: AbortSignal.timeout(15000)
   });
   if (!reply.ok) throw Object.assign(new Error("Request unavailable"), {code: reply.status});
-  return reply.json();
+  const result = await reply.json();
+  el("demo").hidden = !result.demo;
+  if (result.demo) el("privacy").textContent = "Try a sample request to test submission, follow-up and download. Leave out private data.";
+  return result;
 }
 
 function warn(message) {
@@ -50,6 +61,11 @@ function show(job) {
   el("entry").hidden = true;
   el("work").hidden = false;
   [el("status").textContent, el("detail").textContent] = states[status];
+  if (job.run) {
+    el("run").textContent = "Run ID " + job.run;
+    el("run").hidden = false;
+  }
+  if (job.demo && status === "cancelled") el("detail").textContent = "The demo stopped. No credits were used.";
   if (status === "running") {
     const duration = Math.floor(job.elapsed / 60) + "m " + job.elapsed % 60 + "s";
     const health = job.heartbeat > 15 ? "Waiting for the worker to reconnect." : "Worker connected.";
@@ -100,6 +116,7 @@ async function refresh() {
     if (current !== key || sending) return;
     if (key && err.code === 404) return show({status:"expired"});
     el("submit").disabled = true;
+    if (localSite && err.code === 403) return warn("Use the private link printed in the current pilot terminal.");
     warn("Unable to reach the Space. Checking again shortly.");
     timer = setTimeout(refresh, 5000);
   }

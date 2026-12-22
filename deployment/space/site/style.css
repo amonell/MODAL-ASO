@@ -38,6 +38,8 @@ button:hover:not(:disabled){background:#eaf5f0}
 button:disabled{background:#e4ece9;color:#57726d;cursor:default}
 footer{margin:1.35rem 0 2rem;color:var(--sub)}
 .notice:empty{display:none}
+#demo{margin:0 0 1rem}
+#run{font-family:ui-monospace,monospace;font-size:.9rem;color:var(--sub)}
 .notice,#alert{color:#735225;background:#fff7e9;border-radius:8px;padding:.7rem 1rem;font-size:.9rem;margin-top:1.15rem}
 #alert{margin:1rem 0}
 #detail,#questions,#results{margin:1.25rem 0}

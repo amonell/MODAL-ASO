@@ -203,6 +203,18 @@ _CURRENT_TRACE: ContextVar[EvaluationTrace | None] = ContextVar(
     default=None,
 )
 
+_PROVIDER_EVENTS = ContextVar("provider_events", default=None)
+
+
+@contextmanager
+def provider_events(observer):
+    """Observe transport attempts without enabling evaluation capture or changing requests."""
+    token = _PROVIDER_EVENTS.set(observer)
+    try:
+        yield
+    finally:
+        _PROVIDER_EVENTS.reset(token)
+
 
 @contextmanager
 def evaluation_trace(
@@ -298,6 +310,8 @@ def record_resource_acquisition(acquisition: Mapping[str, Any]) -> None:
 def begin_llm_call(attribution: Mapping[str, Any]) -> PendingLLMCall | None:
     """Create a pending call only when evaluation capture is active."""
 
+    if observer := _PROVIDER_EVENTS.get():
+        observer("started")
     trace = _CURRENT_TRACE.get()
     if trace is None:
         return None
@@ -407,6 +421,9 @@ def complete_llm_call(
 ) -> None:
     """Record a successfully parsed transport response."""
 
+    if observer := _PROVIDER_EVENTS.get():
+        body = _response_body(response)
+        observer(body.get("status") or "completed", usage=_normalized_usage(body) if body.get("usage") else None)
     if pending is None:
         return
     body = _response_body(response)
@@ -453,6 +470,11 @@ def fail_llm_call(
 ) -> None:
     """Record a failed call and allowlisted metadata, excluding raw messages."""
 
+    if observer := _PROVIDER_EVENTS.get():
+        details = transport_details or {}
+        observer(status, error=error_type, reason=details.get("provider_reason"),
+                 http=details.get("status_code"), attempt=details.get("attempt"),
+                 wait=details.get("cooldown_seconds"))
     if pending is None:
         return
     record = _base_call_record(pending)
@@ -801,4 +823,5 @@ __all__ = [
     "current_eval_trace",
     "current_evaluation_trace",
     "evaluation_trace",
+    "provider_events",
 ]

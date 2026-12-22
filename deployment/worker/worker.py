@@ -1,11 +1,8 @@
 """Poll one private Space from a Linux MODAL-ASO host. No inbound server."""
 from contextlib import contextmanager
 from decimal import Decimal
-import sqlite3
-import argparse
 import fcntl
 import json
-import os
 from pathlib import Path
 import re
 import selectors
@@ -13,13 +10,12 @@ import subprocess
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 
-import httpx
-
 if __package__:
-    from . import budget
+    from . import budget, journal
     from .isolate import controller
 else:
     import budget
+    import journal
     from isolate import controller
 
 
@@ -38,9 +34,11 @@ def post(client, url, auth, data):
 
 
 @contextmanager
-def launch(state, data, private, *, check=False):
+def launch(state, data, private, *, check=False, log=journal.OFF):
     with TemporaryDirectory(dir=state) as tmp:
-        args = controller(Path(tmp), data, state / "budget")
+        args = controller(Path(tmp), data, state / "budget", log.path)
+        if log.path:
+            private = {**private, "session": log.session, "run": log.run}
         with subprocess.Popen(args, env={}, text=True, encoding="utf8",
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=None if check else subprocess.DEVNULL) as proc:
@@ -58,32 +56,40 @@ def write(proc, value):
     proc.stdin.flush()
 
 
-def serve(proc, exchange, credentials, *, timeout=3600):
+def serve(proc, exchange, credentials, *, timeout=3600, log=journal.OFF):
     """Poll for cancellation and let the controller wait for explicit clarifications."""
     deadline = monotonic() + timeout
     message = {"status": "running"}
     with selectors.DefaultSelector() as events:
         events.register(proc.stdout, selectors.EVENT_READ)
         while monotonic() < deadline:
-            if events.select(timeout=3):
+            if events.select(timeout=min(3, max(0, deadline - monotonic()))):
                 raw = proc.stdout.readline(3_100_000)
                 if not raw.endswith("\n"):
+                    log.record("controller_pipe_closed", returncode=proc.poll(), truncated=bool(raw))
                     return {"status": "failed"}
                 message = json.loads(raw)
                 if any(secret and secret in raw for secret in credentials):
+                    log.record("credential_blocked")
                     return {"status": "failed"}
                 if message.get("status") in ("failed", "paused", "complete", "out_of_scope"):
                     return message
                 if message.get("status") != "question":
+                    log.record("bad_controller_message")
                     return {"status": "failed"}
+                log.record("clarification_requested", count=len(message.get("questions", [])))
             response = exchange(message)
             if response.get("cancel"):
                 return {"status": "cancelled"}
+            if monotonic() >= deadline:
+                break
             if "answers" in response:
+                log.record("clarification_received")
                 write(proc, response)
                 message = {"status": "running"}
                 if exchange(message).get("cancel"):
                     return {"status": "cancelled"}
+    log.record("request_timeout", seconds=timeout)
     return {"status": "timeout"}
 
 
@@ -93,88 +99,132 @@ def get(client, url, headers=None):
     return json.loads(response.content, parse_float=Decimal)
 
 
-def connect(client, state, data, config):
-    repo = config["MODAL_SPACE_ID"]
-    hf, token, key = (config[name] for name in ("MODAL_SPACE_HF_TOKEN", "MODAL_WORKER_TOKEN",
-                                              "MODAL_PROJECT_OPENROUTER_KEY"))
-    if (not re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", repo)
-            or not hf or len(token) < 32 or not key or len({hf, token, key}) != 3
-            or key == config.get("OPENROUTER_API_KEY")):
-        raise ValueError("Check the pilot settings and use separate credentials.")
-    plan = budget.initialize(state / "budget")
-    auth = {"Authorization": "Bearer " + hf}
-    worker_auth = {**auth, "X-Worker-Token": token}
+def ready(client, key, plan, log):
     router = "https://openrouter.ai/api/v1/"
-
-    def check():
-        host = checked_host(get(client, "https://huggingface.co/api/spaces/" + repo, auth), repo)
+    with log.stage("project_key"):
         meta = get(client, router + "key", {"Authorization": "Bearer " + key})["data"]
-        ready = budget.validate_key(meta) and budget.available(plan)
-        if ready:
-            budget.validate_catalog(get(client, router + "models/" + budget.MODEL + "/endpoints")["data"])
-        return host, ready
+        funded = budget.validate_key(meta)
+    with log.stage("local_budget"):
+        available = budget.available(plan)
+    if not funded or not available:
+        log.record("insufficient_credit", provider=funded, ledger=available)
+        return False
+    with log.stage("provider_prices"):
+        budget.validate_catalog(get(client, router + "models/" + budget.MODEL + "/endpoints")["data"])
+    return True
 
+
+def run_request(state, data, request, exchange, credentials, log):
+    """Use the same isolated process for the terminal, local page and hosted Space."""
+    with log.stage("request"):
+        if not credentials:
+            log.record("clarification_requested", count=1)
+            deadline = monotonic() + 3600
+            while monotonic() < deadline:
+                answer = exchange({"status": "question", "questions": ["Demo only. Type any reply to test the handoff."]})
+                if answer.get("cancel"):
+                    return {"status": "cancelled"}
+                if answer.get("answers"):
+                    log.record("clarification_received")
+                    return {"status": "complete", "report": "Demo complete. The pilot received your request and reply. "
+                            "This is a scripted example. No model ran and no credits were used."}
+                sleep(0.5)
+            return {"status": "timeout"}
+        private = {"key": credentials[-1], "request": request}
+        with launch(state, data, private, log=log) as proc:
+            return serve(proc, exchange, credentials, log=log)
+
+
+def poll(client, state, data, check, worker_auth, credentials, log, *, local=False):
     next_check = 0
+    previous = None
     while True:
         if monotonic() >= next_check:
-            host, ready = check()
+            host, accepting = check(log)
             next_check = monotonic() + 60
-        claim = post(client, host, worker_auth, {"ready": ready})
+        with log.stage("worker_poll", quiet=True):
+            claim = post(client, host, worker_auth, {"ready": accepting})
+        if previous != accepting:
+            previous = accepting
+            status = "ready" if accepting else "paused"
+            log.record("worker_status", status=status)
+            print("Worker", status, flush=True)
         if not claim:
-            sleep(4)
+            sleep(0.5 if local else 4)
             continue
+        job = log.request(claim.get("run"))
+        job.record("claimed")
+        print("Run ID", job.run, flush=True)
 
         def exchange(message):
-            return post(client, host, worker_auth, {"ticket": claim["ticket"], **message})
+            with job.stage("space_exchange", quiet=True):
+                return post(client, host, worker_auth, {"ticket": claim["ticket"], **message})
 
-        # Recheck before starting a paid job, including after a long idle period.
-        checked, ready = check()
-        if checked != host:
-            raise ValueError("Space host changed.")
-        if not ready:
-            exchange({"status": "paused"})
-            continue
-        if exchange({"status": "running"}).get("cancel"):
-            exchange({"status": "cancelled"})
-            continue
-        with launch(state, data, {"key": key, "request": claim["request"]}) as proc:
-            result = serve(proc, exchange, (hf, token, key))
-        exchange(result)
-        print("Request status", result["status"], flush=True)
+        # Recheck immediately before dispatch, even after a long idle period.
+        try:
+            checked, accepting = check(job)
+            if checked != host:
+                job.record("space_host_changed")
+                raise ValueError("Space host changed.")
+            if not accepting:
+                result = {"status": "paused"}
+            elif exchange({"status": "running"}).get("cancel"):
+                result = {"status": "cancelled"}
+            else:
+                result = run_request(state, data, claim["request"], exchange, credentials, job)
+            job.record("worker_result", status=result["status"])
+            exchange(result)
+            job.record("delivered")
+            print("Request status", result["status"], flush=True)
+        except KeyboardInterrupt:
+            job.record("operator_stop")
+            raise
         next_check = 0
 
 
-def main():
-    os.umask(0o077)
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data", required=True, type=Path)
-    parser.add_argument("--state", required=True, type=Path)
-    parser.add_argument("--serve", action="store_true", help="Start polling after the offline checks.")
-    args = parser.parse_args()
-    state, data = args.state.resolve(), args.data.resolve(strict=True)
-    if (state.is_relative_to(data) or data.is_relative_to(state) or not (data / "references").is_dir()
-            or any(p.is_symlink() and not p.resolve(strict=True).is_relative_to(data)
-                   for p in data.rglob("*"))):
-        raise ValueError("Use a separate data directory. Links must stay within that directory.")
-    state.mkdir(parents=True, exist_ok=True)
-    if state.stat().st_mode & 0o077 or (state / "budget").is_symlink():
-        raise ValueError("Use a private worker state directory with mode 0700.")
+def connect(client, state, data, config, log=journal.OFF):
+    with log.stage("hosted_settings"):
+        repo = config["MODAL_SPACE_ID"]
+        hf, token, key = (config[name] for name in ("MODAL_SPACE_HF_TOKEN", "MODAL_WORKER_TOKEN",
+                                                  "MODAL_PROJECT_OPENROUTER_KEY"))
+        if (not re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", repo)
+                or not hf or len(token) < 32 or not key or len({hf, token, key}) != 3
+                or key == config.get("OPENROUTER_API_KEY")):
+            raise ValueError("Check the pilot settings and use separate credentials.")
+        plan = budget.initialize(state / "budget")
+    auth = {"Authorization": "Bearer " + hf}
+
+    def check(job):
+        with job.stage("private_space"):
+            host = checked_host(get(client, "https://huggingface.co/api/spaces/" + repo, auth), repo)
+        return host, ready(client, key, plan, job)
+
+    poll(client, state, data, check, {**auth, "X-Worker-Token": token}, (hf, token, key), log)
+
+
+@contextmanager
+def checked_worker(state, data, log):
+    with log.stage("data_directory"):
+        data = data.resolve(strict=True)
+        if (state.is_relative_to(data) or data.is_relative_to(state) or not (data / "references").is_dir()
+                or any(p.is_symlink() and not p.resolve(strict=True).is_relative_to(data)
+                       for p in data.rglob("*"))):
+            raise ValueError("Use a separate data directory. Links must stay within that directory.")
     with (state / "worker.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        (state / "budget").mkdir(exist_ok=True)
-        with launch(state, data, {"check": True}, check=True) as proc:
-            stdout, _ = proc.communicate(timeout=90)
-            if proc.returncode or json.loads(stdout) != {"status": "checked"}:
-                raise RuntimeError("Offline worker checks failed.")
-        print("CLI tools and isolated program checks passed.", flush=True)
-        if args.serve:
-            with httpx.Client(timeout=15, trust_env=False) as client:
-                connect(client, state, data, os.environ)
+        with log.stage("worker_lock"):
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with log.stage("offline_checks"):
+            (state / "budget").mkdir(exist_ok=True)
+            print("Checking the local tools, reference files and isolation…", flush=True)
+            with launch(state, data, {"check": True}, check=True, log=log) as proc:
+                stdout, _ = proc.communicate(timeout=90)
+                if proc.returncode or json.loads(stdout) != {"status": "checked"}:
+                    raise RuntimeError("Offline worker checks failed.")
+        print("Offline checks passed.", flush=True)
+        yield data
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except (OSError, RuntimeError, ValueError, KeyError, httpx.HTTPError,
-            ArithmeticError, subprocess.SubprocessError, sqlite3.Error) as exc:
-        raise SystemExit(f"Worker stopped ({type(exc).__name__}). Check configuration, isolation and connectivity.") from None
+    # Retain the original paths and --serve option for deployed workers.
+    from pilot import main
+    main()
