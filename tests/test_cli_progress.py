@@ -6,6 +6,8 @@ import pytest
 
 from aso_agents.cli_progress import TerminalProgress
 
+from aso_agents.intake import terminal as intake_terminal
+
 
 class Terminal(io.StringIO):
     def __init__(self, tty=False):
@@ -135,7 +137,7 @@ def test_cli_progress_covers_waits_and_stops_on_every_exit(monkeypatch, tmp_path
         assert instances[0]._thread is None
         raise EOFError()
 
-    monkeypatch.setattr(runtime, "TerminalProgress", make_progress)
+    monkeypatch.setattr(intake_terminal, "TerminalProgress", make_progress)
     monkeypatch.setattr(agentic_runner, "run_agentic_pipeline", run)
     monkeypatch.setattr("builtins.input", input_unavailable)
     monkeypatch.setattr(sys, "stdout", screen)

@@ -10,6 +10,9 @@ from aso_agents.candidate_presentation import molecule_key
 from aso_agents.design_delivery import design_delivery
 from aso_agents.region_panel_selection import select_region_minimum_panel
 
+from aso_agents.pipeline import comparisons as pipeline_comparisons
+from aso_agents.pipeline import stage as pipeline_stage
+
 
 def regions(minimum=1):
     return [{"group_id": name, "label": name, "minimum": minimum, "selectors": [
@@ -128,9 +131,9 @@ def test_native_export_applies_minimum_after_required_evidence_filtering(tmp_pat
             "materialized_region_constraints": {"global": constraints},
             "steric_design_jobs": [{"program_id": "one", "region_rows": [["chrFixture", 0, 140]]}]}
     assert len(requested_region_minimums(goal)) == 2
-    monkeypatch.setattr(pipeline, "_collect_generated_candidate_rows", lambda *a, **k: rows)
-    monkeypatch.setattr(pipeline, "_collect_generated_stage_sets", lambda *a: {})
-    monkeypatch.setattr(pipeline, "_goal_payload_context", lambda *a: {"structured_goal": goal})
+    monkeypatch.setattr(pipeline_comparisons, "_collect_generated_candidate_rows", lambda *a, **k: rows)
+    monkeypatch.setattr(pipeline_comparisons, "_collect_generated_stage_sets", lambda *a: {})
+    monkeypatch.setattr(pipeline_stage, "_goal_payload_context", lambda *a: {"structured_goal": goal})
     artifacts = pipeline._emit_v2_generated_design_artifacts(str(tmp_path))
     panel = json.loads(Path(artifacts["generated_aso_set_json"]).read_text())
     assert len(panel["rows"]) == 4

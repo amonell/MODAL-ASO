@@ -217,6 +217,10 @@ def _check_abandoned_attempt(directory):
         )
 
 
+class _StoppedAfterCapture(SystemExit):
+    """The last worker exited and its evidence can be graded safely."""
+
+
 @contextmanager
 def _finish_current_attempt():
     """On a normal termination request, save the worker exit and stop before the next case."""
@@ -239,7 +243,7 @@ def _finish_current_attempt():
     finally:
         signal.signal(signal.SIGTERM, previous)
     if stopping:
-        raise SystemExit(128 + signal.SIGTERM)
+        raise _StoppedAfterCapture(128 + signal.SIGTERM)
 
 
 @_finish_current_attempt()
@@ -572,12 +576,19 @@ def run_batch(args, cases, hashes, fingerprint):
         manifest_path = batch / "batch.json"
         if args.resume:
             manifest = read_object(manifest_path)
-            read_plan(manifest, cases, fingerprint)
+            plan = read_plan(manifest, cases, fingerprint)
             config = configuration(args.data_dir or Path(manifest["config"]["data_dir"]))
             if args.case or args.repeats is not None or args.timeout is not None:
                 raise ValueError("Resume uses the case selection, repeats and timeout recorded in batch.json")
             if config != manifest["config"] or checkout() != manifest["checkout"]:
                 raise ValueError("Provider, runtime or checkout differs from the original batch")
+            # A later worker can survive an earlier launcher. Check the entire
+            # batch before spending on even the first retry. Keep the per-case
+            # check as well, immediately before submission.
+            for name, repeat in plan:
+                previous = latest_attempt(response_path(batch, name, repeat))
+                if previous and not (previous / "capture.json").is_file():
+                    _check_abandoned_attempt(previous)
             check_analysis_launcher(batch, config)
         else:
             selection = list(dict.fromkeys(args.case or cases))
@@ -595,21 +606,31 @@ def run_batch(args, cases, hashes, fingerprint):
                 "checkout": checkout(),
                 "config": config,
             }
-            read_plan(manifest, cases, fingerprint)
+            plan = read_plan(manifest, cases, fingerprint)
             write_json(manifest_path, manifest)
-        for name, repeat in read_plan(manifest, cases, fingerprint):
-            pause = run_attempt(
-                response_path(batch, name, repeat),
-                cases[name],
-                repeat,
-                config["data_dir"],
-                manifest["timeout_seconds"],
-                hashes,
-                manifest["checkout"],
-            )
-            if pause:
-                print("Batch paused. Check provider credits and the spending plan before resuming.")
-                break
+        try:
+            for name, repeat in plan:
+                pause = run_attempt(
+                    response_path(batch, name, repeat),
+                    cases[name],
+                    repeat,
+                    config["data_dir"],
+                    manifest["timeout_seconds"],
+                    hashes,
+                    manifest["checkout"],
+                )
+                if pause:
+                    print("Batch paused. Check provider credits and the spending plan before resuming.")
+                    break
+        except _StoppedAfterCapture:
+            report = evaluate(batch, manifest, cases, hashes, fingerprint)
+            write_json(batch / "report.json", report)
+            pending = next((row for row in report["trials"]
+                            if row["status"] in {"interrupted", "missing", "deferred"}), None)
+            print(f"Saved {report['assessed']} assessed of {report['planned']} to {batch / 'report.json'}.")
+            if pending:
+                print(f"Next pending request is {pending['case']} repeat {pending['repeat']}.")
+            raise
         # Preserve the original completion provenance on a later inspection/resume.
         if "finished_checkout" not in manifest:
             manifest.update(finished_at=now(), finished_checkout=checkout())

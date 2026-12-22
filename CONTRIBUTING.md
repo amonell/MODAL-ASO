@@ -19,6 +19,8 @@ tags stay fixed. The `benchmark` branch remains a frozen scientific archive.
 
 ## Development checks
 
+Use the [workflow guide](docs/workflow-architecture.md) to locate the stage that owns a change, trace saved requests and interpret the source maintenance report.
+
 Before pushing an agent change, run the 62-request real-run suite on the candidate commit. Codex compares changed outputs against the incumbent and promotes materially better results into versioned gold. The pre-push gate checks the completed batch and current references. Follow the commands in the [real-run evaluation guide](evals/README.md).
 
 For changes:

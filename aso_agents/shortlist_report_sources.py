@@ -17,7 +17,7 @@ def _number(value):
     return format(value, ".4g" if 0 < abs(value) < .0001 else ".4f")
 
 
-def _paired_changes(row, root):
+def _paired_changes(row, root, labels=None):
     """Reconcile both estimates with the same transcript, boundaries and window."""
     pairs = row.get("exon_objective_evidence")
     if not isinstance(pairs, list):
@@ -60,16 +60,39 @@ def _paired_changes(row, root):
                      "exon_index", "chrom", "strand", "acceptor_position", "donor_position", "status")]
             paths.extend(path + k for k in ("window_bp", "values", "source_site_indices",
                          "prediction/direction", "prediction/directional_mean", "prediction/state"))
-            values = " and ".join(_number(v) for v in item["values"])
+            first, second = map(_number, item["values"])
             text = (f"For {ref} (exon ordinal {ordinal}, {window} bp window), the paired score "
-                    f"toward {effect} was {_number(prediction['directional_mean'])}. "
-                    f"The two simulations gave changes of {values} in the inclusion proxy.")
+                    f"toward {effect} was {_number(prediction['directional_mean'])}. ")
+            if labels:
+                paths.extend(root + "source_annotations/perturbation_model/" + k for k in ("first", "second"))
+                left, right = _inline_labels(labels)
+                text += f"The inclusion proxy changed by {first} after {left} and {second} after {right}."
+            else:
+                text += (f"The two changes in the inclusion proxy were {first} and {second}. "
+                         "The simulation methods could not be verified.")
             if prediction["state"] == "discordant":
                 text += " The simulations point in opposite directions."
             yield text, paths
 
 
-def _simulation_labels(source):
+def _inline_labels(labels):
+    return (name if name.startswith("N ") else name.lower() for name in labels)
+
+
+def _simulation_labels(original, selected):
+    """Only name simulations when their saved order agrees across both records."""
+    source = original.get("source_annotations") or {}
+    operations = source.get("perturbation_model") if isinstance(source, dict) else None
+    if not isinstance(operations, dict):
+        return
+    for row in (original, selected):
+        recorded = row.get("source_annotations") or {}
+        if (not isinstance(recorded, dict) or recorded.get("perturbation_model") != operations
+                or row.get("perturbation_model", operations) != operations):
+            return
+        summary = recorded.get("splice_eval_summary")
+        if isinstance(summary, dict) and summary.get("perturbation_model", operations) != operations:
+            return
     method = explorer_method(source)
     first, second = method["operations"]
     if (first in ("span_deletion_with_output_zero_padding", "length_preserving_N_mask")
@@ -107,7 +130,7 @@ def _site_changes(row, root, labels):
     if (site.get("site_kind") != kind or site.get("delta_direction") != direction or None in values
             or prediction != expected or digest(prediction) != digest(expected)):
         return
-    first, second = (name if name.startswith("N ") else name.lower() for name in labels)
+    first, second = _inline_labels(labels)
     paths = [root + k for k in ("selected_site_kind", "selected_site_position", "route_label",
              "selected_effect_evidence/0/label", "selected_effect_evidence/0/prediction/values",
              "selected_effect_evidence/0/prediction/direction")]
@@ -115,6 +138,10 @@ def _site_changes(row, root, labels):
                  ["canonical_label", "site_kind", "delta_direction", "evaluation_status", *fields])
     text = (f"At the selected {kind} (position {position}), the predicted site score changed by "
             f"{_number(values[0])} with {first} and {_number(values[1])} with {second}.")
+    distance = abs(values[0] - values[1])
+    if math.isfinite(distance):
+        text += (f" Using the unrounded values, the absolute difference between the two predictions "
+                 f"was {_number(distance)}.")
     return text, paths
 
 
@@ -267,6 +294,48 @@ def _extent(values, value, *, labels, render=str):
     return f"{render(value)} ({qualifier}panel range {render(low)} to {render(high)})"
 
 
+def _expression_score(entry, root, original, selected):
+    """Only compare expression values with one recorded source and consistent aliases."""
+    facts = entry["facts"]
+    value, path = saved_weighted_score(
+        facts, root, "Off_target_expression_weighted_risk", "expression_weighted_risk",
+    )
+    tissue_path = root + "candidate_assessment/off_target/expression_tissue"
+    tissue = facts.get(tissue_path)
+    if (not path or not isinstance(tissue, str)
+            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_ ()+.,-]{0,119}", tissue)
+            or tissue.strip().casefold() in {"none", "null", "unknown", "missing", "unavailable", "na",
+                                           "unresolved", "not available", "unspecified", "not specified"}):
+        return None, []
+    paths = [path, tissue_path]
+    datasets = set()
+    for prefix, source in (("", original), ("source_annotations/", original["source_annotations"])):
+        for key in ("Off_target_expression_tissue", "off_target_expression_tissue"):
+            if source.get(key, tissue) != tissue:
+                return None, []
+        for key in ("Off_target_expression_details", "off_target_expression_details"):
+            if not prefix and digest(source.get(key)) != digest(selected.get(key)):
+                return None, []
+            if key not in source:
+                continue
+            details = source[key]
+            if not isinstance(details, list) or len(details) != 1 or not isinstance(details[0], dict):
+                return None, []
+            record, = details
+            identifier = record.get("dataset_id")
+            if (not isinstance(identifier, str) or not identifier.strip()
+                    or record.get("tissue_label", tissue) != tissue):
+                return None, []
+            # The sample and source must agree. Match counts vary by panel member.
+            context = {k: record[k] for k in ("dataset_id", "collection_id", "tissue_id",
+                       "expression_source", "cells_loaded", "cells_sampled") if k in record}
+            datasets.add(digest(context))
+            paths.extend(root + prefix + key + "/0/" + k for k in context)
+    if len(datasets) > 1 or any(p not in facts for p in paths):
+        return None, []
+    return (tissue, value, next(iter(datasets), None)), paths
+
+
 def _compare_panel(result, comparisons):
     """Use every panel entry and every measured bin. Never infer missing values."""
     if len(comparisons) < 2 or len({row[0] for row in comparisons.values()}) != 1:
@@ -279,7 +348,11 @@ def _compare_panel(result, comparisons):
     ranges = [extent(values) for values in zip(*(row[3] for row in comparisons.values()), strict=True)]
     weights = [row[4] for row in comparisons.values()]
     weighted = extent(weights) if all(value is not None for value in weights) else None
-    for owner, (_, effect, score, counts, weight) in comparisons.items():
+    expression = [row[5] for row in comparisons.values()]
+    expression_range = None
+    if all(expression) and len({(item[0], item[2]) for item in expression}) == 1:
+        expression_range = extent(item[1] for item in expression)
+    for owner, (_, effect, score, counts, weight, recorded) in comparisons.items():
         position = _extent(scores, score, labels=("lowest", "highest"), render=_number)
         labels = ("an exact match", "one mismatch", "two mismatches", "three mismatches")
         bins = []
@@ -291,6 +364,10 @@ def _compare_panel(result, comparisons):
         if weighted:
             value = _extent(weighted, weight, labels=("lowest", "highest"))
             bins.append(f"Weighted match score (combining counts of sequence matches) was {value}.")
+        if expression_range:
+            tissue, amount, _ = recorded
+            value = _extent(expression_range, amount, labels=("lowest", "highest"), render=lambda v: format(v, ".6g"))
+            bins.append(f"Expression-weighted score for matching RNAs in {tissue} was {value}.")
         text = " ".join([f"The paired score toward {effect} was {position}.", *bins])
         result[owner] = {**result[owner], "report_comparison": text}
 
@@ -321,8 +398,9 @@ def _attach(item, row, group, comparisons):
             if scoped:
                 notes.append(scoped[0])
                 sources.extend(scoped[1])
+        labels = _simulation_labels(original, row)
         if original.get("exon_objective_evidence") == pairs:
-            for note, paths in _paired_changes(original, root):
+            for note, paths in _paired_changes(original, root, labels):
                 notes.append(note)
                 sources.extend(paths)
                 reported += 1
@@ -333,7 +411,6 @@ def _attach(item, row, group, comparisons):
             if comparison:
                 values, paths = comparison
                 sources.extend(paths)
-                labels = _simulation_labels(original["source_annotations"])
                 scans = list(_scan_notes(original, root, labels)) if labels else []
                 if scans:
                     notes.append("Outside the binding interval, the largest predicted score increases "
@@ -343,7 +420,9 @@ def _attach(item, row, group, comparisons):
                 weight, path = saved_weighted_score(entry["facts"], root, "Off_target_weighted_risk_score")
                 if path:
                     sources.append(path)
-                comparisons[item["candidate_id"]] = (*values, weight if path else None)
+                expression, paths = _expression_score(entry, root, original, row)
+                sources.extend(paths)
+                comparisons[item["candidate_id"]] = (*values, weight if path else None, expression)
                 if (labels and original.get("selected_effect_evidence") == row.get("selected_effect_evidence")
                         and all(original.get(k) == row.get(k) for k in
                                 ("selected_site_kind", "selected_site_position", "site_label", "route_label"))):

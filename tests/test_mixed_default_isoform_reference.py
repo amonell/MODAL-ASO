@@ -6,6 +6,11 @@ import run_goal_intake as intake
 from aso_agents.pipeline_tools import _derive_exploratory_steric_programs, _program_isoform_identity_aliases
 from aso_agents.exon_identity_clarification import ExonIdentityClarification
 
+from aso_agents.intake import services as intake_services
+from aso_agents.intake import splice_plan as intake_splice_plan
+from aso_agents.intake import strategy_report as intake_strategy_report
+from aso_agents.intake import transcript_choice as intake_transcript_choice
+
 
 def _setup(monkeypatch, *, annotated=True):
     canonical = "ENST00000000001"
@@ -34,12 +39,12 @@ def _setup(monkeypatch, *, annotated=True):
             "sites": intake._extract_splice_sites(alternate_structure),
         }},
     }
-    monkeypatch.setattr(intake, "list_transcripts", lambda **_: {"transcripts": [
+    monkeypatch.setattr(intake_services, "list_transcripts", lambda **_: {"transcripts": [
         {"id": alternate, "length": 999999}, {"id": canonical, "is_canonical": annotated},
     ]})
-    monkeypatch.setattr(intake, "_fetch_transcript_structure", structure)
-    monkeypatch.setattr(intake, "_generate_splice_strategy_analysis", lambda *_, **__: None)
-    monkeypatch.setattr(intake, "_cached_authoritative_exon_nomenclature_mapping", lambda *_, **__: {"status": "ordinal_default"})
+    monkeypatch.setattr(intake_transcript_choice, "_fetch_transcript_structure", structure)
+    monkeypatch.setattr(intake_strategy_report, "_generate_splice_strategy_analysis", lambda *_, **__: None)
+    monkeypatch.setattr(intake_splice_plan, "_cached_authoritative_exon_nomenclature_mapping", lambda *_, **__: {"status": "ordinal_default"})
     from aso_agents import exon_nomenclature_context
     def verified_names(goal):
         for entry in goal['isoform_transcripts'].values():
@@ -81,7 +86,7 @@ def test_default_context_does_not_override_a_restricted_reference(restriction, m
 
 def test_existing_canonical_isoform_is_reused_without_duplicate_members(monkeypatch):
     goal, canonical = _setup(monkeypatch)
-    structure = intake._fetch_transcript_structure(canonical)
+    structure = intake_transcript_choice._fetch_transcript_structure(canonical)
     goal["preseeded_isoform_transcripts"]["full length"] = {
         "transcript_id": canonical, "metadata": {"id": canonical}, "chrom": "5", "strand": "+",
         "exons_tx": structure["exons_tx"], "sites": intake._extract_splice_sites(structure),

@@ -13,7 +13,9 @@ import subprocess
 import sys
 from typing import Callable
 
+from aso_agents.artifact_io import file_sha256, write_json
 from aso_agents.delimited_tables import open_table
+from aso_agents.provider_recovery import INTERRUPTION_SIGNALS, ProviderInterruption
 
 
 def _inexact_decimal_boundary_lines(code: str) -> list[int]:
@@ -254,6 +256,33 @@ def _withhold_unfinished_exports(originals: dict[Path, Path | None], local: Path
                 restored.unlink(missing_ok=True)
 
 
+def _review_interrupted(prior: Path) -> bool:
+    """Only a recorded pause on an intact, unreviewed program releases an attempt."""
+    path = prior / "execution.json"
+    program, plan = prior / "generated_code.py", prior / "plan.json"
+    if any(p.is_symlink() for p in (prior, path, program, plan)):
+        return False
+    try:
+        info = json.loads(path.read_text())
+        return (isinstance(info, dict) and info.get("status") == "interrupted"
+                and info.get("interrupted_stage") == "review"
+                and isinstance(info.get("interruption_reason"), str) and bool(info["interruption_reason"])
+                and type(info.get("attempt")) is int and info["attempt"] == int(prior.name)
+                and type(info.get("exit_code")) is int and info["exit_code"] == 0
+                and info.get("error") is None and not info.get("restored_output_paths")
+                and "contract_review" not in info and not (prior / "contract_review.json").exists()
+                and info.get("code_sha256") == file_sha256(program)
+                and info.get("plan_file_sha256") == file_sha256(plan))
+    except (OSError, ValueError):
+        return False
+
+
+def used_analysis_attempts(directory: Path) -> int:
+    """Keep the export retry limit across resumes, including incomplete histories."""
+    return sum(not _review_interrupted(p) for p in (directory / "execution_attempts").glob("*")
+               if p.is_dir() and p.name.isdigit())
+
+
 def execute_analysis_program(
     *, directory: Path, payload: dict, generate: Callable[[dict], dict],
     required_outputs: list[Path], timeout_seconds: float | None = None, max_attempts: int = 3,
@@ -273,6 +302,7 @@ def execute_analysis_program(
     the first actionable content review until the regular attempt limit.
     """
     from .analysis_process import analysis_timeout_seconds, run_program
+    from .analysis_repair import normalize_fstring_quotes
     timeout_seconds = analysis_timeout_seconds(timeout_seconds)
     payload = {**payload, 'resource_limits': {
         **(payload.get('resource_limits') or {}), 'timeout_seconds': timeout_seconds}}
@@ -290,6 +320,7 @@ def execute_analysis_program(
     errors, attempts = [], []
     retried_pasted_input = False
     original_exports: dict[Path, Path | None] = {}
+    pending_exports = None
     last_program = None
     request = dict(payload)
     request['requested_output_paths'] = [str(p) for p in required_outputs]
@@ -347,8 +378,6 @@ def execute_analysis_program(
     for attempt in range(offset + 1, regular_last_attempt + 1 + int(first_review_repair)):
         if attempt > regular_last_attempt and not extra_attempt_authorized:
             break
-        local = directory / 'execution_attempts' / f'{attempt:02d}'
-        local.mkdir(parents=True, exist_ok=False)
         if computed_root is not None:
             execution_contract = {**execution_contract, 'report_table_views': {
                 **execution_contract['report_table_views'],
@@ -364,6 +393,15 @@ def execute_analysis_program(
                     'Never reuse a previous attempt directory or overwrite a read-only source.',
             }}
             request = {**request, 'execution_contract': execution_contract}
+        # A turn that returns no program cannot consume an execution attempt.
+        try:
+            plan = generate(request)
+        except INTERRUPTION_SIGNALS:
+            if pending_exports is not None:
+                _withhold_unfinished_exports(original_exports, pending_exports)
+            raise
+        local = directory / 'execution_attempts' / f'{attempt:02d}'
+        local.mkdir(parents=True, exist_ok=False)
         protected = {}
         for index, path in enumerate(readonly_outputs):
             backup = local / 'preserved_outputs' / str(index)
@@ -372,8 +410,13 @@ def execute_analysis_program(
             protected[path] = backup
         clarification = None
         input_recheck = None
-        plan = generate(request)
+        review_pause = None
         code = str(plan.get('python_code') or '').strip()
+        code, quote_lines = normalize_fstring_quotes(code)
+        if quote_lines:
+            original_plan = local / 'original_plan.json'
+            original_plan.write_text(json.dumps(plan, indent=2))
+            plan = {**plan, 'python_code': code}
         (local / 'plan.json').write_text(json.dumps(plan, indent=2))
         code_path = directory / 'generated_code.py'
         code_path.write_text(code)
@@ -433,7 +476,8 @@ def execute_analysis_program(
             # relying on delayed/coarse/unstable filesystem timestamps. Keep
             # the previous bytes as evidence, including on unsuccessful retries.
             _archive_previous_outputs(expected_outputs, local, archived_outputs)
-            if allow_input_clarification and not original_exports:
+            pending_exports = local
+            if not original_exports:
                 backups = {item['path']: Path(item['archive']) for item in archived_outputs}
                 original_exports = {path: backups.get(str(path)) for path in required_outputs}
             if computed_root is not None:
@@ -467,6 +511,7 @@ def execute_analysis_program(
                     if not isinstance(outcome.get('question'), str) or not outcome['question'].strip():
                         raise ValueError('A request for additional input must include a specific question.')
                     _withhold_unfinished_exports(original_exports, local)
+                    pending_exports = None
                     from .inline_records import missing_marker_is_present
                     if (not retried_pasted_input and attempt < regular_last_attempt
                             and missing_marker_is_present(outcome, manifest, payload.get('request_text'))):
@@ -529,6 +574,8 @@ def execute_analysis_program(
                 }
                 try:
                     raw_review = review_program(review_input)
+                except INTERRUPTION_SIGNALS:
+                    raise
                 except Exception as exc:
                     # A review transport failure is not a scientific finding or
                     # a reason to rewrite a successfully executed program.
@@ -546,6 +593,10 @@ def execute_analysis_program(
                     "status": contract_review["status"], "receipt_path": str(review_path)}
                 result_path.write_text(json.dumps(result, indent=2))
             error = None
+        except INTERRUPTION_SIGNALS as pause:
+            # Complete the read-only checks and save a receipt before unwinding.
+            review_pause = pause
+            error = None
         except _AnalysisNeedsInput as paused:
             clarification = paused.outcome
             error = None
@@ -561,15 +612,9 @@ def execute_analysis_program(
                 stderr = stderr.decode(errors='replace') if isinstance(stderr, bytes) else stderr
             result, summary = {}, ''
         changed_readonly = []
-        def file_digest(path):
-            digest = hashlib.sha256()
-            with path.open('rb') as handle:
-                for block in iter(lambda: handle.read(1024 * 1024), b''):
-                    digest.update(block)
-            return digest.hexdigest()
         for index, (path, backup) in enumerate(protected.items()):
             try:
-                changed = path.is_symlink() or not path.is_file() or file_digest(path) != file_digest(backup)
+                changed = path.is_symlink() or not path.is_file() or file_sha256(path) != file_sha256(backup)
             except OSError:
                 changed = True
             if changed:
@@ -581,10 +626,13 @@ def execute_analysis_program(
                     restored = Path(handle.name)
                 shutil.copy2(backup, restored)
                 restored.replace(path)
+        if review_pause is not None:
+            _withhold_unfinished_exports(original_exports, local)
         if changed_readonly:
             error = (error + '; ' if error else '') + 'Modified previously delivered files; original contents restored: ' + ', '.join(changed_readonly)
-            for _, output in promoted:
-                output.unlink(missing_ok=True)
+            if review_pause is None:
+                for _, output in promoted:
+                    output.unlink(missing_ok=True)
             result, summary = {}, ''
         for name, text in [('stdout.log', stdout), ('stderr.log', stderr)]:
             (local / name).write_text(text)
@@ -600,6 +648,12 @@ def execute_analysis_program(
                    'plan_file_sha256': hashlib.sha256((local / 'plan.json').read_bytes()).hexdigest(),
                    'runtime_diagnostics': diagnostics,
                    'required_outputs':[str(p) for p in required_outputs]}
+        if quote_lines:
+            receipt['python_compatibility'] = {
+                'original_plan_path': str(original_plan),
+                'original_plan_sha256': file_sha256(original_plan),
+                'fstring_quote_lines': quote_lines,
+            }
         if input_recheck is not None:
             receipt['input_recheck'] = input_recheck
         if clarification and error is None:
@@ -641,7 +695,13 @@ def execute_analysis_program(
             receipt['workspace_files'] = [str(path.relative_to(directory)) for path in sorted(directory.rglob('*'))
                 if path.is_file() and not path.is_symlink()
                 and path.relative_to(directory).parts[0] != 'execution_attempts'][:200]
-        (local / 'execution.json').write_text(json.dumps(receipt, indent=2))
+        if review_pause is not None:
+            cause = review_pause if isinstance(review_pause, ProviderInterruption) else review_pause.args[0]
+            receipt.update(status='interrupted', interrupted_stage='review',
+                           interruption_reason=cause.reason, pause_batch=cause.pause_batch)
+        write_json(local / 'execution.json', receipt)
+        if review_pause is not None:
+            raise review_pause
         attempts.append(receipt)
         if clarification and error is None:
             return {'ok': False, 'clarification': clarification, 'exit_code': exit_code, 'attempts': attempts}

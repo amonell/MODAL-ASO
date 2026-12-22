@@ -14,6 +14,10 @@ from aso_agents.declared_reference_catalog import complete_target_references
 from aso_agents.supplied_reference_role import artifact_sha256
 from aso_agents.supplied_reference_identity import verified_supplied_receipt, canonical_supplied_paths
 
+from aso_agents.intake import catalog as intake_catalog
+from aso_agents.intake import snapgene as intake_snapgene
+from aso_agents.intake import runtime as reference_runtime
+
 
 @pytest.fixture
 def supplied_case(tmp_path, monkeypatch):
@@ -49,7 +53,7 @@ def supplied_case(tmp_path, monkeypatch):
         chooser = importlib.import_module("aso_agents.transcript_chooser_agent")
         monkeypatch.setattr(chooser, "resolve_external_transcript_accession", lambda *a, **k: {
             "transcript_id": physical, "requested_accession": accession, "method": "local_gencode_refseq_xref"})
-        monkeypatch.setattr(native, "_fetch_transcript_structure", lambda *a: deepcopy(source))
+        monkeypatch.setattr(reference_runtime, "_fetch_transcript_structure", lambda *a: deepcopy(source))
         goal = {"species": "human", "transcript_policy": "user_locked",
                 "transcript_lock": {"kind": "reference_accession", "value": accession},
                 "isoform_transcripts": {accession: entry}, "snapgene_annotation": annotation}
@@ -62,7 +66,7 @@ def supplied_case(tmp_path, monkeypatch):
 def test_supplied_reference_is_verified_and_carried_into_semantic_review(supplied_case, strand, variant):
     goal, _, path, accession = supplied_case(strand, variant)
     original = deepcopy(goal["isoform_transcripts"][accession])
-    assert complete_target_references(native, goal)
+    assert complete_target_references(reference_runtime, goal)
     entry = goal["isoform_transcripts"][accession]
     assert entry["transcript_id"] == original["transcript_id"]
     assert entry["exons_tx"] == original["exons_tx"]
@@ -82,12 +86,12 @@ def test_supplied_reference_is_verified_and_carried_into_semantic_review(supplie
     compact = pipeline._compact_resolved_target_reference_evidence(goal, [record])
     assert compact["transcript_features"][0]["reference_identity"]["supplied_reference_accessions"] == [receipt]
     before = deepcopy(goal)
-    complete_target_references(native, goal)
+    complete_target_references(reference_runtime, goal)
     assert goal == before
     path.write_text(path.read_text() + "\n")
     assert pipeline._resolved_target_reference_identity_evidence(record, goal["isoform_transcripts"]) is None
     with pytest.raises(ValueError, match="file_changed"):
-        complete_target_references(native, goal)
+        complete_target_references(reference_runtime, goal)
 
 
 @pytest.mark.parametrize("fault", ["exon", "order", "strand", "chromosome", "version", "sequence", "unrecorded_variant"])
@@ -109,7 +113,7 @@ def test_supplied_reference_conflicts_never_publish_a_false_accession(supplied_c
         goal["snapgene_annotation"]["patient_variants"] = []
     before, final = deepcopy(goal), {"unchanged": True}
     with pytest.raises(ValueError, match="declared_target_reference"):
-        complete_target_references(native, goal, final)
+        complete_target_references(reference_runtime, goal, final)
     assert goal == before and final == {"unchanged": True}
 
 
@@ -125,7 +129,7 @@ def test_identical_copies_are_one_input_but_different_bytes_are_distinct(tmp_pat
 @pytest.mark.parametrize("fault", ["ordinal", "interval", "strand", "identity", "accession"])
 def test_receipt_cannot_be_reused_for_a_changed_target(supplied_case, fault):
     goal, _, _, accession = supplied_case()
-    complete_target_references(native, goal)
+    complete_target_references(reference_runtime, goal)
     entry = goal["isoform_transcripts"][accession]
     if fault == "ordinal":
         entry["exons_tx"][0]["index"] = 9
@@ -156,9 +160,9 @@ def test_single_file_uses_locked_reference_without_relabeling_it_as_a_desired_pr
     def ingest(p, **kwargs):
         calls.append(p)
         return {"snapgene_path": p, "variant_derivation_attempted": True}
-    monkeypatch.setattr(native, "ingest_snapgene_file", ingest)
-    monkeypatch.setattr(native, "_build_snapgene_transcript_entry", lambda a, l: {"transcript_id": "SNAPGENE::patient"})
-    monkeypatch.setattr(native, "_select_snapgene_isoform_labels_with_llm", lambda *a: pytest.fail("Typed binding needs no guess"))
+    monkeypatch.setattr(intake_snapgene, "ingest_snapgene_file", ingest)
+    monkeypatch.setattr(intake_catalog, "_build_snapgene_transcript_entry", lambda a, l: {"transcript_id": "SNAPGENE::patient"})
+    monkeypatch.setattr(intake_snapgene, "_select_snapgene_isoform_labels_with_llm", lambda *a: pytest.fail("Typed binding needs no guess"))
     result = native._prepare_snapgene_objectives(goal, {}, user_request=f"Use {path}; original copy is {copy}.")
     assert calls == [str(path)]
     assert result["snapgene_labels"] == ["NM_123456.7"]
@@ -173,9 +177,9 @@ def test_distinct_files_cannot_overwrite_one_catalog_label(tmp_path, monkeypatch
     first.write_text("one sequence"); second.write_text("another sequence")
     goal = {"splice_isoform_objectives": [{"isoform_label": "reference", "desired_abundance": "increase"}],
             "artifact_refs": [{"path": str(first)}, {"path": str(second)}]}
-    monkeypatch.setattr(native, "_select_snapgene_isoform_labels_with_llm", lambda *a: {
+    monkeypatch.setattr(intake_snapgene, "_select_snapgene_isoform_labels_with_llm", lambda *a: {
         str(first): "reference", str(second): "reference"})
-    monkeypatch.setattr(native, "ingest_snapgene_file", lambda *a, **k: pytest.fail("Ambiguous binding reached ingestion"))
+    monkeypatch.setattr(intake_snapgene, "ingest_snapgene_file", lambda *a, **k: pytest.fail("Ambiguous binding reached ingestion"))
     with pytest.raises(ValueError, match="supplied_isoform_reference_ambiguous"):
         native._prepare_snapgene_objectives(goal, {})
     assert "preseeded_isoform_transcripts" not in goal

@@ -5,6 +5,12 @@ import pytest
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.splicing_agent import _nearest_splice_site_for_mid
 
+from aso_agents.pipeline import design_goals as pipeline_design_goals
+from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import scoring as pipeline_scoring
+from aso_agents.pipeline import screening as pipeline_screening
+from aso_agents.pipeline import tasks as pipeline_tasks
+
 
 def reference(strand="+"):
     intervals = [(101, 200), (4001, 4100), (4201, 4300), (4401, 4500), (9001, 9100)]
@@ -130,7 +136,7 @@ def test_evaluation_dispatches_only_declared_splice_work(scope, request_text, tm
     from pathlib import Path
     from types import SimpleNamespace
 
-    import run_goal_intake as runtime
+    from aso_agents.intake import runtime, services
     from aso_agents import transcript_reference
 
     rng = random.Random(817)
@@ -138,19 +144,19 @@ def test_evaluation_dispatches_only_declared_splice_work(scope, request_text, tm
     fasta = tmp_path / "neutral.fa"
     fasta.write_text(">chr7\n" + genome + "\n")
     config = SimpleNamespace(genome_fasta=fasta, ensembl_assembly="neutral-fixture")
-    for module in (pipeline, runtime, transcript_reference):
+    for module in (pipeline_runtime, runtime, services, transcript_reference):
         monkeypatch.setattr(module, "get_species_config", lambda *_: config)
     ref = reference()
     ref["metadata"].update(species="human", assembly_name="neutral-fixture")
     catalog = {"TX_NEUTRAL": ref}
-    monkeypatch.setattr(pipeline, "_goal_runtime_module", lambda: runtime)
-    monkeypatch.setattr(pipeline, "_candidate_run_dirs_for_task", lambda *_: [])
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: runtime)
+    monkeypatch.setattr(pipeline_tasks, "_candidate_run_dirs_for_task", lambda *_: [])
     base_goal = {"intent": "splice_modulation"} if scope == "intent" else {}
-    monkeypatch.setattr(pipeline, "_reference_goal_context_for_request", lambda *_: {"structured_goal": base_goal})
-    monkeypatch.setattr(pipeline, "_ensure_eval_transcript_catalog", lambda *_: (catalog, catalog, []))
-    monkeypatch.setattr(pipeline, "_choose_eval_transcript", lambda *_: ("TX_NEUTRAL", "TX_NEUTRAL", ref))
-    monkeypatch.setattr(pipeline, "_score_provided_asos_with_existing_pipeline", lambda **_: {})
-    monkeypatch.setattr(pipeline, "_mapping_conservation_summary", lambda **_: {})
+    monkeypatch.setattr(pipeline_design_goals, "_reference_goal_context_for_request", lambda *_: {"structured_goal": base_goal})
+    monkeypatch.setattr(pipeline_screening, "_ensure_eval_transcript_catalog", lambda *_: (catalog, catalog, []))
+    monkeypatch.setattr(pipeline_screening, "_choose_eval_transcript", lambda *_: ("TX_NEUTRAL", "TX_NEUTRAL", ref))
+    monkeypatch.setattr(pipeline_screening, "_score_provided_asos_with_existing_pipeline", lambda **_: {})
+    monkeypatch.setattr(pipeline_screening, "_mapping_conservation_summary", lambda **_: {})
     planned = [s for s in pipeline._build_transcript_splice_sites_for_eval(ref)
                if s["exon_index"] == 1 and s["site_kind"] == "donor"]
     monkeypatch.setattr(runtime, "_build_splice_sites_for_eval", lambda *_args, **_kwargs: planned)
@@ -167,7 +173,7 @@ def test_evaluation_dispatches_only_declared_splice_work(scope, request_text, tm
                                                 "delta_deletion": [0.0] * len(sites)} for row in tiles]}))
         return {"scored_tiles_path": str(output), "count": len(tiles), "skipped_count": 0}
 
-    monkeypatch.setattr(pipeline, "_run_splice_eval_on_tiles_json", score)
+    monkeypatch.setattr(pipeline_scoring, "_run_splice_eval_on_tiles_json", score)
     rc = lambda sequence: sequence.translate(str.maketrans("ACGT", "TGCA"))[::-1]
     target = {"transcript_id": "TX_NEUTRAL.3", "site_kind": "donor", "position": 200}
     if scope == "outcome":

@@ -11,6 +11,11 @@ import run_goal_intake
 from aso_agents import pipeline_tools
 from aso_agents.run_layout import resolve_run_path
 
+from aso_agents.intake import comparative as intake_comparative
+from aso_agents.intake import services as intake_services
+from aso_agents.pipeline import orthologs as pipeline_orthologs
+from aso_agents.pipeline import runtime as pipeline_runtime
+
 chooser = importlib.import_module("aso_agents.transcript_chooser_agent")
 
 
@@ -289,12 +294,12 @@ def test_intake_cross_species_targets_preserve_ambiguous_ortholog_pending_state(
     candidate = _ambiguous_mouse_candidate()
 
     monkeypatch.setattr(
-        run_goal_intake,
+        intake_services,
         "lookup_gene_by_id",
         lambda _gene_id: {"display_name": "ZNF439", "species": "homo_sapiens"},
     )
     monkeypatch.setattr(
-        run_goal_intake,
+        intake_comparative,
         "resolve_ortholog_gene",
         lambda _gene_id, _species: {
             "status": "resolved",
@@ -379,7 +384,7 @@ def test_tool_build_gapmer_regions_blocks_for_ambiguous_ortholog(
         _cross_species_requested_species=lambda _goal: ["human", "mouse"],
         _resolve_cross_species_gene_targets=lambda _goal, _species: _ambiguous_targets(),
     )
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: fake_runtime)
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: fake_runtime)
 
     result = pipeline_tools.tool_build_gapmer_regions(str(state_path))
 
@@ -399,7 +404,7 @@ def test_tool_build_gapmer_regions_blocks_for_ambiguous_ortholog(
 
 
 def test_apply_cross_species_ortholog_clarification_unblocks_task(tmp_path: Path, monkeypatch: Any) -> None:
-    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: False)
+    monkeypatch.setattr(pipeline_runtime, "provider_credentials_available", lambda: False)
     run_dir = tmp_path / "run"
     request_envelope = _write_cross_species_goal(run_dir)
     _structured_goal, _pending, question = _seed_ambiguous_ortholog_goal(run_dir, request_envelope)
@@ -436,14 +441,14 @@ def test_apply_cross_species_ortholog_clarification_reprompts_wrong_species_id(
     tmp_path: Path,
     monkeypatch: Any,
 ) -> None:
-    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: False)
+    monkeypatch.setattr(pipeline_runtime, "provider_credentials_available", lambda: False)
     run_dir = tmp_path / "run"
     request_envelope = _write_cross_species_goal(run_dir)
     _structured_goal, _pending, question = _seed_ambiguous_ortholog_goal(run_dir, request_envelope)
     state_path = tmp_path / "state.json"
     _write_blocked_ortholog_state(state_path, run_dir, request_envelope, question)
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_orthologs,
         "lookup_gene_by_id",
         lambda _gene_id: {"species": "homo_sapiens", "display_name": "ZNF439"},
     )

@@ -23,6 +23,11 @@ import hashlib
 import sys
 from types import SimpleNamespace
 
+from aso_agents.intake import strategy as intake_strategy
+from aso_agents.intake import strategy_report as intake_strategy_report
+from aso_agents.pipeline import route_planning as pipeline_route_planning
+from aso_agents.pipeline import screening as pipeline_screening
+
 
 def mapping_module():
     path = Path(__file__).parents[1]/'aso_agents/resources/tiling/filter_mapped.py'
@@ -142,7 +147,7 @@ def test_mismatch_summary_keeps_rna_context_and_zero_in_cited_evidence(tmp_path)
 
 
 def test_locus_retention_does_not_let_sense_hits_hide_antisense_hypotheses(monkeypatch):
-    monkeypatch.setattr(pipeline_tools,'_fetch_transcript_locus_sequence',lambda **kwargs:{
+    monkeypatch.setattr(pipeline_screening,'_fetch_transcript_locus_sequence',lambda **kwargs:{
         'transcript_oriented_sequence':'AACCGGTANNNNTACAGGTT','chrom':'chr8','strand':'+',
         'locus_start':101,'locus_end':120,'transcript_id':kwargs.get('transcript_id') or kwargs.get('isoform_label'),'isoform_label':kwargs.get('isoform_label')})
     candidates=pipeline_tools._best_locus_near_matches(entry={'sequence':'AACCGGTA','reverse_complement_sequence':'TACCGGTT'},
@@ -205,8 +210,8 @@ def test_atomic_plan_excludes_direct_protected_suppression_but_keeps_cryptic_rou
         'delta_names':'donor@230,donor@250','delta_deletion':'-.8,-.8','delta_replacement':'-.8,-.8'}]}))
     goal['splice_site_plan']=[{'label':'donor@230','site':'donor','position':230}, {'label':'donor@250','site':'donor','position':250}]
     entries=[{'label':label,'site':'donor','position':pos,'decision_direction':'decrease'} for label,pos in [('donor@230',230),('donor@250',250)]]
-    monkeypatch.setattr(pipeline_tools,'_routing_target_entries',lambda *a,**k:entries)
-    monkeypatch.setattr(pipeline_tools,'_rank_routing_entries_with_llm',lambda **k:{'ranked_entries':entries})
+    monkeypatch.setattr(pipeline_route_planning,'_routing_target_entries',lambda *a,**k:entries)
+    monkeypatch.setattr(pipeline_route_planning,'_rank_routing_entries_with_llm',lambda **k:{'ranked_entries':entries})
     result=pipeline_tools._build_atomic_routing_plan(structured_goal=goal,scored_path=str(tmp_path/'scores.json'),run_dir=str(tmp_path),flags={})
     assert 'planner_plan' in result, result
     plan=result['planner_plan']
@@ -221,9 +226,9 @@ def test_knockdown_exon_placeholder_resolves_complete_locked_context_before_ptc(
           'transcript_policy':'user_locked','transcript_lock':{'kind':'explicit_id','value':'ENST00000000009'},
           'splice_isoform_objectives':[{'objective_scope':'default_exon_context','transcript_id':'ENST00000000009','exon_label':2,'desired_effect':'skipping'}]}
     exons=[{'index':i+1,'start':101+i*100,'end':130+i*100,'contains_coding':True,'cdna_start':1+i*30,'cdna_end':30+i*30} for i in range(3)]
-    monkeypatch.setattr(runtime,'_default_splice_context_transcript_listing',lambda *a,**k:{'transcripts':[{'id':'ENST00000000009','is_canonical':True}],
+    monkeypatch.setattr(intake_strategy,'_default_splice_context_transcript_listing',lambda *a,**k:{'transcripts':[{'id':'ENST00000000009','is_canonical':True}],
         'structures':{'ENST00000000009':{'id':'ENST00000000009','strand':1,'seq_region_name':'8','exons_tx':exons}}})
-    monkeypatch.setattr(runtime,'_generate_splice_strategy_analysis',lambda *a,**k:{})
+    monkeypatch.setattr(intake_strategy_report,'_generate_splice_strategy_analysis',lambda *a,**k:{})
     result=runtime._ensure_default_splice_context(goal,{})
     assert len(result['isoform_transcripts']['ENST00000000009']['exons_tx'])==3
     assert {i for s in result['splice_site_plan'] for i in s['exon_indices'].values()}=={2}

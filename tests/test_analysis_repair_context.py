@@ -6,6 +6,8 @@ import pytest
 
 from aso_agents.analysis_repair import code_digest, plan_digest
 
+from aso_agents.pipeline import model_calls as pipeline_model_calls
+
 
 @pytest.mark.parametrize('ending', ['\n', '\r\n'])
 @pytest.mark.parametrize('with_plan', [False, True])
@@ -45,7 +47,7 @@ def test_one_program_view_preserves_repair_evidence_and_original_bindings(monkey
         assert kwargs['contract_validator'](stale)
         return repair
 
-    monkeypatch.setattr(pipeline, '_run_schema_validated_agent_once', generate)
+    monkeypatch.setattr(pipeline_model_calls, '_run_schema_validated_agent_once', generate)
     result = asyncio.run(pipeline._run_sandbox_analysis_agent_once(payload))
     assert payload == before
     assert result['python_code'].splitlines()[:2] == code.splitlines()[:2]

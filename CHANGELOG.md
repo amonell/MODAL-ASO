@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Removed the unregistered Python modules `aso_agents.aso_choice_agent` and `aso_agents.aso_ranker_agent`. Private scripts that imported these modules directly need updating. The supported command line, browser interface and package exports remain available.
+
 - Both splice predictors now account for every submitted row. The tool identifies inconsistent inputs and missing predictions. The saved workflow and spreadsheets count a measured zero and leave unmeasured results blank or marked unavailable.
 
 - Select direct Claude Messages with `ASO_LLM_PROVIDER=anthropic` and an API key. The runner preserves tool history, handles transient interruptions and checks structured responses locally. An optional [spending plan](docs/llm-providers.md#evaluation-spending-plan) accounts for attempts across local workers.

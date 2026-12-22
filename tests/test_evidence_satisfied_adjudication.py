@@ -10,6 +10,8 @@ import pytest
 
 from aso_agents import pipeline_tools as tools
 
+from aso_agents.pipeline import planning_agents as pipeline_planning_agents
+
 
 def _verdict(value, *, disposition="repair_from_evidence", path="/tasks/0/context/target_context"):
     return {"unresolved_index": 0, "disposition": disposition,
@@ -123,7 +125,7 @@ def test_complete_audit_preserves_satisfied_value_without_bypassing_host_validat
     async def run(_agent, *, input, **kwargs):
         return SimpleNamespace(final_output=json.dumps({"verdicts": [_verdict('"cultured cells"')]}))
 
-    monkeypatch.setattr(tools, "_run_goal_contract_audit_agent_once", audit)
+    monkeypatch.setattr(pipeline_planning_agents, "_run_goal_contract_audit_agent_once", audit)
     monkeypatch.setattr(tools.Runner, "run", run)
     result = tools._repair_request_envelope_if_needed(
         request_text="Evaluate the provided molecule in cultured cells.", run_dir="",

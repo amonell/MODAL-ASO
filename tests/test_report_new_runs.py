@@ -15,6 +15,9 @@ import pytest
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.run_layout import canonical_run_path
 
+from aso_agents.pipeline import evaluation as pipeline_evaluation
+from aso_agents.pipeline import request_tools as pipeline_request_tools
+
 
 class ExplorerPacket(HTMLParser):
     def __init__(self, document):
@@ -87,9 +90,9 @@ def fresh_task_report(run, monkeypatch, *, kind='answer_question', count=3, mapp
              'mechanistic_plausibility': 'The recorded evidence is available for review.',
              'selectivity_limitations': 'Screening coverage is recorded for this observation.',
              'uncertainty': 'Cellular activity is unmeasured.'} for row in rows]
-        monkeypatch.setattr(pipeline, '_evaluate_existing_asos_payload', lambda **kwargs: deepcopy(computed))
-    monkeypatch.setattr(pipeline, '_run_workbench_response_sync', lambda *args, **kwargs: deepcopy(response))
-    monkeypatch.setattr(pipeline, '_run_sandbox_analysis_sync',
+        monkeypatch.setattr(pipeline_evaluation, '_evaluate_existing_asos_payload', lambda **kwargs: deepcopy(computed))
+    monkeypatch.setattr(pipeline_request_tools, '_run_workbench_response_sync', lambda *args, **kwargs: deepcopy(response))
+    monkeypatch.setattr(pipeline_request_tools, '_run_sandbox_analysis_sync',
                         lambda *args, **kwargs: pytest.fail('Native HTML delivery must use the report exporter'))
     tool = pipeline.tool_answer_question if kind == 'answer_question' else pipeline.tool_evaluate_existing_aso_set
     completed = tool(str(state_path))

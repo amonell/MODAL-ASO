@@ -9,6 +9,9 @@ import run_goal_intake
 from aso_agents import pipeline_tools
 from aso_agents.species_config import normalize_requested_species, normalize_species
 
+from aso_agents.intake import comparative as intake_comparative
+from aso_agents.pipeline import expression as pipeline_expression
+
 
 def _cross_species_goal(*, splice: bool = False) -> dict[str, Any]:
     goal: dict[str, Any] = {
@@ -85,7 +88,7 @@ def test_steric_cross_species_matcher_uses_target_genomic_context(
         encoding="utf-8",
     )
     monkeypatch.setattr(
-        run_goal_intake,
+        intake_comparative,
         "_resolve_cross_species_gene_targets",
         lambda goal, species: deepcopy(_resolved_targets()),
     )
@@ -105,7 +108,7 @@ def test_steric_cross_species_matcher_uses_target_genomic_context(
             "target_splice_window_exact_sequence_search",
         )
 
-    monkeypatch.setattr(run_goal_intake, "_resolve_cross_species_steric_sequences", fake_target_sequences)
+    monkeypatch.setattr(intake_comparative, "_resolve_cross_species_steric_sequences", fake_target_sequences)
 
     goal = _cross_species_goal(splice=True)
     summary = run_goal_intake._annotate_steric_cross_species_matches(str(tiles_path), goal)
@@ -128,7 +131,7 @@ def test_steric_cross_species_matcher_marks_unavailable_evidence_unchecked(
     tiles_path = tmp_path / "tiles.json"
     tiles_path.write_text(json.dumps({"rows": [{"Sequence": "AACCGGTT"}]}), encoding="utf-8")
     monkeypatch.setattr(
-        run_goal_intake,
+        intake_comparative,
         "_resolve_cross_species_gene_targets",
         lambda goal, species: deepcopy(_resolved_targets()),
     )
@@ -145,7 +148,7 @@ def test_steric_cross_species_matcher_marks_unavailable_evidence_unchecked(
             return {}, "genome_reference_missing", None
         return {"human_canonical:gene_locus": "AAAACCGGTTAAAA"}, None, "target_gene_locus_exact_sequence_search"
 
-    monkeypatch.setattr(run_goal_intake, "_resolve_cross_species_steric_sequences", fake_target_sequences)
+    monkeypatch.setattr(intake_comparative, "_resolve_cross_species_steric_sequences", fake_target_sequences)
 
     summary = run_goal_intake._annotate_steric_cross_species_matches(
         str(tiles_path),
@@ -305,7 +308,7 @@ def test_multispecies_offtarget_annotation_is_modality_independent(
         Path(initial_filter_json_path).write_text(json.dumps(payload), encoding="utf-8")
         return {"status": "complete"}
 
-    monkeypatch.setattr(pipeline_tools, "_run_offtarget_expression_with_timeout", fake_expression)
+    monkeypatch.setattr(pipeline_expression, "_run_offtarget_expression_with_timeout", fake_expression)
     summary = pipeline_tools._annotate_gapmer_offtargets_by_species(
         initial_tiles_path=str(tiles_path),
         structured_goal=goal,

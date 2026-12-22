@@ -2,6 +2,8 @@ from aso_agents import pipeline_tools as p
 import pytest
 from aso_chemistry import require_modality_chemistry
 
+from aso_agents.pipeline import programs as pipeline_programs
+
 
 def test_exon_context_reference_is_not_a_whole_transcript_knockdown_target():
     goal={'splice_isoform_objectives':[
@@ -16,7 +18,7 @@ def test_exon_context_reference_is_not_a_whole_transcript_knockdown_target():
 def test_derived_knockdown_carries_its_own_mechanism(monkeypatch):
     goal={'intent':'splice_modulation','chemistry':'steric-hindrance',
           'splice_isoform_objectives':[{'isoform_label':'NM_123456.7','desired_abundance':'decrease'}]}
-    monkeypatch.setattr(p,'_splice_switch_gapmer_support_policy',lambda *a:{'enabled':True,'target_isoforms':['NM_123456.7']})
+    monkeypatch.setattr(pipeline_programs,'_splice_switch_gapmer_support_policy',lambda *a:{'enabled':True,'target_isoforms':['NM_123456.7']})
     programs,plan=p._synthesize_splice_switch_gapmer_programs(goal,[])
     assert len(programs)==1
     assert programs[0]['chemistry']=='gapmer' and programs[0]['chemistry_policy']=='select'

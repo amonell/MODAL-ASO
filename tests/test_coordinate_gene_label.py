@@ -5,6 +5,8 @@ from urllib.parse import unquote
 import pytest
 import run_goal_intake as intake
 
+from aso_agents.intake import constraints as intake_constraints
+
 
 def checked(goal):
     saved = deepcopy(goal)
@@ -54,7 +56,7 @@ def test_conflicting_identifiers_do_not_send_a_guessed_query(monkeypatch, confli
     if conflict == "no_gene":
         goal.pop("gene_symbol")
     monkeypatch.setattr(
-        intake, "_ensembl_variant_json", lambda u: pytest.fail("Conflicting reference was submitted")
+        intake_constraints, "_ensembl_variant_json", lambda u: pytest.fail("Conflicting reference was submitted")
     )
     q, details = checked(goal)
     assert not q and details["status"] == "unresolved"
@@ -92,7 +94,7 @@ def test_the_gene_can_be_attested_on_the_variant_only_and_an_existing_lookup_fai
         sent.append(url)
         return []
 
-    monkeypatch.setattr(intake, "_ensembl_variant_json", no_results)
+    monkeypatch.setattr(intake_constraints, "_ensembl_variant_json", no_results)
     result = intake._resolve_patient_variant_context(goal, {})
     assert len(sent) == 1 and unquote(sent[0]).endswith("/hgvs/" + ref + ":" + coordinate)
     assert "%2B" in sent[0] and "%3E" in sent[0]

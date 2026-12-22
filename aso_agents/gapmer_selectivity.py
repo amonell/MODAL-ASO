@@ -317,12 +317,6 @@ def _ungapped_match_profile(target, transcript, architecture):
             'target_length_nt': len(target), 'transcript_length_nt': len(transcript)}
 
 
-def _closest_matches(target, transcript, architecture):
-    """Retain the closest-site interface for callers that do not need counts."""
-    profile = _ungapped_match_profile(target, transcript, architecture)
-    return profile['minimum_ungapped_mismatches'], profile['closest_sites']
-
-
 def annotate_preservation(path, goal, context, cdna_map, chemistry, *, catalog=None, resolved=None):
     """Separate sequence evidence from a conservative design-selection policy."""
     required = bool(preservation_resolution_objectives(goal))

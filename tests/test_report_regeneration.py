@@ -8,6 +8,10 @@ from aso_agents import pipeline_tools as p
 from aso_agents import report_recovery as recovery
 from aso_agents import evaluation_evidence
 
+from aso_agents.pipeline import comparisons as pipeline_comparisons
+from aso_agents.pipeline import exports as pipeline_exports
+from aso_agents.pipeline import workbench as pipeline_workbench
+
 
 def fixture_inputs(tmp_path):
     computed = {'rows': [], 'input_row_count': 0, 'limitations': ['Neutral empty fixture.']}
@@ -30,8 +34,8 @@ def test_regeneration_uses_unchanged_evidence_and_fresh_native_components(tmp_pa
     async def native(payload, **kwargs):
         seen.append((payload, kwargs))
         return {'answer_summary': 'No observations recorded.', 'evaluation_assessments': []}
-    monkeypatch.setattr(p, '_run_workbench_response_agent_once', native)
-    monkeypatch.setattr(p, '_write_v2_response_outputs', lambda **kwargs: {'captured': kwargs['response_payload']})
+    monkeypatch.setattr(pipeline_workbench, '_run_workbench_response_agent_once', native)
+    monkeypatch.setattr(pipeline_exports, '_write_v2_response_outputs', lambda **kwargs: {'captured': kwargs['response_payload']})
     result = asyncio.run(recovery.recover_existing_aso_report(**args, retain_drafts=False))
     assert len(seen) == 1 and seen[0][0] == source
     assert seen[0][1]['initial_drafts'] == {} and seen[0][1]['initial_findings'] == {}
@@ -75,8 +79,8 @@ def test_current_report_writer_round_trips_through_recovery(tmp_path, monkeypatc
     computed = source['evaluation_summary']
     args['response_input_path'].write_text(json.dumps(source))
     args['computed_evaluation_path'].write_text(json.dumps(computed))
-    monkeypatch.setattr(p, '_compact_existing_aso_evaluation_for_response', lambda data: data)
-    monkeypatch.setattr(p, '_write_v2_response_outputs', lambda **kw: {'captured': kw['response_payload']})
+    monkeypatch.setattr(pipeline_comparisons, '_compact_existing_aso_evaluation_for_response', lambda data: data)
+    monkeypatch.setattr(pipeline_exports, '_write_v2_response_outputs', lambda **kw: {'captured': kw['response_payload']})
     config = llm_provider.ProviderConfig(name=provider, api_key='secret-sentinel',
         default_headers={}, base_url='https://example.invalid', continuation_mode='stateless',
         provider_preferences={}, model_override='neutral')
@@ -90,7 +94,7 @@ def test_current_report_writer_round_trips_through_recovery(tmp_path, monkeypatc
         response['native_consistency_review'] = response_audit_receipt(response, payload, attempts=1, model='neutral')
         return response
 
-    monkeypatch.setattr(p, '_compose_workbench_response_batch', compose)
+    monkeypatch.setattr(pipeline_workbench, '_compose_workbench_response_batch', compose)
     history = args['previous_history']
     asyncio.run(p._run_workbench_response_agent_once(source, artifact_dir=history))
     assert sorted(calls) == [('row_0', False), ('row_1', False)]

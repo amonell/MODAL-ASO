@@ -11,6 +11,8 @@ from aso_chemistry import encode_idt_oligo
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.splice_reference_scope import splice_site_reference_scope, scoped_splice_evidence
 
+from aso_agents.intake import comparative as intake_comparative
+
 
 def test_explicit_nonselection_reaches_native_tiler_without_chemical_encoding(tmp_path):
     goal = {"chemistry_policy": "leave_unspecified", "design_programs": [
@@ -113,10 +115,10 @@ def test_generated_panel_optional_conservation_keeps_nonmatching_and_unknown_row
 def test_annotation_does_not_convert_preference_into_requirement(tmp_path, monkeypatch, modality, required):
     path = tmp_path / "tiles.json"; path.write_text(json.dumps({"rows": [{"Sequence": "ACGTCGAT"}]}))
     goal = {"gene_symbol": "NEUTRAL", "species": "human", "cross_species_requirement": {"species": ["human", "mouse"], "required": required}}
-    monkeypatch.setattr(runtime, "_resolve_cross_species_gene_targets", lambda *args: {
+    monkeypatch.setattr(intake_comparative, "_resolve_cross_species_gene_targets", lambda *args: {
         s: {"status": "resolved", "gene_id": "NEUTRAL_" + s} for s in ("human", "mouse")})
-    monkeypatch.setattr(runtime, "_resolve_cross_species_cdna_sequences", lambda *args, **kwargs: ({"TX": "GGACGTCGATTT"}, None))
-    monkeypatch.setattr(runtime, "_resolve_cross_species_steric_sequences", lambda *args, **kwargs: ({"TX": "GGACGTCGATTT"}, None, "neutral_reference"))
+    monkeypatch.setattr(intake_comparative, "_resolve_cross_species_cdna_sequences", lambda *args, **kwargs: ({"TX": "GGACGTCGATTT"}, None))
+    monkeypatch.setattr(intake_comparative, "_resolve_cross_species_steric_sequences", lambda *args, **kwargs: ({"TX": "GGACGTCGATTT"}, None, "neutral_reference"))
     getattr(runtime, "_annotate_" + modality + "_cross_species_matches")(str(path), goal)
     row = json.loads(path.read_text())["rows"][0]
     assert row["cross_species_required"] is required

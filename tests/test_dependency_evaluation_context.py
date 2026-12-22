@@ -8,6 +8,8 @@ from aso_agents.comparison_evidence import comparison_binding_evidence
 from aso_agents.species_config import normalize_species
 from aso_agents import pipeline_tools as pipeline
 
+from aso_agents.pipeline import tasks as pipeline_tasks
+
 
 def context(species, gene, directory):
     return {'run_dir': directory, 'structured_goal': {'species': species, 'gene_symbol': gene}}
@@ -93,9 +95,9 @@ def test_composite_renders_current_comparison_field_and_scoped_trace(monkeypatch
     trace = {'reference_traces': [{'reference_identity': {'species': 'mouse', 'gene_symbol': 'GeneA'},
                 'trace_rows': [{'name': 'probe', 'entered_pipeline': False,
                                 'terminal_classification': 'not_generated_by_search_space'}]}]}
-    monkeypatch.setattr(pipeline, '_task_payloads_by_type',
+    monkeypatch.setattr(pipeline_tasks, '_task_payloads_by_type',
         lambda _tasks, kind: {'compare_aso_sets': [comparison], 'trace_filter_decisions': [trace]}.get(kind, []))
-    monkeypatch.setattr(pipeline, '_find_completed_context_payload', lambda *_: evaluation)
+    monkeypatch.setattr(pipeline_tasks, '_find_completed_context_payload', lambda *_: evaluation)
     result = pipeline._build_deterministic_composite_response({}, {})
     assert comparison['comparison_assessment']['markdown'] in result['markdown']
     assert 'mouse / GeneA' in result['markdown']

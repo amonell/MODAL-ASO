@@ -10,6 +10,9 @@ import pytest
 
 from aso_agents import pipeline_tools as pipeline
 
+from aso_agents.pipeline import exports as pipeline_exports
+from aso_agents.pipeline import request_tools as pipeline_request_tools
+
 
 def delivery_state(root, destination):
     goal = root / "artifacts/intake/structured_goal.json"
@@ -49,8 +52,8 @@ def install_writer(monkeypatch, *, workbook=False):
             "status": "unverified", "implementation_evidence": "Isolated review boundary",
             "problem": None, "suggested_fix": None}]}
 
-    monkeypatch.setattr(pipeline, "_run_sandbox_analysis_sync", generate)
-    monkeypatch.setattr(pipeline, "_run_analysis_contract_review_sync", review)
+    monkeypatch.setattr(pipeline_request_tools, "_run_sandbox_analysis_sync", generate)
+    monkeypatch.setattr(pipeline_request_tools, "_run_analysis_contract_review_sync", review)
     return calls, reviews
 
 
@@ -124,9 +127,9 @@ def test_explicit_native_copy_repairs_preexisting_wrong_bytes_without_generation
     destination.write_text("id,measured\nA,9\n")
     state = delivery_state(tmp_path, destination)
     state["request_envelope"]["final_outputs"][0]["kind"] = "comparison_table_csv"
-    monkeypatch.setattr(pipeline, "_native_export_catalog",
+    monkeypatch.setattr(pipeline_exports, "_native_export_catalog",
                         lambda *args: {"comparison_table_csv": str(source)})
-    monkeypatch.setattr(pipeline, "_run_sandbox_analysis_sync",
+    monkeypatch.setattr(pipeline_request_tools, "_run_sandbox_analysis_sync",
                         lambda payload: pytest.fail("Explicit native copies need no generated writer"))
     receipt = pipeline._materialize_requested_final_outputs(state, str(tmp_path))
     assert receipt["ok"] and destination.read_bytes() == source.read_bytes()

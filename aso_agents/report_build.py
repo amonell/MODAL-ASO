@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 
+from .workflow_sources import workflow_sources
 from .artifact_io import file_sha256, json_sha256, write_json
 
 
@@ -31,10 +32,15 @@ def build_identity(context, dependencies, source_root, prior=None):
         return None
     source_root = Path(source_root)
     source_paths = sorted({*source_root.glob('*.py'), *source_root.joinpath('aso_agents').rglob('*.py')})
+    sources = {str(path.relative_to(source_root)): file_sha256(path) for path in source_paths}
+    # The source root can be a project directory unrelated to the installed CLI.
+    tracked = {path.resolve() for path in source_paths}
+    for name, path in workflow_sources().items():
+        if path not in tracked:
+            sources["installed/" + name] = file_sha256(path)
     return {'version': 1, 'scope': 'current_run_generated_exports',
             'context_sha256': json_sha256(scopes),
-            'source_sha256': json_sha256({str(path.relative_to(source_root)): file_sha256(path)
-                                         for path in source_paths}),
+            'source_sha256': json_sha256(sources),
             'inputs': {str(path): file_sha256(path) if path.is_file() else None for path in paths}}
 
 

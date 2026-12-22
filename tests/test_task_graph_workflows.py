@@ -27,6 +27,31 @@ from aso_agents.parameter_constraints import (
 from aso_agents import pipeline_tools
 from aso_agents.run_layout import resolve_run_path
 
+from aso_agents.intake import catalog as intake_catalog
+from aso_agents.intake import constraints as intake_constraints
+from aso_agents.intake import intake as intake_intake
+from aso_agents.intake import services as intake_services
+from aso_agents.intake import snapgene as intake_snapgene
+from aso_agents.intake import splice_plan as intake_splice_plan
+from aso_agents.intake import strategy_report as intake_strategy_report
+from aso_agents.intake import tile_files as intake_tile_files
+from aso_agents.intake import transcript_choice as intake_transcript_choice
+from aso_agents.pipeline import answers as pipeline_answers
+from aso_agents.pipeline import clarifications as pipeline_clarifications
+from aso_agents.pipeline import contracts as pipeline_contracts
+from aso_agents.pipeline import exploratory as pipeline_exploratory
+from aso_agents.pipeline import gapmer_evidence as pipeline_gapmer_evidence
+from aso_agents.pipeline import goal_audit as pipeline_goal_audit
+from aso_agents.pipeline import goal_validation as pipeline_goal_validation
+from aso_agents.pipeline import planning_agents as pipeline_planning_agents
+from aso_agents.pipeline import programs as pipeline_programs
+from aso_agents.pipeline import repair as pipeline_repair
+from aso_agents.pipeline import request_tools as pipeline_request_tools
+from aso_agents.pipeline import route_planning as pipeline_route_planning
+from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import scoring as pipeline_scoring
+from aso_agents.pipeline import stage as pipeline_stage
+
 splicing_agent_module = importlib.import_module("aso_agents.splicing_agent")
 splice_strategy_router_module = importlib.import_module(
     "aso_agents.splice_strategy_router_agent"
@@ -1105,7 +1130,7 @@ def test_repairs_empty_splice_site_plan_from_resolved_isoforms(monkeypatch) -> N
                 [{"chrom": "1", "position": 100, "site": "donor"}],
             )
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     goal = {
         "splice_site_plan": [],
         "splice_isoform_objectives": [
@@ -1761,7 +1786,7 @@ def test_patient_variant_resolution_uses_source_backed_gene_and_refseq_mapping(
             ]
         return []
 
-    monkeypatch.setattr(run_goal_intake, "_ensembl_variant_json", fake_ensembl_json)
+    monkeypatch.setattr(intake_constraints, "_ensembl_variant_json", fake_ensembl_json)
     goal = {
         "species": "human",
         "transcript_policy": "user_locked",
@@ -1829,7 +1854,7 @@ def test_gene_qualified_cdna_variant_uses_source_backed_canonical_transcript(
             ]
         return None
 
-    monkeypatch.setattr(run_goal_intake, "_ensembl_variant_json", fake_ensembl_json)
+    monkeypatch.setattr(intake_constraints, "_ensembl_variant_json", fake_ensembl_json)
     goal = {
         "species": "human",
         "gene_symbol": "GENE_TEST",
@@ -1867,7 +1892,7 @@ def test_unresolvable_variant_query_is_semantic_not_infrastructure(
             status_code=400,
         )
 
-    monkeypatch.setattr(run_goal_intake, "_ensembl_variant_json", reject_query)
+    monkeypatch.setattr(intake_constraints, "_ensembl_variant_json", reject_query)
     goal = {
         "species": "human",
         "gene_symbol": "GENE_TEST",
@@ -2000,12 +2025,12 @@ def test_allele_specific_gapmer_tiling_keeps_only_variant_overlapping_windows(
         "exons_tx": [{"index": 1, "start": 1, "end": len(wildtype_cdna)}],
     }
     monkeypatch.setattr(
-        run_goal_intake,
+        intake_catalog,
         "_build_isoform_cdna_sequences",
         lambda *_args, **_kwargs: {"ENST_TEST": wildtype_cdna},
     )
     monkeypatch.setattr(
-        run_goal_intake,
+        intake_tile_files,
         "_annotate_tile_rows_with_rnafold",
         lambda _rows: None,
     )
@@ -2285,7 +2310,7 @@ def test_semantic_goal_audit_replaces_unsupported_value_from_request_evidence(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
@@ -2540,7 +2565,7 @@ def test_auditor_can_remove_unsupported_optional_field_that_triggers_dependencie
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
@@ -2678,12 +2703,12 @@ def test_semantic_audit_reserves_verification_and_exposes_repair_cycles(
 
     monkeypatch.setenv("ASO_GOAL_CONTRACT_AUDIT_MAX_ROUNDS", "1")
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_contracts,
         "_build_request_envelope",
         lambda *, raw_envelope, **_kwargs: deepcopy(raw_envelope),
     )
@@ -2707,12 +2732,12 @@ def test_semantic_audit_reserves_verification_and_exposes_repair_cycles(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_repair,
         "_apply_goal_audit_patches",
         apply_test_repairs,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_goal_validation,
         "_resolved_declared_contract_blocks",
         lambda request_envelope: (deepcopy(request_envelope), False),
     )
@@ -2948,7 +2973,7 @@ def test_goal_intake_clarification_defers_to_complete_verified_intake_restart(
     monkeypatch: Any,
     clarification_kind: str,
 ) -> None:
-    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: False)
+    monkeypatch.setattr(pipeline_runtime, "provider_credentials_available", lambda: False)
     request_text = "Use an 18-nt steric design for the supplied target."
     envelope = {
         "schema_version": "v3",
@@ -3000,7 +3025,7 @@ def test_goal_intake_clarification_defers_to_complete_verified_intake_restart(
         )
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fail_legacy_patch_audit,
     )
@@ -3064,7 +3089,7 @@ def test_contract_repair_applies_evidence_backed_patch_to_exact_missing_path(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_repair,
     )
@@ -3158,7 +3183,7 @@ def test_contract_repair_fills_all_validator_paths_without_user_clarification(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
@@ -3241,7 +3266,7 @@ def test_semantic_audit_builds_missing_design_goal_from_evidence(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
@@ -3342,7 +3367,7 @@ def test_goal_replacement_channel_checks_task_identity_and_source_evidence(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
@@ -3697,7 +3722,7 @@ def test_semantic_audit_retries_rejected_task_type_with_canonical_registry(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
@@ -3768,7 +3793,7 @@ def test_contract_audit_rejects_patch_without_verified_source_evidence(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
@@ -4575,12 +4600,12 @@ def test_semantic_audit_applies_repairs_before_optional_unresolved_question(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_goal_audit,
         "_run_goal_unresolved_adjudication_sync",
         lambda _payload: {
             "verdicts": [
@@ -4660,7 +4685,7 @@ def test_semantic_audit_treats_noop_only_verdict_as_verified(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
@@ -4833,7 +4858,7 @@ def test_contract_audit_surfaces_exhausted_incomplete_response_without_clarifica
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
@@ -4905,7 +4930,7 @@ def test_contract_audit_uses_validator_feedback_to_correct_rejected_patch(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
@@ -6595,7 +6620,7 @@ def test_authoritative_exon_mapping_cache_survives_in_transcript_metadata(
         }
 
     monkeypatch.setattr(
-        run_goal_intake,
+        intake_splice_plan,
         "resolve_transcript_exon_nomenclature_sync",
         resolve_mapping,
     )
@@ -7053,9 +7078,9 @@ def test_resolved_target_consistency_review_blocks_task_with_canonical_missing_f
     state["task_statuses"] = {"design": {"status": "in_progress"}}
     state_path = tmp_path / "run_state.json"
     state_path.write_text(json.dumps(state), encoding="utf-8")
-    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: True)
+    monkeypatch.setattr(pipeline_runtime, "provider_credentials_available", lambda: True)
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_goal_audit,
         "_run_resolved_target_consistency_sync",
         lambda _payload: {
             "status": "needs_clarification",
@@ -7326,9 +7351,9 @@ def test_resolved_target_consistency_verifier_can_overrule_consistent_review(
     state["task_statuses"] = {"design": {"status": "in_progress"}}
     state_path = tmp_path / "run_state.json"
     state_path.write_text(json.dumps(state), encoding="utf-8")
-    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: True)
+    monkeypatch.setattr(pipeline_runtime, "provider_credentials_available", lambda: True)
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_goal_audit,
         "_run_resolved_target_consistency_sync",
         lambda _payload: {
             "status": "consistent",
@@ -7338,7 +7363,7 @@ def test_resolved_target_consistency_verifier_can_overrule_consistent_review(
         },
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_goal_audit,
         "_run_resolved_target_consistency_verification_sync",
         lambda _payload: {
             "status": "not_verified",
@@ -7347,7 +7372,7 @@ def test_resolved_target_consistency_verifier_can_overrule_consistent_review(
         },
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_goal_audit,
         "_run_resolved_target_consistency_adjudication_sync",
         lambda _payload: {
             "status": "needs_clarification",
@@ -7449,9 +7474,9 @@ def test_resolved_target_consistency_adjudication_can_reject_false_challenge(
     state["task_statuses"] = {"design": {"status": "in_progress"}}
     state_path = tmp_path / "run_state.json"
     state_path.write_text(json.dumps(state), encoding="utf-8")
-    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: True)
+    monkeypatch.setattr(pipeline_runtime, "provider_credentials_available", lambda: True)
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_goal_audit,
         "_run_resolved_target_consistency_sync",
         lambda _payload: {
             "status": "consistent",
@@ -7461,7 +7486,7 @@ def test_resolved_target_consistency_adjudication_can_reject_false_challenge(
         },
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_goal_audit,
         "_run_resolved_target_consistency_verification_sync",
         lambda _payload: {
             "status": "not_verified",
@@ -7470,7 +7495,7 @@ def test_resolved_target_consistency_adjudication_can_reject_false_challenge(
         },
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_goal_audit,
         "_run_resolved_target_consistency_adjudication_sync",
         lambda _payload: {
             "status": "consistent",
@@ -8494,7 +8519,7 @@ def test_exploratory_windows_use_repaired_route_signal_plan(monkeypatch) -> None
                 [],
             )
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     goal = {
         "gene_symbol": "TEST",
         "intent": "splice_modulation",
@@ -8745,7 +8770,7 @@ def test_routing_job_does_not_repair_empty_splice_site_plan(monkeypatch) -> None
         def _compute_splice_site_plan(objectives, isoform_transcripts, structured_goal):
             raise AssertionError("routing should not repair broad splice plans")
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     goal = {
         "splice_site_plan": [],
         "splice_isoform_objectives": [
@@ -8915,7 +8940,7 @@ def test_routing_job_materializes_scoped_decision_direction(monkeypatch) -> None
         def _canonical_site_label(entry):
             return f"{entry.get('site')}@{entry.get('position')}"
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     goal = {
         "splice_site_plan": [
             {
@@ -8949,7 +8974,7 @@ def test_job_local_routing_direction_precedes_global_candidate_with_same_site(mo
         def _canonical_site_label(entry):
             return f"{entry.get('site')}@{entry.get('position')}"
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     goal = {
         "routing_local_splice_site_plan": [
             {
@@ -8980,7 +9005,7 @@ def test_isoform_aware_local_plan_precedes_local_candidate_projection(monkeypatc
         def _canonical_site_label(entry):
             return f"{entry.get('site')}@{entry.get('position')}"
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     goal = {
         "routing_local_splice_site_plan": [
             {
@@ -9012,7 +9037,7 @@ def test_routing_job_scopes_existing_splice_site_plan_to_candidate_labels(monkey
         def _canonical_site_label(entry):
             return f"{entry.get('site')}@{entry.get('position')}"
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     goal = {
         "splice_site_plan": [
             {
@@ -9049,7 +9074,7 @@ def test_routing_job_infers_site_kind_from_route_label_and_prefers_direct_target
         def _canonical_site_label(entry):
             return f"{entry.get('site')}@{entry.get('position')}"
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     goal = {
         "splice_site_plan": [
             {
@@ -9104,7 +9129,7 @@ def test_objective_relevant_entries_do_not_promote_shared_context_over_requested
         def _canonical_site_label(entry):
             return f"{entry.get('site')}@{entry.get('position')}"
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     direct_acceptor = {
         "chrom": "17",
         "position": 100,
@@ -9270,9 +9295,9 @@ def test_route_ranker_accepts_ranked_subset(monkeypatch, tmp_path: Path) -> None
         def _canonical_site_label(entry):
             return f"{entry.get('site')}@{entry.get('position')}"
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_route_planning,
         "rank_route_candidates_with_llm",
         lambda payload: {
             "ranking_summary": "Kept the objective-specific donor only.",
@@ -9315,9 +9340,9 @@ def test_route_ranker_appends_omitted_objective_aligned_routes(monkeypatch, tmp_
         def _canonical_site_label(entry):
             return f"{entry.get('site')}@{entry.get('position')}"
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_route_planning,
         "rank_route_candidates_with_llm",
         lambda payload: {
             "ranking_summary": "Ranked only the unique pathogenic donor.",
@@ -9393,9 +9418,9 @@ def test_route_ranker_treats_all_excluded_routes_as_skippable(monkeypatch, tmp_p
         def _canonical_site_label(entry):
             return f"{entry.get('site')}@{entry.get('position')}"
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_route_planning,
         "rank_route_candidates_with_llm",
         lambda payload: {
             "ranking_summary": "The only candidate is a shared off-objective acceptor.",
@@ -9428,9 +9453,9 @@ def test_route_ranker_rescues_explicit_user_window_when_llm_excludes_all(monkeyp
         def _canonical_site_label(entry):
             return f"{entry.get('site')}@{entry.get('position')}"
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_route_planning,
         "rank_route_candidates_with_llm",
         lambda payload: {
             "ranking_summary": "The requested site has weak opposite-direction evidence.",
@@ -9484,9 +9509,9 @@ def test_route_ranker_explicit_window_rescue_keeps_requested_site_kind(monkeypat
         def _canonical_site_label(entry):
             return f"{entry.get('site')}@{entry.get('position')}"
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_route_planning,
         "rank_route_candidates_with_llm",
         lambda payload: {
             "ranking_summary": "The requested acceptor evidence is weak.",
@@ -9565,8 +9590,8 @@ def test_route_ranker_rescues_aligned_contextual_routes(monkeypatch, tmp_path: P
             ],
         }
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
-    monkeypatch.setattr(pipeline_tools, "rank_route_candidates_with_llm", fake_ranker)
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_route_planning, "rank_route_candidates_with_llm", fake_ranker)
 
     result = pipeline_tools._rank_routing_entries_with_llm(
         structured_goal={
@@ -9613,9 +9638,9 @@ def test_route_ranker_rejects_contextual_route_opposite_exon_inclusion_direction
         def _canonical_site_label(entry):
             return f"{entry.get('site')}@{entry.get('position')}"
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_route_planning,
         "rank_route_candidates_with_llm",
         lambda payload: {
             "ranking_summary": "No valid candidates.",
@@ -9663,7 +9688,7 @@ def test_observed_routes_do_not_flip_contextual_exon_inclusion_site_to_decrease(
         def _canonical_site_label(entry):
             return f"{entry.get('site')}@{entry.get('position')}"
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     scored_path = tmp_path / "scored_tiles.json"
     scored_path.write_text(
         json.dumps(
@@ -9801,7 +9826,7 @@ def test_restart_from_stage_clears_consumed_clarification_restart(monkeypatch, t
         ),
         encoding="utf-8",
     )
-    monkeypatch.setattr(pipeline_tools, "_reject_disallowed_tool_call", lambda **_kwargs: None)
+    monkeypatch.setattr(pipeline_clarifications, "_reject_disallowed_tool_call", lambda **_kwargs: None)
 
     result = pipeline_tools.restart_from_stage(
         str(state_path),
@@ -9888,9 +9913,9 @@ def test_route_ranker_applies_persisted_strategy_order(monkeypatch, tmp_path: Pa
         def _canonical_site_label(entry):
             return f"{entry.get('site')}@{entry.get('position')}"
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_route_planning,
         "rank_route_candidates_with_llm",
         lambda payload: {
             "ranking_summary": "Sorted by raw observed effect.",
@@ -9944,9 +9969,9 @@ def test_route_ranker_keeps_metric_backed_llm_order_over_stale_strategy_order(mo
         def _canonical_site_label(entry):
             return f"{entry.get('site')}@{entry.get('position')}"
 
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: Runtime())
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: Runtime())
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_route_planning,
         "rank_route_candidates_with_llm",
         lambda payload: {
             "ranking_summary": "Ranked by observed directional leverage.",
@@ -10064,8 +10089,8 @@ def test_refseq_transcript_resolves_by_interval_context_when_xref_has_no_enst(mo
         },
     ]
 
-    monkeypatch.setattr(run_goal_intake, "list_transcripts", lambda **kwargs: {"transcripts": transcripts})
-    monkeypatch.setattr(run_goal_intake, "resolve_external_transcript_accession", lambda *args, **kwargs: None)
+    monkeypatch.setattr(intake_services, "list_transcripts", lambda **kwargs: {"transcripts": transcripts})
+    monkeypatch.setattr(intake_services, "resolve_external_transcript_accession", lambda *args, **kwargs: None)
 
     def fake_fetch_transcript_structure(transcript_id: str) -> dict[str, Any]:
         assert transcript_id == "ENST00000228872"
@@ -10079,7 +10104,7 @@ def test_refseq_transcript_resolves_by_interval_context_when_xref_has_no_enst(mo
             ],
         }
 
-    monkeypatch.setattr(run_goal_intake, "_fetch_transcript_structure", fake_fetch_transcript_structure)
+    monkeypatch.setattr(intake_transcript_choice, "_fetch_transcript_structure", fake_fetch_transcript_structure)
 
     final_payload: dict[str, Any] = {
         "evaluation_targets": [
@@ -10133,7 +10158,7 @@ def test_resolve_isoforms_leaves_other_isoform_bucket_unresolved_without_confirm
         }
     ]
 
-    monkeypatch.setattr(run_goal_intake, "list_transcripts", lambda **kwargs: {"transcripts": transcripts})
+    monkeypatch.setattr(intake_services, "list_transcripts", lambda **kwargs: {"transcripts": transcripts})
 
     aggregate_keys = {
         "excluded_exon_7_isoform_class",
@@ -10152,8 +10177,8 @@ def test_resolve_isoforms_leaves_other_isoform_bucket_unresolved_without_confirm
             "requires_confirmation": False,
         }
 
-    monkeypatch.setattr(run_goal_intake, "auto_match_isoform_transcript", fail_on_aggregate_label)
-    monkeypatch.setattr(run_goal_intake, "_generate_splice_strategy_analysis", lambda *args, **kwargs: None)
+    monkeypatch.setattr(intake_services, "auto_match_isoform_transcript", fail_on_aggregate_label)
+    monkeypatch.setattr(intake_strategy_report, "_generate_splice_strategy_analysis", lambda *args, **kwargs: None)
 
     def fake_fetch_transcript_structure(transcript_id: str) -> dict[str, Any]:
         assert transcript_id == "ENST00000380743.9"
@@ -10163,7 +10188,7 @@ def test_resolve_isoforms_leaves_other_isoform_bucket_unresolved_without_confirm
         ]
         return {"id": "ENST00000380743", "versioned_id": "ENST00000380743.9", "seq_region_name": "5", "strand": -1, "exons_tx": exons}
 
-    monkeypatch.setattr(run_goal_intake, "_fetch_transcript_structure", fake_fetch_transcript_structure)
+    monkeypatch.setattr(intake_transcript_choice, "_fetch_transcript_structure", fake_fetch_transcript_structure)
 
     goal = {
         "gene_symbol": "SMN2",
@@ -10241,12 +10266,12 @@ def test_user_locked_transcript_anchors_aggregate_exon_objective(monkeypatch, fr
         }
     ]
     monkeypatch.setattr(
-        run_goal_intake,
+        intake_services,
         "list_transcripts",
         lambda **kwargs: {"transcripts": transcripts},
     )
     monkeypatch.setattr(
-        run_goal_intake,
+        intake_transcript_choice,
         "_fetch_transcript_structure",
         lambda observed_id: {
             "id": observed_id,
@@ -10264,7 +10289,7 @@ def test_user_locked_transcript_anchors_aggregate_exon_objective(monkeypatch, fr
         },
     )
     monkeypatch.setattr(
-        run_goal_intake,
+        intake_strategy_report,
         "_generate_splice_strategy_analysis",
         lambda *args, **kwargs: None,
     )
@@ -10477,7 +10502,7 @@ def test_co_skipping_splice_site_plan_keeps_outer_block_sites_only() -> None:
 
 def test_default_splice_context_skips_unlocked_transcript_fetch_500(monkeypatch: Any) -> None:
     monkeypatch.setattr(
-        run_goal_intake,
+        intake_services,
         "list_transcripts",
         lambda symbol, species="human", gene_id=None: {
             "transcripts": [
@@ -10513,8 +10538,8 @@ def test_default_splice_context_skips_unlocked_transcript_fetch_500(monkeypatch:
             ],
         }
 
-    monkeypatch.setattr(run_goal_intake, "_fetch_transcript_structure", fake_fetch)
-    monkeypatch.setattr(run_goal_intake, "_generate_splice_strategy_analysis", lambda *args, **kwargs: {})
+    monkeypatch.setattr(intake_transcript_choice, "_fetch_transcript_structure", fake_fetch)
+    monkeypatch.setattr(intake_strategy_report, "_generate_splice_strategy_analysis", lambda *args, **kwargs: {})
     structured_goal = {
         "gene_symbol": "MAPT",
         "species": "human",
@@ -10633,9 +10658,9 @@ def test_default_splice_context_retries_symbol_listing_after_gene_id_500(monkeyp
             ],
         }
 
-    monkeypatch.setattr(run_goal_intake, "list_transcripts", fake_list_transcripts)
-    monkeypatch.setattr(run_goal_intake, "_fetch_transcript_structure", fake_fetch)
-    monkeypatch.setattr(run_goal_intake, "_generate_splice_strategy_analysis", lambda *args, **kwargs: {})
+    monkeypatch.setattr(intake_services, "list_transcripts", fake_list_transcripts)
+    monkeypatch.setattr(intake_transcript_choice, "_fetch_transcript_structure", fake_fetch)
+    monkeypatch.setattr(intake_strategy_report, "_generate_splice_strategy_analysis", lambda *args, **kwargs: {})
 
     goal = {
         "gene_symbol": "TTN",
@@ -10686,7 +10711,7 @@ def test_default_splice_context_uses_expanded_listing_structures(monkeypatch: An
     }
 
     monkeypatch.setattr(
-        run_goal_intake,
+        intake_services,
         "get_gene_transcript_structures",
         lambda **kwargs: {"transcripts": transcripts, "structures": structures},
     )
@@ -10694,8 +10719,8 @@ def test_default_splice_context_uses_expanded_listing_structures(monkeypatch: An
     def fail_fetch(transcript_id: str) -> dict[str, Any]:
         raise AssertionError("expanded listing structure should avoid per-transcript fetch")
 
-    monkeypatch.setattr(run_goal_intake, "_fetch_transcript_structure", fail_fetch)
-    monkeypatch.setattr(run_goal_intake, "_generate_splice_strategy_analysis", lambda *args, **kwargs: {})
+    monkeypatch.setattr(intake_transcript_choice, "_fetch_transcript_structure", fail_fetch)
+    monkeypatch.setattr(intake_strategy_report, "_generate_splice_strategy_analysis", lambda *args, **kwargs: {})
 
     goal = {
         "gene_symbol": "MAPT",
@@ -10776,7 +10801,7 @@ def test_goal_intake_step_autodefaults_missing_target_context(
             },
         }
 
-    monkeypatch.setattr(run_goal_intake, "_run_goal_intake_agent_once", fake_intake_once)
+    monkeypatch.setattr(intake_intake, "_run_goal_intake_agent_once", fake_intake_once)
 
     intake = asyncio.run(
         run_goal_intake.run_goal_intake_step(
@@ -10804,8 +10829,8 @@ def test_exon_only_splice_objective_seeds_default_splice_plan(monkeypatch) -> No
         }
     ]
 
-    monkeypatch.setattr(run_goal_intake, "list_transcripts", lambda **kwargs: {"transcripts": transcripts})
-    monkeypatch.setattr(run_goal_intake, "_generate_splice_strategy_analysis", lambda *args, **kwargs: {"status": "stubbed"})
+    monkeypatch.setattr(intake_services, "list_transcripts", lambda **kwargs: {"transcripts": transcripts})
+    monkeypatch.setattr(intake_strategy_report, "_generate_splice_strategy_analysis", lambda *args, **kwargs: {"status": "stubbed"})
 
     def fake_fetch_transcript_structure(transcript_id: str) -> dict[str, Any]:
         assert transcript_id == "ENSMUSTDEFAULT"
@@ -10830,7 +10855,7 @@ def test_exon_only_splice_objective_seeds_default_splice_plan(monkeypatch) -> No
             )
         return {"seq_region_name": "11", "strand": 1, "exons_tx": exons}
 
-    monkeypatch.setattr(run_goal_intake, "_fetch_transcript_structure", fake_fetch_transcript_structure)
+    monkeypatch.setattr(intake_transcript_choice, "_fetch_transcript_structure", fake_fetch_transcript_structure)
 
     goal = {
         "gene_symbol": "Mapt",
@@ -10895,8 +10920,8 @@ def test_default_splice_context_honors_locked_refseq_transcript(monkeypatch: Any
         },
     ]
 
-    monkeypatch.setattr(run_goal_intake, "list_transcripts", lambda **kwargs: {"transcripts": transcripts})
-    monkeypatch.setattr(run_goal_intake, "_generate_splice_strategy_analysis", lambda *args, **kwargs: {"status": "stubbed"})
+    monkeypatch.setattr(intake_services, "list_transcripts", lambda **kwargs: {"transcripts": transcripts})
+    monkeypatch.setattr(intake_strategy_report, "_generate_splice_strategy_analysis", lambda *args, **kwargs: {"status": "stubbed"})
 
     def fake_resolve_external(accession: str, **kwargs: Any) -> dict[str, Any]:
         assert accession == "NM_001267550.2"
@@ -10930,8 +10955,8 @@ def test_default_splice_context_honors_locked_refseq_transcript(monkeypatch: Any
             )
         return {"seq_region_name": "2", "strand": -1, "exons_tx": exons}
 
-    monkeypatch.setattr(run_goal_intake, "resolve_external_transcript_accession", fake_resolve_external)
-    monkeypatch.setattr(run_goal_intake, "_fetch_transcript_structure", fake_fetch_transcript_structure)
+    monkeypatch.setattr(intake_services, "resolve_external_transcript_accession", fake_resolve_external)
+    monkeypatch.setattr(intake_transcript_choice, "_fetch_transcript_structure", fake_fetch_transcript_structure)
 
     goal = {
         "gene_symbol": "TTN",
@@ -10967,7 +10992,7 @@ def test_apply_transcript_confirmation_keeps_unasked_pending_items_clean(
     tmp_path: Path,
     monkeypatch: Any,
 ) -> None:
-    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: False)
+    monkeypatch.setattr(pipeline_runtime, "provider_credentials_available", lambda: False)
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     pending_items = [
@@ -11028,12 +11053,12 @@ def test_apply_transcript_confirmation_keeps_unasked_pending_items_clean(
         }
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_answers,
         "interpret_transcript_confirmation_answer",
         fake_interpreter,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_clarifications,
         "list_transcripts",
         lambda **_kwargs: {"transcripts": []},
     )
@@ -12211,7 +12236,7 @@ def test_snapgene_isoform_variants_do_not_generate_patient_reference_by_default(
     def fail_patient_reference_write(*_args: Any, **_kwargs: Any) -> None:
         raise AssertionError("whole-genome patient FASTA should not be generated for isoform-only SnapGene use")
 
-    monkeypatch.setattr(run_goal_intake, "_write_patient_reference", fail_patient_reference_write)
+    monkeypatch.setattr(intake_snapgene, "_write_patient_reference", fail_patient_reference_write)
 
     result = run_goal_intake._apply_patient_reference_from_snapgene_annotations(
         structured_goal,
@@ -12251,7 +12276,7 @@ def test_snapgene_patient_variant_request_can_generate_patient_reference(
     def write_stub(_reference_path: Path, _variants: list[dict[str, Any]], output_path: Path, **_kwargs: Any) -> None:
         output_path.write_text(">patient\nATGT\n", encoding="utf-8")
 
-    monkeypatch.setattr(run_goal_intake, "_write_patient_reference", write_stub)
+    monkeypatch.setattr(intake_snapgene, "_write_patient_reference", write_stub)
 
     result = run_goal_intake._apply_patient_reference_from_snapgene_annotations(
         structured_goal,
@@ -12305,9 +12330,9 @@ def test_prepare_snapgene_objectives_discovers_variants_and_clarifies_isoform_re
             "patient_variants": [{"chrom": "chr1", "pos": 2, "ref": "C", "alt": "T"}],
         }
 
-    monkeypatch.setattr(run_goal_intake, "ingest_snapgene_file", fake_ingest_snapgene_file)
+    monkeypatch.setattr(intake_snapgene, "ingest_snapgene_file", fake_ingest_snapgene_file)
     monkeypatch.setattr(
-        run_goal_intake,
+        intake_catalog,
         "_build_snapgene_transcript_entry",
         lambda annotation, label: {
             "transcript_id": "SNAPGENE::reference",
@@ -12370,9 +12395,9 @@ def test_prepare_snapgene_objectives_derives_patient_variants_for_patient_refere
             "patient_variants": [],
         }
 
-    monkeypatch.setattr(run_goal_intake, "ingest_snapgene_file", fake_ingest_snapgene_file)
+    monkeypatch.setattr(intake_snapgene, "ingest_snapgene_file", fake_ingest_snapgene_file)
     monkeypatch.setattr(
-        run_goal_intake,
+        intake_catalog,
         "_build_snapgene_transcript_entry",
         lambda annotation, label: {
             "transcript_id": "SNAPGENE::reference",
@@ -12541,20 +12566,20 @@ def test_isoform_conversion_keeps_explicit_site_windows_without_exploration(
     def fail_derivation(**_kwargs):
         raise AssertionError("explicit user site windows should not trigger exploratory derivation")
 
-    monkeypatch.setattr(pipeline_tools, "_reject_disallowed_tool_call", lambda **_kwargs: None)
-    monkeypatch.setattr(pipeline_tools, "_resolve_intent_steric", lambda _run_dir: True)
-    monkeypatch.setattr(pipeline_tools, "_resolve_run_splice_eval", lambda _run_dir: True)
+    monkeypatch.setattr(pipeline_clarifications, "_reject_disallowed_tool_call", lambda **_kwargs: None)
+    monkeypatch.setattr(pipeline_stage, "_resolve_intent_steric", lambda _run_dir: True)
+    monkeypatch.setattr(pipeline_stage, "_resolve_run_splice_eval", lambda _run_dir: True)
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_exploratory,
         "_collect_exploratory_splice_site_entries",
         lambda _goal: ([{"site": "donor", "position": 100}], "unit"),
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_programs,
         "_splice_modulation_isoform_conversion_policy",
         lambda *_args, **_kwargs: {"enabled": True, "priority": "primary"},
     )
-    monkeypatch.setattr(pipeline_tools, "_derive_exploratory_steric_programs", fail_derivation)
+    monkeypatch.setattr(pipeline_exploratory, "_derive_exploratory_steric_programs", fail_derivation)
 
     result = pipeline_tools.tool_derive_exploratory_steric_regions(str(state_path))
 
@@ -12664,7 +12689,7 @@ def test_orphan_blocked_task_pauses_for_clarification_without_api_call() -> None
 
 
 def test_request_text_intervals_and_union_answer_clear_binding_coverage_block(monkeypatch: Any) -> None:
-    monkeypatch.setattr(run_goal_intake, "provider_credentials_available", lambda: False)
+    monkeypatch.setattr(intake_services, "provider_credentials_available", lambda: False)
     request_text = (
         "Design 20mer target-site blocker ASOs for human CDKN1B 3' UTR in Human HEK293T cells in an "
         "in vitro CDKN1B/p27 mRNA and protein upregulation assay. Target these hg38 intervals and "
@@ -12835,7 +12860,7 @@ def test_request_text_intervals_override_inferred_binding_sources() -> None:
 
 
 def test_mixed_genome_build_interval_request_blocks_before_design(monkeypatch: Any) -> None:
-    monkeypatch.setattr(run_goal_intake, "provider_credentials_available", lambda: False)
+    monkeypatch.setattr(intake_services, "provider_credentials_available", lambda: False)
     request_text = (
         "Design steric ASOs for human CDKN1B in HEK293T cells using hg19 "
         "chr12:12721208-12721253 for one regulatory site and hg38 "
@@ -13564,7 +13589,7 @@ def test_snapgene_genbank_artifact_analysis_is_deterministic(tmp_path: Path, mon
     def _fail_workbench(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
         raise AssertionError("workbench response should not be called for parseable GenBank artifacts")
 
-    monkeypatch.setattr(pipeline_tools, "_run_workbench_response_sync", _fail_workbench)
+    monkeypatch.setattr(pipeline_request_tools, "_run_workbench_response_sync", _fail_workbench)
 
     result = pipeline_tools.tool_analyze_artifact(str(state_path))
 
@@ -15476,12 +15501,12 @@ def test_gapmer_scoring_uses_projected_mutant_cdna_for_uniqueness(
         _annotate_gapmer_uniqueness=lambda path, index, label, **kwargs: path,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_gapmer_evidence,
         "_annotate_gapmer_offtargets_by_species",
         lambda **kwargs: {"complete": True},
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_scoring,
         "_annotate_repeat_risk_json",
         lambda **kwargs: {"status": "complete"},
     )

@@ -107,3 +107,26 @@ def measurement_summary(entry):
     if a is not None and b is not None:
         text += f" The largest predicted changes were {a:.4g} in the planned direction and {b:.4g} in the opposite direction."
     return text
+
+
+def route_report_fields(goal, *, include_details):
+    """Keep the shared fields in report order, including measured zeroes."""
+    from .route_attribution import DECISION_FIELDS
+
+    fields = (
+        'rank', 'goal_label', 'primary_effect', 'rationale', 'ranking_confidence',
+        'ranking_option_count', 'ranking_evidence_basis', 'ranking_model', *DECISION_FIELDS,
+        'routing_selection_source', 'count', 'threshold_used', 'output_path', 'csv_path',
+        'excel_path', 'job_id', 'job_label', 'job_output_dir', 'job_summary_path', 'notes',
+        'csv_error', 'selection_mode', 'threshold_pass_count', 'threshold_checks',
+        'fallback_selection_used', 'fallback_positive_count', 'warning',
+    )
+    if not include_details:
+        detail_fields = {
+            'ranking_option_count', 'ranking_evidence_basis', 'job_output_dir', 'job_summary_path',
+            'csv_error', 'threshold_checks',
+        }
+        fields = (key for key in fields if key not in detail_fields)
+    compact = {key: goal[key] for key in fields if goal.get(key) not in (None, "", [], {})}
+    compact.update(measured_fields(goal))
+    return compact

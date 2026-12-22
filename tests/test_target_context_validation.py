@@ -7,6 +7,11 @@ from typing import Any
 from aso_agents import pipeline_tools
 from aso_agents.run_layout import resolve_run_path
 
+from aso_agents.intake import runtime as intake_runtime
+from aso_agents.pipeline import clarifications as pipeline_clarifications
+from aso_agents.pipeline import planning_agents as pipeline_planning_agents
+from aso_agents.pipeline import runtime as pipeline_runtime
+
 
 def _seed_goal_state(tmp_path: Path, target_context: Any) -> tuple[Path, Path]:
     run_dir = tmp_path / "run"
@@ -57,7 +62,7 @@ def test_goal_schema_accepts_explicit_general_target_context(monkeypatch: Any, t
         tmp_path,
         "General human baseline context; no specific tissue, cell type, disease, or model system.",
     )
-    monkeypatch.setattr(pipeline_tools, "_reject_disallowed_tool_call", lambda **_kwargs: None)
+    monkeypatch.setattr(pipeline_clarifications, "_reject_disallowed_tool_call", lambda **_kwargs: None)
 
     result = pipeline_tools.tool_validate_goal_schema(str(state_path))
     saved_state = pipeline_tools._load_state(str(state_path))
@@ -88,7 +93,7 @@ def test_target_context_clarification_accepts_bare_general_when_prompt_offers_ba
 
 def test_goal_schema_blocks_missing_target_context(monkeypatch: Any, tmp_path: Path) -> None:
     state_path, run_dir = _seed_goal_state(tmp_path, None)
-    monkeypatch.setattr(pipeline_tools, "_reject_disallowed_tool_call", lambda **_kwargs: None)
+    monkeypatch.setattr(pipeline_clarifications, "_reject_disallowed_tool_call", lambda **_kwargs: None)
 
     result = pipeline_tools.tool_validate_goal_schema(str(state_path))
     saved_state = pipeline_tools._load_state(str(state_path))
@@ -114,7 +119,7 @@ def test_goal_schema_leaves_nonempty_context_semantics_to_llm_review(
         tmp_path,
         "SMN2 pre-mRNA splice-switching to increase exon 7 inclusion.",
     )
-    monkeypatch.setattr(pipeline_tools, "_reject_disallowed_tool_call", lambda **_kwargs: None)
+    monkeypatch.setattr(pipeline_clarifications, "_reject_disallowed_tool_call", lambda **_kwargs: None)
 
     result = pipeline_tools.tool_validate_goal_schema(str(state_path))
     saved_state = pipeline_tools._load_state(str(state_path))
@@ -129,7 +134,7 @@ def test_goal_schema_leaves_nonempty_context_semantics_to_llm_review(
 
 def test_goal_schema_accepts_specific_target_context(monkeypatch: Any, tmp_path: Path) -> None:
     state_path, _run_dir = _seed_goal_state(tmp_path, "human dermal fibroblasts in progeria")
-    monkeypatch.setattr(pipeline_tools, "_reject_disallowed_tool_call", lambda **_kwargs: None)
+    monkeypatch.setattr(pipeline_clarifications, "_reject_disallowed_tool_call", lambda **_kwargs: None)
 
     result = pipeline_tools.tool_validate_goal_schema(str(state_path))
     saved_state = pipeline_tools._load_state(str(state_path))
@@ -146,8 +151,7 @@ def test_goal_schema_reconciles_single_task_field_before_required_check(
 ) -> None:
     # This checks reconciliation of an existing field. Keep provider-assisted
     # repair from filling the field that the deterministic merge must supply.
-    import run_goal_intake
-    monkeypatch.setattr(run_goal_intake, "_repair_binding_site_constraints_sync", lambda _, payload: payload)
+    monkeypatch.setattr(intake_runtime, "_repair_binding_site_constraints_sync", lambda _, payload: payload)
     state_path, run_dir = _seed_goal_state(tmp_path, "general human baseline")
     goal_path = resolve_run_path(run_dir, "goal_intake.json")
     payload = json.loads(goal_path.read_text())
@@ -162,7 +166,7 @@ def test_goal_schema_reconciles_single_task_field_before_required_check(
     resolve_run_path(run_dir, "structured_goal.json").write_text(
         json.dumps(payload["final_payload"]["structured_goal"])
     )
-    monkeypatch.setattr(pipeline_tools, "_reject_disallowed_tool_call", lambda **_kwargs: None)
+    monkeypatch.setattr(pipeline_clarifications, "_reject_disallowed_tool_call", lambda **_kwargs: None)
 
     result = pipeline_tools.tool_validate_goal_schema(str(state_path))
     saved_goal = json.loads(resolve_run_path(run_dir, "structured_goal.json").read_text())
@@ -307,7 +311,7 @@ def test_apply_clarification_updates_placeholder_design_task_context(
     tmp_path: Path,
     monkeypatch: Any,
 ) -> None:
-    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: False)
+    monkeypatch.setattr(pipeline_runtime, "provider_credentials_available", lambda: False)
     question = (
         "Please provide the biological target context for this ASO design (human CDKN1B): "
         "tissue and/or cell type, plus disease/model/experimental system if relevant. "
@@ -395,7 +399,7 @@ def test_apply_clarification_updates_placeholder_design_task_context(
         return {"status": "valid", "patches": [], "unresolved": []}
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_planning_agents,
         "_run_goal_contract_audit_agent_once",
         fake_audit,
     )
@@ -417,7 +421,7 @@ def test_apply_clarification_updates_placeholder_design_task_context(
 
 
 def test_apply_generic_clarification_clears_answered_pending_questions(tmp_path: Path, monkeypatch: Any) -> None:
-    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: False)
+    monkeypatch.setattr(pipeline_runtime, "provider_credentials_available", lambda: False)
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     question = "What should count as a separate site?"
@@ -457,7 +461,7 @@ def test_apply_generic_clarification_clears_answered_pending_questions(tmp_path:
 
 
 def test_transcript_scope_clarification_returns_named_outcomes_to_semantic_intake(tmp_path: Path, monkeypatch: Any) -> None:
-    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: False)
+    monkeypatch.setattr(pipeline_runtime, "provider_credentials_available", lambda: False)
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     structured_goal = {
@@ -513,7 +517,7 @@ def test_transcript_scope_clarification_returns_named_outcomes_to_semantic_intak
 
 
 def test_transcript_scope_clarification_preserves_all_other_isoforms_for_semantic_intake(tmp_path: Path, monkeypatch: Any) -> None:
-    monkeypatch.setattr(pipeline_tools, "provider_credentials_available", lambda: False)
+    monkeypatch.setattr(pipeline_runtime, "provider_credentials_available", lambda: False)
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     structured_goal = {

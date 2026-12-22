@@ -18,6 +18,8 @@ from aso_agents.runtime_warnings import warning_handler
 from test_cli_progress import Terminal
 from test_oligoai import reference, row
 
+from aso_agents.intake import terminal as intake_terminal
+
 
 def stub_run(monkeypatch, module, handler):
     # check_output uses the real module's run internally for Git provenance.
@@ -106,7 +108,7 @@ def test_install_choice_runs_predictions_before_cli_completion(missing_model, tm
         calls.append("complete")
         return {"status": "run_complete", "run_dir": str(tmp_path)}
 
-    monkeypatch.setattr(runtime, "_CliNarrator", narrator)
+    monkeypatch.setattr(intake_terminal, "_CliNarrator", narrator)
     monkeypatch.setattr(agentic_runner, "run_agentic_pipeline", run)
     monkeypatch.setattr(sys, "stdout", screen)
     monkeypatch.setattr(sys, "stdin", Terminal(tty=True))

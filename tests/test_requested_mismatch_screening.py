@@ -8,6 +8,10 @@ import pytest
 
 from aso_agents.mismatch_screening import MismatchQueryIndex, empty_hits, add_hit, sam_substitution_count
 
+from aso_agents.intake import annotation as intake_annotation
+from aso_agents.intake import services as intake_services
+from aso_agents.intake import strategy as intake_strategy
+
 
 @pytest.mark.parametrize("budget", range(4))
 def test_seeded_search_matches_independent_brute_force_for_all_mismatch_budgets(budget):
@@ -43,8 +47,8 @@ def test_sam_without_unambiguous_measured_distance_is_unknown(tags):
 def test_junction_mismatch_bins_use_actual_transcript_orientation(monkeypatch, strand, genome_sequence):
     import run_goal_intake as native
     query = "TACCGGTA"  # one substitution from transcript-oriented TACC + GGTT
-    monkeypatch.setattr(native, "_load_genome_fasta", lambda _: {"chrT": genome_sequence})
-    monkeypatch.setattr(native, "_load_gtf_transcript_exons", lambda _: {"transcripts": {
+    monkeypatch.setattr(intake_strategy, "_load_genome_fasta", lambda _: {"chrT": genome_sequence})
+    monkeypatch.setattr(intake_annotation, "_load_gtf_transcript_exons", lambda _: {"transcripts": {
         "off.1": {"gene_id": "OTHER.2", "chrom": "chrT", "strand": strand, "exons": [(0, 4), (8, 12)]},
         "target.1": {"gene_id": "INTENDED.1", "chrom": "chrT", "strand": strand, "exons": [(0, 4), (8, 12)]}}})
     hits, scope = native._collect_junction_off_targets([query], "neutral", "INTENDED", max_mismatches=1)
@@ -66,10 +70,10 @@ def run_screen(tmp_path, monkeypatch, fault=None):
         "Off_target_gene_ids": ["STALE_DIFFERENT_SCOPE"]}]}))
     exons = [(10, 30, "A.1", "A", "GeneA", "+"), (40, 60, "A.1", "A", "GeneA", "+"),
              (70, 90, "B.1", "B", "GeneB", "+"), (100, 120, "I.1", "INTENDED", "Intended", "+")]
-    monkeypatch.setattr(native, "_load_gtf_exon_bins", lambda _: {"chrom_bins": {"chrT": {0: exons}}, "bin_size": 1000})
+    monkeypatch.setattr(intake_annotation, "_load_gtf_exon_bins", lambda _: {"chrom_bins": {"chrT": {0: exons}}, "bin_size": 1000})
     config = SimpleNamespace(bowtie_prefix=tmp_path / "index", gtf_path=tmp_path / "ref.gtf",
                              genome_fasta=tmp_path / "genome.fa", ensembl_assembly="neutral")
-    monkeypatch.setattr(native, "get_species_config", lambda _: config)
+    monkeypatch.setattr(intake_services, "get_species_config", lambda _: config)
     observed = []
     def process(command, **kwargs):
         observed.append(command)
@@ -86,7 +90,7 @@ def run_screen(tmp_path, monkeypatch, fault=None):
         hits = empty_hits(1)
         add_hit(hits, "J.2", "J", "GeneJ", 1)
         return {query: hits}, {"mismatch_budget": 1, **({"error": "missing_reference"} if fault == "junction_error" else {})}
-    monkeypatch.setattr(native, "_collect_junction_off_targets", junction)
+    monkeypatch.setattr(intake_annotation, "_collect_junction_off_targets", junction)
     goal = {"species": "human", "gene_id": "INTENDED.7",
             "constraints": {"off_target_evaluation": {"max_mismatches": 1}}}
     summary = native._annotate_gapmer_off_targets(str(path), goal, goal["constraints"])

@@ -9,6 +9,8 @@ import pytest
 from aso_agents import splice_coverage
 from test_structural_event_binding import conversion_fixture
 
+from aso_agents.pipeline import scoring as pipeline_scoring
+
 
 def row(**extra):
     return dict(name="example", chrom="chr8", start=2000, end=2004, strand="+", **extra)
@@ -413,9 +415,9 @@ def test_scored_file_keeps_skips_and_clears_stale_results(tmp_path, monkeypatch)
         skipped(3, "example", "Length mismatch"),
     ]
     monkeypatch.setattr(
-        pipeline_tools, "evaluate_splice_shifts_on_tiles", lambda **kw: {"results": outputs}
+        pipeline_scoring, "evaluate_splice_shifts_on_tiles", lambda **kw: {"results": outputs}
     )
-    monkeypatch.setattr(pipeline_tools, "_annotate_repeat_risk_json", lambda **kw: {})
+    monkeypatch.setattr(pipeline_scoring, "_annotate_repeat_risk_json", lambda **kw: {})
     result = pipeline_tools._run_splice_eval_on_tiles_json(
         initial_tiles_path=str(path),
         structured_goal={},

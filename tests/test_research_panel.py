@@ -472,6 +472,12 @@ def test_single_resubmission_after_parallel_call_is_delivered(inputs, monkeypatc
 @pytest.mark.parametrize("provider", ["openrouter", "anthropic"])
 @pytest.mark.parametrize("failure", [
     '{"status": 200, "bytes": ""}',
+    {"status": "pending", "job_id": "example"},
+    '{"status": "202 Accepted", "body": "Pending"}',
+    {"stderr": "diagnostic message"}, {"returncode": 0, "pid": 12},
+    {"warning": "no data"}, '{"exit_code":0,"warnings":["empty"]}',
+    {"progress": 1, "job_id": "123"}, {"status": 200, "elapsed_ms": 401},
+    {"headers": {"Content-Length": "0"}},
     {"status": "404 Not Found", "body": "unknown"},
     {"returncode": 0, "stdout": "  "},
     "partial results\n[exit 1]",
@@ -479,6 +485,13 @@ def test_single_resubmission_after_parallel_call_is_delivered(inputs, monkeypatc
     '{"status": 404, "body": "missing"}',
     '{"error": "unavailable"}',
     {"exit_code": 2, "stdout": "partial"},
+    {"returncode": 0, "stdout": '{"error":"failed"}\n'},
+    {"exit_code": "0", "stdout": '{"status":"pending","id":"job"}'},
+    json.dumps({"exit_code": 0, "stdout": '{"ok":false,"data":"partial"}'}),
+    {"returncode": 0, "stdout": '{"warning":"still computing"}'},
+    {"returncode": 0, "stdout": "null\n"},
+    {"returncode": 0, "stdout": "{'status': 'failed'}\nDetails: {}"},
+    '{"status":"pending","count":1}\nPartial results',
     {"status": "Failed", "reason": "unavailable"},
 ])
 def test_failed_tool_alone_does_not_count_as_an_inspection(
@@ -501,11 +514,15 @@ def test_failed_tool_alone_does_not_count_as_an_inspection(
 
 
 @pytest.mark.parametrize("provider", ["openrouter", "anthropic"])
+@pytest.mark.parametrize("output", [
+    '{"status":200,"body":"data"}',
+    "{'count': 0, 'note': None}\n\nReport\nRemaining: {}\n[exit 0]",
+])
 def test_one_successful_result_after_failed_tool_allows_resubmission(
-        provider, monkeypatch, inputs, tmp_path):
+        provider, output, monkeypatch, inputs, tmp_path):
     monkeypatch.setenv("ASO_LLM_PROVIDER", provider)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "fake")
-    responses = iter(['{"status":503,"body":"unavailable"}', '{"status":200,"body":"data"}'])
+    responses = iter(['{"status":503,"body":"unavailable"}', output])
 
     @function_tool
     def inspect_data():

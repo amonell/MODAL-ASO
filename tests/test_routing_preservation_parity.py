@@ -5,6 +5,8 @@ from aso_agents import pipeline_tools as pipeline
 from aso_agents.preservation import required_routing_safeguards
 from test_preservation_measurement_scope import fixture
 
+from aso_agents.pipeline import route_planning as pipeline_route_planning
+
 
 @pytest.mark.parametrize('guard',[
     {'max_increase':.2},{'max_decrease':.3},{'max_abs_delta':.25},
@@ -30,8 +32,8 @@ def test_legacy_and_atomic_apply_same_resolved_preservation_policy(tmp_path,monk
         'delta_names':'acceptor@201,donor@250,donor@230','delta_deletion':'-.9,-.8,0','delta_replacement':'-.9,-.8,0'}]}))
     goal['tiling_results']={'scored_tiles_path':str(scored)}
     entries=[{**site,'label':runtime._canonical_site_label(site),'decision_direction':'decrease'} for site in goal['splice_site_plan']]
-    monkeypatch.setattr(pipeline,'_routing_target_entries',lambda *a,**k:entries)
-    monkeypatch.setattr(pipeline,'_rank_routing_entries_with_llm',lambda **k:{'ranked_entries':entries})
+    monkeypatch.setattr(pipeline_route_planning,'_routing_target_entries',lambda *a,**k:entries)
+    monkeypatch.setattr(pipeline_route_planning,'_rank_routing_entries_with_llm',lambda **k:{'ranked_entries':entries})
     atomic=pipeline._build_atomic_routing_plan(structured_goal=copy.deepcopy(goal),scored_path=str(scored),
                                               run_dir=str(tmp_path/'atomic'),flags={})['planner_plan']
     legacy=runtime._run_splice_strategy_routing(copy.deepcopy(goal),str(tmp_path/'legacy'))

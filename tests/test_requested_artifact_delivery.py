@@ -7,6 +7,11 @@ import pytest
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.requested_artifacts import requested_artifact_errors
 
+from aso_agents.pipeline import artifacts as pipeline_artifacts
+from aso_agents.pipeline import checkpoints as pipeline_checkpoints
+from aso_agents.pipeline import exports as pipeline_exports
+from aso_agents.pipeline import request_tools as pipeline_request_tools
+
 
 def envelope(outputs):
     return {"schema_version": "v3", "request_mode": "composite", "request_summary": "Analyze two supplied panels",
@@ -94,7 +99,7 @@ def test_actual_finalizer_requires_and_materializes_requested_files(tmp_path, mo
     def generate(payload):
         calls.append(payload)
         return export_program(payload)
-    monkeypatch.setattr(pipeline, "_run_sandbox_analysis_sync", generate)
+    monkeypatch.setattr(pipeline_request_tools, "_run_sandbox_analysis_sync", generate)
     result = pipeline.finalize_run_state(str(state_path))
     assert result["terminal_status"] == "run_complete", result
     assert len(calls) == 1
@@ -116,8 +121,8 @@ def test_requested_files_materialize_even_with_separate_scientific_blocker(tmp_p
         result["ok"] = False
         return result
 
-    monkeypatch.setattr(pipeline, "_extract_pipeline_integrity", with_scientific_blocker)
-    monkeypatch.setattr(pipeline, "_run_sandbox_analysis_sync", export_program)
+    monkeypatch.setattr(pipeline_checkpoints, "_extract_pipeline_integrity", with_scientific_blocker)
+    monkeypatch.setattr(pipeline_request_tools, "_run_sandbox_analysis_sync", export_program)
     result = pipeline.finalize_run_state(str(state_path))
     assert (run / "requested.json").is_file()
     assert pipeline._load_state(str(state_path))["requested_output_delivery"]["ok"]
@@ -151,7 +156,7 @@ def test_failed_delivery_reports_current_files_and_retains_content_blocker(
             raise ValueError(receipt["error"])
         return receipt
 
-    monkeypatch.setattr(pipeline, "_materialize_requested_final_outputs", failed_delivery)
+    monkeypatch.setattr(pipeline_exports, "_materialize_requested_final_outputs", failed_delivery)
     result = pipeline.finalize_run_state(str(state_path))
     assert result["terminal_status"] == "fatal"
     errors = result["integrity"]["blocking_errors"]
@@ -182,8 +187,8 @@ def test_failed_delivery_keeps_independent_scientific_blockers(tmp_path, monkeyp
         (run / "requested.json").write_text('{"unknown": null}')
         return {"ok": False, "error": "Content validation failed"}
 
-    monkeypatch.setattr(pipeline, "_extract_pipeline_integrity", with_scientific_blocker)
-    monkeypatch.setattr(pipeline, "_materialize_requested_final_outputs", failed_delivery)
+    monkeypatch.setattr(pipeline_checkpoints, "_extract_pipeline_integrity", with_scientific_blocker)
+    monkeypatch.setattr(pipeline_exports, "_materialize_requested_final_outputs", failed_delivery)
     result = pipeline.finalize_run_state(str(state_path))
     assert result["terminal_status"] == "fatal"
     assert set(result["integrity"]["blocking_errors"]) == {
@@ -206,7 +211,7 @@ def test_finalizer_checks_custom_content_when_all_requested_paths_already_exist(
         calls.append(payload)
         return export_program(payload) if writer_succeeds else {"python_code": "raise RuntimeError('Writer failed')"}
 
-    monkeypatch.setattr(pipeline, "_run_sandbox_analysis_sync", generate)
+    monkeypatch.setattr(pipeline_request_tools, "_run_sandbox_analysis_sync", generate)
     result = pipeline.finalize_run_state(str(state_path))
     assert len(calls) == (1 if writer_succeeds else 3)
     if writer_succeeds:
@@ -254,12 +259,12 @@ def test_requested_export_prompt_uses_bounded_inventory_with_real_source_paths(t
                 "aggregate": {"file_count_indexed": 250, "file_count_truncated": False}}}
         return original(request_envelope)
 
-    monkeypatch.setattr(pipeline, "_build_artifact_context", oversized_index)
+    monkeypatch.setattr(pipeline_artifacts, "_build_artifact_context", oversized_index)
     captured = []
     def generate(payload):
         captured.append(payload["declared_inputs"])
         return export_program(payload)
-    monkeypatch.setattr(pipeline, "_run_sandbox_analysis_sync", generate)
+    monkeypatch.setattr(pipeline_request_tools, "_run_sandbox_analysis_sync", generate)
     assert pipeline._materialize_requested_final_outputs(state, str(run))["ok"]
     completed = captured[0]["completed_run"]["artifact_context"]
     assert completed["indexed_file_count"] == 250
@@ -275,7 +280,7 @@ def test_failed_delivery_cannot_complete_or_reset_its_budget_on_reentry(tmp_path
     def no_outputs(payload):
         calls.append(payload)
         return {"python_code": "raise ValueError('No data was exported')"}
-    monkeypatch.setattr(pipeline, "_run_sandbox_analysis_sync", no_outputs)
+    monkeypatch.setattr(pipeline_request_tools, "_run_sandbox_analysis_sync", no_outputs)
     result = pipeline.finalize_run_state(str(state_path))
     assert result["terminal_status"] == "fatal"
     assert "requested_output_delivery_failed" in result["integrity"]["blocking_errors"]
@@ -301,7 +306,7 @@ def test_generated_writer_reads_same_scoped_catalog_as_model(tmp_path, monkeypat
         {"task_id": producer, "task_type": "analyze_artifact"}
         for producer in producer_ids]
     state["request_envelope"]["final_outputs"] = outputs
-    monkeypatch.setattr(pipeline, "_native_export_catalog",
+    monkeypatch.setattr(pipeline_exports, "_native_export_catalog",
                         lambda _state, _run, producer: catalogs[producer])
     calls = []
 
@@ -320,7 +325,7 @@ def test_generated_writer_reads_same_scoped_catalog_as_model(tmp_path, monkeypat
         code += f"Path({payload['execution_contract']['summary_markdown']!r}).write_text('Exported source observations.')\n"
         return {"python_code": code}
 
-    monkeypatch.setattr(pipeline, "_run_sandbox_analysis_sync", generate)
+    monkeypatch.setattr(pipeline_request_tools, "_run_sandbox_analysis_sync", generate)
     receipt = pipeline._materialize_requested_final_outputs(state, str(run))
     assert receipt["ok"], receipt
     assert len(calls) == 1
@@ -343,7 +348,7 @@ def test_failed_custom_design_writer_delivers_only_same_producer_native_files(tm
         {"kind": "file", "task_id": "a", "path": str(csv_out)},
         {"kind": "file", "task_id": "a", "path": str(md_out)},
     ]
-    monkeypatch.setattr(pipeline, "_native_export_catalog", lambda *args: {
+    monkeypatch.setattr(pipeline_exports, "_native_export_catalog", lambda *args: {
         "design_panel_csv": str(panel), "report_md": str(report)})
     calls = []
 
@@ -351,7 +356,7 @@ def test_failed_custom_design_writer_delivers_only_same_producer_native_files(tm
         calls.append(payload)
         return {"python_code": "raise AssertionError('bad coordinate recomputation')"}
 
-    monkeypatch.setattr(pipeline, "_run_sandbox_analysis_sync", broken_writer)
+    monkeypatch.setattr(pipeline_request_tools, "_run_sandbox_analysis_sync", broken_writer)
     delivery = pipeline._materialize_requested_final_outputs(state, str(run))
     assert delivery["ok"] and delivery["native_fallback_after_writer_failure"]
     assert len(calls) == 3 and len(delivery["execution_attempts"]) == 3
@@ -366,7 +371,7 @@ def test_only_missing_outputs_are_generated_and_attested_outputs_are_protected(t
     existing = run / "already_delivered.json"
     existing.write_text('{"measured_value": 9}')
     state["request_envelope"]["final_outputs"].append({"kind": "result", "task_id": "a", "path": str(existing)})
-    monkeypatch.setattr(pipeline, "_run_sandbox_analysis_sync", export_program)
+    monkeypatch.setattr(pipeline_request_tools, "_run_sandbox_analysis_sync", export_program)
     assert pipeline._materialize_requested_final_outputs(state, str(run))["ok"]
     original = existing.read_bytes()
     (run / "requested.json").unlink()
@@ -383,7 +388,7 @@ def test_only_missing_outputs_are_generated_and_attested_outputs_are_protected(t
             assert "previously delivered files" in payload["execution_repair"]["error"]
             assert existing.read_bytes() == original
         return program
-    monkeypatch.setattr(pipeline, "_run_sandbox_analysis_sync", generate)
+    monkeypatch.setattr(pipeline_request_tools, "_run_sandbox_analysis_sync", generate)
     result = pipeline._materialize_requested_final_outputs(state, str(run))
     assert result["ok"] and len(calls) == 2
     assert existing.read_bytes() == original
@@ -401,7 +406,7 @@ def test_partial_files_from_failed_execution_cannot_bypass_failure_receipt(tmp_p
         program = export_program(payload)
         program["python_code"] += "raise ValueError('Failed after writing a partial output')\n"
         return program
-    monkeypatch.setattr(pipeline, "_run_sandbox_analysis_sync", partial)
+    monkeypatch.setattr(pipeline_request_tools, "_run_sandbox_analysis_sync", partial)
     first = pipeline.finalize_run_state(str(state_path))
     assert first["terminal_status"] == "fatal" and len(calls) == 3
     assert (run / "requested.json").is_file()
@@ -426,7 +431,7 @@ def test_native_reports_preserve_partial_findings_without_regeneration(tmp_path,
     source.write_text("# Native result\n\nStatus: partial. Directional evidence is unavailable.\n")
     destination = run / "requested.md"
     state["request_envelope"]["final_outputs"] = [{"kind": "report", "task_id": "a", "path": str(destination)}]
-    monkeypatch.setattr(pipeline, "_run_sandbox_analysis_sync", lambda *_: pytest.fail("Native reports must not be regenerated"))
+    monkeypatch.setattr(pipeline_request_tools, "_run_sandbox_analysis_sync", lambda *_: pytest.fail("Native reports must not be regenerated"))
     receipt = pipeline._materialize_requested_final_outputs(state, str(run))
     assert receipt["ok"] and receipt["execution_attempts"] == []
     assert destination.read_bytes() == source.read_bytes()
@@ -452,7 +457,7 @@ def test_native_table_exports_bind_to_recorded_children_without_retyping_values(
         content = f"id,physical_binding_intervals_bed0,measured,unknown\n000{index},[[100;120]],0,\n"
         panel.write_text(content)
         originals.append(panel.read_bytes())
-    monkeypatch.setattr(pipeline, "_run_sandbox_analysis_sync", lambda *_: pytest.fail("No model needed to export native observations"))
+    monkeypatch.setattr(pipeline_request_tools, "_run_sandbox_analysis_sync", lambda *_: pytest.fail("No model needed to export native observations"))
     receipt = pipeline._materialize_requested_final_outputs(state, str(run))
     assert receipt["ok"] and len(receipt["native_exports"]) == 2
     assert [Path(spec["path"]).read_bytes() for spec in outputs] == originals
@@ -485,7 +490,7 @@ def test_canonical_native_output_kinds_copy_scoped_design_artifacts(tmp_path, mo
     panel.write_text("id,sequence\n001,ACGT\n")
     report = pipeline._write_run_path(child, "report.md")
     report.write_text("# Recorded native result\n")
-    monkeypatch.setattr(pipeline, "_run_sandbox_analysis_sync",
+    monkeypatch.setattr(pipeline_request_tools, "_run_sandbox_analysis_sync",
                         lambda *_: pytest.fail("Typed native outputs must not invoke an LLM"))
     receipt = pipeline._materialize_requested_final_outputs(
         {"request_envelope": env}, str(run))
@@ -521,7 +526,7 @@ def test_composite_report_uses_its_own_report_and_unique_design_child_panel(tmp_
     panel.write_text("id,sequence\n001,ACGT\n")
     report = pipeline._write_run_path(run, "report.md")
     report.write_text("# Composite report\n")
-    monkeypatch.setattr(pipeline, "_run_sandbox_analysis_sync",
+    monkeypatch.setattr(pipeline_request_tools, "_run_sandbox_analysis_sync",
                         lambda *_: pytest.fail("Native outputs must not invoke an LLM"))
     receipt = pipeline._materialize_requested_final_outputs(
         {"request_envelope": env}, str(run))
@@ -553,7 +558,7 @@ def test_composite_with_two_design_children_does_not_guess_panel(tmp_path, monke
     env = {"schema_version": "v3", "tasks": tasks,
            "final_outputs": [{"kind": "design_panel_csv", "task_id": "report",
                               "path": str(output_csv)}]}
-    monkeypatch.setattr(pipeline, "_run_sandbox_analysis_sync",
+    monkeypatch.setattr(pipeline_request_tools, "_run_sandbox_analysis_sync",
                         lambda *_: pytest.fail("Ambiguous native panels must not be guessed"))
     with pytest.raises(ValueError, match="requested_output_native_source_unavailable"):
         pipeline._materialize_requested_final_outputs({"request_envelope": env}, str(run))
@@ -591,7 +596,7 @@ def test_composite_exports_distinct_child_panels_by_unique_declared_gene_identit
     ]
     outputs.append({"kind": "report_md", "task_id": "report",
                     "path": str(tmp_path / "both_genes.md")})
-    monkeypatch.setattr(pipeline, "_run_sandbox_analysis_sync",
+    monkeypatch.setattr(pipeline_request_tools, "_run_sandbox_analysis_sync",
                         lambda *_: pytest.fail("Native outputs must not invoke an LLM"))
     receipt = pipeline._materialize_requested_final_outputs(
         {"request_envelope": {"schema_version": "v3", "tasks": tasks,
@@ -606,7 +611,7 @@ def test_unavailable_bound_source_cannot_fall_back_to_generated_claims(tmp_path,
     run, state = setup_completed_analysis(tmp_path)
     state["request_envelope"]["final_outputs"] = [{"kind": "file", "task_id": "a", "path": "missing.csv",
                                                     "source_artifact": "design_panel_csv"}]
-    monkeypatch.setattr(pipeline, "_run_sandbox_analysis_sync", lambda *_: pytest.fail("No source means no generated substitute"))
+    monkeypatch.setattr(pipeline_request_tools, "_run_sandbox_analysis_sync", lambda *_: pytest.fail("No source means no generated substitute"))
     with pytest.raises(ValueError, match="requested_output_native_source_unavailable"):
         pipeline._materialize_requested_final_outputs(state, str(run))
     assert not (run / "missing.csv").exists()

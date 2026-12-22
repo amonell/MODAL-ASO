@@ -10,6 +10,8 @@ from aso_agents.evaluation_response_audit import pointer_value, response_audit_c
 from aso_agents.response_context import decode_response_context
 from aso_agents.workbench_response_agent import evaluation_evidence_audit_agent, evaluation_evidence_repair_agent
 
+from aso_agents.pipeline import model_calls as pipeline_model_calls
+
 
 def source():
     return {'task_type': 'build_composite_report', 'request_text': 'Summarize all completed tasks.',
@@ -118,6 +120,6 @@ def test_composite_cannot_bypass_unavailable_evidence_review(monkeypatch):
     async def unavailable(**kwargs):
         return {'error': 'fixture_review_unavailable'}
     monkeypatch.setattr(native.Runner, 'run', run)
-    monkeypatch.setattr(native, '_run_schema_validated_agent_once', unavailable)
+    monkeypatch.setattr(pipeline_model_calls, '_run_schema_validated_agent_once', unavailable)
     with pytest.raises(RuntimeError, match='evaluation_evidence_consistency_review_failed'):
         asyncio.run(native._run_workbench_response_batch_once(source()))

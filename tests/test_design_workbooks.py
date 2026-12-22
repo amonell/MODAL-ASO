@@ -9,6 +9,8 @@ from aso_agents import pipeline_tools as native
 from aso_agents.design_workbooks import CORE_COLUMNS, DesignWorkbook, validate_design_workbooks
 from test_design_observation_tables import example, project, write
 
+from aso_agents.pipeline import request_tools as pipeline_request_tools
+
 
 def context(root, *, second=False, conflict=False):
     row, goal, source = example(root)
@@ -160,7 +162,7 @@ def test_native_custom_workbook_uses_source_bound_writer_and_validates_bytes(tmp
                 f"result=w.save({str(destination)!r})\n"
                 "Path('sandbox_result.json').write_text(json.dumps(result))\n"
                 "Path('sandbox_summary.md').write_text('Recorded candidate facts exported.')\n"}
-    monkeypatch.setattr(native, "_run_sandbox_analysis_sync", generate)
+    monkeypatch.setattr(pipeline_request_tools, "_run_sandbox_analysis_sync", generate)
     result = native._materialize_requested_final_outputs(state, str(tmp_path))
     assert result["ok"], result
     saved = json.loads((tmp_path / "requested_artifacts/sandbox_result.json").read_text())

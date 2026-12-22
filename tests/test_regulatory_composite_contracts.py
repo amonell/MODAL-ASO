@@ -12,6 +12,8 @@ from aso_agents.binding_region_reports import memberships
 from aso_agents.candidate_minimums import requested_region_minimums, belongs_to_region
 from aso_agents.gapmer_selectivity import annotate_preservation
 from aso_agents.goal_contract import canonical_task_context_schema
+
+from aso_agents.intake import resolution as intake_resolution
 chooser = importlib.import_module('aso_agents.transcript_chooser_agent')
 
 
@@ -124,7 +126,7 @@ def test_version_absent_from_live_catalog_resolves_exact_same_gene_installed_ref
         {'transcript_id':requested,'isoform_label':requested}]}
     remote=[{'id':'ENST00000000888','version':4}]
     local={'id':'ENST00000000888','versioned_id':requested,'reference_annotation':'/reference/annotation.gtf'}
-    monkeypatch.setattr(native,'local_reference_gene_transcripts',lambda *a,**kw:[local])
+    monkeypatch.setattr(intake_resolution,'local_reference_gene_transcripts',lambda *a,**kw:[local])
     final={}
     native._reconcile_inferred_splice_reference(goal,final,remote,'Use '+requested)
     assert goal['splice_isoform_objectives'][0]['transcript_id']==requested

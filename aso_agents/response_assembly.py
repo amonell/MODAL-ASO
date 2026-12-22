@@ -408,7 +408,7 @@ def scoped_component_response(payload, response):
 
 
 async def review_assembled_response(payload, response, *, artifact_dir=None):
-    from . import pipeline_tools as p
+    from .pipeline import model_calls, planning_agents
     from .response_contracts import response_contract_errors
     response = deepcopy(response)
     source = assembly_source(payload, response)
@@ -441,15 +441,15 @@ async def review_assembled_response(payload, response, *, artifact_dir=None):
             fields = delivered_narrative_fields(response)
             async def audit_page(index, page):
                 schema = assembly_findings_schema(response, page, source)
-                agent = p._agent_with_strict_output_schema(assembly_audit_agent,
+                agent = planning_agents._agent_with_strict_output_schema(assembly_audit_agent,
                     schema_name='aso_report_assembly_scope', schema=schema)
                 prompt = scope_review_context({'source': source, 'draft_narrative_fields': page})
                 stem = f'round-{round_number}-page-{index}'
                 if archive:
                     archive.record(stem + '-request', {'prompt': prompt})
-                audit = await p._run_schema_validated_agent_once(agent=agent, prompt=prompt, schema=schema,
+                audit = await model_calls._run_schema_validated_agent_once(agent=agent, prompt=prompt, schema=schema,
                     error_prefix='report_assembly_scope', contract_validator=lambda result:
-                        p._json_schema_validation_errors(result, schema) or scope_finding_errors(result, response, source),
+                        model_calls._json_schema_validation_errors(result, schema) or scope_finding_errors(result, response, source),
                     attempt_observer=(lambda number, data: archive.record(stem + f'-call-{number}', data)) if archive else None)
                 if audit.get('error'):
                     raise RuntimeError('report_assembly_scope_failed: ' + str(audit))
@@ -492,7 +492,7 @@ async def review_assembled_response(payload, response, *, artifact_dir=None):
                 if repairs[path] > 3:
                     raise RuntimeError('report_assembly_scope_repair_exhausted: ' + path)
             schema = replacement_schema(findings)
-            agent = p._agent_with_strict_output_schema(assembly_repair_agent,
+            agent = planning_agents._agent_with_strict_output_schema(assembly_repair_agent,
                 schema_name='aso_report_assembly_scope_replacements', schema=schema)
             repair_input = {'source': source, 'findings_by_index': dict(enumerate(findings)),
                 'draft_narrative_fields': {finding['response_path']: fields[finding['response_path']] for finding in findings},
@@ -503,7 +503,7 @@ async def review_assembled_response(payload, response, *, artifact_dir=None):
                     return response_contract_errors(candidate, payload)
                 except ValueError as exc:
                     return [str(exc)]
-            patch = await p._run_schema_validated_agent_once(agent=agent,
+            patch = await model_calls._run_schema_validated_agent_once(agent=agent,
                 prompt=scope_review_context(repair_input), schema=schema,
                 error_prefix='report_assembly_scope_repair', contract_validator=validate_patch,
                 attempt_observer=(lambda number, data: archive.record(f'round-{round_number}-repair-call-{number}', data)) if archive else None)

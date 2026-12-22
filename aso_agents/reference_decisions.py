@@ -12,16 +12,17 @@ from aso_agents.llm_provider import provider_credentials_available
 
 def semantic_result(name, instructions, payload, schema, validator=None):
     # Import lazily: the pipeline owns the existing schema-repair/model policy.
-    from aso_agents import pipeline_tools as pipeline
+    from .pipeline import model_calls, planning_agents
+    from .request_workbench_agent import request_workbench_agent
 
     async def invoke():
-        base = pipeline.request_workbench_agent
-        agent = pipeline._agent_with_strict_output_schema(
+        base = request_workbench_agent
+        agent = planning_agents._agent_with_strict_output_schema(
             Agent(name=name, instructions=instructions, tools=[], model=base.model,
                   model_settings=base.model_settings),
             schema_name=name.lower().replace(" ", "_"), schema=schema,
         )
-        return await pipeline._run_schema_validated_agent_once(
+        return await model_calls._run_schema_validated_agent_once(
             agent=agent, prompt=json.dumps(payload, ensure_ascii=False), schema=schema,
             error_prefix=name.lower().replace(" ", "_"), contract_validator=validator,
         )

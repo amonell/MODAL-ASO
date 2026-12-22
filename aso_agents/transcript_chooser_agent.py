@@ -1577,34 +1577,6 @@ _transcript_confirmation_interpreter_agent = Agent(
 )
 
 
-def _extract_transcript_id_from_text(text: str, gene_symbol: Optional[str] = None) -> Optional[str]:
-    if not text or not text.strip():
-        return None
-    payload = {
-        "text": text,
-        "gene_symbol": gene_symbol,
-    }
-    try:
-        result = Runner._run_sync(
-            _transcript_id_extractor_agent,
-            input=json.dumps(payload, ensure_ascii=False),
-            max_steps=3,
-        )
-    except Exception:
-        return None
-    output = result.final_output
-    if isinstance(output, str):
-        try:
-            output = json.loads(output)
-        except Exception:
-            return None
-    if isinstance(output, dict):
-        tid = output.get("transcript_id")
-        if isinstance(tid, str) and tid.strip():
-            return tid.strip()
-    return None
-
-
 def _fallback_interpret_transcript_confirmation_answer(
     answer: Any,
     suggested_transcript_id: str = "",
@@ -1942,11 +1914,6 @@ def _pubmed_search(query: str, retmax: int = 10) -> List[Dict]:
     return out
 
 # --- GTEx helpers ---
-
-def _norm_text(s: str) -> str:
-    s = (s or "").lower()
-    s = re.sub(r"[^a-z0-9]+", "_", s)
-    return s.strip("_")
 
 def _gtex_list_tissues_internal() -> List[Dict]:
     params = {"datasetId": "gtex_v8", "itemsPerPage": 100000}

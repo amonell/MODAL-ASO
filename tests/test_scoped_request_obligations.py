@@ -8,6 +8,9 @@ import pytest
 import run_goal_intake as intake
 from aso_agents import pipeline_tools as p
 
+from aso_agents.pipeline import clarifications as pipeline_clarifications
+from aso_agents.pipeline import repair as pipeline_repair
+
 
 REQUEST = 'Design five distinct ASOs; return at least three for each nominated interval. Also analyze overlaps and write a report.'
 AUDIT = {'candidate_count': {'count': 5, 'kind': 'exact', 'scope': 'global',
@@ -96,9 +99,9 @@ def test_native_fast_path_updates_canonical_child_preseed(monkeypatch, tmp_path)
             'intent': 'binding', **draft()['structured_goal']}
     envelope = p._build_request_envelope(request_text=REQUEST, request_id='obligations', structured_goal=goal)
     task_id = envelope['tasks'][0]['task_id']
-    monkeypatch.setattr(p, '_request_parse_output_from_envelope_preseed',
+    monkeypatch.setattr(pipeline_clarifications, '_request_parse_output_from_envelope_preseed',
                         lambda *a, **kw: {'status': 'ready', 'questions': [], 'request_envelope': deepcopy(envelope)})
-    monkeypatch.setattr(p, '_repair_request_envelope_if_needed',
+    monkeypatch.setattr(pipeline_repair, '_repair_request_envelope_if_needed',
                         lambda **kw: {'status': 'ready', 'request_envelope': kw['request_envelope']})
     calls=[]; stub_auditor(monkeypatch,calls)
     run_dir=tmp_path/'run';run_dir.mkdir()

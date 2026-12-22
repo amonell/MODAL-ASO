@@ -16,6 +16,8 @@ from aso_agents.design_workbooks import (
 from test_design_workbooks import context
 from test_design_observation_tables import example
 
+from aso_agents.pipeline import request_tools as pipeline_request_tools
+
 
 def prepared(tmp_path, *, second=False):
     declared, path, payload = context(tmp_path, second=second)
@@ -125,7 +127,7 @@ def test_native_writer_exposes_protected_catalog_and_renders_analysis_only_code(
             "'rows':[{'binding_id':r['binding_id'],'values':{}} for r in rows]}],'notes':[]}]}\n"
             "Path('sandbox_result.json').write_text(json.dumps(result))\n"
             "Path('sandbox_summary.md').write_text('All source candidates exported.')\n"}
-    monkeypatch.setattr(native, "_run_sandbox_analysis_sync", generate)
+    monkeypatch.setattr(pipeline_request_tools, "_run_sandbox_analysis_sync", generate)
     result = native._materialize_requested_final_outputs(state, str(tmp_path))
     assert result["ok"], result
     assert destination.is_file()

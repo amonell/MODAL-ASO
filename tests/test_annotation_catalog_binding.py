@@ -8,6 +8,14 @@ import pytest
 from aso_agents.isoform_outcome_contract import complete_isoform_outcomes
 import run_goal_intake as intake
 
+from aso_agents.intake import services as intake_services
+from aso_agents.intake import splice_plan as intake_splice_plan
+from aso_agents.intake import strategy as intake_strategy
+from aso_agents.intake import transcript_choice as intake_transcript_choice
+from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import stage as pipeline_stage
+from aso_agents.pipeline import tiling as pipeline_tiling
+
 
 def fixture(tmp_path, monkeypatch):
     first, second = 'ENST00000000841', 'ENST00000000842'
@@ -25,11 +33,11 @@ def fixture(tmp_path, monkeypatch):
     goal = {'gene_symbol': 'DEMO', 'species': 'human', 'intent': 'splice_modulation',
             'transcript_policy': 'agent_choice', 'splice_isoform_objectives': objectives,
             'artifact_refs': [{'path': str(path), 'artifact_type': 'transcript_models'}]}
-    monkeypatch.setattr(intake, 'list_transcripts', lambda **_: {'transcripts': deepcopy(list(listing.values()))})
-    monkeypatch.setattr(intake, '_fetch_transcript_structure', lambda tid: deepcopy(listing[tid.partition('.')[0]]))
-    monkeypatch.setattr(intake, '_should_skip_splice_strategy', lambda *_: True)
-    monkeypatch.setattr(intake, '_compute_splice_site_plan', lambda *_: pytest.fail('unexpected site selection'))
-    monkeypatch.setattr(intake, 'auto_match_isoform_transcript', lambda *a, **k: pytest.fail('unexpected matching'))
+    monkeypatch.setattr(intake_services, 'list_transcripts', lambda **_: {'transcripts': deepcopy(list(listing.values()))})
+    monkeypatch.setattr(intake_transcript_choice, '_fetch_transcript_structure', lambda tid: deepcopy(listing[tid.partition('.')[0]]))
+    monkeypatch.setattr(intake_strategy, '_should_skip_splice_strategy', lambda *_: True)
+    monkeypatch.setattr(intake_splice_plan, '_compute_splice_site_plan', lambda *_: pytest.fail('unexpected site selection'))
+    monkeypatch.setattr(intake_services, 'auto_match_isoform_transcript', lambda *a, **k: pytest.fail('unexpected matching'))
     return goal, path, records
 
 
@@ -182,14 +190,14 @@ def test_wrong_input_is_explained_instead_of_repeating_the_id_question(tmp_path,
     state_path.write_text(json.dumps(state))
     context = {'payload': {}, 'structured_goal': goal, 'final_payload': {'structured_goal': goal}, 'request_envelope': {}}
     monkeypatch.setattr(transcript_rules, 'resolve_transcript_rule', lambda *args: {'status': 'not_applicable'})
-    monkeypatch.setattr(pipeline, 'provider_credentials_available', lambda: False)
-    monkeypatch.setattr(pipeline, '_prepare_execution_stage', lambda **_: {'status': 'ok', 'state': state, 'run_dir': str(run)})
-    monkeypatch.setattr(pipeline, '_load_goal_context_from_run_dir', lambda _: context)
+    monkeypatch.setattr(pipeline_runtime, 'provider_credentials_available', lambda: False)
+    monkeypatch.setattr(pipeline_stage, '_prepare_execution_stage', lambda **_: {'status': 'ok', 'state': state, 'run_dir': str(run)})
+    monkeypatch.setattr(pipeline_tiling, '_load_goal_context_from_run_dir', lambda _: context)
 
     def mismatch(*_, **__):
         raise AnnotationCatalogError('contains duplicate keys.')
 
-    monkeypatch.setattr(pipeline, '_goal_runtime_module', lambda: SimpleNamespace(_resolve_isoform_transcripts=mismatch))
+    monkeypatch.setattr(pipeline_runtime, '_goal_runtime_module', lambda: SimpleNamespace(_resolve_isoform_transcripts=mismatch))
     result = pipeline.tool_resolve_isoforms_and_sites(str(state_path))
     assert result.get('needs_user_input') and 'contains duplicate keys' in result['questions'][0], result
     assert result['clarification_kind'] == 'goal_intake'

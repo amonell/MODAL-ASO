@@ -8,6 +8,26 @@ Group related changes into one release candidate. Start with the offline tests f
 
 Run `python -m pytest -q tests/test_runtime_sources.py` to check the packaged Python files for missing global names, duplicate functions and unreachable statements. This quick check also covers code paths that only run when a user resumes a request or exports a table.
 
+For an offline batch that covers provider recovery, request preparation, review inputs and reporting, run the following checks together. They use simulated provider traffic and local fixtures. Leave opt-in integration tests disabled.
+
+```bash
+python -m pytest -q \
+  tests/test_runtime_sources.py tests/test_capacity_accounting.py tests/test_evaluation_cost.py \
+  tests/test_provider_interruption_parity.py tests/test_provider_stream_progress.py \
+  tests/test_provider_simultaneous_overload.py tests/test_eval_usage.py \
+  tests/test_unavailable_input_clarification.py tests/test_intake_attachment_evidence.py \
+  tests/test_question_conditions.py tests/test_concise_answer_delivery.py \
+  tests/test_research_tools.py tests/test_review_source_paths.py \
+  tests/test_shortlist_field_tables.py tests/test_shortlist_wire_context.py \
+  tests/test_source_page_compression.py tests/test_response_context.py \
+  tests/test_analysis_file_manifest.py tests/test_analysis_python_syntax.py \
+  tests/test_analysis_provider_pauses.py tests/test_interrupted_evals.py
+```
+
+Large final comparisons can abbreviate repeated source paths when the complete message shrinks by at least 10% in UTF-8. The model receives a key with at most eight prefixes and instructions to expand each source path before citing it. The saved record retains the full paths. The offline tests expand the message and check the source paths, values, missing entries, order and schema. Fewer bytes alone cannot establish lower token charges or better answers.
+
+To check the grader against an existing batch, use `python evals/run.py grade /path/to/saved-batch --json`. This reads saved replies without calling a provider or changing gold. It tests how current code grades those replies. It cannot tell you what the updated agent would generate.
+
 If a fix depends on live model behavior, select just the affected cases. After the provider setup below, a change to missing input handling could use one complete request and one with missing data.
 
 ```bash
@@ -68,10 +88,10 @@ A push qualifies when every planned trial passes, every request is present, and 
 - The default is one trial per request. For a focused check of repeatability, add `--repeats 3` before starting and retain all three results.
 - To measure the change against the previous agent, run the same suite on the incumbent revision and pass `--baseline /path/to/incumbent-batch` to `review`. The evaluator pairs case IDs and repeat numbers with the same suite, provider and runtime settings. It records that baseline for subsequent reviews and the gate. A verifier can inspect the old output and its failure when a prior case missed its contract.
 - Set `--data-dir /path/to/prepared/runtime` to choose the data installation. DeepSeek and direct Claude have no default trial deadline. Other models default to one hour. Use `--timeout SECONDS` for an explicit trial deadline. Live runs use provider credentials and incur that provider's normal charges. Codex reviews use the configured Codex account. Listing, deterministic grading and running the gate are offline operations.
-- To stop after the active request, send the launcher a single `SIGTERM`. It saves the worker's exit record and stops before the next case. Use Ctrl+C to cancel the active request immediately.
+- To stop after the active request, send the launcher a single `SIGTERM`. It saves the worker's exit record, updates `report.json` and prints the first pending case and repeat before stopping. Untouched requests stay unassessed. The launcher exits with code 143. Use Ctrl+C to cancel the active request immediately.
 - The launcher stops the current worker and its local helpers on a trial timeout or Ctrl+C. This includes tools running in separate process groups. A timed-out attempt with a saved `result.json` requires inspection. The runner preserves that answer and blocks automatic resubmission.
 - Resume an incomplete batch with `python evals/run.py run --resume --out "$batch"`. This can incur new charges. The runner preserves previous attempts and starts a fresh, isolated attempt only for a missing or verified interrupted observation. It skips completed answers, including poor ones. Use a new batch to evaluate a code change.
-- If the launcher disappears, a worker can still be serving the request. The runner checks for a live worker before resubmitting. If an answer (`result.json`) survives without its exit record (`capture.json`), the runner stops for inspection. Keep both the output and the logs. Restore an authentic exit record if available. Never infer success from the text of the answer or resubmit it to seek a different result.
+- If the launcher disappears, a worker can still be serving the request. Before starting any retry, the runner checks all unfinished slots for a live worker or an answer without an exit record. It checks the affected slot again immediately before resubmitting. If an answer (`result.json`) survives without its exit record (`capture.json`), the runner stops for inspection. Keep both the output and the logs. Restore an authentic exit record if available. Never infer success from the text of the answer or resubmit it to seek a different result.
 - `python evals/run.py grade "$batch" --json` gives deterministic results, per-case evidence and failure reasons. `report.json` is the last deterministic report produced by a live batch. `gate --json` adds the current semantic and commit checks.
 - Batches contain machine-specific paths and generated reports. Keep them out of Git. Version the small gold records and the evidence for promoting them.
 
@@ -111,6 +131,20 @@ New winning snapshots keep these fields with the output. An older winning panel 
 
 Inspect a running or archived live batch offline with `python evals/usage.py "$batch"`. Add `--json` for totals and one record per request and repeat. The command uses only the Python standard library. It can read a batch from an earlier revision without loading its fixtures, grading answers or contacting providers.
 
+To check whether a request restarted, use `python evals/usage.py "$batch" --progress`. The summary separates requests that have no attempt yet, attempts without a capture and recorded exits. A request with two planned repeats has two slots. A second attempt within a slot counts as an extra attempt. Retrying a provider call inside an attempt is counted separately. The summary names each request and repeat with another attempt, a provider retry, an unanswered call, an unfinished attempt or a nonzero or unknown exit. It includes recovered retries even when the request finished on its first attempt. Each row shows calls and unanswered calls for the latest attempt. Its retry counts cover all attempts for that request and repeat. Use `--progress --json` to include the same details with the full totals.
+
+For each request and repeat, the progress view counts transport retries across all attempts. It shows any recorded HTTP error status (400–599) and how many transport retries lacked a reported cost. The JSON fields are `retry_http_statuses` and `unpriced_transport_retries`. A reported zero counts as a known cost. Check the provider records for missing charges. HTTP 429 by itself cannot distinguish a shared capacity limit from an account limit.
+
+For a request still awaiting its final result, the progress view shows the last recorded shortlist review step when available. For example, “evidence check 2, group 1 of 3” means the reviewer is checking a revised explanation for the first group a second time. Each group starts its own count. A wording correction can occur before the first evidence check. Earlier runs that recorded only a phase have no check number. The optional `latest_review` object contains only fixed phase names and numeric counters. The display never reproduces the text of the draft.
+
+The cause of a retry and the reason a request stopped can differ. For example, a provider can refuse a call while busy, then the local spending plan can block the retry. The progress view counts shared capacity only when OpenRouter identifies a shared pool on HTTP 429 or Claude identifies overload on HTTP 529. It reports the latest stop separately when exit 75 has a matching saved interruption and a recognized reason. The JSON field `provider_capacity_retries` counts these signals across attempts. The `latest_pause_reason` field is `null` if the latest attempt lacks a verified reason. The display omits messages, account details and file paths. A missing charge still has to be reconciled before releasing its reservation.
+
+One request can finish on its first attempt even if a tool inside it had to start over. The progress view lists these requests separately from provider retries. It counts a restart when the same tool starts again after reporting a retryable error. A second successful call by itself does not count. In JSON, `latest_tool_restarts` counts these events in the most recent attempt’s saved tool history. A missing, unreadable or ambiguous history produces `null`. The history retains up to 400 entries, so earlier events may be absent. This count excludes revisions within a single tool call.
+
+When the journal includes times, the progress view shows the latest dated provider event and the start of the oldest unanswered call for that attempt in UTC. An unanswered call has a start without a matching finish. If any unanswered call lacks a usable start time, the oldest start stays blank. In JSON these fields are `latest_event_utc` and `oldest_pending_utc`. A local tool can still be working while the provider journal is quiet.
+
+A missing capture can mean a worker is still busy or the parent process stopped. Check the worker and its files before resuming. An exit code of zero records process completion. Use `grade` for answer quality and `gate` for release status.
+
 - The table sorts by the sum of recorded attempt durations, including earlier attempts. The timer for an open attempt is unavailable until its capture arrives. A capture records the end of an attempt, regardless of the answer's quality.
 - The report matches overlapping starts and finishes by call ID. It separates retries for transport errors, context limits and response length when the client records the reason. An unreturned call has no terminal event yet. Interrupted calls, incomplete responses, missing journals and partial lines remain visible. The reader can skip an unfinished last line in an open journal. Recheck after capture.
 - Reported USD sums only explicit charges. `?` in the table and `null` in JSON mean no reported value. The priced-call count gives coverage. A reported subtotal can exclude additional billed calls. Use provider records to reconcile charges and a separate spending guard to control costs.
@@ -140,6 +174,8 @@ DeepSeek uses the [provider recovery policy](../docs/llm-providers.md#deepseek-c
 The deterministic report keeps every planned slot. Only assessable outputs enter the pass and fail counts. A batch pending only technical interruptions returns exit code 75. The gate stays closed until every planned slot has a verified result. A case awaiting a response never goes to Codex for comparison or gold promotion. Pairwise comparisons also require an eligible baseline. Do not infer a win or a loss from a missing response.
 
 When the provider identifies an account credit or key budget block, the runner saves the interrupted attempt and pauses the batch. The same applies when the spending ledger rejects a reservation, a pricing mismatch or a changed plan. The report lists later untouched slots as `deferred`. They have no attempt, grade or charge. A per-request error or a temporary in-flight reservation does not defer the remaining plan.
+
+When a [spending plan](../docs/llm-providers.md#evaluation-spending-plan) is active, `transport_details.reservation` equal to `capacity_refused` means the provider declined an identified call before generation. The runner records the attempt and can reserve funds for a retry. The `--progress` view counts these releases across all attempts, including a final refusal with no retry. A released reservation is a change to the local budget. The provider may supply no cost record for that call. An unanswered call with uncertain charges keeps its full reservation. Both kinds of interruption remain in the logs. Neither supplies a result to grade.
 
 Use `run --resume --out BATCH` once the original account, plan and checkout can serve the request again. The interrupted case receives a new attempt and deferred cases start at attempt one. Previously assessed cases keep their results. If the original plan cannot cover another full reservation, keep the batch incomplete. Record a separately authorized experiment under a new plan and keep its results separate.
 

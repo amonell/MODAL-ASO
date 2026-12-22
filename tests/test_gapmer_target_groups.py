@@ -11,6 +11,9 @@ from aso_agents import pipeline_tools
 from aso_agents.curated_exon_nomenclature import reference_context, reference_fingerprint
 from aso_agents.gapmer_target_groups import resolve_groups
 
+from aso_agents.pipeline import gapmer_evidence as pipeline_gapmer_evidence
+from aso_agents.pipeline import scoring as pipeline_scoring
+
 
 def context(*, strand='+', presence='included', gene='SYNTHETIC_A'):
     def entry(identity, spans):
@@ -307,8 +310,8 @@ def test_pipeline_scoring_carries_group_and_does_not_restore_reference_fallback(
     goal, catalog = context()
     source = tmp_path / 'tiles.json'
     source.write_text(json.dumps({'rows': [{'Name': 'group_site', 'Sequence': 'AAAA'}]}))
-    monkeypatch.setattr(pipeline_tools, '_annotate_gapmer_offtargets_by_species', lambda **kw: {})
-    monkeypatch.setattr(pipeline_tools, '_annotate_repeat_risk_json', lambda **kw: {})
+    monkeypatch.setattr(pipeline_gapmer_evidence, '_annotate_gapmer_offtargets_by_species', lambda **kw: {})
+    monkeypatch.setattr(pipeline_scoring, '_annotate_repeat_risk_json', lambda **kw: {})
     fake = SimpleNamespace(
         _apply_initial_tiling_filters=lambda path, constraints: {'passed': {'path': path}},
         _resolve_patient_reference_fasta=lambda goal: None,

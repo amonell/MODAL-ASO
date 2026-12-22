@@ -6,6 +6,10 @@ import pytest
 
 from aso_agents.evaluation_evidence import exact_gene_count_scope
 
+from aso_agents.intake import annotation as intake_annotation
+from aso_agents.intake import services as intake_services
+from aso_agents.intake import strategy as intake_strategy
+
 
 def _screen(tmp_path, monkeypatch, alignments, exons, budget=0, previous=None):
     import run_goal_intake as native
@@ -15,14 +19,14 @@ def _screen(tmp_path, monkeypatch, alignments, exons, budget=0, previous=None):
     path.write_text(json.dumps({"rows": [{"Sequence": query, **(previous or {})}]}))
     config = SimpleNamespace(bowtie_prefix=tmp_path / "index", gtf_path=tmp_path / "ref.gtf",
                              genome_fasta=tmp_path / "genome.fa", ensembl_assembly="neutral")
-    monkeypatch.setattr(native, "get_species_config", lambda _: config)
-    monkeypatch.setattr(native, "_load_gtf_exon_bins", lambda _: {
+    monkeypatch.setattr(intake_services, "get_species_config", lambda _: config)
+    monkeypatch.setattr(intake_annotation, "_load_gtf_exon_bins", lambda _: {
         "chrom_bins": {"chrT": {0: exons}}, "bin_size": 1000})
     lines = ["\t".join(["q1", str(flag), "chrT", str(pos), "255", "20M", "*", "0", "0", query, "*", f"NM:i:{mm}"])
              for flag, pos, mm in alignments]
     monkeypatch.setattr(native.subprocess, "Popen", lambda *a, **kw: SimpleNamespace(
         stdout=io.StringIO("\n".join(lines)), stderr=io.StringIO(""), wait=lambda: 0))
-    monkeypatch.setattr(native, "_collect_junction_off_targets", lambda *a, **kw: ({}, {}))
+    monkeypatch.setattr(intake_annotation, "_collect_junction_off_targets", lambda *a, **kw: ({}, {}))
     goal = {"species": "human", "gene_id": "INTENDED.8", "num_mismatches": budget}
     summary = native._annotate_gapmer_off_targets(str(path), goal, {})
     scope = exact_gene_count_scope(config, goal["gene_id"], summary)
@@ -87,8 +91,8 @@ def test_current_search_replaces_stale_identities_including_empty_aliases(tmp_pa
 def test_unknown_junction_strand_cannot_supply_a_transcript_match(monkeypatch, strand):
     import run_goal_intake as native
     query = "TACCGGTT"
-    monkeypatch.setattr(native, "_load_genome_fasta", lambda _: {"chrT": "TACCNNNNGGTT"})
-    monkeypatch.setattr(native, "_load_gtf_transcript_exons", lambda _: {"transcripts": {
+    monkeypatch.setattr(intake_strategy, "_load_genome_fasta", lambda _: {"chrT": "TACCNNNNGGTT"})
+    monkeypatch.setattr(intake_annotation, "_load_gtf_transcript_exons", lambda _: {"transcripts": {
         "unknown": {"gene_id": "OTHER", "chrom": "chrT", "strand": strand, "exons": [(0, 4), (8, 12)]},
         "intended": {"gene_id": "INTENDED", "chrom": "chrT", "strand": strand, "exons": [(0, 4), (8, 12)]}}})
     hits, scope = native._collect_junction_off_targets([query], "human", "INTENDED")

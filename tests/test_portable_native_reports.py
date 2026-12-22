@@ -12,6 +12,9 @@ from aso_agents.requested_artifacts import copy_native_export
 from aso_agents.report_exports import export_native_report
 from aso_agents.report_presentation import append_requested_downloads
 
+from aso_agents.pipeline import exports as pipeline_exports
+from aso_agents.pipeline import request_tools as pipeline_request_tools
+
 
 def put(root, name, content):
     path = root / name
@@ -203,10 +206,10 @@ def test_native_delivery_passes_the_producing_run_scope_for_child_reports(tmp_pa
     child = put(run, 'child_runs/arm/report.md', '[Shared](../../shared.json)')
     put(run, 'shared.json', '{"count": 0}')
     dest = tmp_path/'delivery'/'report.md'
-    monkeypatch.setattr(pipeline, '_native_export_catalog', lambda *args: {'report_md': str(child)})
+    monkeypatch.setattr(pipeline_exports, '_native_export_catalog', lambda *args: {'report_md': str(child)})
     def no_model(*args, **kwargs):
         pytest.fail('An exact native report export must not call a model.')
-    monkeypatch.setattr(pipeline, '_run_sandbox_analysis_sync', no_model)
+    monkeypatch.setattr(pipeline_request_tools, '_run_sandbox_analysis_sync', no_model)
     state = {'request_envelope': {'tasks': [{'task_id': 'arm', 'task_type': 'analyze_artifact'}],
              'final_outputs': [{'task_id': 'arm', 'kind': 'file', 'source_artifact': 'report_md', 'path': str(dest)}]}}
     receipt = pipeline._materialize_requested_final_outputs(state, str(run))

@@ -73,7 +73,7 @@ def filter_final_rows_by_regions(rows, goal, intervals_for_row):
         if program_id in mature_programs:
             try:
                 if program_id not in binding_contexts:
-                    import run_goal_intake as runtime
+                    from .intake import runtime
                     from .mature_steric import compile_regions
                     from .mature_binding import BindingContext
                     program = mature_programs[program_id]

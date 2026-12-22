@@ -6,6 +6,8 @@ from pathlib import Path
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.reference_report_projection import evaluation_projection
 
+from aso_agents.pipeline import tasks as pipeline_tasks
+
 
 def sample():
     near = [{
@@ -47,7 +49,7 @@ def test_projection_retains_nonbest_alignments_and_oriented_evidence():
 
 def test_export_preview_is_bounded_but_complete_projection_keeps_all_records(monkeypatch):
     source = sample()
-    monkeypatch.setattr(pipeline, '_collect_completed_task_outputs', lambda _: ({}, [{
+    monkeypatch.setattr(pipeline_tasks, '_collect_completed_task_outputs', lambda _: ({}, [{
         'task_type': 'evaluate_existing_aso_set', 'task_id': 'eval', 'payload': source}]))
     evidence = pipeline._bounded_completed_evaluation_evidence({})[0]
     row = evidence['rows'][0]
@@ -64,7 +66,7 @@ def test_complete_projection_file_preserves_all_records_outside_prompt(tmp_path,
     source = sample()
     source['provided_asos'][0]['near_match_candidates'] *= 100
     before = deepcopy(source)
-    monkeypatch.setattr(pipeline, '_collect_completed_task_outputs', lambda _: ({}, [{
+    monkeypatch.setattr(pipeline_tasks, '_collect_completed_task_outputs', lambda _: ({}, [{
         'task_type': 'evaluate_existing_aso_set', 'task_id': 'eval', 'payload': source}]))
     state = {'task_artifacts': {'eval': {'response_json': '/source/completed.json'}}}
     entry = pipeline._bounded_completed_evaluation_evidence(state, evidence_directory=tmp_path)[0]

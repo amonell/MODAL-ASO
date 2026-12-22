@@ -11,6 +11,9 @@ from aso_agents.parameter_constraints import (
 )
 import run_goal_intake as runtime
 
+from aso_agents.intake import catalog as intake_catalog
+from aso_agents.intake import tile_files as intake_tile_files
+
 
 CONSTRAINTS = {"gc_min": 0, "gc_max": 1, "homopolymers": {"per_base_max": {"G": 3}}}
 
@@ -78,8 +81,8 @@ def test_native_cdna_gapmers_record_asymmetric_screen_on_actual_molecule(tmp_pat
     cdna = "CCCCATACGTACGTACGTACGGGGATACGTACGTACGTAC"
     transcript = {"transcript_id": "TX", "strand": strand, "chrom": "chr1",
                   "exons_tx": [{"index": 1, "start": 1, "end": len(cdna)}]}
-    monkeypatch.setattr(runtime, "_build_isoform_cdna_sequences", lambda *a, **k: {"TX": cdna})
-    monkeypatch.setattr(runtime, "_annotate_tile_rows_with_rnafold", lambda rows: None)
+    monkeypatch.setattr(intake_catalog, "_build_isoform_cdna_sequences", lambda *a, **k: {"TX": cdna})
+    monkeypatch.setattr(intake_tile_files, "_annotate_tile_rows_with_rnafold", lambda rows: None)
     goal = {"species": "human", "chemistry": "5-10-5", "parameter_constraints": CONSTRAINTS,
             "constraints": CONSTRAINTS, "homopolymer_limits": {"G": 3}}
     result = runtime._build_cdna_gapmer_tiles(goal, {"TX": transcript}, "TX", {"TX": transcript}, str(tmp_path))

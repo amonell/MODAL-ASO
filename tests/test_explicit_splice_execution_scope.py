@@ -6,6 +6,9 @@ import pytest
 import run_goal_intake as runtime
 from aso_agents import pipeline_tools as pipeline
 
+from aso_agents.pipeline import references as pipeline_references
+from aso_agents.pipeline import stage as pipeline_stage
+
 
 def goal(evaluate=False):
     return {
@@ -31,7 +34,7 @@ def test_intake_and_both_execution_resolvers_honor_explicit_evaluation_scope(eva
     assert runtime._resolve_run_splice_eval(current) is evaluate
     assert pipeline._design_request_requires_splice_eval(
         current["design_programs"][0], fallback_goal=current) is evaluate
-    monkeypatch.setattr(pipeline, "_goal_payload_context", lambda _: {
+    monkeypatch.setattr(pipeline_stage, "_goal_payload_context", lambda _: {
         "structured_goal": current, "final_payload": {}, "payload": {},
     })
     assert pipeline._resolve_run_splice_eval("unused") is evaluate
@@ -58,7 +61,7 @@ def test_mixed_branches_require_prediction_only_for_enabled_members(enabled_inde
         current["design_programs"][enabled_index]["run_splice_eval"] = True
     expected = enabled_index is not None
     assert runtime._resolve_run_splice_eval(current) is expected
-    monkeypatch.setattr(pipeline, "_goal_payload_context", lambda _: {
+    monkeypatch.setattr(pipeline_stage, "_goal_payload_context", lambda _: {
         "structured_goal": current, "final_payload": {}, "payload": {},
     })
     assert pipeline._resolve_run_splice_eval("unused") is expected
@@ -86,11 +89,11 @@ def test_default_exon_context_does_not_restore_excluded_model_scores():
 
 def test_sequence_only_preflight_retains_reference_work_without_requiring_prediction_assets(monkeypatch, tmp_path):
     current = goal(False)
-    monkeypatch.setattr(pipeline, "_goal_payload_context", lambda _: {
+    monkeypatch.setattr(pipeline_stage, "_goal_payload_context", lambda _: {
         "structured_goal": current, "final_payload": {}, "payload": {},
     })
-    monkeypatch.setattr(pipeline, "_required_tiling_reference_files", lambda _: [])
-    monkeypatch.setattr(pipeline, "_tiling_reference_requirement_groups", lambda _: [])
+    monkeypatch.setattr(pipeline_references, "_required_tiling_reference_files", lambda _: [])
+    monkeypatch.setattr(pipeline_stage, "_tiling_reference_requirement_groups", lambda _: [])
     result = pipeline._preflight_reference_requirements(str(tmp_path))
     assert result["ok"] is True
     assert result["run_splice_eval"] is False

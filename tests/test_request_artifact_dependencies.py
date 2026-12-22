@@ -7,6 +7,9 @@ import pytest
 
 from aso_agents import pipeline_tools as pipeline
 
+from aso_agents.pipeline import model_calls as pipeline_model_calls
+from aso_agents.pipeline import planning_agents as pipeline_planning_agents
+
 
 def _graph(path, field="artifact_refs"):
     return {
@@ -98,13 +101,13 @@ def test_future_input_is_revised_before_semantic_graph_review(monkeypatch, tmp_p
         reviews.append(prompt)
         return {"status": "valid", "issues": []}
 
-    async def unchanged(_prompt, proposal, *, source_artifacts=None):
+    async def unchanged(_prompt, proposal, *, source_artifacts=None, attachment_snapshot=None):
         return proposal
 
-    monkeypatch.setattr(pipeline, "_run_request_workbench_agent_once", plan)
-    monkeypatch.setattr(pipeline, "_run_request_graph_review_agent_once", review)
-    monkeypatch.setattr(pipeline, "_review_request_clarifications_if_needed", unchanged)
-    monkeypatch.setattr(pipeline, "_finalize_verified_request_plan", unchanged)
+    monkeypatch.setattr(pipeline_model_calls, "_run_request_workbench_agent_once", plan)
+    monkeypatch.setattr(pipeline_planning_agents, "_run_request_graph_review_agent_once", review)
+    monkeypatch.setattr(pipeline_planning_agents, "_review_request_clarifications_if_needed", unchanged)
+    monkeypatch.setattr(pipeline_planning_agents, "_finalize_verified_request_plan", unchanged)
     result = asyncio.run(pipeline._run_verified_request_workbench_agent_once(
         "Calculate summary statistics using the generated source rows."))
     assert result == corrected

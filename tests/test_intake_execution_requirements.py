@@ -7,6 +7,9 @@ import pytest
 
 from aso_agents import pipeline_tools as pipeline
 
+from aso_agents.pipeline import model_calls as pipeline_model_calls
+from aso_agents.pipeline import planning_agents as pipeline_planning_agents
+
 
 def planned(context):
     return {'status': 'ready', 'questions': [], 'reason': None, 'request_envelope': {
@@ -67,10 +70,10 @@ def test_confirmed_inputs_are_asked_together_before_goal_synthesis(monkeypatch):
         observed.append('graph')
         return {'status': 'valid', 'issues': []}
 
-    monkeypatch.setattr(pipeline, '_run_request_workbench_agent_once', plan)
-    monkeypatch.setattr(pipeline, '_run_schema_validated_agent_once', review)
-    monkeypatch.setattr(pipeline, '_run_request_graph_review_agent_once', graph)
-    monkeypatch.setattr(pipeline, '_synthesize_missing_design_goals', premature)
+    monkeypatch.setattr(pipeline_model_calls, '_run_request_workbench_agent_once', plan)
+    monkeypatch.setattr(pipeline_model_calls, '_run_schema_validated_agent_once', review)
+    monkeypatch.setattr(pipeline_planning_agents, '_run_request_graph_review_agent_once', graph)
+    monkeypatch.setattr(pipeline_planning_agents, '_synthesize_missing_design_goals', premature)
     result = asyncio.run(pipeline._run_verified_request_workbench_agent_once('Design GENE1 gapmers.'))
     assert result['status'] == 'need_clarification'
     assert result['questions'] == ['Which biological context should be used?', 'Which organism should be used?']
@@ -89,7 +92,7 @@ def test_incomplete_model_fields_do_not_automatically_create_user_questions(monk
         return {'blocking_question_indexes': [], 'additional_blocking_questions': [],
                 'reason': 'The original request supplies the inputs; synthesis can place them in the goal.'}
 
-    monkeypatch.setattr(pipeline, '_run_schema_validated_agent_once', review)
+    monkeypatch.setattr(pipeline_model_calls, '_run_schema_validated_agent_once', review)
     result = asyncio.run(pipeline._review_request_clarifications_if_needed(request, draft))
     assert result['status'] == 'ready' and result['questions'] == []
     assert result['request_envelope'] == draft['request_envelope']
@@ -115,8 +118,8 @@ def test_installed_and_model_proposed_references_cannot_become_user_evidence(tmp
         assert 'UNREQUESTED_REFERENCE_CONTENT' not in kwargs['prompt']
         return {'error': 'test_boundary_reached'}
 
-    monkeypatch.setattr(pipeline, '_run_request_workbench_agent_once', plan)
-    monkeypatch.setattr(pipeline, '_run_schema_validated_agent_once', review)
+    monkeypatch.setattr(pipeline_model_calls, '_run_request_workbench_agent_once', plan)
+    monkeypatch.setattr(pipeline_model_calls, '_run_schema_validated_agent_once', review)
     result = asyncio.run(pipeline._run_verified_request_workbench_agent_once(request))
     assert result == {'error': 'test_boundary_reached'}
 
@@ -136,7 +139,7 @@ def test_user_supplied_reference_remains_available_to_the_question_reviewer(tmp_
         return {'blocking_question_indexes': [], 'additional_blocking_questions': [],
                 'reason': 'The supplied target reference provides organism identity.'}
 
-    monkeypatch.setattr(pipeline, '_run_schema_validated_agent_once', review)
+    monkeypatch.setattr(pipeline_model_calls, '_run_schema_validated_agent_once', review)
     result = asyncio.run(pipeline._review_request_clarifications_if_needed(request,
         planned({'gene_symbol': 'GENE1'}), source_artifacts=collect_request_artifacts(pipeline, request)['entries']))
     assert result['status'] == 'ready'
@@ -158,7 +161,7 @@ def test_user_answers_remain_evidence_while_prior_generated_fields_stay_out(monk
         assert 'human' not in prompt
         return {'error': 'test_boundary_reached'}
 
-    monkeypatch.setattr(pipeline, '_run_request_workbench_agent_once', plan)
-    monkeypatch.setattr(pipeline, '_review_request_clarifications_if_needed', review)
+    monkeypatch.setattr(pipeline_model_calls, '_run_request_workbench_agent_once', plan)
+    monkeypatch.setattr(pipeline_planning_agents, '_review_request_clarifications_if_needed', review)
     result = asyncio.run(pipeline._run_verified_request_workbench_agent_once(planner_prompt, request_evidence=evidence))
     assert result == {'error': 'test_boundary_reached'}

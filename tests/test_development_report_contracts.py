@@ -8,13 +8,19 @@ from aso_agents.evaluation_evidence import attach_measurement_references, bind_a
 from aso_agents.reference_provenance import evaluation_catalog_provenance
 from aso_agents import pipeline_tools
 
+from aso_agents.intake import html as intake_html
+from aso_agents.intake import services as intake_services
+from aso_agents.pipeline import comparisons as pipeline_comparisons
+from aso_agents.pipeline import exports as pipeline_exports
+from aso_agents.pipeline import tasks as pipeline_tasks
+
 
 @pytest.mark.parametrize('modality', ['steric', 'gapmer'])
 def test_single_modality_export_is_not_counted_as_both(modality, tmp_path, monkeypatch):
     folder = tmp_path / 'candidates'; folder.mkdir()
     path = folder / (modality + '_uniqueness_ranked.csv'); path.write_text('fixture')
-    monkeypatch.setattr(runtime, '_load_ranked_asos_csv', lambda p: [{'sequence': 'ACGT', 'source': str(p)}])
-    monkeypatch.setattr(runtime, 'resolve_run_path', lambda root, name: folder/'generated_aso_set.json' if name == 'generated_aso_set.json' else tmp_path/name)
+    monkeypatch.setattr(intake_html, '_load_ranked_asos_csv', lambda p: [{'sequence': 'ACGT', 'source': str(p)}])
+    monkeypatch.setattr(intake_services, 'resolve_run_path', lambda root, name: folder/'generated_aso_set.json' if name == 'generated_aso_set.json' else tmp_path/name)
     own, other = ('tiling_results', 'gapmer_tiling_results') if modality == 'steric' else ('gapmer_tiling_results', 'tiling_results')
     goal = {own: {'uniqueness_csv': str(path)}}
     assert len(runtime._collect_ranked_asos(goal, str(tmp_path), own)) == 1
@@ -99,7 +105,7 @@ def test_requested_export_receives_bounded_native_evaluation_evidence(monkeypatc
            {'status': 'resolved', 'exons': [{'transcript_exon_ordinal': 3}]},
            'mapping_hits': [{'transcript_id': 'TX.2', 'cdna_start': 11, 'cdna_end': 16,
                              'reference_identity': {'sequence_evidence': {'mature_cdna_sequence': 'A' * 1000}}}]}
-    monkeypatch.setattr(pipeline_tools, '_collect_completed_task_outputs', lambda state: ({}, [
+    monkeypatch.setattr(pipeline_tasks, '_collect_completed_task_outputs', lambda state: ({}, [
         {'task_id': 'evaluate', 'task_type': 'evaluate_existing_aso_set',
          'payload': {'evaluation_summary': {'context_summary': {'transcript_id': 'TX.2'},
                                             'provided_asos': [row]}}}]))
@@ -119,9 +125,9 @@ def test_multi_set_comparison_composes_evidence_and_survives_into_parent_report(
     prepared = {'status':'ok','state_path':str(tmp_path/'state.json'),'state':{'request':'Compare strengths.'},
         'run_dir':str(tmp_path),'task_id':'compare','task':{'task_type':'compare_aso_sets'},
         'task_request_envelope':{'request_text':'Compare strengths.'},'task_context':{}}
-    monkeypatch.setattr(pipeline_tools,'_prepare_v2_task_execution',lambda **_: prepared)
-    monkeypatch.setattr(pipeline_tools,'_load_task_payload_by_type',lambda *_, **__: {})
-    monkeypatch.setattr(pipeline_tools,'_collect_aso_compare_sets',lambda **_: sets)
+    monkeypatch.setattr(pipeline_tasks,'_prepare_v2_task_execution',lambda **_: prepared)
+    monkeypatch.setattr(pipeline_tasks,'_load_task_payload_by_type',lambda *_, **__: {})
+    monkeypatch.setattr(pipeline_comparisons,'_collect_aso_compare_sets',lambda **_: sets)
     calls, written = [], {}
     write_native = pipeline_tools._write_v2_task_result_files
     def compose(**kw):
@@ -130,9 +136,9 @@ def test_multi_set_comparison_composes_evidence_and_survives_into_parent_report(
     def write(**kw):
         written.update(kw)
         return write_native(**kw)
-    monkeypatch.setattr(pipeline_tools,'_build_compare_aso_sets_response',compose)
-    monkeypatch.setattr(pipeline_tools,'_write_v2_task_result_files',write)
-    monkeypatch.setattr(pipeline_tools,'_complete_v2_task',lambda **kw: kw)
+    monkeypatch.setattr(pipeline_comparisons,'_build_compare_aso_sets_response',compose)
+    monkeypatch.setattr(pipeline_exports,'_write_v2_task_result_files',write)
+    monkeypatch.setattr(pipeline_tasks,'_complete_v2_task',lambda **kw: kw)
     pipeline_tools.tool_compare_aso_sets(str(tmp_path/'state.json'))
     assert len(calls) == 1
     row = calls[0]['comparison_payload']['candidate_evidence_by_set'][0]['top_rows_in_source_order'][0]

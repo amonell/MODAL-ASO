@@ -422,7 +422,7 @@ sys.exit(run.main(["run", "--out", sys.argv[2], "--case", "missing_readings", "-
 '''
     folder = tmp_path / "attempts"
     result = subprocess.run([sys.executable, "-c", child, str(tmp_path), str(folder)],
-                            cwd=Path(run.__file__).resolve().parents[1], timeout=30)
+                            cwd=Path(run.__file__).resolve().parents[1], timeout=30, capture_output=True)
     assert result.returncode == 128 + signal.SIGTERM
     first, = folder.glob("*/repeat_*/attempt_*")
     assert first.parent.name == "repeat_01"
@@ -430,3 +430,48 @@ sys.exit(run.main(["run", "--out", sys.argv[2], "--case", "missing_readings", "-
     assert receipt["exit_code"] == 0 and receipt["timed_out"] is False
     assert (first / "result.json").is_file()
     assert "finished_at" not in json.loads((folder / "batch.json").read_bytes())
+    partial = json.loads((folder / "report.json").read_bytes())
+    assert partial["counts"] == {"pass": 1, "missing": 1}
+    assert partial["planned"] == 2 and partial["assessed"] == 1
+    assert not partial["passed"] and partial["trials"][1]["attempt"] is None
+    assert b"Next pending request is missing_readings repeat 2" in result.stdout
+    original = (first / "capture.json").read_bytes()
+    followup = child.replace('os.kill(os.getpid(), signal.SIGTERM)',
+                             'assert directory.parent.name == "repeat_02"')
+    followup = followup.replace('"--case", "missing_readings", "--repeats", "2"', '"--resume"')
+    subprocess.run([sys.executable, "-c", followup, str(tmp_path), str(folder)],
+                   cwd=Path(run.__file__).resolve().parents[1], timeout=30, check=True)
+    assert json.loads((folder / "report.json").read_bytes())["counts"] == {"pass": 2}
+    assert (first / "capture.json").read_bytes() == original
+
+
+def test_resume_checks_unresolved_workers_before_retrying_earlier_slots(monkeypatch, batch):
+    original = []
+
+    def process(cmd, directory, timeout):
+        original.append(directory)
+        if len(original) == 1:
+            return paused(directory)
+        return completed(directory)
+
+    monkeypatch.setattr(run, "run_process", process)
+    assert start(batch, "--repeats", "2") == 75
+    orphan = original[1] / "capture.json"
+    content = orphan.read_bytes()
+    orphan.unlink()
+    monkeypatch.setattr(run, "run_process", lambda *_: pytest.fail("must inspect every pending worker first"))
+    with pytest.raises(SystemExit) as error:
+        resume(batch)
+    assert error.value.code == 2
+    assert not (original[0].parent / "attempt_02").exists()
+    orphan.write_bytes(content)
+    resumed = []
+
+    def answer(cmd, directory, timeout):
+        resumed.append(directory)
+        return completed(directory)
+
+    monkeypatch.setattr(run, "run_process", answer)
+    assert resume(batch) == 0
+    assert resumed == [original[0].parent / "attempt_02"]
+    assert result(batch)["interrupted_attempts"] == 1

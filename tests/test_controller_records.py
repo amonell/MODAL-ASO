@@ -8,6 +8,10 @@ import pytest
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.artifact_io import controller_json, write_intake_records
 
+from aso_agents.pipeline import planning as pipeline_planning
+from aso_agents.pipeline import state as pipeline_state
+from aso_agents.pipeline import tasks as pipeline_tasks
+
 
 def record():
     return {"data": [{"name": "αβ " + str(i), "rating": -0.0, "empty": None,
@@ -20,9 +24,9 @@ def compact(value):
 
 
 def isolate(monkeypatch):
-    monkeypatch.setattr(pipeline, "_ensure_v2_request_metadata", lambda state: state)
-    monkeypatch.setattr(pipeline, "_actions_for_current_request", lambda state: {"step": 4})
-    monkeypatch.setattr(pipeline, "_timestamp", lambda: "time recorded")
+    monkeypatch.setattr(pipeline_tasks, "_ensure_v2_request_metadata", lambda state: state)
+    monkeypatch.setattr(pipeline_planning, "_actions_for_current_request", lambda state: {"step": 4})
+    monkeypatch.setattr(pipeline_state, "_timestamp", lambda: "time recorded")
 
 
 def test_small_save_serializes_once_after_the_timestamp(tmp_path, monkeypatch):
@@ -105,7 +109,7 @@ def test_failed_snapshot_write_does_not_truncate_last_valid_copy(tmp_path, monke
             raise OSError(errno.ENOSPC, "no space")
         write(destination, body)
 
-    monkeypatch.setattr(pipeline, "_atomic_write_text", transient)
+    monkeypatch.setattr(pipeline_state, "_atomic_write_text", transient)
     pipeline._save_state(str(path), large)
     assert len(attempts) == 3
     assert attempts[0][0] == attempts[1][0] == path

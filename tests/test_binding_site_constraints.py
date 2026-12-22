@@ -11,6 +11,10 @@ import pytest
 import run_goal_intake as runtime
 from aso_agents import pipeline_tools
 
+from aso_agents.intake import catalog as intake_catalog
+from aso_agents.intake import region_rows as intake_region_rows
+from aso_agents.intake import transcript_choice as intake_transcript_choice
+
 
 def _write_zip(path: Path, member_name: str, text: str) -> None:
     with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
@@ -65,7 +69,7 @@ def test_targetscan_mirna_sites_project_utr_coordinates_to_genome(tmp_path: Path
     utr_file = tmp_path / 'utr.tsv'
     utr_file.write_text('Refseq ID\tGene ID\tGene Symbol\tSpecies ID\tUTR sequence\nENSTTEST.4\tENSGTEST.1\tTEST1\t9606\tAACCGGTTAACCGGTT\n')
     monkeypatch.setenv('ASO_TARGETSCAN_UTR_SEQUENCES', str(utr_file))
-    monkeypatch.setattr(runtime, '_build_isoform_cdna_sequences', lambda *args, **kwargs:{'ENSTTEST':'C'*200+'AACCGGTTAACCGGTT'+'C'*284})
+    monkeypatch.setattr(intake_catalog, '_build_isoform_cdna_sequences', lambda *args, **kwargs:{'ENSTTEST':'C'*200+'AACCGGTTAACCGGTT'+'C'*284})
     _write_zip(
         family_zip,
         "miR_Family_Info.txt",
@@ -111,7 +115,7 @@ def test_targetscan_mirna_sites_project_utr_coordinates_to_genome(tmp_path: Path
             ],
         }
 
-    monkeypatch.setattr(runtime, "_fetch_transcript_structure", fake_fetch_transcript_structure)
+    monkeypatch.setattr(intake_transcript_choice, "_fetch_transcript_structure", fake_fetch_transcript_structure)
 
     rows, cdna_rows, summary = runtime._materialize_mirna_binding_rows(
         {
@@ -433,7 +437,7 @@ def test_user_provided_binding_intervals_are_materialized_verbatim(monkeypatch: 
     # This unit exercises supplied genomic intervals with no reference catalog.
     # Reference retrieval has separate controls; an external Ensembl request
     # must not determine whether these explicit coordinates are preserved.
-    monkeypatch.setattr(runtime, "_pick_canonical_transcript_id", lambda **kwargs: None)
+    monkeypatch.setattr(intake_catalog, "_pick_canonical_transcript_id", lambda **kwargs: None)
 
     def fail_rbp(*_args: Any, **_kwargs: Any) -> None:
         raise AssertionError("RBP lookup should not run for explicit intervals")
@@ -441,8 +445,8 @@ def test_user_provided_binding_intervals_are_materialized_verbatim(monkeypatch: 
     def fail_mirna(*_args: Any, **_kwargs: Any) -> None:
         raise AssertionError("miRNA lookup should not run for explicit intervals")
 
-    monkeypatch.setattr(runtime, "_materialize_rbp_binding_rows", fail_rbp)
-    monkeypatch.setattr(runtime, "_materialize_mirna_binding_rows", fail_mirna)
+    monkeypatch.setattr(intake_region_rows, "_materialize_rbp_binding_rows", fail_rbp)
+    monkeypatch.setattr(intake_region_rows, "_materialize_mirna_binding_rows", fail_mirna)
 
     goal: dict[str, Any] = {
         "gene_symbol": "CDKN1B",

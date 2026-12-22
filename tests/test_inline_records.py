@@ -6,6 +6,12 @@ import pytest
 
 from aso_agents import pipeline_tools as pt
 
+from aso_agents.pipeline import clarifications as pipeline_clarifications
+from aso_agents.pipeline import goal_audit as pipeline_goal_audit
+from aso_agents.pipeline import model_calls as pipeline_model_calls
+from aso_agents.pipeline import request_tools as pipeline_request_tools
+from aso_agents.pipeline import runtime as pipeline_runtime
+
 QUESTION = "What does Note-27 say about Wednesday? Use only the pasted records."
 ROWS = "Note-27 | log:station/v3 | The station was closed.\nNote-3 | other | It rained on Thursday."
 TEXT = QUESTION + "\n\n" + ROWS
@@ -81,8 +87,8 @@ def test_question_keeps_audit_original_text_output_and_task_id(monkeypatch, refs
         seen.append(pt._goal_audit_protocol_payload(prompt)["current_request_envelope"])
         return {"status": "valid", "patches": []}
 
-    monkeypatch.setattr(pt, "_run_goal_audit_sync", audit)
-    monkeypatch.setattr(pt, "_run_goal_validation_issue_localization_sync", unexpected)
+    monkeypatch.setattr(pipeline_goal_audit, "_run_goal_audit_sync", audit)
+    monkeypatch.setattr(pipeline_goal_audit, "_run_goal_validation_issue_localization_sync", unexpected)
     result = repair(env, semantic_audit=True)
     assert result["status"] == "ready"
     revised = result["request_envelope"]
@@ -144,9 +150,10 @@ def test_full_pasted_text_reaches_answer_tool_without_a_lookup(tmp_path, monkeyp
         assert not payload["task_context"].get("artifact_refs")
         return {"answer_summary": "Closed (Note-27).", "markdown": "Closed (Note-27)."}
 
-    monkeypatch.setattr(pt, "_run_workbench_response_sync", answer)
-    for f in ("_run_answer_web_retrieval", "_execute_sandbox_analysis", "tool_analyze_artifact"):
-        monkeypatch.setattr(pt, f, unexpected)
+    monkeypatch.setattr(pipeline_request_tools, "_run_workbench_response_sync", answer)
+    monkeypatch.setattr(pipeline_model_calls, '_run_answer_web_retrieval', unexpected)
+    monkeypatch.setattr(pipeline_request_tools, '_execute_sandbox_analysis', unexpected)
+    monkeypatch.setattr(pipeline_request_tools, 'tool_analyze_artifact', unexpected)
     assert pt.tool_answer_question(str(path))["status"] == "ok"
     # The response builder appends the task label to a single-task request.
     assert seen == [text + "\nRead the note"]
@@ -223,7 +230,7 @@ def test_explicit_file_composite_outputs_and_clarifications_take_priority(tmp_pa
             env["blocked_tasks"] = [{"task_id": "interpret", "reason": "Missing source"}]
         assert repair(env)["status"] == "need_clarification", change
 
-    monkeypatch.setattr(pt, "_repo_root", lambda: tmp_path)
+    monkeypatch.setattr(pipeline_runtime, "_repo_root", lambda: tmp_path)
     (tmp_path / "Note-27").write_text("real source")
     result = repair(plan())
     assert result["status"] == "ready"
@@ -232,7 +239,7 @@ def test_explicit_file_composite_outputs_and_clarifications_take_priority(tmp_pa
 
 def test_semantic_audit_can_still_stop_or_correct_the_proposal(monkeypatch):
     monkeypatch.setattr(
-        pt,
+        pipeline_goal_audit,
         "_run_goal_audit_sync",
         lambda prompt: {"status": "model_failure", "reason": "audit interrupted"},
     )
@@ -283,9 +290,9 @@ def test_repaired_route_survives_controller_save_and_reload(tmp_path, monkeypatc
     def parsed(*args, **kwargs):
         return {"status": "ready", "questions": [], "request_envelope": deepcopy(original)}
 
-    monkeypatch.setattr(pt, "_request_parse_output_from_envelope_preseed", parsed)
-    monkeypatch.setattr(pt, "_run_goal_validation_issue_localization_sync", unexpected)
-    monkeypatch.setattr(pt, "_run_goal_audit_sync", lambda prompt: {"status": "valid", "patches": []})
+    monkeypatch.setattr(pipeline_clarifications, "_request_parse_output_from_envelope_preseed", parsed)
+    monkeypatch.setattr(pipeline_goal_audit, "_run_goal_validation_issue_localization_sync", unexpected)
+    monkeypatch.setattr(pipeline_goal_audit, "_run_goal_audit_sync", lambda prompt: {"status": "valid", "patches": []})
     directory = tmp_path / "run"
     directory.mkdir()
     path = tmp_path / "controller.json"

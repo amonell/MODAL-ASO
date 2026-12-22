@@ -146,8 +146,16 @@ def _strand(value):
     raise ValueError("Missing or invalid strand. Specify + or -.")
 
 
-def _sequence_length(row, span):
-    """Check the span. The predictors use neither string as reference sequence."""
+_TARGET_ROLES = {"target_site_sequence", "target_binding_sequence", "target"}
+_ANTISENSE_ROLES = {"antisense_oligo_sequence", "antisense", "aso"}
+
+
+def input_sequence_field(row, span):
+    """Validate length and return the literal field and role for reporting.
+
+    The predictors use the interval, not this text, to read the reference.
+    Never infer which allele was evaluated from the sequence field.
+    """
     tile, antisense = set(), set()
     for key, value in row.items():
         header = re.sub(r"[\s_'’′-]+", "", str(key).lower())
@@ -173,29 +181,27 @@ def _sequence_length(row, span):
         raise ValueError("Missing sequence. Use the sequence or antisense field.")
     if len(antisense) > 1 or len(tile) > 1:
         raise ValueError("Conflicting sequence fields for the same strand.")
+    roles = {
+        str(value).lower().strip()
+        for key, value in row.items()
+        if str(key).lower() in {"sequence_role", "declared_sequence_role"}
+    }
+    target_role = bool(roles & _TARGET_ROLES)
+    antisense_role = bool(roles & _ANTISENSE_ROLES)
     if tile and antisense:
         left, right = next(iter(tile)), next(iter(antisense))
-        roles = {
-            str(value).lower().strip()
-            for key, value in row.items()
-            if str(key).lower() in {"sequence_role", "declared_sequence_role"}
-        }
-        same = left == right and not roles.intersection(
-            {
-                "target_site_sequence",
-                "target_binding_sequence",
-                "target",
-            }
-        )
-        opposite = (
-            not roles.intersection({"antisense_oligo_sequence", "antisense", "aso"})
-            and left == right.translate(_BASE_PAIRS)[::-1]
-        )
+        same = left == right and not target_role
+        opposite = not antisense_role and left == right.translate(_BASE_PAIRS)[::-1]
         if not (same or opposite):
             raise ValueError(
                 "Conflicting tile and antisense sequence fields. Check strand and sequence_role."
             )
-    return span
+    if antisense:
+        return next(iter(antisense)), "antisense"
+    if target_role and antisense_role:
+        return next(iter(tile)), "unverified"
+    role = "target" if target_role else "antisense" if antisense_role else "unspecified"
+    return next(iter(tile)), role
 
 
 def skipped(index, name, reason, status="skipped_invalid_input"):
@@ -229,8 +235,8 @@ def prepare_rows(rows):
         name = _name(row)
         try:
             chrom, start, end, strand = tile_coordinates(row)
-            length = _sequence_length(row, end - start)
-            valid.append(Tile(index, name, chrom, start, end, strand, length))
+            input_sequence_field(row, end - start)
+            valid.append(Tile(index, name, chrom, start, end, strand, end - start))
         except ValueError as exc:
             rejected.append(skipped(index, name, str(exc)))
     return valid, rejected

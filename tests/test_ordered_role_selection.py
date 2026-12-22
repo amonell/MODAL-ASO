@@ -13,6 +13,10 @@ import pytest
 
 from aso_agents.role_selection import select_ordered_roles, reconcile_role_obligation
 
+from aso_agents.pipeline import comparisons as pipeline_comparisons
+from aso_agents.pipeline import recommendations as pipeline_recommendations
+from aso_agents.pipeline import stage as pipeline_stage
+
 
 def criterion(metric="gc_percent", **kwargs):
     return {"metric": metric, "direction": "minimize", **kwargs}
@@ -287,9 +291,9 @@ def test_native_export_preserves_roles_full_eligible_pool_and_delivery_gate(tmp_
         row["IDT"] = encode_idt_oligo(row["Synthesis"], "steric-hindrance")
         axis, start, end = blocks(row)[0]
         row.update(Chrom=axis, Start=start, End=end, Strand="+", source_modality="steric")
-    monkeypatch.setattr(pipeline, "_collect_generated_candidate_rows", lambda *a, **k: rows)
-    monkeypatch.setattr(pipeline, "_collect_generated_stage_sets", lambda *a: {})
-    monkeypatch.setattr(pipeline, "_goal_payload_context", lambda *a: {"structured_goal": request})
+    monkeypatch.setattr(pipeline_comparisons, "_collect_generated_candidate_rows", lambda *a, **k: rows)
+    monkeypatch.setattr(pipeline_comparisons, "_collect_generated_stage_sets", lambda *a: {})
+    monkeypatch.setattr(pipeline_stage, "_goal_payload_context", lambda *a: {"structured_goal": request})
     output = pipeline._emit_v2_generated_design_artifacts(str(tmp_path))
     path = Path(output["generated_aso_set_json"])
     panel = json.loads(path.read_text())
@@ -312,7 +316,7 @@ def test_legacy_prose_count_matcher_cannot_rewrite_typed_role_quotas(monkeypatch
     before = deepcopy(request)
     def forbidden(*args, **kwargs):
         raise AssertionError("A prose matcher must not override typed sequential role counts")
-    monkeypatch.setattr(pipeline, "_candidate_count_request_from_text", forbidden)
+    monkeypatch.setattr(pipeline_recommendations, "_candidate_count_request_from_text", forbidden)
     assert not pipeline._apply_candidate_count_from_request_text_to_goal(
         {"request": "An ordered selection with several counts"}, request, {})
     assert request == before
@@ -333,8 +337,8 @@ def test_role_selection_reads_full_job_pools_instead_of_route_preview(tmp_path, 
         request["steric_tiling_results_by_job"][pid] = {"uniqueness_scored_path": str(path)}
     preview = tmp_path / "route.csv"
     preview.write_text("Sequence,Chrom,Start,End\nAAAAAA,chr4,100,106\n")
-    monkeypatch.setattr(pipeline, "_strategy_route_candidate_paths", lambda *a: [preview])
-    monkeypatch.setattr(pipeline, "_canonical_gapmer_candidate_path", lambda *a: None)
+    monkeypatch.setattr(pipeline_comparisons, "_strategy_route_candidate_paths", lambda *a: [preview])
+    monkeypatch.setattr(pipeline_comparisons, "_canonical_gapmer_candidate_path", lambda *a: None)
     collected = pipeline._collect_generated_candidate_rows(str(tmp_path), request)
     assert len(collected) == 4
     assert {r["program_id"] for r in collected} == {"pool_a", "pool_b"}

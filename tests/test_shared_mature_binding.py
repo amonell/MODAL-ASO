@@ -3,11 +3,12 @@ import json
 from pathlib import Path
 
 import pytest
-import run_goal_intake as native
+from aso_agents.intake import runtime as native
 from aso_agents.mature_steric import compile_regions, build_tiles
 from aso_agents.mature_binding import BindingContext
 from aso_agents.candidate_region_gate import filter_final_rows_by_regions
 from aso_agents.pipeline_tools import _filter_tiles_json_to_output, _normalized_generated_candidate_row
+
 
 
 def setup(monkeypatch, secondary='TTTTTATGCAACCGG', strand='-'):

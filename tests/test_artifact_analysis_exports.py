@@ -7,6 +7,8 @@ from openpyxl import load_workbook
 
 from aso_agents import pipeline_tools as pipeline
 
+from aso_agents.pipeline import request_tools as pipeline_request_tools
+
 
 def artifact_task(tmp_path, *, suffix, values):
     table=tmp_path/'measurements.csv'
@@ -49,10 +51,10 @@ def test_file_producing_artifact_analysis_executes_real_calculation(tmp_path,mon
             +'else:\n    output.write_text(json.dumps(result))\n'
             +'Path("sandbox_result.json").write_text(json.dumps(result))\n'
             +'Path("sandbox_summary.md").write_text("Computed the mean and count from every actual observation.")\n'}
-    monkeypatch.setattr(pipeline,'_run_sandbox_analysis_sync',generate)
+    monkeypatch.setattr(pipeline_request_tools,'_run_sandbox_analysis_sync',generate)
     def forbid_explanation(*args,**kwargs):
         raise AssertionError('A prose explanation cannot create the declared analysis export')
-    monkeypatch.setattr(pipeline,'_run_workbench_response_sync',forbid_explanation)
+    monkeypatch.setattr(pipeline_request_tools,'_run_workbench_response_sync',forbid_explanation)
     result=pipeline.tool_analyze_artifact(str(state))
     assert result['status']=='ok'
     assert generated and output.is_file()
@@ -73,8 +75,8 @@ def test_missing_declared_file_is_not_completed_by_an_inventory(tmp_path,monkeyp
     state,table,output,request=artifact_task(tmp_path,suffix='.csv',values=[0,4,8])
     def omit_export(payload):
         return {'python_code':'from pathlib import Path\nPath("sandbox_result.json").write_text("{}")\nPath("sandbox_summary.md").write_text("No calculation export was written.")\n'}
-    monkeypatch.setattr(pipeline,'_run_sandbox_analysis_sync',omit_export)
-    monkeypatch.setattr(pipeline,'_run_workbench_response_sync',lambda payload:{'markdown':'A prose response without the requested export.'})
+    monkeypatch.setattr(pipeline_request_tools,'_run_sandbox_analysis_sync',omit_export)
+    monkeypatch.setattr(pipeline_request_tools,'_run_workbench_response_sync',lambda payload:{'markdown':'A prose response without the requested export.'})
     result=pipeline.tool_analyze_artifact(str(state))
     assert result['status']!='ok'
     assert not output.exists()
@@ -86,7 +88,7 @@ def test_inventory_without_declared_export_keeps_native_inspection(tmp_path,monk
     state,table,output,request=artifact_task(tmp_path,suffix='',values=[0,4,8])
     def unexpected_generation(payload):
         raise AssertionError('A plain file inventory does not need a generated program')
-    monkeypatch.setattr(pipeline,'_run_sandbox_analysis_sync',unexpected_generation)
+    monkeypatch.setattr(pipeline_request_tools,'_run_sandbox_analysis_sync',unexpected_generation)
     result=pipeline.tool_analyze_artifact(str(state))
     assert result['status']=='ok'
     response=Path(result['artifacts'].get('json') or result['artifacts']['response_json'])

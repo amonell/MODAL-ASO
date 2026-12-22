@@ -1,5 +1,8 @@
 """Numbered-exon splice design keeps transcript resolution after re-intake."""
 
+from aso_agents.intake import services as intake_services
+from aso_agents.intake import strategy_report as intake_strategy_report
+
 
 def test_numbered_exon_splice_objective_seeds_context_despite_broad_cds_label():
     import run_goal_intake as runtime
@@ -49,10 +52,10 @@ def test_postclarification_cds_exon_request_materializes_transcript_context(monk
             {"index": 13, "start": 301, "end": 350, "contains_coding": True},
         ],
     }
-    monkeypatch.setattr(runtime, "get_gene_transcript_structures", lambda **kwargs: {
+    monkeypatch.setattr(intake_services, "get_gene_transcript_structures", lambda **kwargs: {
         "transcripts": [transcript], "structures": {"TX.1": structure},
     })
-    monkeypatch.setattr(runtime, "_generate_splice_strategy_analysis", lambda *args, **kwargs: {})
+    monkeypatch.setattr(intake_strategy_report, "_generate_splice_strategy_analysis", lambda *args, **kwargs: {})
     goal = {
         "gene_symbol": "GENE", "species": "human", "intent": "splice_modulation",
         "target_region": "cds", "transcript_id": "TX.1", "focus_exons_only": True,

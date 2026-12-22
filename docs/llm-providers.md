@@ -2,7 +2,27 @@
 
 MODAL-ASO defaults to `deepseek/deepseek-v4.1-flash-1017` through OpenRouter for every built-in language-model role, including intake, design, review and reporting. Your provider bills API usage directly. The CLI prints the resolved default model at startup and any separate intake-model override.
 
+## Planning and clarification
+
+When the planner asks twice whether the user needs to supply more information,
+MODAL-ASO reuses a clear answer only within the same request. The model, settings,
+instructions, plan, file previews and availability checks must match. New questions
+receive a fresh review. The checks for missing work and for incorrect task assignments
+still run separately.
+
 ## Generated analysis programs
+
+Generated programs read `declared_inputs.json` in their working directory. The
+`declared_inputs` field lists paths from `artifact_refs` and `provided_input_files`
+for this task. Use `requested_output_paths` for files to create and preserve
+`readonly_output_paths`. The original top-level records retain the full metadata.
+For combined exports, use `task_inputs` to distinguish producers of same-named files.
+
+Python 3.11 rejects a quoted string that reuses the outer quote in an f-string.
+For simple joins and key lookups the runner can change just the two inner quote
+marks before execution. It checks that the entire program compiles, retains the
+original plan in `original_plan.json` and records the changed lines in
+`execution.json`. The usual checks and review run on the code that actually ran.
 
 The controller keeps the provider credentials. Generated analysis programs inherit
 only the runtime, data, cache, locale and resource settings listed in
@@ -198,6 +218,14 @@ For streamed replies, the client waits for the final event before using any text
 
 An unresolved interruption returns `status=interrupted`, a reason, a state path and CLI exit code 75. After resolving the provider issue, use the path from that receipt to resume the last saved stage.
 
+If the provider pauses before returning a program, no execution attempt is spent.
+During a file review the runner moves unfinished exports to the attempt's
+`unfinished_exports` folder and restores earlier deliveries. It records the
+interruption in `execution.json`. A verified pause on an intact program preserves
+the export retry allowance. Program errors and changes to protected files still
+count. Resuming can generate and check a new program. A saved draft alone cannot
+satisfy the review.
+
 If OpenRouter or Claude stops while the model is choosing the tissue or cell type, the run pauses. The parent process keeps the reason for the interruption, including any instruction to pause the batch. Use the same resume command as for other interrupted model calls.
 
 If the CELLxGENE Census itself is unreachable, the analysis can continue. The report marks off-target expression as unavailable. An unavailable measurement gives no evidence that expression was zero. The console shows a short notice and the run records the exception type without the request URL or a traceback.
@@ -253,7 +281,11 @@ For a bounded experiment, pin the provider, model and endpoint. Set `ASO_EVAL_BU
 }
 ```
 
-For OpenRouter the route is `openrouter/<provider>/<model>`. Each dispatch reserves the full cost bound in an adjacent `.sqlite3` ledger shared by local workers. A settled call counts the higher of the reported charge and the token estimate. Missing usage keeps the full reservation, including after a crash.
+For OpenRouter the route is `openrouter/<provider>/<model>`. Each dispatch reserves the full cost bound in an adjacent `.sqlite3` ledger shared by local workers. A settled call counts the higher of the reported charge and the token estimate. An unknown charge keeps the full reservation, including after a crash, timeout or interrupted stream.
+
+A provider can refuse a request before any generation starts. The runner releases the reservation only when the direct SDK request identifies a specific unserved call. It recognizes an [OpenRouter](https://openrouter.ai/pricing/) 429 with a single unselected endpoint and an explicit shared capacity refusal or a [Claude](https://platform.claude.com/docs/en/api/errors) 529 overload with matching request IDs. A generic rate limit, a custom endpoint or a request that can incur separate charges keeps its reservation. A streaming error after HTTP 200 also keeps it. See [Claude billing for incomplete calls](https://support.claude.com/en/articles/8977456-how-do-i-pay-for-my-claude-api-usage).
+
+The ledger retains the original reservation in `reserved_nusd`. A verified refusal has `accounted_nusd` equal to zero, no response and `settled` equal to zero. The `capacity_refusals` table records the call number, HTTP status and a digest of the request ID. Each ID qualifies once. A retry still has to fit the plan and observe the provider delay and retry limit. Earlier ledgers keep their original amounts.
 
 Workers can make concurrent requests while the plan can cover each full generation. If pending charges are the only obstacle, a worker waits for active requests on that plan to finish and checks the ledger again. It pauses before dispatch if the balance still cannot cover the call. This leaves the output allowance unchanged. Keep the plan, ledger and `.inflight` lock file together. Changing the plan in place stops future dispatches.
 

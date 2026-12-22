@@ -8,6 +8,13 @@ from typing import Any
 import pytest
 import requests
 
+from aso_agents.pipeline import checkpoints as pipeline_checkpoints
+from aso_agents.pipeline import design_goals as pipeline_design_goals
+from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import stage as pipeline_stage
+from aso_agents.pipeline import state as pipeline_state
+from aso_agents.pipeline import tiling as pipeline_tiling
+
 chooser = importlib.import_module("aso_agents.transcript_chooser_agent")
 pipeline_tools = importlib.import_module("aso_agents.pipeline_tools")
 
@@ -265,12 +272,12 @@ def test_tool_resolve_isoforms_marks_ensembl_outage_retryable(monkeypatch: Any, 
             )
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_stage,
         "_prepare_execution_stage",
         lambda **_kwargs: {"status": "ok", "state": state, "run_dir": str(tmp_path)},
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_tiling,
         "_load_goal_context_from_run_dir",
         lambda _run_dir: {
             "payload": {"request": "Design a gapmer ASO."},
@@ -279,13 +286,13 @@ def test_tool_resolve_isoforms_marks_ensembl_outage_retryable(monkeypatch: Any, 
             "request_envelope": {},
         },
     )
-    monkeypatch.setattr(pipeline_tools, "_restore_design_objective_preseed_to_payload", lambda *_args, **_kwargs: False)
-    monkeypatch.setattr(pipeline_tools, "_normalized_design_objective_preseed", lambda *_args, **_kwargs: {})
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: FakeRuntime())
-    monkeypatch.setattr(pipeline_tools, "_save_state", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(pipeline_tools, "_event", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(pipeline_tools, "_mark_last_tool", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(pipeline_tools, "_next_stage_attempt", lambda *_args, **_kwargs: 2)
+    monkeypatch.setattr(pipeline_design_goals, "_restore_design_objective_preseed_to_payload", lambda *_args, **_kwargs: False)
+    monkeypatch.setattr(pipeline_design_goals, "_normalized_design_objective_preseed", lambda *_args, **_kwargs: {})
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: FakeRuntime())
+    monkeypatch.setattr(pipeline_state, "_save_state", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(pipeline_state, "_event", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(pipeline_state, "_mark_last_tool", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(pipeline_state, "_next_stage_attempt", lambda *_args, **_kwargs: 2)
 
     result = pipeline_tools.tool_resolve_isoforms_and_sites(str(tmp_path / "state.json"))
 
@@ -325,12 +332,12 @@ def test_tool_resolve_isoforms_preserves_typed_transcript_service_outage(
             )
 
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_stage,
         "_prepare_execution_stage",
         lambda **_kwargs: {"status": "ok", "state": state, "run_dir": str(tmp_path)},
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_tiling,
         "_load_goal_context_from_run_dir",
         lambda _run_dir: {
             "payload": {"request": "Design an oligonucleotide."},
@@ -354,20 +361,20 @@ def test_tool_resolve_isoforms_preserves_typed_transcript_service_outage(
         },
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_design_goals,
         "_restore_design_objective_preseed_to_payload",
         lambda *_args, **_kwargs: False,
     )
     monkeypatch.setattr(
-        pipeline_tools,
+        pipeline_design_goals,
         "_normalized_design_objective_preseed",
         lambda *_args, **_kwargs: {},
     )
-    monkeypatch.setattr(pipeline_tools, "_goal_runtime_module", lambda: FakeRuntime())
-    monkeypatch.setattr(pipeline_tools, "_save_goal_payload", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(pipeline_tools, "_save_state", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(pipeline_tools, "_event", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(pipeline_tools, "_mark_last_tool", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: FakeRuntime())
+    monkeypatch.setattr(pipeline_checkpoints, "_save_goal_payload", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(pipeline_state, "_save_state", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(pipeline_state, "_event", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(pipeline_state, "_mark_last_tool", lambda *_args, **_kwargs: None)
 
     result = pipeline_tools.tool_resolve_isoforms_and_sites(str(tmp_path / "state.json"))
 

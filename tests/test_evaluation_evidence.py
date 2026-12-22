@@ -7,6 +7,8 @@ from aso_agents.evaluation_evidence import (
     bind_assessment_measurements, exact_gene_count_scope, assessment_measurement_errors,
 )
 
+from aso_agents.intake import services as intake_services
+
 
 def test_reference_version_must_come_from_loaded_catalog(tmp_path):
     fasta = tmp_path / "reference.fa"
@@ -131,7 +133,7 @@ def test_runtime_evaluation_catalog_preserves_reference_identity(monkeypatch):
     import run_goal_intake as runtime
     struct = {"seq_region_name": "1", "strand": 1, "exons_tx": [],
               "versioned_id": "TX.7", "version": 7, "reference_source": "local_gtf", "reference_annotation": "test.gtf"}
-    monkeypatch.setattr(runtime, "get_gene_transcript_structures", lambda **kwargs:
+    monkeypatch.setattr(intake_services, "get_gene_transcript_structures", lambda **kwargs:
                         {"transcripts": [{"id": "TX"}], "structures": {"TX": struct}})
     loaded = runtime._load_all_transcripts_for_gene({"gene_symbol": "TEST", "species": "human"})
     for key in ("versioned_id", "version", "reference_source", "reference_annotation"):

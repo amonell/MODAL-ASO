@@ -17,12 +17,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
         with:
           version: 0.13.1
           enable-cache: false
       - run: uv python install 3.11
       - run: uv run --no-project --python 3.11 python ci/check_version.py
+      - name: Report source size, possible unused functions and repeated code
+        shell: bash
+        run: |
+          options=()
+          if git rev-parse --verify --quiet HEAD^ >/dev/null; then
+            base="$(mktemp -d "$RUNNER_TEMP/source-base.XXXXXX")"
+            git archive HEAD^ -- pyproject.toml '*.py' | tar -xf - -C "$base"
+            options+=(--baseline "$base")
+          fi
+          uv run --no-project --python 3.11 python ci/code_health.py "${options[@]}"
       - run: uv lock --check
       - run: uv build
       - run: uv run --no-project --python 3.11 python ci/check_release_files.py dist

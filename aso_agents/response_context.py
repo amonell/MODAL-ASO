@@ -14,6 +14,8 @@ from .response_records import RECORD_ENCODING, compact_records, record_fields
 
 ENCODING = "lossless_shared_json_v1"
 SEGMENTED_ENCODING = "lossless_shared_json_v2"
+PATH_ENCODING = "lossless_shared_json_v4"
+_ENCODINGS = (ENCODING, SEGMENTED_ENCODING, RECORD_ENCODING, PATH_ENCODING)
 _MARKERS = {"$ref", "$table", "$literal"}
 _SEGMENT_MARKERS = _MARKERS | {"$concat"}
 _CONCAT_RULE = (
@@ -167,10 +169,117 @@ def encode_response_context(payload, *, min_shared_bytes=_MIN_SHARED_BYTES, grou
             "shared_values": shared}
 
 
+def _path_groups(payload):
+    """Recognize the two source columns of a wide comparison. Leave custom layouts alone."""
+    evidence = payload.get("evidence") if isinstance(payload, dict) else None
+    if not isinstance(evidence, dict):
+        return None
+    table, facts = evidence.get("field_table"), evidence.get("shared_facts")
+    if (not isinstance(table, dict) or table.get("columns") != ["name", "source_paths", "values", "id_indices"]
+            or not isinstance(table.get("rows"), list) or not isinstance(facts, list)
+            or not all(isinstance(f, dict) for f in facts)
+            or not all(isinstance(row, list) and len(row) == 4 for row in table["rows"])):
+        return None
+    groups = [f.get("paths") for f in facts] + [row[1] for row in table["rows"]]
+    if all(isinstance(g, list) and all(isinstance(x, str) for x in g) for g in groups):
+        return groups
+    return None
+
+
+def _map_paths(payload, transform):
+    # Only copy the containers on the way to the source columns. A citation,
+    # value or user instruction can contain the very same text as a path.
+    evidence = payload["evidence"]
+    table = evidence["field_table"]
+    facts = [dict(f, paths=[transform(p) for p in f["paths"]]) for f in evidence["shared_facts"]]
+    rows = [[name, [transform(p) for p in paths], values, ids] for name, paths, values, ids in table["rows"]]
+    return dict(payload, evidence=dict(evidence, shared_facts=facts, field_table=dict(table, rows=rows)))
+
+
+# Limit the number of abbreviations a reader needs to keep track of.
+_PATH_KEYS = "ABCDEFGH"
+
+
+def _source_prefixes(groups):
+    counts = Counter()
+    for group in groups:
+        for path in group:
+            if not path.startswith("/"):
+                return {}
+            # Only consider complete segments. Bound the work for an unusually
+            # long label, preserving everything after the prefix verbatim.
+            for i, char in enumerate(path[:192]):
+                if char == "/" and i > 12:
+                    counts[path[:i + 1]] += 1
+
+    chosen = {}
+
+    def savings(prefix):
+        # An already shared ancestor would save some of these characters.
+        base = max((len(p) for p in chosen.values() if prefix.startswith(p)), default=2)
+        return counts[prefix] * (len(prefix) - base) - len(prefix) - 7
+
+    for key in _PATH_KEYS:
+        best = max(counts, key=savings, default=None)
+        if best is None or savings(best) < 128:
+            break
+        chosen[key] = best
+        # Shorter prefixes no longer need to cover the paths we just shortened.
+        n = counts.pop(best)
+        for i, char in enumerate(best[:-1]):
+            if char == "/" and best[:i + 1] in counts:
+                counts[best[:i + 1]] -= n
+    return chosen
+
+
+def _shorten_paths(payload):
+    groups = _path_groups(payload)
+    if not groups:
+        return None
+    prefixes = _source_prefixes(groups)
+    if not prefixes:
+        return None
+    longest_first = sorted(prefixes.items(), key=lambda item: len(item[1]), reverse=True)
+
+    def shorten(path):
+        for key, prefix in longest_first:
+            if path.startswith(prefix):
+                return key + "/" + path[len(prefix):]
+        return path
+
+    compact = encode_response_context(_map_paths(payload, shorten))
+    rule = (
+        "Only in evidence.shared_facts paths and field_table source_paths, replace a leading letter "
+        "and slash with the exact matching source_prefixes entry. Paths starting with / are complete. "
+        "Use expanded paths for citations."
+    )
+    return _dump({"context_encoding": PATH_ENCODING, "decoding": _CONCAT_RULE + " " + rule,
+                  "source_prefixes": prefixes,
+                  "context": compact["context"], "shared_values": compact["shared_values"]})
+
+
+def _expand_paths(payload, prefixes):
+    if (not isinstance(prefixes, dict) or not 1 <= len(prefixes) <= len(_PATH_KEYS) or not _path_groups(payload)
+            or not all(isinstance(k, str) and len(k) == 1 and k in _PATH_KEYS
+                       and isinstance(p, str) and p.startswith("/") and p.endswith("/")
+                       for k, p in prefixes.items())):
+        raise ValueError("Invalid source prefixes or comparison table")
+
+    def expand(path):
+        if path.startswith("/"):
+            return path
+        key, sep, leaf = path.partition("/")
+        if not sep or key not in prefixes:
+            raise ValueError("Unknown source path prefix")
+        return prefixes[key] + leaf
+
+    return _map_paths(payload, expand)
+
+
 def decode_response_context(document):
     """Expand our local representation for diagnostics and round-trip checks."""
     version = document.get("context_encoding")
-    if version not in (ENCODING, SEGMENTED_ENCODING, RECORD_ENCODING):
+    if version not in _ENCODINGS:
         raise ValueError("Unknown response context encoding")
     shared = document["shared_values"]
 
@@ -191,7 +300,7 @@ def decode_response_context(document):
             return decode(shared[identifier], (*stack, identifier))
         if version == RECORD_ENCODING and set(value) == {"$record"}:
             return {name: decode(cell, stack) for name, cell in record_fields(document, value["$record"])}
-        if version in (SEGMENTED_ENCODING, RECORD_ENCODING) and set(value) == {"$concat"}:
+        if version in (SEGMENTED_ENCODING, RECORD_ENCODING, PATH_ENCODING) and set(value) == {"$concat"}:
             parts = value["$concat"]
             if not isinstance(parts, list) or not parts:
                 raise ValueError("Evidence segments must be a nonempty list")
@@ -219,14 +328,17 @@ def decode_response_context(document):
             return rows
         return {key: decode(child, stack) for key, child in value.items()}
 
-    return decode(document["context"])
+    result = decode(document["context"])
+    if version == PATH_ENCODING:
+        return _expand_paths(result, document.get("source_prefixes"))
+    return result
 
 
 def render_response_context(payload, *, group_mixed=True, share_records=False, context_first=False,
-                            record_min_bytes=240_000):
+                            record_min_bytes=240_000, share_source_paths=False):
     """Keep ordinary inputs plain and use sharing only when it saves context."""
     plain = _dump(payload)
-    reserved = isinstance(payload, dict) and payload.get("context_encoding") in (ENCODING, SEGMENTED_ENCODING, RECORD_ENCODING)
+    reserved = isinstance(payload, dict) and payload.get("context_encoding") in _ENCODINGS
     if not reserved and len(plain.encode("utf-8")) < 24_000:
         return plain
     document = encode_response_context(payload, group_mixed=group_mixed)
@@ -242,6 +354,10 @@ def render_response_context(payload, *, group_mixed=True, share_records=False, c
             compressed = {"context": compressed["context"], **compressed}
         compact = _dump(compressed)
         if len(compact.encode("utf-8")) * 10 <= len(best.encode("utf-8")) * 9:
+            best = compact
+    if share_source_paths and group_mixed and not context_first and len(best.encode("utf-8")) >= 24_000:
+        compact = _shorten_paths(payload)
+        if compact and len(compact.encode("utf-8")) * 10 <= len(best.encode("utf-8")) * 9:
             return compact
     return best
 

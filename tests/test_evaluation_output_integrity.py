@@ -5,6 +5,8 @@ from pathlib import Path
 
 from aso_agents import pipeline_tools as p
 
+from aso_agents.pipeline import screening as pipeline_screening
+
 
 def test_artifact_index_accepts_large_evidence_cell(tmp_path):
     table = tmp_path / "evaluation.csv"
@@ -103,7 +105,7 @@ def test_generated_sequence_roles_and_gene_units_are_evidence_based():
 
 
 def test_near_matches_distinguish_binding_and_same_strand_similarity(monkeypatch):
-    monkeypatch.setattr(p, "_fetch_transcript_locus_sequence", lambda **kwargs: {
+    monkeypatch.setattr(pipeline_screening, "_fetch_transcript_locus_sequence", lambda **kwargs: {
         "transcript_oriented_sequence": "TACAGGTTNNNAACCGGAA", "chrom": "chrT", "strand": "+", "locus_start": 101, "locus_end": 117,
         "transcript_id": "tx", "isoform_label": "tx"})
     candidates = p._best_locus_near_matches(entry={"sequence": "AACCGGTA", "reverse_complement_sequence": "TACCGGTT"}, isoform_transcripts={"tx": {}}, runtime=None, genome=True, preferred_transcript_id="tx")

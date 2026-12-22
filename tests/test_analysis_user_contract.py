@@ -7,6 +7,10 @@ import pytest
 from aso_agents import pipeline_tools as pipeline
 from aso_agents.analysis_review import assess_review
 
+from aso_agents.pipeline import checkpoints as pipeline_checkpoints
+from aso_agents.pipeline import request_tools as pipeline_request_tools
+from aso_agents.pipeline import tasks as pipeline_tasks
+
 
 USER_REQUEST = ('  Write the total in analysis.json with fields total and n_used.\n'
                 'Separately, render a plot in chart.svg.  ')
@@ -29,11 +33,11 @@ def prepared_task(tmp_path, monkeypatch, *, request=USER_REQUEST,
                 'run_dir': str(tmp_path), 'task_id': 'numbers', 'task': task,
                 'task_request_envelope': pipeline._task_scoped_request_envelope(envelope, task),
                 'task_context': {}}
-    monkeypatch.setattr(pipeline, '_task_output_dir', lambda *a, **k: tmp_path / 'task')
-    monkeypatch.setattr(pipeline, '_build_sandbox_declared_inputs', lambda *_args, **_kwargs: {'observations': [2, 3]})
-    monkeypatch.setattr(pipeline, '_should_finalize_current_task', lambda *a: False)
-    monkeypatch.setattr(pipeline, '_complete_v2_task', lambda **kw: kw)
-    monkeypatch.setattr(pipeline, '_tool_failure', lambda **kw: kw)
+    monkeypatch.setattr(pipeline_tasks, '_task_output_dir', lambda *a, **k: tmp_path / 'task')
+    monkeypatch.setattr(pipeline_tasks, '_build_sandbox_declared_inputs', lambda *_args, **_kwargs: {'observations': [2, 3]})
+    monkeypatch.setattr(pipeline_tasks, '_should_finalize_current_task', lambda *a: False)
+    monkeypatch.setattr(pipeline_tasks, '_complete_v2_task', lambda **kw: kw)
+    monkeypatch.setattr(pipeline_checkpoints, '_tool_failure', lambda **kw: kw)
     return prepared
 
 
@@ -62,6 +66,8 @@ def test_coder_and_runtime_keep_original_request_without_expanding_outputs(tmp_p
     assert manifest['task_request_text'] == payload['task_request_text']
     assert manifest['request_envelope'] == payload['request_envelope']
     assert call['required_outputs'] == [tmp_path / 'analysis.json']
+    assert manifest['requested_output_paths'] == [str(tmp_path / 'analysis.json')]
+    assert manifest['readonly_output_paths'] == []
     assert [t['task_id'] for t in payload['request_envelope']['tasks']] == ['numbers']
     assert prepared == before
 
@@ -107,8 +113,8 @@ def test_original_requirement_reaches_review_and_repairs_actual_export(tmp_path,
             'implementation_evidence': 'The actual exported keys are ' + repr(list(output)),
             'problem': 'The required observation count is missing.' if missing else None,
             'suggested_fix': 'Include the observed input count in the JSON export.' if missing else None}]}
-    monkeypatch.setattr(pipeline, '_run_sandbox_analysis_sync', generate)
-    monkeypatch.setattr(pipeline, '_run_analysis_contract_review_sync', review)
+    monkeypatch.setattr(pipeline_request_tools, '_run_sandbox_analysis_sync', generate)
+    monkeypatch.setattr(pipeline_request_tools, '_run_analysis_contract_review_sync', review)
     result = pipeline._execute_sandbox_analysis(prepared, tool_name='analysis')
     assert result['status'] == 'sandbox_analysis_ready'
     assert len(generated) == len(reviewed) == 2

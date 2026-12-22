@@ -3,6 +3,9 @@ from __future__ import annotations
 
 import run_goal_intake as runtime
 
+from aso_agents.intake import explicit_targets as intake_explicit_targets
+from aso_agents.intake import features as intake_features
+
 
 TRANSCRIPT = {
     "transcript_id": "ENSTTEST",
@@ -89,8 +92,8 @@ def test_scoped_program_materialization_retains_its_exon_evidence(tmp_path, monk
         "source_type": "explicit_rows", "coordinate_space": "genomic",
         "intervals_bed0_half_open": [], "aso_overlap_requirement": "any_overlap",
     }]
-    monkeypatch.setattr(runtime, "_ensure_isoform_transcripts_for_target_region", lambda *_: None)
-    monkeypatch.setattr(runtime, "_select_constraint_primary_isoform", lambda *_: ("ENSTTEST.4", {"ENSTTEST.4": TRANSCRIPT}))
+    monkeypatch.setattr(intake_explicit_targets, "_ensure_isoform_transcripts_for_target_region", lambda *_: None)
+    monkeypatch.setattr(intake_features, "_select_constraint_primary_isoform", lambda *_: ("ENSTTEST.4", {"ENSTTEST.4": TRANSCRIPT}))
     summary = runtime._materialize_region_constraints(goal, {}, str(tmp_path))
     assert summary["status"] == "materialized"
     entry = goal["materialized_region_constraints"]["by_program"]["design_a"][0]
@@ -113,8 +116,8 @@ def test_repeated_candidate_slots_with_empty_exon_placeholders_recover(tmp_path,
     goal["region_constraints"] = [{"source_type": "explicit_rows", "intervals_bed0_half_open": []}]
     runtime._normalize_design_programs_in_goal(goal)
     assert len(goal["design_programs"]) == 1
-    monkeypatch.setattr(runtime, "_ensure_isoform_transcripts_for_target_region", lambda *_: None)
-    monkeypatch.setattr(runtime, "_select_constraint_primary_isoform", lambda *_: ("ENSTTEST.4", {"ENSTTEST.4": TRANSCRIPT}))
+    monkeypatch.setattr(intake_explicit_targets, "_ensure_isoform_transcripts_for_target_region", lambda *_: None)
+    monkeypatch.setattr(intake_features, "_select_constraint_primary_isoform", lambda *_: ("ENSTTEST.4", {"ENSTTEST.4": TRANSCRIPT}))
     runtime._materialize_region_constraints(goal, {}, str(tmp_path))
     materialized = goal["materialized_region_constraints"]
     assert materialized["global"][0]["source_type"] == "exon"

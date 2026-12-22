@@ -7,6 +7,10 @@ import pytest
 
 from aso_agents import pipeline_tools as pipeline
 
+from aso_agents.pipeline import model_calls as pipeline_model_calls
+from aso_agents.pipeline import planning_agents as pipeline_planning_agents
+from aso_agents.pipeline import repair as pipeline_repair
+
 
 def pending():
     return {"status": "need_clarification", "questions": ["Which sample should be used?"],
@@ -54,9 +58,9 @@ def test_needed_question_reaches_the_user_without_constructing_a_graph(monkeypat
         return review(True)
     async def no_graph(_prompt):
         raise AssertionError("There is no graph to verify or execute.")
-    monkeypatch.setattr(pipeline, "_run_request_workbench_agent_once", plan)
-    monkeypatch.setattr(pipeline, "_run_schema_validated_agent_once", keep_question)
-    monkeypatch.setattr(pipeline, "_run_request_graph_review_agent_once", no_graph)
+    monkeypatch.setattr(pipeline_model_calls, "_run_request_workbench_agent_once", plan)
+    monkeypatch.setattr(pipeline_model_calls, "_run_schema_validated_agent_once", keep_question)
+    monkeypatch.setattr(pipeline_planning_agents, "_run_request_graph_review_agent_once", no_graph)
     result = asyncio.run(pipeline._run_verified_request_workbench_agent_once("Use my selected sample."))
     assert result["status"] == "need_clarification"
     assert result["request_envelope"] is None
@@ -67,7 +71,7 @@ def test_needed_question_reaches_the_user_without_constructing_a_graph(monkeypat
 def test_rejected_question_cannot_promote_a_null_draft_to_ready(monkeypatch):
     async def reject(**_kwargs):
         return review()
-    monkeypatch.setattr(pipeline, "_run_schema_validated_agent_once", reject)
+    monkeypatch.setattr(pipeline_model_calls, "_run_schema_validated_agent_once", reject)
     proposal = pending()
     result = asyncio.run(pipeline._review_request_clarifications_if_needed("Use sample X.", proposal))
     assert result["error"] == "request_graph_required_after_clarification_review"
@@ -92,12 +96,12 @@ def test_rejected_question_returns_to_graph_planning_with_original_evidence(monk
     async def graph(prompt):
         graphs.append(prompt)
         return {"status": "valid", "issues": []}
-    async def finalize(_prompt, planned):
+    async def finalize(_prompt, planned, *, attachment_snapshot=None):
         return planned
-    monkeypatch.setattr(pipeline, "_run_request_workbench_agent_once", plan)
-    monkeypatch.setattr(pipeline, "_run_schema_validated_agent_once", reject)
-    monkeypatch.setattr(pipeline, "_run_request_graph_review_agent_once", graph)
-    monkeypatch.setattr(pipeline, "_finalize_verified_request_plan", finalize)
+    monkeypatch.setattr(pipeline_model_calls, "_run_request_workbench_agent_once", plan)
+    monkeypatch.setattr(pipeline_model_calls, "_run_schema_validated_agent_once", reject)
+    monkeypatch.setattr(pipeline_planning_agents, "_run_request_graph_review_agent_once", graph)
+    monkeypatch.setattr(pipeline_planning_agents, "_finalize_verified_request_plan", finalize)
     result = asyncio.run(pipeline._run_verified_request_workbench_agent_once("Use sample X."))
     assert result == ready()
     assert len(plans) == 2 and len(graphs) == 2
@@ -113,11 +117,11 @@ def test_clarification_and_graph_repairs_share_the_existing_revision_budget(monk
         return review()
     async def bad_graph(_prompt):
         return {"status": "revise", "issues": [{"issue": "missing requested operation"}]}
-    monkeypatch.setattr(pipeline, "_run_request_workbench_agent_once", plan)
-    monkeypatch.setattr(pipeline, "_run_schema_validated_agent_once", reject)
-    monkeypatch.setattr(pipeline, "_run_request_graph_review_agent_once", bad_graph)
-    monkeypatch.setattr(pipeline, "_run_request_graph_review_adjudicator_once", bad_graph)
-    monkeypatch.setattr(pipeline, "_request_graph_review_evidence_errors", lambda *_args: [])
+    monkeypatch.setattr(pipeline_model_calls, "_run_request_workbench_agent_once", plan)
+    monkeypatch.setattr(pipeline_model_calls, "_run_schema_validated_agent_once", reject)
+    monkeypatch.setattr(pipeline_planning_agents, "_run_request_graph_review_agent_once", bad_graph)
+    monkeypatch.setattr(pipeline_planning_agents, "_run_request_graph_review_adjudicator_once", bad_graph)
+    monkeypatch.setattr(pipeline_planning_agents, "_request_graph_review_evidence_errors", lambda *_args: [])
     result = asyncio.run(pipeline._run_verified_request_workbench_agent_once("Use sample X."))
     assert result["error"] == "request_graph_verification_failed"
     assert len(plans) == 2
@@ -130,8 +134,8 @@ def test_repeated_rejected_question_stops_without_adding_repair_attempts(monkeyp
         return pending()
     async def reject(**_kwargs):
         return review()
-    monkeypatch.setattr(pipeline, "_run_request_workbench_agent_once", plan)
-    monkeypatch.setattr(pipeline, "_run_schema_validated_agent_once", reject)
+    monkeypatch.setattr(pipeline_model_calls, "_run_request_workbench_agent_once", plan)
+    monkeypatch.setattr(pipeline_model_calls, "_run_schema_validated_agent_once", reject)
     result = asyncio.run(pipeline._run_verified_request_workbench_agent_once("Use sample X."))
     assert result["error"] == "request_graph_verification_no_progress"
     assert len(plans) == 2
@@ -155,8 +159,8 @@ def test_pending_null_draft_survives_persistence_and_cache_without_invented_task
         return pending()
     def no_audit(**_kwargs):
         raise AssertionError("A question without a graph must not reach execution auditing.")
-    monkeypatch.setattr(pipeline, "_run_verified_request_workbench_agent_once", plan)
-    monkeypatch.setattr(pipeline, "_repair_request_envelope_if_needed", no_audit)
+    monkeypatch.setattr(pipeline_planning_agents, "_run_verified_request_workbench_agent_once", plan)
+    monkeypatch.setattr(pipeline_repair, "_repair_request_envelope_if_needed", no_audit)
     result = pipeline.tool_parse_goal_request(str(state_path))
     state = pipeline._load_state(result["state_path"])
     assert result["status"] == "ok", result

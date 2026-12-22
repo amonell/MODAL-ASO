@@ -6,6 +6,8 @@ import pytest
 
 from aso_agents.analysis_repair import apply_program_repair, code_digest, plan_digest
 
+from aso_agents.pipeline import model_calls as pipeline_model_calls
+
 
 def repair_for(code, patches):
     return {"base_sha256": code_digest(code), "base_plan_sha256": plan_digest({}),
@@ -84,7 +86,7 @@ def test_native_validator_delivers_mapped_error_to_existing_structured_repair(mo
         calls.append(True)
         return good
 
-    monkeypatch.setattr(pipeline, "_run_schema_validated_agent_once", run)
+    monkeypatch.setattr(pipeline_model_calls, "_run_schema_validated_agent_once", run)
     result = asyncio.run(pipeline._run_sandbox_analysis_agent_once({
         "execution_repair": {"previous_code": code, "previous_plan": {}}}))
     assert calls == [True]

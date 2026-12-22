@@ -13,6 +13,12 @@ from aso_agents.preservation_window import (
 )
 from aso_agents.route_checks import RouteChecks
 
+from aso_agents.pipeline import regions as pipeline_regions
+from aso_agents.pipeline import route_sites as pipeline_route_sites
+from aso_agents.pipeline import runtime as pipeline_runtime
+from aso_agents.pipeline import stage as pipeline_stage
+from aso_agents.pipeline import tiling as pipeline_tiling
+
 splicing_agent = import_module("aso_agents.splicing_agent")
 
 
@@ -142,20 +148,20 @@ def test_current_job_warns_before_work_and_refreshes_obsolete_warning(tmp_path, 
     before = deepcopy((goal, payload))
     events = []
     monkeypatch.setattr(
-        pipeline,
+        pipeline_stage,
         "_prepare_execution_stage",
         lambda **kw: {"status": "ok", "run_dir": str(tmp_path), "state": {}},
     )
-    monkeypatch.setattr(pipeline, "_artifact_markers_for_run", lambda root: {})
+    monkeypatch.setattr(pipeline_stage, "_artifact_markers_for_run", lambda root: {})
     monkeypatch.setattr(
-        pipeline,
+        pipeline_tiling,
         "_load_goal_context_from_run_dir",
         lambda root: {"structured_goal": goal, "payload": {}, "final_payload": payload},
     )
-    monkeypatch.setattr(pipeline, "_materialize_atomic_homopolymer_constraints", lambda **kw: None)
-    monkeypatch.setattr(pipeline, "_goal_for_routing_job", kw["scope_job"])
-    monkeypatch.setattr(pipeline, "_effective_routing_splice_site_plan", kw["effective_plan"])
-    monkeypatch.setattr(pipeline, "_goal_runtime_module", lambda: kw["runtime"])
+    monkeypatch.setattr(pipeline_tiling, "_materialize_atomic_homopolymer_constraints", lambda **kw: None)
+    monkeypatch.setattr(pipeline_route_sites, "_goal_for_routing_job", kw["scope_job"])
+    monkeypatch.setattr(pipeline_route_sites, "_effective_routing_splice_site_plan", kw["effective_plan"])
+    monkeypatch.setattr(pipeline_runtime, "_goal_runtime_module", lambda: kw["runtime"])
     path = tmp_path / "artifacts/design/preservation_windows.json"
 
     class ReachedTiling(Exception):
@@ -168,7 +174,7 @@ def test_current_job_warns_before_work_and_refreshes_obsolete_warning(tmp_path, 
         assert conflict["job_id"] == "3" and len(conflict["required_sites"]) == 4
         raise ReachedTiling
 
-    monkeypatch.setattr(pipeline, "_emit_steric_group_tiling_configs", preparing)
+    monkeypatch.setattr(pipeline_regions, "_emit_steric_group_tiling_configs", preparing)
     with runtime_warnings.warning_handler(events.append), pytest.raises(ReachedTiling):
         pipeline.tool_run_steric_tiling(state_path="state.json")
     assert before == (goal, payload)

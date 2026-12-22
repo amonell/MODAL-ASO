@@ -5,6 +5,8 @@ import pytest
 
 from aso_agents import pipeline_tools as pipeline
 
+from aso_agents.pipeline import goal_audit as pipeline_goal_audit
+
 
 REQUEST = "Summarize the file."
 PAIR = {"question": "Download the reference asset?", "answer": "Use the cached version."}
@@ -143,7 +145,7 @@ def test_pending_controller_answer_is_reopened_without_a_model_call(tmp_path, mo
     state["clarification"].update(pending_apply=True, restart_stage="intake", kind="general")
     path = tmp_path / "run_state.json"
     path.write_text(json.dumps(state))
-    monkeypatch.setattr(pipeline, "_run_clarification_request_scope_sync",
+    monkeypatch.setattr(pipeline_goal_audit, "_run_clarification_request_scope_sync",
                         lambda *_: pytest.fail("A controller answer cannot change the user's request."))
     monkeypatch.setattr(runtime.Runner, "_run_sync", lambda *_a, **_k: pytest.fail("No provider calls expected."))
     if how == "direct":
