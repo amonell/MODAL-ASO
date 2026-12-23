@@ -3,6 +3,7 @@ import asyncio
 import base64
 import json
 from pathlib import Path
+import re
 import struct
 import sys
 
@@ -270,6 +271,26 @@ def test_original_artwork_is_not_recreated():
     assert 'maxlength="4000"' in html and "img-src 'self'" in html
     assert not any(label in html for label in ("Research question", "Private workspace", "Interpret a report",
                                                "Compare measurements", "Research use only"))
+
+
+def test_upgraded_pilot_revalidates_the_page_and_avoids_previous_asset_urls():
+    async def check():
+        transport = httpx.ASGITransport(app=server.create_app(TOKEN))
+        async with httpx.AsyncClient(transport=transport, base_url="http://space") as client:
+            page = await client.get("/?ui=2")
+            assert "no-cache" in page.headers["cache-control"]
+            # Older releases served the bare asset URLs without a cache policy.
+            for name in ("style.css", "app.js"):
+                url = re.search(r'(?:src|href)="(' + re.escape(name) + r'\?v=[^"]+)"', page.text)[1]
+                asset = await client.get("/" + url)
+                assert asset.status_code == 200 and "no-cache" in asset.headers["cache-control"]
+                cached = await client.get("/" + url, headers={"If-None-Match": asset.headers["etag"]})
+                assert cached.status_code == 304 and "no-cache" in cached.headers["cache-control"]
+            # Even a failed stylesheet must not expose 2180px artwork or 300px icons.
+            for tag, limit in (("source", 288), ("img", 600), ("svg", 20)):
+                tags = re.findall("<" + tag + r"\b[^>]*>", page.text)
+                assert tags and all(int(re.search(r'width="(\d+)"', item)[1]) <= limit for item in tags)
+    asyncio.run(check())
 
 
 def test_numbered_scope_choices_stay_with_the_question(monkeypatch, tmp_path):

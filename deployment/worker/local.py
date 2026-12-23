@@ -29,7 +29,9 @@ def browser(port, demo, log):
                 server.stdin.write((json.dumps(config) + "\n").encode())
                 server.stdin.flush()
                 print("Open this link on this machine. Press Ctrl+C here to stop.", flush=True)
-                print(host + ("/#pilot=" + access if access else "/"), flush=True)
+                # A reused loopback port can still have the previous release's
+                # HTML cached. Keep the access token exclusively in the fragment.
+                print(host + "/?ui=2" + ("#pilot=" + access if access else ""), flush=True)
                 yield host, {"X-Worker-Token": token}
             finally:
                 server.stdin.close()

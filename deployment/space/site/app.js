@@ -26,7 +26,7 @@ const localSite = location.hostname === "127.0.0.1";
 const access = localSite && new URLSearchParams(location.hash.slice(1)).get("pilot");
 if (access && /^[a-f0-9]{64}$/.test(access)) {
   sessionStorage.setItem("pilot-access", access);
-  history.replaceState(null, "", location.pathname);
+  history.replaceState(null, "", location.pathname + location.search);
 }
 const localAccess = localSite && sessionStorage.getItem("pilot-access");
 const narrow = matchMedia("(max-width: 800px)");

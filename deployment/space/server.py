@@ -207,6 +207,15 @@ class Desk:
         return {}
 
 
+class SiteFiles(StaticFiles):
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        # Recheck the small HTML/CSS/JS bundle when a pilot restarts on the
+        # same host. A stale script and a new document cannot share a job.
+        response.headers["Cache-Control"] = "no-cache, must-revalidate"
+        return response
+
+
 def create_app(token, *, demo=False, observe=None):
     desk = Desk()
 
@@ -254,13 +263,13 @@ def create_app(token, *, demo=False, observe=None):
         path = site / name
         if not path.is_file():
             path = site.parents[2] / "docs/assets" / name
-        return FileResponse(path, media_type="image/png")
+        return FileResponse(path, media_type="image/png", headers={"Cache-Control": "no-cache"})
 
     return Starlette(routes=[
         Route("/mechanisms.png", artwork),
         Route("/mechanisms-mobile.png", artwork),
         Route("/api/{action}", exchange, methods=["POST"]),
-        Mount("/", app=StaticFiles(directory=Path(__file__).with_name("site"), html=True)),
+        Mount("/", app=SiteFiles(directory=site, html=True)),
     ])
 
 

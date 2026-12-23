@@ -1,6 +1,6 @@
 :root {
   color-scheme: light;
-  font-family: Geist, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+  font-family: Geist, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   color: #141414;
   background: white;
   --muted: #606060;
@@ -11,7 +11,7 @@
 [hidden] {display: none !important}
 body, h1, h2, p, pre {margin: 0}
 body {font-size: 14px; line-height: 1.55}
-.wrap {width: min(960px, 100% - 64px); margin: auto}
+.wrap {width: calc(100% - 64px); max-width: 920px; margin: auto}
 header {border-bottom: 1px solid var(--line)}
 .bar, nav, .row, button {display: flex; align-items: center}
 .bar, .row {justify-content: space-between; gap: 12px}
@@ -21,7 +21,7 @@ nav {gap: 24px}
 a {text-decoration: none; color: var(--muted); white-space: nowrap}
 a:hover {color: black; text-decoration: underline; text-underline-offset: 4px}
 a span {font-size: 13px}
-main {padding: 32px 0 52px}
+main {padding: 24px 0 32px}
 h1, h2 {font-weight: 600; line-height: 1.35; letter-spacing: -.035em}
 h1 {font-size: 21px}
 h2 {font-size: 16px; letter-spacing: -.02em}
@@ -38,8 +38,9 @@ button svg {width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-
 .primary:enabled:hover {background: #323232}
 .primary:disabled {background: #eaeaea; color: #636363}
 .secondary, #toggle {border-color: #d9d9d9}
-#entry {display: flex; flex-direction: column; gap: 26px}
-picture, picture img {display: block; width: 100%; height: auto}
+#entry {display: flex; flex-direction: column; gap: 24px}
+picture {display: block; align-self: center; width: 100%; max-width: 760px}
+picture img {display: block; width: 100%; height: auto; aspect-ratio: 2180 / 380}
 #availability, #file-limit, #run, #activity-state, #truncated, #size {font-size: 13px; color: var(--muted)}
 #availability {display: flex; align-items: center; gap: 7px}
 #availability::before {content: ""; width: 7px; height: 7px; border-radius: 50%; background: #aaa}
@@ -55,7 +56,7 @@ textarea {
   border: 1px solid #ccc; border-radius: 8px; color: inherit; padding: 10px 12px; resize: vertical;
 }
 textarea::placeholder {color: #747474; opacity: 1}
-#request {border: 0; outline: 0; padding: 0 5px; min-height: 96px; resize: none}
+#request {border: 0; outline: 0; padding: 0 5px; min-height: 72px; max-height: 36vh; resize: none; field-sizing: content}
 .tools {margin-top: 14px; gap: 9px}
 #attach {padding: 0 5px; margin-left: -1px}
 #submit {margin-left: auto}
@@ -69,9 +70,9 @@ textarea::placeholder {color: #747474; opacity: 1}
 #alert, #demo {margin-bottom: 20px}
 #examples .row {min-height: 28px; margin-bottom: 8px}
 .example {
-  width: 100%; height: auto; padding: 14px 0; text-align: left;
+  width: 100%; height: auto; padding: 12px 0; text-align: left; text-wrap: balance; letter-spacing: -.01em;
   border: 0; border-top: 1px solid var(--line); border-radius: 0;
-  justify-content: space-between; gap: 24px; font-weight: 400; color: #404040;
+  justify-content: space-between; gap: 16px; font-weight: 400; color: #404040;
   overflow-wrap: anywhere;
 }
 .example:last-child {border-bottom: 1px solid var(--line)}
@@ -121,6 +122,15 @@ pre {font: 14px/1.6 var(--mono); padding: 16px 0}
   #activity {position: fixed; inset: 0 0 0 auto; width: min(370px, 92vw); height: 100dvh; border-radius: 0; border: 0}
   body.drawer {overflow: hidden}
 }
+@media (min-width: 641px) and (max-height: 760px) {
+  main {padding: 16px 0 20px}
+  #entry {gap: 18px}
+  picture {max-width: 700px}
+  .example {padding: 10px 0}
+}
+@media (min-width: 641px) and (max-height: 480px) {
+  picture {order: 3}
+}
 @media (max-width: 640px) {
   .wrap {width: calc(100% - 36px)}
   main {padding-top: 24px}
@@ -131,15 +141,17 @@ pre {font: 14px/1.6 var(--mono); padding: 16px 0}
   h1 {font-size: 19px}
   #availability {font-size: 12px; gap: 5px}
   #entry {gap: 21px}
-  picture {order: 3}
+  picture {order: 3; max-width: 268px}
+  picture img {aspect-ratio: 800 / 1260}
+  #request {min-height: 88px}
   #composer {padding: 12px 10px 10px}
   .tools {gap: 2px; flex-wrap: wrap}
   #file-limit {order: 3; width: 100%; font-size: 12px; margin: 4px 0 0 4px}
   #submit {padding: 0 11px}
-  .example {gap: 10px; padding: 12px 0}
+  .example {gap: 10px; padding: 12px 0; text-wrap: pretty}
   .example::after {align-self: flex-start}
 }
-@media (max-width: 360px) {
+@media (max-width: 368px) {
   #submit svg, #attach svg {display: none}
   .tools button {padding: 0 7px}
 }
