@@ -319,6 +319,23 @@ def test_explanation_keeps_both_choices_without_adding_a_fourth_sentence():
     assert "ENST" not in clarify.explain(question, context, "")
 
 
+def test_missing_table_inputs_get_instructions_instead_of_internal_review_notes():
+    first = "Please paste the numeric column you want summarized (one value per row)."
+    second = "Which column should I use for the total?"
+    internal = "The proposed question is blocking because the sandbox analysis needs the user to supply data."
+    detail = dict(question=first, reason=internal, why_this_matters=internal, recommendation=internal)
+    message, _ = clarify.present([first, second], dict(context=internal, question_details=[detail]), "Check the table.")
+    assert "background" not in message and internal not in str(message)
+    entry, choice = message["explanations"]
+    assert "values" in entry and "missing" in entry and "zeros" in entry and "option" not in entry
+    assert "which entries" in choice and "zeros" not in choice
+    single, _ = clarify.present([first], dict(reason=internal, context=internal), "Check the table.")
+    assert single["explanations"] == [entry] and "background" not in single
+    useful = "The copy you pasted only has headers."
+    assert clarify.explain(first, {"reason": useful}, "").startswith(useful)
+    assert "sandbox" not in clarify.explain("Which species?", {"reason": internal}, "")
+
+
 def test_transcript_context_rejects_mixed_versions_and_internal_suggestions():
     question = "For isoform 'TEST-201', should I use transcript ENST00000000002.4?"
     choice = dict(isoform_label="TEST-201", transcript_id="ENST00000000002.4", versioned_id="ENST00000000002.5",

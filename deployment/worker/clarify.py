@@ -6,6 +6,10 @@ _PRIVATE = re.compile(
     r"(?<!\w)/|[\\{}<>\[\]=]|(?:sk-|hf_|bearer |api.?key|token:|password|credential|"
     r"chain.of.thought|internal reasoning|tool_|reasoning:|confidence:|rationale:)|[ACGTN]{14}", re.I)
 _ACCESSION = re.compile(r"\b(?:ENS[A-Z]*T\d+|N[MR]_\d+|X[MR]_\d+)(?:\.\d+)?\b", re.I)
+_INTERNAL = re.compile(
+    r"\b(?:the user|proposed question|blocking (?:question|clarification|input)|"
+    r"(?:question|input|clarification) is blocking|sandbox[_ ]analysis|"
+    r"request[_ ](?:envelope|workbench)|task[_ ](?:graph|id)|need_clarification)\b", re.I)
 
 
 def clean(value, limit=340):
@@ -16,8 +20,13 @@ def clean(value, limit=340):
     return value if len(value) <= limit and value.isprintable() and not _PRIVATE.search(value) else ""
 
 
-def sentence(value):
+def explanation_text(value):
     value = clean(value)
+    return "" if _INTERNAL.search(value) else value
+
+
+def sentence(value):
+    value = explanation_text(value)
     return re.split(r"(?<=[.!?])\s+", value, maxsplit=1)[0].strip(" .")
 
 
@@ -73,6 +82,15 @@ def transcript(question, choice, request):
 
 # A question without a supplied explanation still needs a concrete consequence.
 _DECISIONS = [
+    (r"\b(?:paste|provide|share|supply|send|enter|give)\b.*\b(?:column|values|numbers|numeric data)\b",
+     "I need the values you want me to analyze",
+     "Mark any missing entries so I can tell them apart from zeros in the calculation"),
+    (r"\b(?:paste|provide|share|supply|send|enter|give)\b.*\b(?:rows|table|data)\b",
+     "I need the entries you want me to analyze",
+     "Include the column names so I can match each value to the right field"),
+    (r"\bwhich\b.*\b(?:column|rows?|table|values)\b",
+     "I need to know which part of the table you mean",
+     "Your choice determines which entries I include in the analysis"),
     (r"species|organism|human or mouse",
      "I need to know which species you mean", "The species determines which genome and transcript records I use"),
     (r"cell type|tissue|cell line",
@@ -103,7 +121,7 @@ def explain(question, fields, request):
         suggestion = ""
     # The second sentence often describes the other choice. Keep both effects
     # when there's room, without forwarding an unsupported transcript suggestion.
-    effects = re.split(r"(?<=[.!?])\s+", clean(fields.get("why_this_matters")))
+    effects = re.split(r"(?<=[.!?])\s+", explanation_text(fields.get("why_this_matters")))
     effects = [s.rstrip(".!?") for s in effects[:2] if s and not _ACCESSION.search(s)]
     if len(effects) == 2:
         suggestion = ""  # Both consequences matter more than an optional recommendation.

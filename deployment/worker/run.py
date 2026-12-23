@@ -14,6 +14,13 @@ else:
     import journal
 
 
+def standalone_text(text):
+    # These links belong to the CLI's run directory. Only the Markdown file
+    # crosses the worker boundary. Retain the label and flag the missing file.
+    return re.sub(r"(?m)^- \[(.+)\]\(<artifacts/deliverables/[0-9a-f]{64}/[^>\n]+>\)$",
+                  r"- \1 (separate file unavailable in the Space download)", text)
+
+
 def deliver(result, log=journal.OFF):
     from aso_agents.recommendation_status import review_notice
     status = result.get("status")
@@ -31,7 +38,7 @@ def deliver(result, log=journal.OFF):
         log.record("report_unavailable", exists=report.is_file(), symlink=report.is_symlink(),
                    oversized=report.is_file() and report.stat().st_size > 500000)
         return {"status": "failed"}
-    text = report.read_text(encoding="utf8").replace(str(root) + "/", "")
+    text = standalone_text(report.read_text(encoding="utf8").replace(str(root) + "/", ""))
     if not text.strip():
         log.record("report_empty")
         return {"status": "failed"}

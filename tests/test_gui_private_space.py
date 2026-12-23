@@ -178,6 +178,16 @@ def test_worker_rejects_wrong_space(change):
         worker.checked_host({**info, **change}, "owner/demo")
 
 
+def test_standalone_report_marks_files_left_inside_the_worker():
+    text = ("## Results\n\nA count of 3.\n\n## Requested output files\n\n"
+            f"- [Summary](<artifacts/deliverables/{'1'*64}/summary.md>)\n"
+            "- [Read more](https://example.org/guide)\n")
+    result = run.standalone_text(text)
+    assert "Summary (separate file unavailable" in result and "artifacts/" not in result
+    assert "A count of 3." in result and "[Read more](https://example.org/guide)" in result
+    assert run.standalone_text(result) == result
+
+
 @pytest.mark.parametrize("no_budget", [True, False])
 def test_bridge_preserves_request_and_review_notice(monkeypatch, tmp_path, no_budget):
     from aso_agents import cli
