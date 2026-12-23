@@ -340,14 +340,24 @@ def _build_cdna_gapmer_tiles(
         return {"error": f"cdna_too_short: {seq_len} < {tile_len}"}
     chemistry = constraint_rules._resolve_gapmer_chemistry(structured_goal, tile_len=tile_len)
 
-    cdna_source = all_transcripts_full if isinstance(all_transcripts_full, dict) and all_transcripts_full else isoform_transcripts
-    cdna_map_all = reference_sequences._build_isoform_cdna_sequences(cdna_source, species, reference_fasta=patient_fasta)
-    if isinstance(variant_projection, dict):
-        cdna_map_all[iso_label] = cdna_seq
-    kmer_index_by_len = genome_annotation._build_gapmer_kmer_index_by_len(cdna_map_all, [tile_len])
-    k_index = kmer_index_by_len.get(tile_len, {})
+    def annotate(candidates):
+        cdna_source = all_transcripts_full if isinstance(all_transcripts_full, dict) and all_transcripts_full else isoform_transcripts
+        cdna_map_all = reference_sequences._build_isoform_cdna_sequences(cdna_source, species, reference_fasta=patient_fasta)
+        if isinstance(variant_projection, dict):
+            cdna_map_all[iso_label] = cdna_seq
+        k_index = genome_annotation._build_gapmer_kmer_index_by_len(cdna_map_all, [tile_len]).get(tile_len, {})
+        limits = region_builder._resolve_homopolymer_per_base_limits(structured_goal)
+        for candidate in candidates:
+            seq = candidate["Sequence"]
+            hits = None
+            if k_index:
+                labels = set(k_index.get(seq, set()))
+                labels.update(k_index.get(str(Seq(seq).reverse_complement()), set()))
+                hits = len(labels)
+            candidate["Times_mapped"] = candidate["isoform_hit_count"] = hits
+            candidate["No_homopolymer"] = not limits or bool(sequence_passes_homopolymer_limits(candidate["Synthesis"], limits))
+        _annotate_tile_rows_with_rnafold(candidates)
 
-    homopolymer_limits = region_builder._resolve_homopolymer_per_base_limits(structured_goal)
     chrom_val = entry.get("transcript_id") or entry.get("id") or iso_label
     strand_val = entry.get("strand")
     strand_char = "+" if str(strand_val) not in {"-", "-1"} else "-"
@@ -382,16 +392,7 @@ def _build_cdna_gapmer_tiles(
             continue
         tile_idx += 1
         gc_fraction = (seq.count("G") + seq.count("C")) / float(tile_len) if tile_len else 0.0
-        homo_ok = True
         idt, synthesis, chem_warning = constraint_rules._format_idt_and_synthesis(seq, chemistry)
-        if homopolymer_limits:
-            homo_ok = sequence_passes_homopolymer_limits(synthesis, homopolymer_limits)
-        iso_labels = set()
-        if k_index:
-            iso_labels.update(k_index.get(seq, set()))
-            rc_seq = str(Seq(seq).reverse_complement())
-            iso_labels.update(k_index.get(rc_seq, set()))
-        times_mapped = len(iso_labels) if k_index else None
         row = {
             "id": f"tile_{tile_idx}",
             "Name": f"{iso_label}_cdna{start}-{end}",
@@ -403,9 +404,9 @@ def _build_cdna_gapmer_tiles(
             "IDT": idt,
             "Synthesis": synthesis,
             "GC": round(gc_fraction, 4),
-            "No_homopolymer": bool(homo_ok),
-            "isoform_hit_count": times_mapped,
-            "Times_mapped": times_mapped,
+            "No_homopolymer": None,
+            "isoform_hit_count": None,
+            "Times_mapped": None,
             "source": "gapmer_cdna",
             "coordinate_system": "1based_inclusive",
         }
@@ -441,11 +442,18 @@ def _build_cdna_gapmer_tiles(
 
     if not rows:
         return {"error": "gapmer_cdna_tiles_empty"}
-    _annotate_tile_rows_with_rnafold(rows)
+    # A private job can defer all screening until after region filtering.
+    # The closure stays in the controller and never enters an artifact.
+    from ..design_review import current
+    reviewer = current()
+    if not reviewer:
+        annotate(rows)
 
     output_dir = str(canonical_run_path(run_dir, "gapmer_tiling"))
     notes = f"cDNA gapmer tiles for {iso_label} (length={tile_len})."
     json_payload = _write_tiles_json_payload(rows, output_dir, "gapmer_cdna_tiles", notes)
+    if reviewer:
+        reviewer.defer(json_payload["json_path"], annotate)
     result = {
         "json_path": json_payload.get("json_path"),
         "output_dir": output_dir,

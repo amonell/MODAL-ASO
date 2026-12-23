@@ -5,8 +5,9 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <title>Design request · Modal ASO</title>
-  <link rel="stylesheet" href="style.css?v=2">
-  <script src="app.js?v=2" defer></script>
+  <link rel="stylesheet" href="style.css?v=3">
+  <script src="review.js?v=3" defer></script>
+  <script src="app.js?v=3" defer></script>
 </head>
 <body>
 <header>
@@ -19,7 +20,7 @@
   </div>
 </header>
 <main class="wrap">
-  <p id="demo" hidden>Demo mode · Try the form and follow-up with a sample report.</p>
+  <p id="demo" hidden>Demo mode · Practice reviews with a fixed example. No model runs or credits are used.</p>
   <p id="alert" role="alert" hidden></p>
   <section id="entry" aria-labelledby="heading">
     <picture>
@@ -51,6 +52,10 @@
           </button>
         </div>
       </div>
+      <div id="mode">
+        <label><input type="checkbox" id="manual" checked autocomplete="off" aria-describedby="mode-hint"> Review before proceeding</label>
+        <span id="mode-hint">Approve the plan and choose which candidates to evaluate.</span>
+      </div>
     </form>
     <section id="examples" aria-labelledby="example-heading">
       <div class="row">
@@ -70,6 +75,63 @@
       </div>
       <p id="detail"></p>
       <p id="run"></p>
+      <section id="review" hidden aria-labelledby="status">
+        <dl id="plan"></dl>
+        <div id="picking" hidden>
+          <div class="row selection">
+            <h2 id="group"></h2>
+            <strong id="counts" role="status"></strong>
+          </div>
+          <p id="batch"></p>
+          <figure id="binding">
+            <figcaption>
+              <span id="axis"></span>
+              <span><i></i>Selected <i></i>Excluded</span>
+            </figcaption>
+            <div id="plot"></div>
+            <p id="position"></p>
+          </figure>
+          <p id="unmapped">Binding positions aren’t known yet. Only the selected entries will be mapped and evaluated.</p>
+          <div id="filters">
+            <label id="find-label">Find a candidate<input id="find" type="search" placeholder="Name or sequence" autocomplete="off"></label>
+            <label>From<input id="from" type="number" min="1" placeholder="Start" inputmode="numeric"></label>
+            <label>To<input id="to" type="number" min="1" placeholder="End" inputmode="numeric"></label>
+            <label>Min GC %<input id="low" type="number" min="0" max="100" step="any" placeholder="0"></label>
+            <label>Max GC %<input id="high" type="number" min="0" max="100" step="any" placeholder="100"></label>
+            <button id="clear">Clear filters</button>
+          </div>
+          <div class="row match">
+            <span id="matched"></span>
+            <button class="secondary" id="keep">Keep only matches</button>
+            <button id="restore">Select all</button>
+          </div>
+          <p id="filter-hint">Filters change the view. Use Keep only matches to exclude the rest.</p>
+          <div id="listing" role="group" aria-label="Candidate selection" aria-describedby="filter-hint">
+            <div class="candidate" id="columns">
+              <input type="checkbox" id="page-all" aria-label="Select or clear this page">
+              <span>Candidate</span><span id="seq-title">ASO sequence · 5′ to 3′</span><span id="site-title">Binding site</span><span id="gc-title">GC %</span>
+            </div>
+            <div id="items"></div>
+          </div>
+          <div class="row pages">
+            <p id="shown"></p>
+            <button id="back" class="secondary" aria-label="Previous page">←</button>
+            <button id="next" class="secondary" aria-label="Next page">→</button>
+          </div>
+        </div>
+        <div id="decisions">
+          <div id="reason" hidden>
+            <label for="change">What should change?</label>
+            <textarea id="change" rows="2" maxlength="2000" autocomplete="off" aria-describedby="change-hint"></textarea>
+            <p id="change-hint"></p>
+          </div>
+          <div class="row">
+            <button id="deny">Decline</button>
+            <button id="revise" class="secondary">Request changes</button>
+            <button id="approve" class="primary">Approve plan</button>
+          </div>
+        </div>
+      </section>
       <section id="submitted" hidden>
         <h2>Design request</h2>
         <p id="prompt"></p>

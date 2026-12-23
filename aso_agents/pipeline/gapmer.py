@@ -313,7 +313,13 @@ def tool_run_gapmer_tiling(
         job_result["executed_reference"] = executed_reference(job, job_iso_label, isoform_transcripts[job_iso_label])
         job_result["json_path"] = subset_result.get("path")
         job_result["json_path_row_count"] = int(subset_result.get("row_count") or 0)
-        if source_json_path and source_json_path != subset_result.get("path"):
+        from .. import design_review
+        if reviewer := design_review.current():
+            job_result.pop("json_path_unfiltered", None)
+            count = reviewer.gapmers(job_result["json_path"], isoform_transcripts[job_iso_label],
+                                     job_goal.get("chemistry"), source_json_path)
+            job_result["row_count"] = job_result["json_path_row_count"] = count
+        elif source_json_path and source_json_path != subset_result.get("path"):
             job_result["json_path_unfiltered"] = source_json_path
 
     merged_gapmer_json = _merge_design_job_jsons(

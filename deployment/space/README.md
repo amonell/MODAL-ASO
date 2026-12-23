@@ -12,7 +12,10 @@ short_description: A private research workspace for antisense oligonucleotides
 # MODAL-ASO
 
 Enter a design request and optionally attach one annotated SnapGene DNA file
-up to 5 MiB. Follow progress in Activity and answer follow-up questions where
+up to 5 MiB. Review the plan, inspect binding positions and select candidates
+before screening. You can request a revised plan or decline at either step.
+Clear **Review before proceeding** for automatic mode.
+Follow progress in Activity and answer follow-up questions where
 their explanations appear. A connected MODAL-ASO
 worker runs each request under a shared project spending plan. The worker sends request
 content, which can include information from the attachment, to OpenRouter.

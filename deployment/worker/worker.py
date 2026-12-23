@@ -16,12 +16,12 @@ from time import monotonic, sleep
 import httpx
 
 if __package__:
-    from ..space.protocol import UploadError, decode_dna, public_line
+    from ..space.protocol import UploadError, decode_dna, public_line, valid_review
     from . import budget, journal
     from .isolate import controller
 else:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "space"))
-    from protocol import UploadError, decode_dna, public_line
+    from protocol import UploadError, decode_dna, public_line, valid_review
     import budget
     import journal
     from isolate import controller
@@ -75,7 +75,7 @@ def write(proc, value):
 
 
 def serve(proc, exchange, credentials, *, timeout=3600, log=journal.OFF):
-    """Poll for cancellation and let the controller wait for explicit clarifications."""
+    """Keep polling for cancellation while the controller waits for answers or decisions."""
     deadline = monotonic() + timeout
     message = {"status": "running"}
     # Read the pipe directly. TextIOWrapper.readline can buffer the next question
@@ -108,8 +108,19 @@ def serve(proc, exchange, credentials, *, timeout=3600, log=journal.OFF):
                             return {"status": "cancelled"}
                     message = {"status": "running"}
                     continue
-                if message.get("status") in ("failed", "paused", "complete", "out_of_scope"):
+                if message.get("status") in ("failed", "paused", "complete", "out_of_scope", "cancelled"):
                     return message
+                if message.get("status") == "review":
+                    if not valid_review(message.get("review")):
+                        log.record("invalid_review")
+                        return {"status": "failed"}
+                    response = exchange(message)
+                    if response.get("cancel"):
+                        return {"status": "cancelled"}
+                    log.record("review_requested", count=len(message["review"].get("rows", [])))
+                    message = {"status": "review_wait", "round": response["round"]}
+                    del raw
+                    continue
                 if message.get("status") != "question":
                     log.record("bad_controller_message")
                     return {"status": "failed"}
@@ -119,12 +130,16 @@ def serve(proc, exchange, credentials, *, timeout=3600, log=journal.OFF):
                 return {"status": "cancelled"}
             if monotonic() >= deadline:
                 break
-            if "answers" in response:
-                log.record("clarification_received")
-                write(proc, response)
+            if "answers" in response or "decision" in response:
+                choice = response.get("decision", {}).get("action")
+                if choice == "deny":
+                    log.record("review_denied")
+                    return {"status": "cancelled"}
+                log.record("review_received" if choice else "clarification_received")
                 message = {"status": "running"}
                 if exchange(message).get("cancel"):
                     return {"status": "cancelled"}
+                write(proc, response)
     log.record("request_timeout", seconds=timeout)
     return {"status": "timeout"}
 
@@ -166,15 +181,47 @@ def ready(client, key, plan, log):
     return True
 
 
-def run_request(state, data, request, exchange, credentials, log, *, no_budget=False, attachment=None):
+def demo_reviews(exchange, deadline):
+    """Exercise the same decisions without interpreting the request or the attachment."""
+    plan = {"kind": "plan", "fields": [["Example", "Review a fictional transcript and practice narrowing the list."],
+            ["Next step", "This demo uses sample positions. No analysis will run."]]}
+    candidates = dict(kind="candidates", title="Demo candidates", profile="Illustrative positions only",
+                      axis="Sample transcript · cDNA", first=0, total=48, retained=0,
+                      exons=[[1, 92, "1"], [93, 196, "2"], [197, 307, "3"], [308, 400, "4"]],
+                      rows=[[f"Demo {i+1}", 8*i+1, 8*i+18, "", None] for i in range(48)])
+    index = 0
+    while index < 2:
+        response = exchange({"status": "review", "review": (plan, candidates)[index]})
+        if response.get("cancel"):
+            return "cancelled"
+        while monotonic() < deadline:
+            reply = exchange({"status": "review_wait", "round": response["round"]})
+            if reply.get("cancel"):
+                return "cancelled"
+            if "decision" in reply:
+                break
+            sleep(0.5)
+        else:
+            return "timeout"
+        action = reply["decision"]["action"]
+        if action == "deny" or exchange({"status": "running"}).get("cancel"):
+            return "cancelled"
+        index = index + 1 if action == "approve" else 0
+
+
+def run_request(state, data, request, exchange, credentials, log, *, no_budget=False, attachment=None, reviews=False):
     """Use the same isolated process for the terminal, local page and hosted Space."""
     with log.stage("request"):
         if not credentials:
             if attachment is not None:
                 decode_dna(attachment)
                 log.record("demo_attachment_checked")
-            log.record("clarification_requested", count=1)
             deadline = monotonic() + 3600
+            if reviews:
+                stopped = demo_reviews(exchange, deadline)
+                if stopped:
+                    return {"status": stopped}
+            log.record("clarification_requested", count=1)
             while monotonic() < deadline:
                 answer = exchange({"status": "question", "questions": ["Type any reply to test the handoff."],
                                    "explanations": ["This is a scripted demo. Your reply tests the follow-up form and releases the sample report."]})
@@ -182,11 +229,15 @@ def run_request(state, data, request, exchange, credentials, log, *, no_budget=F
                     return {"status": "cancelled"}
                 if answer.get("answers"):
                     log.record("clarification_received")
+                    if exchange({"status": "running"}).get("cancel"):
+                        return {"status": "cancelled"}
                     return {"status": "complete", "report": "Demo complete. The pilot received your request and reply. "
                             "This is a scripted example. No model ran and no credits were used."}
                 sleep(0.5)
             return {"status": "timeout"}
         private = {"key": credentials[-1], "request": request}
+        if reviews:
+            private["reviews"] = True
         if attachment is not None:
             private["attachment"] = attachment
         if no_budget:
@@ -203,7 +254,7 @@ def poll(client, state, data, check, worker_auth, credentials, log, *, local=Fal
             host, accepting = check(log)
             next_check = monotonic() + 60
         with log.stage("worker_poll", quiet=True):
-            claim = post(client, host, worker_auth, {"ready": accepting})
+            claim = post(client, host, worker_auth, {"ready": accepting, "reviews": True})
         if previous != accepting:
             previous = accepting
             status = "ready" if accepting else "paused"
@@ -234,7 +285,7 @@ def poll(client, state, data, check, worker_auth, credentials, log, *, local=Fal
             else:
                 try:
                     result = run_request(state, data, claim["request"], exchange, credentials, job,
-                                         no_budget=no_budget, attachment=attachment)
+                                         no_budget=no_budget, attachment=attachment, reviews=claim.get("reviews") is True)
                 except UploadError:
                     job.record("invalid_attachment")
                     result = {"status": "failed"}

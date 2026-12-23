@@ -37,16 +37,66 @@ job folder and passes it to normal file intake. The file is removed with the
 folder on success, cancellation, timeout or failure. The demo checks the file
 format but does not analyze the attachment.
 
+## Review the plan and choose candidates
+
+**Review before proceeding** is on by default for each browser request.
+Clear it before submitting for automatic mode. Either mode pauses for
+missing information. The terminal-only command keeps its original workflow.
+
+1. **Review the design plan.** The worker reads the request, resolves the
+   reference and asks any necessary questions first. This can use credits.
+   Check the target, RNA outcome, transcript accessions, approach and constraints
+   shown for this run. Choose **Approve plan** to start preparing the candidate
+   list. A changed plan or another design in the same request can require
+   another approval.
+2. **Choose candidates to evaluate.** All candidates start selected. The map
+   uses the displayed reference and one-based positions, including both ends.
+   Blue blocks mark annotated exons when available. Hover over a row or focus
+   its checkbox to highlight its interval. Dark bars are selected and gray bars
+   are excluded. The map shows proposed positions before screening. Supplied
+   sequences without mapped sites appear as a list until mapping runs.
+3. Search by name or sequence, enter an overlapping position range, or use
+   GC percentages when shown. Filters change the view. **Keep only matches**
+   selects all matches across pages and clears every other selection in the
+   current set. The header checkbox toggles the current page. **Clear filters**
+   preserves the selection. **Select all** restores the whole set.
+4. Check the count on **Evaluate** before confirming. Selecting fewer rows
+   can save time but can also leave too few candidates for the requested
+   panel. Later checks can exclude additional rows. The report records how
+   many candidates you approved for screening.
+
+At either pause, **Request changes** lets you describe a different approach.
+The worker starts a fresh plan with the original request, attachment, earlier
+answers and your changes. You review it again. Replanning can spend credits.
+**Decline** and then **Decline and stop** ends the request. A reason is
+optional and is discarded when the request ends. It is never sent to the model.
+
+The worker presents separate sets for different jobs, references or chemistry
+groups. Large sets are split into batches of at most 10,000 rows to fit the
+message size limit. Each batch shows how many you retained earlier. A set
+needs at least one selected candidate across its batches. Selection applies
+only to that set. To change an earlier batch, request a new plan. A previously
+approved set may already have been screened.
+
+For gapmers the worker applies region constraints before review and defers
+folding, isoform hit counts and later scoring until you approve. For genomic
+steric designs it runs the native enumeration step, then sends only approved
+records to mapping and folding. Mature RNA designs use their own transcript
+coordinates. Supplied ASOs are reviewed before mapping. These controls do
+not change the downstream screening criteria.
+
 ## Follow a run
 
 **Activity** shows the worker's public terminal messages in order. The dots
-mean the worker is processing. They pause for a question or a lost connection.
+mean the worker is processing. They pause for a question, a review or a lost connection.
 Scroll up to read older lines and choose **Jump to latest** to follow new ones.
 You can collapse Activity or open it from the **Activity** button on a phone.
 The Space keeps the latest 512 messages per job. Refreshing the same tab
-restores that history and pending questions. The browser keeps the recovery
+restores that history, pending questions and the current review. Polling
+preserves selections and notes. Refreshing resets any unsent edits, including
+the selection for the pending batch. The browser keeps the recovery
 key and, for local live sessions, the access token in session storage. It
-does not save files, drafts or answers there.
+does not save files, drafts, candidate lists, notes or answers there.
 
 Each follow-up has a **Why we’re asking** explanation above the answer field.
 It describes the decision, what prompted it and how the answer affects the run.
@@ -58,7 +108,7 @@ to continue. Activity remains available with the report until **New request**.
 
 ## Preview without spending credits
 
-Run these commands in a Git checkout. The export reads twelve files from the current
+Run these commands in a Git checkout. The export reads thirteen files from the current
 commit. It excludes uncommitted edits, the worker, local settings, logs and data.
 
 ```bash
@@ -114,7 +164,7 @@ pilot ask --demo
 | Command | What happens |
 | --- | --- |
 | `pilot ask --demo` | Test one request, follow-up and scripted reply in the terminal. |
-| `pilot demo` | Open the local address printed by the terminal. The browser uses scripted replies. |
+| `pilot demo` | Practice plan approval, filtering sample positions and answering a question. The demo repeats a fixed example when you request changes. |
 | `pilot check` | Verify the worker offline and exit. |
 | `pilot ask` | Enter one live request, answer questions and read the report in the terminal. |
 | `pilot live` | Open the private link printed by the terminal for live browser requests on this machine. |
@@ -226,7 +276,7 @@ membership, hosting and lab hardware are separate.
    | `MODAL_PROJECT_OPENROUTER_KEY` | The dedicated non-renewing $50 key |
 
 5. Use the same Python environment, data and state directories as in the offline
-   check. Start the worker and confirm that the page shows **Ready for requests**.
+   check. Upgrade the worker and Space together. Start the worker and confirm that the page shows **Available**.
 
    ```bash
    python deployment/worker/worker.py --data "$PILOT/data" --state "$PILOT/state" --serve

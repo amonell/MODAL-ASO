@@ -142,12 +142,19 @@ def build_tiles(runtime, goal, job, chemistry, output_dir):
             'Chrom':transcript,'Start':start+1,'End':start+length,'Strand':strand,
             'Sequence':target,'IDT':idt,'Synthesis':synthesis,
             'GC':round((target.count('G')+target.count('C'))/length,4),
-            'No_homopolymer':not limits or runtime.sequence_passes_homopolymer_limits(synthesis,limits),
+            'No_homopolymer':None,
             'source':'steric_cdna','coordinate_system':'1based_inclusive',
             'Genomic_segments':json.dumps([{'chrom':c,'start':a,'end':b} for c,a,b in segments]),
             'mature_rna_reference':transcript, 'design_job_id':job['job_id'],
             'job_id':job['job_id'], 'program_id':job.get('program_id'),
             **({'mature_rna_binding': binding_evidence} if binding_evidence else {})})
+    from . import design_review
+    if reviewer := design_review.current():
+        rows = reviewer.choose(rows, title="Mature RNA steric ASOs", entry=entry,
+                               axis=design_review.cdna_axis(entry, transcript),
+                               profile=design_review.chemistry(chemistry))
+    for row in rows:
+        row["No_homopolymer"] = not limits or runtime.sequence_passes_homopolymer_limits(row["Synthesis"], limits)
     runtime._annotate_tile_rows_with_rnafold(rows)
     Path(output_dir).mkdir(parents=True,exist_ok=True)
     result = runtime._write_tiles_json_payload(rows, output_dir, 'mature_steric_tiles',

@@ -4,6 +4,8 @@ const states = {
   waiting: ["Waiting for the worker", "Your design request is queued."],
   running: ["Design in progress", "Worker connected. Keep this tab open for follow-up questions."],
   answered: ["Answers submitted", "Waiting for the worker to resume."],
+  review: ["Review the design plan", "Check the target, references and approach before the worker starts the design."],
+  decided: ["Decision submitted", "Waiting for the worker to continue."],
   stopping: ["Stopping the design request", "Waiting for the worker to stop."],
   question: ["Follow-up questions", "Answer each question to continue."],
   cancelled: ["Design request cancelled", "You can start a new design request."],
@@ -32,7 +34,7 @@ const localAccess = localSite && sessionStorage.getItem("pilot-access");
 const narrow = matchMedia("(max-width: 800px)");
 let key = sessionStorage.getItem(storageKey);
 let timer, file, draft, round;
-let sending = false, available = false, unconfirmed = false;
+let sending = false, available = false, canReview = false, unconfirmed = false;
 let revision = 0, cursor = 0, following = true, started = false, lastStatus = "";
 
 function message(id, value) {
@@ -45,7 +47,7 @@ async function api(action, body = {}) {
     method: "POST",
     headers: {"Content-Type": "application/json", "X-Modal-ASO": "1",
               ...(localAccess ? {"X-Local-Access": localAccess} : {})},
-    body: JSON.stringify({...body, key, after: cursor}),
+    body: JSON.stringify({...body, key, after: cursor, seen_review: review.round}),
     cache: "no-store",
     signal: AbortSignal.timeout(action === "upload" ? 60000 : 15000)
   });
@@ -58,9 +60,11 @@ async function api(action, body = {}) {
 
 function busy(value) {
   sending = value;
-  el("submit").disabled = sending || !available || Boolean(key);
+  el("submit").disabled = sending || !available || Boolean(key) || (el("manual").checked && !canReview);
   el("request").readOnly = sending;
   el("answer").disabled = el("cancel").disabled = sending;
+  el("manual").disabled = sending;
+  el("review").inert = sending;
   el("attach").disabled = el("remove").disabled = el("undo").disabled = sending;
   document.querySelectorAll(".example").forEach(row => { row.disabled = sending; });
   el("submit-text").textContent = sending && unconfirmed ? "Submitting…" : "Submit request";
@@ -165,7 +169,7 @@ function panel(open, moveFocus = false) {
 }
 el("toggle").onclick = () => panel(true, true);
 el("shade").onclick = el("collapse").onclick = () => panel(false, true);
-narrow.onchange = () => { if (started) panel(!narrow.matches); };
+narrow.onchange = () => { if (started) panel(!narrow.matches && !review.round); };
 document.addEventListener("keydown", event => {
   if (event.key === "Escape" && !el("activity").hidden) panel(false, true);
 });
@@ -242,11 +246,13 @@ function show(job) {
     message("prompt", job.request);
   }
   const reconnecting = job.heartbeat > 15 && !["question", "stopping"].includes(status);
-  const title = reconnecting ? "Reconnecting to the worker" : states[status][0];
+  const picking = status === "review" && (job.review?.kind || review.kind) === "candidates";
+  const title = reconnecting ? "Reconnecting to the worker" : picking ? "Choose candidates to evaluate" : states[status][0];
   message("status", title);
-  message("detail", reconnecting ? "Keep this tab open while the worker reconnects." : states[status][1]);
+  message("detail", reconnecting ? "Keep this tab open while the worker reconnects." :
+    picking ? "Screening can take minutes. Selecting fewer candidates can save time. Only selected candidates will be evaluated." : states[status][1]);
   if (job.run) message("run", "Run ID " + job.run);
-  const active = ["waiting", "running", "answered", "question", "stopping"].includes(status);
+  const active = ["waiting", "running", "answered", "question", "review", "decided", "stopping"].includes(status);
   el("cancel").hidden = !active || status === "stopping";
   el("reset").hidden = active;
   el("results").hidden = status !== "complete";
@@ -255,7 +261,9 @@ function show(job) {
   const elapsed = Math.floor(job.elapsed / 60) + "m " + job.elapsed % 60 + "s";
   activity(job, running, running ? "Running · " + elapsed : status === "question" ? "Waiting for your answer" : title);
   questions(job);
-  if (lastStatus === "question" && status !== "question") el("status").focus({preventScroll:true});
+  review.show(job);
+  if (["question", "review"].includes(lastStatus) && !["question", "review"].includes(status))
+    el("status").focus({preventScroll:true});
   lastStatus = status;
   if (active) timer = setTimeout(refresh, 1800);
 }
@@ -304,6 +312,9 @@ async function refresh() {
       message("availability", label);
       message("notice", notice);
       available = response.status === "ready";
+      canReview = response.reviews === true;
+      if (available && !canReview && el("manual").checked)
+        message("notice", "This worker needs an update to review plans. You can still use automatic mode.");
       el("availability").classList.toggle("ready", available);
       if (el("alert").textContent.startsWith("Reconnecting")) message("alert", "");
       busy(false);
@@ -352,16 +363,25 @@ async function send(action, data) {
   }
 }
 
+const review = createReview(el, send, panel);
+el("manual").onchange = () => {
+  if (available && !canReview)
+    message("notice", el("manual").checked ? "This worker needs an update to review plans. You can still use automatic mode." : "");
+  busy(sending);
+  message("mode-hint", el("manual").checked ? "Approve the plan and choose which candidates to evaluate." :
+    "Automatic mode skips both approvals. Follow-up questions still pause the run.");
+};
 el("compose").onsubmit = event => {
   event.preventDefault();
   if (sending || key) return;
+  if (el("manual").checked && !canReview) return;
   const request = input.value.trim();
   if (!request) {
     message("alert", "Enter a design request first.");
     input.focus();
     return;
   }
-  send(file ? "upload" : "submit", {request});
+  send(file ? "upload" : "submit", {request, reviews: el("manual").checked});
 };
 el("clarify").onsubmit = event => {
   event.preventDefault();

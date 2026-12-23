@@ -80,3 +80,53 @@ def public_line(line):
     """Additional boundary check for the short CLI activity labels."""
     return (isinstance(line, str) and 0 < len(line) <= MAX_LINE and line.isprintable()
             and not re.search(r"[/\\{}<>\[\]@=]|sk-|hf_|bearer |api.?key|token:|password|credential|[ACGTN]{14}", line, re.I))
+
+
+def valid_selection(encoded, count):
+    if not isinstance(encoded, str):
+        return False
+    try:
+        bits = base64.b64decode(encoded, validate=True)
+    except (ValueError, binascii.Error):
+        return False
+    return (len(bits) == (count + 7) // 8
+            and not (count % 8 and bits[-1] >> (count % 8)))
+
+
+def valid_review(item):
+    """Keep paths, raw tools and unbounded free text out of the review protocol."""
+    def short(value, limit=200):
+        return (isinstance(value, str) and len(value) <= limit and value.isprintable()
+                and not re.search(r"[/\\]|sk-|hf_|https?:|bearer |api.?key|password", value, re.I))
+
+    def interval(a, b):
+        return type(a) is type(b) is int and 0 < a <= b < 2**53
+
+    if not isinstance(item, dict):
+        return False
+    if item.get("kind") == "plan":
+        fields = item.get("fields")
+        return (set(item) == {"kind", "fields"} and isinstance(fields, list) and 0 < len(fields) <= 2048
+                and all(isinstance(pair, list) and len(pair) == 2 and short(pair[0], 50)
+                        and short(pair[1], 1500) and pair[1] for pair in fields))
+    if (item.get("kind") != "candidates" or
+            set(item) != {"kind", "title", "profile", "axis", "first", "total", "retained", "rows", "exons"}
+            or not all(short(item[key], 300) for key in ("title", "profile", "axis"))
+            or not all(type(item[key]) is int for key in ("first", "total", "retained"))):
+        return False
+    rows, exons = item["rows"], item["exons"]
+    if not (isinstance(rows, list) and 1 <= len(rows) <= 10_000
+            and 0 <= item["retained"] <= item["first"] <= item["total"] - len(rows)
+            and isinstance(exons, list) and len(exons) <= 10_000):
+        return False
+    for block in exons:
+        if not (isinstance(block, list) and len(block) == 3 and interval(*block[:2]) and short(block[2])):
+            return False
+    for row in rows:
+        if not isinstance(row, list) or len(row) != 5:
+            return False
+        name, start, end, seq, gc = row
+        if not (short(name) and (interval(start, end) if item["axis"] else start is end is None)
+                and short(seq, 500) and (gc is None or type(gc) in (float, int) and 0 <= gc <= 100)):
+            return False
+    return True

@@ -1,5 +1,6 @@
 """Private, single-worker Space. Only the outbound worker can run an analysis."""
 import asyncio
+import base64
 from collections import deque
 from dataclasses import dataclass, field
 import json
@@ -17,9 +18,9 @@ from starlette.staticfiles import StaticFiles
 
 
 if __package__:
-    from .protocol import MAX_ENCODED, MAX_HISTORY, UploadError, decode_dna, public_line
+    from .protocol import MAX_ENCODED, MAX_HISTORY, UploadError, decode_dna, public_line, valid_review, valid_selection
 else:
-    from protocol import MAX_ENCODED, MAX_HISTORY, UploadError, decode_dna, public_line
+    from protocol import MAX_ENCODED, MAX_HISTORY, UploadError, decode_dna, public_line, valid_review, valid_selection
 
 
 @dataclass
@@ -35,6 +36,10 @@ class Job:
     round_id: int = 0
     explanations: list = field(default_factory=list)
     background: str = ""
+    reviews: bool = False
+    review: dict = field(default_factory=dict)
+    decision: dict = field(default_factory=dict)
+    approved_plan: bool = False
     report: str = ""
     changed: float = field(default_factory=monotonic)
 
@@ -57,6 +62,7 @@ class Desk:
         self.active = None
         self.last_seen = None
         self.ready = False
+        self.can_review = False
 
     def expire(self):
         now = monotonic()
@@ -71,6 +77,8 @@ class Desk:
         job.questions = []
         job.explanations = []
         job.background = ""
+        job.review = {}
+        job.decision = {}
 
     def finish(self, state, report=""):
         job = self.jobs[self.active]
@@ -86,7 +94,8 @@ class Desk:
         available = self.last_seen is not None and monotonic() - self.last_seen <= 30
         if action == "availability":
             return {"status": ("offline" if not available else "busy" if self.active else
-                               "ready" if self.ready else "paused")}
+                               "ready" if self.ready else "paused"),
+                    **({"reviews": True} if self.can_review else {})}
         key = data.get("key")
         require(isinstance(key, str) and re.fullmatch("[a-f0-9]{64}", key))
         after = data.get("after", 0)
@@ -95,6 +104,9 @@ class Desk:
             require(available and self.ready, 503)
             require(self.active is None, 409)
             require(text(data.get("request"), 4000))
+            reviews = data.get("reviews", self.can_review)
+            require(type(reviews) is bool)
+            require(not reviews or self.can_review, 503)
             attachment = ""
             if action == "upload":
                 name = data.get("filename")
@@ -107,7 +119,7 @@ class Desk:
                 require("attachment" not in data and "filename" not in data)
             if len(self.jobs) >= 24:
                 self.jobs.pop(next(iter(self.jobs)))
-            self.jobs[key] = Job(data["request"].strip(), attachment=attachment)
+            self.jobs[key] = Job(data["request"].strip(), attachment=attachment, reviews=reviews)
             self.active = key
         require(key in self.jobs, 404)
         job = self.jobs[key]
@@ -119,6 +131,23 @@ class Desk:
             require(isinstance(answers, list) and len(answers) == len(job.questions)
                     and all(text(a, 2000) for a in answers))
             job.answers, job.state = answers, "answered"
+        elif action == "decide":
+            require(job.state == "review" and type(data.get("round")) is int
+                    and data["round"] == job.round_id, 409)
+            choice, note = data.get("action"), data.get("note", "")
+            require(choice in ("approve", "revise", "deny"))
+            require(text(note, 2000) or (note == "" and choice != "revise"))
+            decision = {"action": choice, "note": note.strip()}
+            if choice == "approve" and job.review["kind"] == "candidates":
+                selection = data.get("selection")
+                count = len(job.review["rows"])
+                require(valid_selection(selection, count))
+                require(job.review["first"] + count < job.review["total"]
+                        or job.review["retained"] or any(base64.b64decode(selection)))
+                decision["selection"] = selection
+            else:
+                require("selection" not in data)
+            job.decision, job.state = decision, "decided"
         elif action == "cancel" and key == self.active:
             if job.state == "waiting":
                 self.finish("cancelled")
@@ -133,7 +162,11 @@ class Desk:
             view["first_id"] = job.history[0]["id"]
         if job.state == "question":
             view.update(round=job.round_id, explanations=job.explanations, background=job.background)
-        if key == self.active and job.state in ("running", "question", "answered", "stopping"):
+        if job.state == "review":
+            view.update(round=job.round_id)
+            if data.get("seen_review") != job.round_id:
+                view["review"] = job.review
+        if key == self.active and job.state != "waiting":
             view["elapsed"] = int(monotonic() - job.changed)
             view["heartbeat"] = int(monotonic() - self.last_seen)
         return view
@@ -145,6 +178,7 @@ class Desk:
             if self.active and self.jobs[self.active].state != "waiting":
                 return {}
             self.ready, self.last_seen = data["ready"], monotonic()
+            self.can_review = data.get("reviews") is True
             if not self.active:
                 return {}
             if not self.ready:
@@ -152,8 +186,13 @@ class Desk:
                 self.last_seen = monotonic()
                 return {}
             job = self.jobs[self.active]
+            if job.reviews and not self.can_review:
+                self.finish("paused")
+                return {}
             job.state = "running"
             claim = {"ticket": job.ticket, "request": job.request, "run": job.run}
+            if job.reviews:
+                claim["reviews"] = True
             if job.attachment:
                 claim["attachment"], job.attachment = job.attachment, ""
             return claim
@@ -166,6 +205,7 @@ class Desk:
             if job.state == "stopping":
                 self.finish("cancelled")
             elif status == "complete":
+                require(job.state == "running", 409)
                 require(text(data.get("report"), 500000))
                 self.finish(status, data["report"])
             else:
@@ -174,9 +214,26 @@ class Desk:
                     self.ready = False
                     self.last_seen = monotonic()
             return {}
-        require(status in ("running", "question", "progress"))
+        require(status in ("running", "question", "progress", "review", "review_wait"))
         if job.state == "stopping":
             return {"cancel": True}
+        if status == "review":
+            require(job.reviews and job.state == "running", 409)
+            proposal = data.get("review")
+            require(valid_review(proposal))
+            require(proposal["kind"] == "plan" or job.approved_plan, 409)
+            job.review, job.state = proposal, "review"
+            job.round_id += 1
+            return {"round": job.round_id}
+        if status == "review_wait":
+            require(job.state in ("review", "decided") and data.get("round") == job.round_id, 409)
+            return {"decision": job.decision} if job.decision else {}
+        if job.state == "decided":
+            require(status == "running" and job.decision["action"] != "deny", 409)
+            job.approved_plan = job.decision["action"] == "approve"
+            self.close_questions(job)
+            job.state = "running"
+        require(job.state != "review" or status == "running", 409)
         if status == "progress":
             event_id, line = data.get("id"), data.get("line")
             last = job.history[-1]["id"] if job.history else 0
@@ -226,7 +283,7 @@ def create_app(token, *, demo=False, observe=None):
             require(len(token) >= 32 and secrets.compare_digest(
                 token.encode(), request.headers.get("x-worker-token", "").encode()), 403)
         else:
-            require(action in {"availability", "submit", "upload", "status", "cancel", "answer"}, 404)
+            require(action in {"availability", "submit", "upload", "status", "cancel", "answer", "decide"}, 404)
             require(request.headers.get("x-modal-aso") == "1", 403)
         require(request.headers.get("content-type") == "application/json", 415)
         limit = 3_100_000 if worker else 120_000 + (MAX_ENCODED if action == "upload" else 0)
@@ -252,7 +309,7 @@ def create_app(token, *, demo=False, observe=None):
         if not worker:
             if demo:
                 result["demo"] = True
-            if observe and action in ("submit", "upload", "answer", "cancel"):
+            if observe and action in ("submit", "upload", "answer", "decide", "cancel"):
                 observe(action, result["run"], result["status"])
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
 

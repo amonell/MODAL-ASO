@@ -275,13 +275,19 @@ def _merge_parameter_constraints(structured_goal: Dict[str, Any]) -> Dict[str, A
     return {}
 
 
-def _steric_tiling_physical_results_present(group_configs: Any) -> bool:
+def _steric_tiling_physical_results_present(group_configs: Any, results=None) -> bool:
     """Require scored deliverables for every configured steric chemistry group."""
+    # A transcript-only group has an annotated JSON table instead of the
+    # genomic workflow's BED and IDT pair. Check the actual matching artifact.
+    mature = {row["group_id"]: row["json_path"] for row in results or []
+              if isinstance(row, dict) and row.get("group_id") and row.get("json_path")
+              and row.get("candidate_substrates") == ["mature_rna"] and not row.get("command")}
     return bool(isinstance(group_configs, list) and group_configs) and all(
         isinstance(group, dict)
-        and isinstance(group.get("output_dir"), str)
-        and any(Path(group["output_dir"]).glob("*.scored.bed"))
-        and any(Path(group["output_dir"]).glob("*.scored.idt.tsv"))
+        and (Path(mature[group["group_id"]]).is_file() if group.get("group_id") in mature else
+             isinstance(group.get("output_dir"), str)
+             and any(Path(group["output_dir"]).glob("*.scored.bed"))
+             and any(Path(group["output_dir"]).glob("*.scored.idt.tsv")))
         for group in group_configs
     )
 
@@ -329,7 +335,8 @@ def tool_run_steric_tiling(
             and not existing_cross_annotation.get("species_errors")
         )
         group_configs = existing_goal.get("tiling_group_configs")
-        physical_results_present = _steric_tiling_physical_results_present(group_configs)
+        physical_results_present = _steric_tiling_physical_results_present(
+            group_configs, existing_context["final_payload"].get("tiling_group_results"))
         if physical_results_present and (not ortholog_selection._cross_species_required(None, existing_goal) or cross_annotation_complete):
             return stage_control._finish_stage_idempotent(
                 state=state,
@@ -470,107 +477,129 @@ def tool_run_steric_tiling(
             )
 
         attempt = run_state._next_stage_attempt(state, "steric_tiling")
-        started = time.time()
-        subprocess_env = os.environ.copy()
-        subprocess_env["PATH"] = refresh_runtime_path() or subprocess_env.get("PATH") or ""
-        proc = run_local(snakemake_cmd, shell=True, cwd=str(runtime_services._repo_root()), env=subprocess_env)
-        elapsed = round(time.time() - started, 3)
-        result = {
-            "returncode": proc.returncode,
-            "stdout": proc.stdout or "",
-            "stderr": proc.stderr or "",
-            "elapsed_sec": elapsed,
-        }
-        state_dir = run_state._state_path_to_obj(state_path).parent
-        log_path = run_state._write_stage_log(
-            state_dir,
-            f"agentic_tool_steric_tiling.{group_id}.attempt{attempt:02d}.log",
-            [snakemake_cmd],
-            result,
-        )
-        run_state._record_replay_command(
-            state,
-            stage="steric_tiling",
-            attempt=attempt,
-            command=[snakemake_cmd],
-            result=result,
-            log_path=log_path,
-        )
-        state["last_stage_log"] = log_path
-        run_state._event(state, "steric_tiling", f"Executed atomic steric tiling for {group_id} (rc={proc.returncode}).")
-        group_log_paths.append(log_path)
-
-        if int(proc.returncode) != 0:
-            return checkpoint_store._tool_failure(
-                state=state,
-                state_path=state_path,
-                tool_name="tool_run_steric_tiling",
-                stage_name="steric_tiling",
-                phase="tool_steric_tiling_failed",
-                error_kind="tool_steric_tiling_failed",
-                error_message=f"snakemake_failed_rc_{proc.returncode}",
+        from ..design_review import current
+        reviewer = current()
+        members = [job for job in design_jobs._get_design_jobs(final_payload, 'steric')
+                   if job.get('job_id') in (group_entry.get('job_ids') or [])]
+        mature_only = (members and len(members) == len(group_entry["job_ids"]) and all(
+            ((job.get("selection_meta") or {}).get("region_constraints") or {}).get("mature_rna")
+            for job in members))
+        if reviewer and mature_only:
+            # This branch uses only the transcript inputs below. Do not screen
+            # a duplicate genomic library which would be discarded in full.
+            tiling_results, source_json_path, log_path, snakemake_cmd = {}, "", None, ""
+        else:
+            started = time.time()
+            subprocess_env = os.environ.copy()
+            subprocess_env["PATH"] = refresh_runtime_path() or subprocess_env.get("PATH") or ""
+            if reviewer:
+                from shlex import quote
+                from .review_steric import preview_path, reviewed_command
+                preview = snakemake_cmd + " --force " + quote(str(preview_path(tiling_config)))
+                proc = run_local(preview, shell=True, cwd=str(runtime_services._repo_root()), env=subprocess_env)
+                if proc.returncode == 0:
+                    snakemake_cmd = reviewed_command(snakemake_cmd, tiling_config, group_entry, structured_goal, reviewer)
+                    started = time.time()
+                    proc = run_local(snakemake_cmd, shell=True, cwd=str(runtime_services._repo_root()), env=subprocess_env)
+                else:
+                    snakemake_cmd = preview
+            else:
+                proc = run_local(snakemake_cmd, shell=True, cwd=str(runtime_services._repo_root()), env=subprocess_env)
+            elapsed = round(time.time() - started, 3)
+            result = {
+                "returncode": proc.returncode,
+                "stdout": proc.stdout or "",
+                "stderr": proc.stderr or "",
+                "elapsed_sec": elapsed,
+            }
+            state_dir = run_state._state_path_to_obj(state_path).parent
+            log_path = run_state._write_stage_log(
+                state_dir,
+                f"agentic_tool_steric_tiling.{group_id}.attempt{attempt:02d}.log",
+                [snakemake_cmd],
+                result,
+            )
+            run_state._record_replay_command(
+                state,
+                stage="steric_tiling",
                 attempt=attempt,
+                command=[snakemake_cmd],
+                result=result,
                 log_path=log_path,
-                details={"run_dir": run_dir, "command": snakemake_cmd, "group_id": group_id},
             )
+            state["last_stage_log"] = log_path
+            run_state._event(state, "steric_tiling", f"Executed atomic steric tiling for {group_id} (rc={proc.returncode}).")
+            group_log_paths.append(log_path)
 
-        try:
-            tiling_results = collect_results_json(
-                output_dir=str(tiling_config.get("output_dir") or group_entry.get("output_dir") or str(run_state._write_run_path(run_dir, "tiling", group_id))),
-                target_gene_symbol=target_gene_symbol,
-                species=species_hint,
-            )
-        except Exception as exc:
-            return checkpoint_store._tool_failure(
-                state=state,
-                state_path=state_path,
-                tool_name="tool_run_steric_tiling",
-                stage_name="steric_tiling",
-                phase="tool_steric_tiling_failed",
-                error_kind="tool_steric_tiling_failed",
-                error_message=f"collect_results_failed: {exc}",
-                attempt=attempt,
-                log_path=log_path,
-                details={"run_dir": run_dir, "group_id": group_id},
-            )
+            if int(proc.returncode) != 0:
+                return checkpoint_store._tool_failure(
+                    state=state,
+                    state_path=state_path,
+                    tool_name="tool_run_steric_tiling",
+                    stage_name="steric_tiling",
+                    phase="tool_steric_tiling_failed",
+                    error_kind="tool_steric_tiling_failed",
+                    error_message=f"snakemake_failed_rc_{proc.returncode}",
+                    attempt=attempt,
+                    log_path=log_path,
+                    details={"run_dir": run_dir, "command": snakemake_cmd, "group_id": group_id},
+                )
 
-        if not isinstance(tiling_results, dict) or tiling_results.get("error"):
-            return checkpoint_store._tool_failure(
-                state=state,
-                state_path=state_path,
-                tool_name="tool_run_steric_tiling",
-                stage_name="steric_tiling",
-                phase="tool_steric_tiling_failed",
-                error_kind="tool_steric_tiling_failed",
-                error_message=str((tiling_results or {}).get("error") or "collect_results_invalid"),
-                attempt=attempt,
-                log_path=log_path,
-                details={"run_dir": run_dir, "group_id": group_id},
-            )
+            try:
+                tiling_results = collect_results_json(
+                    output_dir=str(tiling_config.get("output_dir") or group_entry.get("output_dir") or str(run_state._write_run_path(run_dir, "tiling", group_id))),
+                    target_gene_symbol=target_gene_symbol,
+                    species=species_hint,
+                )
+            except Exception as exc:
+                return checkpoint_store._tool_failure(
+                    state=state,
+                    state_path=state_path,
+                    tool_name="tool_run_steric_tiling",
+                    stage_name="steric_tiling",
+                    phase="tool_steric_tiling_failed",
+                    error_kind="tool_steric_tiling_failed",
+                    error_message=f"collect_results_failed: {exc}",
+                    attempt=attempt,
+                    log_path=log_path,
+                    details={"run_dir": run_dir, "group_id": group_id},
+                )
 
-        source_json_path = str(tiling_results.get("json_path") or "").strip()
-        if not source_json_path or not Path(source_json_path).exists():
-            return checkpoint_store._tool_failure(
-                state=state,
-                state_path=state_path,
-                tool_name="tool_run_steric_tiling",
-                stage_name="steric_tiling",
-                phase="tool_steric_tiling_failed",
-                error_kind="tool_steric_tiling_failed",
-                error_message="tiling_json_missing",
-                attempt=attempt,
-                log_path=log_path,
-                details={"run_dir": run_dir, "group_id": group_id},
-            )
+            if not isinstance(tiling_results, dict) or tiling_results.get("error"):
+                return checkpoint_store._tool_failure(
+                    state=state,
+                    state_path=state_path,
+                    tool_name="tool_run_steric_tiling",
+                    stage_name="steric_tiling",
+                    phase="tool_steric_tiling_failed",
+                    error_kind="tool_steric_tiling_failed",
+                    error_message=str((tiling_results or {}).get("error") or "collect_results_invalid"),
+                    attempt=attempt,
+                    log_path=log_path,
+                    details={"run_dir": run_dir, "group_id": group_id},
+                )
+
+            source_json_path = str(tiling_results.get("json_path") or "").strip()
+            if not source_json_path or not Path(source_json_path).exists():
+                return checkpoint_store._tool_failure(
+                    state=state,
+                    state_path=state_path,
+                    tool_name="tool_run_steric_tiling",
+                    stage_name="steric_tiling",
+                    phase="tool_steric_tiling_failed",
+                    error_kind="tool_steric_tiling_failed",
+                    error_message="tiling_json_missing",
+                    attempt=attempt,
+                    log_path=log_path,
+                    details={"run_dir": run_dir, "group_id": group_id},
+                )
 
         # Mature-RNA binding programs also enumerate exon-junction candidates.
         # Genomic tiling remains available for intronic/pre-mRNA programs.
         from ..mature_steric import build_tiles as build_mature_steric_tiles
         mature_paths = []
         mature_job_ids = []
-        for job in design_jobs._get_design_jobs(final_payload, 'steric'):
-            if job.get('job_id') not in (group_entry.get('job_ids') or []):
-                continue
+        for job in members:
             mature_result = build_mature_steric_tiles(runtime_services._goal_runtime_module(), structured_goal,
                 job, group_entry.get('chemistry') or {},
                 str(run_state._write_run_path(run_dir, 'tiling', group_id, str(job['job_id']), 'mature_rna')))

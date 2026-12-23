@@ -163,6 +163,10 @@ def relay(log, send):
             name = str(event.get("tool") or "").strip()
             counts[name] = counts.get(name, 0) + 1
             line = _cli_message_for_tool(name, counts[name])
+            if name in {"tool_run_gapmer_tiling", "tool_run_steric_tiling"}:
+                from aso_agents.design_review import current
+                if current():
+                    line = "Preparing the candidate list for your review."
             if line and line == previous and name != "tool_execute_route_goal":
                 return False
             if line:

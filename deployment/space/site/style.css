@@ -38,6 +38,8 @@ button svg {width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-
 .primary:enabled:hover {background: #323232}
 .primary:disabled {background: #eaeaea; color: #636363}
 .secondary, #toggle {border-color: #d9d9d9}
+#toggle {flex: none; white-space: nowrap}
+#main-run :focus-visible {scroll-margin-block-end: 120px}
 #entry {display: flex; flex-direction: column; gap: 24px}
 picture {display: block; align-self: center; width: 100%; max-width: 760px}
 picture img {display: block; width: 100%; height: auto; aspect-ratio: 2180 / 380}
@@ -154,4 +156,85 @@ pre {font: 14px/1.6 var(--mono); padding: 16px 0}
 @media (max-width: 368px) {
   #submit svg, #attach svg {display: none}
   .tools button {padding: 0 7px}
+}
+
+#mode, #mode label, #binding figcaption, #binding figcaption span {display: flex; align-items: center}
+#mode {gap: 10px; margin-top: 13px; font-size: 13px}
+#mode label {font-weight: 550; gap: 7px; cursor: pointer}
+#mode-hint, #batch, #position, #unmapped, #change-hint, #filter-hint, .pages, #matched {color: var(--muted); font-size: 13px}
+input[type="checkbox"] {width: 16px; height: 16px; margin: 0; cursor: pointer; accent-color: #171717}
+#review {margin-top: 20px; container-type: inline-size; border-top: 1px solid var(--line); padding-top: 16px}
+#plan {display: grid; grid-template-columns: minmax(100px, 22%) auto; row-gap: 15px; margin: 6px 0 22px}
+dt {color: var(--muted)}
+dd {margin: 0; font-weight: 500}
+.selection {flex-wrap: wrap; gap: 5px}
+#counts {font-weight: 550; font-variant-numeric: tabular-nums}
+#batch, #unmapped, #change-hint {margin-top: 8px}
+#binding {margin: 13px 0 0; border: 1px solid #dedede; border-radius: 9px; padding: 11px 15px 8px}
+#binding figcaption {justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; font-size: 13px}
+#binding figcaption span {gap: 6px}
+#binding i {display: inline-block; background: #386777; width: 13px; height: 6px; border-radius: 2px}
+#binding i + i {margin-left: 7px; background: #d4d9de}
+#plot svg {display: block; width: 100%; font: 11px var(--mono)}
+#position {font-variant-numeric: tabular-nums; color: #865209}
+#filters {display: flex; gap: 12px; margin: 15px 0 11px; align-items: flex-end; flex-wrap: wrap}
+#filters label {flex: 1 0 85px; font-size: 13px; font-weight: 500}
+#filters #find-label {flex: 2 1 180px; min-width: 135px}
+#filters input {font: inherit; font-weight: 400; font-size: 14px; border-radius: 6px; border: 1px solid #d4d4d4; padding: 7px 9px; width: 100%; margin-top: 3px; height: 36px}
+#clear, .match button, .pages button {font-size: 13px; padding: 0 8px; height: 32px}
+#clear {height: 36px}
+.match, .pages {gap: 5px; flex-wrap: wrap}
+#matched, #shown {margin-right: auto}
+#filter-hint {margin: 4px 0 10px}
+.candidate {display: grid; align-items: center; grid-template-columns: 20px 1fr minmax(0,2fr) minmax(0,1fr) 56px; gap: 12px; font-variant-numeric: tabular-nums; font-size: 13px; padding: 7px 8px; border-top: 1px solid var(--line)}
+#columns {color: var(--muted); background: #fafafa; font-size: 12px}
+.candidate span:last-child {text-align: right}
+.candidate code {font: 13px var(--mono); overflow-wrap: anywhere}
+#items label {cursor: pointer}
+#items label:hover, #items label:focus-within {background: #f2f7f9}
+#items label:has(input:not(:checked)) {color: #737373}
+.pages {border-top: 1px solid var(--line); padding-top: 9px}
+.pages button {width: 36px; font-size: 16px}
+#decisions {position: sticky; bottom: 0; padding: 13px 0; background: white; border-top: 1px solid var(--line); margin-top: 12px; z-index: 1}
+#decisions .row {gap: 8px; flex-wrap: wrap}
+#decisions #deny {margin-right: auto}
+#decisions #deny[hidden]+button {margin-left: auto}
+#reason {margin-bottom: 14px}
+#reason label {display: block; font-weight: 550; margin-bottom: 6px}
+#work:has(#review:not([hidden])) #submitted {margin-top: 4px; padding-top: 16px}
+#work:has(#review:not([hidden])) #prompt {font-size: 14px}
+#work:has(#review:not([hidden])) #run {margin-top: 4px; font-size: 12px}
+#shade {z-index: 2}
+#activity {z-index: 3}
+@container (max-width: 680px) {
+  #filters {gap: 7px}
+  #filters #find-label {flex-basis: 68%}
+  #filters #clear {order: 1}
+  #filters label:not(#find-label) {order: 2; flex-basis: 22%}
+  #filters input {font-size: 16px; padding: 6px}
+  #filters button {padding: 0 4px}
+  .candidate {grid-template-columns: 18px 1fr minmax(0,1.5fr) 47px; gap: 5px 8px; padding: 8px 3px; font-size: 12px}
+  .candidate code {grid-area: 2 / 2 / 3 / 5; font-size: 12px}
+  #seq-title {display: none}
+  #plan {grid-template-columns: minmax(0,1fr); gap: 4px}
+  #plan dd {margin-bottom: 10px}
+  #binding {padding: 10px 8px}
+  #binding figcaption {font-size: 12px}
+  #decisions .row {gap: 4px}
+  #decisions button {font-size: 13px; padding: 0 8px}
+}
+@container (max-width: 490px) {
+  #decisions .row {justify-content: space-between}
+  #approve {order: -1; flex-basis: 100%}
+  #filter-hint, #matched, .match button {font-size: 12px}
+  #filters #find-label {flex-basis: 60%}
+  #filters label:not(#find-label) {min-width: 0}
+  #filters label {font-size: 12px}
+}
+@media(max-width: 700px) {
+  #mode {flex-direction: column; align-items: flex-start; gap: 3px}
+  #mode-hint {padding-left: 23px; line-height: 1.4}
+}
+@media(max-height: 560px) {
+  #decisions {position: static}
 }

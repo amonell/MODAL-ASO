@@ -95,6 +95,10 @@ def tool_materialize_region_constraints(
         if clarification:
             return clarification
 
+    from ..design_review import current
+    if reviewer := current():
+        reviewer.plan(run_dir, structured_goal)
+
     existing_summary = (
         (structured_goal.get("materialized_region_constraints") or {}).get("summary")
         if isinstance(structured_goal.get("materialized_region_constraints"), dict)

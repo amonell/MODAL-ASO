@@ -1,5 +1,6 @@
 """Bridge one private job to the normal MODAL-ASO CLI, inside the job namespace."""
 import json
+from contextlib import nullcontext
 import os
 from pathlib import Path
 import re
@@ -116,19 +117,63 @@ def execute(initial, send, receive, log):
             raise ValueError("The worker could not open the attachment")
         log.record("attachment_received")
 
-    def resolve(*, questions, context):
-        return clarify.resolve(questions, context, initial["request"], send, receive)
+    from aso_agents.design_review import ReviewStop, isolated_review
+    history = []
 
-    result = {}
-    try:
-        with provider_events(activity.provider_observer(log)):
-            _run(["--output-dir", "/work/runs", "--", request], clarification_resolver=resolve,
-                 result_callback=result.update, event_callback=activity.relay(log, send))
-    except SystemExit:
-        if not result:
-            raise
-    activity.outcome(log, result)
-    send(deliver(result, log))
+    def resolve(*, questions, context):
+        answers = clarify.resolve(questions, context, initial["request"], send, receive)
+        history.extend(item["question"] + " " + item["answer"] for item in answers)
+        return answers
+
+    def approve(review):
+        send({"status": "review", "review": review})
+        decision = receive()["decision"]
+        if decision["action"] == "approve":
+            if review["kind"] == "plan":
+                line = "Design plan approved."
+            elif review["first"] + len(review["rows"]) == review["total"]:
+                from base64 import b64decode
+                count = review["retained"] + sum(byte.bit_count() for byte in b64decode(decision["selection"]))
+                log.record("candidates_approved", count=count, total=review["total"])
+                line = f"Approved {count:,} of {review['total']:,} candidates for screening."
+            else:
+                line = "Selection saved. Preparing the next set for review."
+            send({"status": "progress", "line": line})
+        return decision
+
+    revision = 0
+    while True:
+        result = {}
+        output = "/work/runs" + (f"/revision-{revision}" if revision else "")
+        prompt = request
+        if revision:
+            prompt += "\n\nUser clarifications and revisions in order. The latest change takes precedence.\n"
+            prompt += "\n".join(history)
+        try:
+            with (isolated_review(approve) if initial.get("reviews") else nullcontext()) as reviewer:
+                with provider_events(activity.provider_observer(log)):
+                    _run(["--output-dir", output, "--", prompt], clarification_resolver=resolve,
+                         result_callback=result.update, event_callback=activity.relay(log, send))
+        except ReviewStop as stop:
+            if stop.action != "revise" or not stop.note.strip():
+                send({"status": "cancelled" if stop.action == "deny" else "failed"})
+                return
+            history.append("Requested change: " + stop.note)
+            revision += 1
+            log.record("plan_revision", count=revision)
+            send({"status": "progress", "line": "Preparing a new plan with your changes."})
+            continue
+        except SystemExit:
+            if not result:
+                raise
+        activity.outcome(log, result)
+        delivered = deliver(result, log)
+        if reviewer and delivered["status"] == "complete":
+            delivered["report"] = reviewer.summary() + delivered["report"]
+            if len(delivered["report"]) > 500000:
+                delivered = {"status": "failed"}
+        send(delivered)
+        return
 
 
 if __name__ == "__main__":
