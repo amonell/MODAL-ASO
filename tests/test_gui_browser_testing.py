@@ -57,9 +57,9 @@ def test_codex_waits_for_a_verdict_and_retests_issues(tmp_path):
     assert evidence.read(interrupted)["outcome"] == "interrupted"
 
 
-def test_repeated_runs_never_choose_a_provider(tmp_path, monkeypatch):
+def test_explicit_offline_rotation_and_stop(tmp_path, monkeypatch):
     monkeypatch.setenv("MODAL_UI_OUTPUT", str(tmp_path))
-    monkeypatch.setattr(sys, "argv", ["ui", "run", "--cycles", "4"])
+    monkeypatch.setattr(sys, "argv", ["ui", "run", "--offline", "--cycles", "4"])
     attempts = []
     monkeypatch.setattr(cli, "attempt", lambda d, a, c, s, m: attempts.append((c, s, m)) or "passed")
     assert cli.main() == 0
@@ -70,10 +70,97 @@ def test_repeated_runs_never_choose_a_provider(tmp_path, monkeypatch):
     attempts.clear()
     monkeypatch.setattr(sys, "argv", ["ui", "run", "--forever"])
     assert cli.main() == 0 and not attempts
-    monkeypatch.setattr(sys, "argv", ["ui", "drive", "--live"])
-    with pytest.raises(AssertionError, match="billing"):
-        cli.main()
+    monkeypatch.setattr(sys, "argv", ["ui", "next"])
+    assert cli.main() == 0 and not attempts
+
+
+def test_live_defaults_and_explicit_alternatives(tmp_path, monkeypatch):
+    monkeypatch.setenv("MODAL_UI_OUTPUT", str(tmp_path))
+    attempts = []
+
+    def record(directory, args, case, size, mode, step=None):
+        attempts.append((case, size, mode, getattr(args, "prompt", None), step))
+        return "delivered" if case == "live" else "passed"
+
+    monkeypatch.setattr(cli, "attempt", record)
+    for cmd in ("next", "run", "drive", "drive --live --allow-billing", "drive --offline",
+                "drive --fixture upload", "next --offline", "run demo", "run --offline open"):
+        monkeypatch.setattr(sys, "argv", ["ui", *cmd.split()])
+        assert cli.main() == 0
+    assert [a[0] for a in attempts] == ["live"]*4 + ["manual", "upload", "manual", "demo", "open"]
+    assert attempts[0][2:] == ("codex-live", cli.REQUESTS[0], 0)
+    assert attempts[1][2:] == ("live", cli.REQUESTS[0], None)
+    assert attempts[2][2:] == ("live", None, None)
+    attempts.clear()
+    monkeypatch.setattr(sys, "argv", ["ui", "run", "all"])
+    assert cli.main() == 0
+    assert all(a[0] == "live" for a in attempts) and [a[3] for a in attempts] == list(cli.REQUESTS)
+    attempts.clear()
+    monkeypatch.setattr(sys, "argv", ["ui", "run", "--cycles", "4"])
+    assert cli.main() == 0
+    assert [a[1] for a in attempts] == list(SIZES)
+    assert [a[3] for a in attempts] == list(cli.REQUESTS) + [cli.REQUESTS[0]]
+    attempts.clear()
+    monkeypatch.setattr(sys, "argv", ["ui", "next", "--request", "Check my report", "--size", "phone"])
+    assert cli.main() == 0 and attempts == [("live", "phone", "codex-live", "Check my report", 0)]
+    attempts.clear()
+    for args in (["--request", " "], ["--request", "x"*4001], ["demo", "--request", "test"], ["open"]):
+        monkeypatch.setattr(sys, "argv", ["ui", "run", *args])
+        with pytest.raises(AssertionError):
+            cli.main()
     assert not attempts
+
+
+def test_no_automatic_paid_retry_or_fallback(tmp_path, monkeypatch):
+    monkeypatch.setenv("MODAL_UI_OUTPUT", str(tmp_path))
+    attempts = []
+    monkeypatch.setattr(cli, "attempt", lambda d, a, c, s, m: attempts.append(c) or "unresolved")
+    monkeypatch.setattr(sys, "argv", ["ui", "run", "--forever"])
+    assert cli.main() == 1 and attempts == ["live"]
+    attempts.clear()
+    next_run = attempt(tmp_path, 1, "codex-live", "unresolved")
+    monkeypatch.setattr(sys, "argv", ["ui", "next"])
+    assert cli.main() == 0 and not attempts
+    assert evidence.next_step(tmp_path, "codex") == 0
+    rate(next_run, "uncertain")
+    assert evidence.next_step(tmp_path, "codex-live") == 0
+    monkeypatch.delenv("MODAL_UI_PILOT", raising=False)
+    with pytest.raises(AssertionError, match="installed pilot"):
+        with cli.site(tmp_path, "live"):
+            pytest.fail("Unexpected server")
+
+
+@pytest.mark.parametrize("missing", ["", "mode", "journal", "response", "session", "run", "delivery", "claim", "submit"])
+def test_live_pass_requires_matched_model_receipt(tmp_path, missing):
+    root = attempt(tmp_path, 1, "codex-live", "delivered")
+    info = evidence.read(root)
+    session, run = "0123456789ab", "ff0011001100"
+    info.update(case="live", run=run)
+    log = root / f"pilot-{session}.jsonl"
+    (root / "startup.log").write_text(f"Session {session} · Logs {log}\n")
+    rows = [dict(event="session_started", mode="demo" if missing == "mode" else "live", build="abcdef0"),
+            dict(event="browser_upload" if missing != "submit" else "browser_cancel"),
+            dict(event="claimed" if missing != "claim" else "other"), dict(event="provider", status="started"),
+            dict(event="provider", status="completed", run=None, cost=99),
+            dict(event="provider", status="failed" if missing == "response" else "completed", cost=0.005,
+                 run="0123456789ac" if missing == "run" else run,
+                 session="feeddd000888" if missing == "session" else session),
+            dict(event="worker_result", status="complete")]
+    if missing != "delivery":
+        rows.append(dict(event="delivered"))
+    if missing != "journal":
+        log.write_text("".join(json.dumps(dict(session=session, run=run) | row) + "\n" for row in rows))
+    evidence.summarize(root, info)
+    if missing:
+        assert evidence.read(root)["outcome"] == "unresolved"
+        with pytest.raises(AssertionError):
+            rate(root, "pass")
+    else:
+        assert info["provider"] == dict(started=1, completed=1, priced=1, reported_usd=0.005)
+        assert info["pilot_build"] == "abcdef0"
+        assert info["outcome"] == "delivered"
+        rate(root, "pass")
+        assert evidence.next_step(tmp_path, "codex-live") == 1
 
 
 def test_bad_explanations_and_private_tokens_are_detected():
@@ -81,6 +168,10 @@ def test_bad_explanations_and_private_tokens_are_detected():
                why="There are two entries. Choose one for the comparison.")
     body = dict(questions=[row], focus="answer0")
     check_copy(body)
+    paste = dict(row, label="Please paste the column.", why="I need the values. Mark missing entries clearly.")
+    check_copy(dict(body, questions=[paste]))
+    with pytest.raises(AssertionError, match="needs review"):
+        check_copy(dict(body, questions=[dict(paste, why="The proposed question is blocking. Please fill it in.")]))
     with pytest.raises(AssertionError, match="Reused"):
         check_copy(dict(body, questions=[row, row]))
     for text in ("Use [placeholder]. Confirm this.", "Use tool_name. Confirm.", "No context."):

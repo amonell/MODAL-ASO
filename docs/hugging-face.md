@@ -311,6 +311,7 @@ interrupted job automatically.
 
 ## Test the interface with Codex
 
-The [browser testing guide](browser-testing.md) covers the offline Chrome suite,
-interactive browser controls and the review queue. Use the test environment
-separately from the installed worker. Test evidence stays on the local machine.
+The [browser testing guide](browser-testing.md) covers the live Chrome workflow,
+interactive decisions and the Codex review queue. Submitting a test request
+uses the installed pilot’s real OpenRouter account. Use `--offline` for
+scripted checks. The browser environment and evidence stay on the local machine.

@@ -1,4 +1,4 @@
-"""Run offline browser scenarios, interact with a pilot, or record a Codex review."""
+"""Browser tests use the installed live model by default. Submitted requests spend credits."""
 import argparse
 from contextlib import suppress
 import fcntl
@@ -12,26 +12,33 @@ from time import sleep
 from .browser import SIZES, Visit, check, chrome, safe, site
 from .checks import CASES, exercise
 from .drive import drive
-from .evidence import create, next_step, now, recent, review, summarize, trim
+from .evidence import create, model_summary, next_step, now, recent, review, summarize, trim
+from .live import CODEX_REQUESTS, REQUESTS, live_request
 
 
 def parser():
-    cli = argparse.ArgumentParser(description=__doc__)
+    cli = argparse.ArgumentParser(prog="ui-test", description=__doc__)
     cmds = cli.add_subparsers(dest="command", required=True)
-    cmds.add_parser("next", help="Run one offline case for Codex. Wait for its review before advancing.")
-    run = cmds.add_parser("run", help="Exercise the real browser offline")
-    run.add_argument("case", choices=[*CASES, "all", "demo"], nargs="?", default="all")
+    queue = cmds.add_parser("next", help="Submit one billed request and wait for Codex review before advancing")
+    run = cmds.add_parser("run", help="Run one billed request, or choose --offline for scripted cases")
+    run.add_argument("case", choices=[*CASES, "all", "demo"], nargs="?",
+                     help="all runs each live request. Use --offline for the scripted cases, or demo for the installed demo.")
+    for command in (queue, run):
+        source = command.add_mutually_exclusive_group()
+        source.add_argument("--offline", action="store_true", help="Use scripted cases without model calls")
+        source.add_argument("--request", help="Submit this public request through the live form")
     repeat = run.add_mutually_exclusive_group()
     repeat.add_argument("--cycles", type=int, default=1)
-    repeat.add_argument("--forever", action="store_true", help="Rotate screen sizes until Ctrl+C, STOP or failure")
-    console = cmds.add_parser("drive", help="One private interactive tab. Type help for actions.")
+    repeat.add_argument("--forever", action="store_true", help="Repeat billed requests until stopped, unless offline")
+    console = cmds.add_parser("drive", help="Open one live tab. Submitting uses credits.")
     mode = console.add_mutually_exclusive_group()
-    mode.add_argument("--fixture", choices=[c for c in CASES if c != "activity"], default="manual")
+    mode.add_argument("--fixture", choices=[c for c in CASES if c != "activity"])
+    mode.add_argument("--offline", action="store_true", help="Open the manual fixture")
     mode.add_argument("--demo", action="store_true", help="Start the installed scripted pilot")
-    mode.add_argument("--live", action="store_true", help="Start the installed paid pilot once")
+    mode.add_argument("--live", action="store_true", help=argparse.SUPPRESS)
     mode.add_argument("--report", type=Path, help="Open one saved standalone report.html with networking blocked")
-    console.add_argument("--allow-billing", action="store_true", help="Acknowledge one live request can spend credits")
-    for command in (run, console):
+    console.add_argument("--allow-billing", action="store_true", help=argparse.SUPPRESS)
+    for command in (queue, run, console):
         command.add_argument("--size", choices=SIZES)
         command.add_argument("--headed", action="store_true")
     status = cmds.add_parser("status", help="List recent attempts and separate review decisions")
@@ -51,7 +58,9 @@ def attempt(directory, args, case, size, mode, step=None):
     def expired(*_):
         raise TimeoutError("Browser scenario exceeded two minutes")
 
-    if args.command != "drive":
+    if case == "live":
+        print("LIVE · Submitting uses OpenRouter credits. One request can make multiple calls.", flush=True)
+    elif args.command != "drive":
         signal.signal(signal.SIGALRM, expired)
         signal.alarm(120)
     try:
@@ -65,11 +74,13 @@ def attempt(directory, args, case, size, mode, step=None):
                 else:
                     with site(root, case) as link:
                         visit.open(link)
-                        if args.command != "drive":
+                        if args.command == "drive":
+                            info["outcome"] = drive(visit, case)
+                        elif case == "live":
+                            info["outcome"] = live_request(visit, args.prompt)
+                        else:
                             exercise(visit, case)
                             info["outcome"] = "passed"
-                        else:
-                            info["outcome"] = drive(visit, case)
                 check(not visit.errors, "Browser errors. See events.jsonl")
             except Exception:
                 if visit.page:
@@ -89,6 +100,10 @@ def attempt(directory, args, case, size, mode, step=None):
             info.update(run=visit.run, screenshots=len(visit.shots), errors=visit.errors)
         info.update(ended=now().isoformat())
         summarize(root, info)
+        if case == "live":
+            print(model_summary(info))
+            if info.get("outcome") == "unresolved" and info.get("failure"):
+                print(info["failure"], file=sys.stderr)
         print(f"{case} · {size} · {info['outcome']} · review pending", flush=True)
     return info["outcome"]
 
@@ -104,7 +119,8 @@ def main():
         for root, row in recent(directory):
             if args.pending and row["review"] != "pending":
                 continue
-            print(root.name, row["size"], row["mode"], row["outcome"], row["review"])
+            details = " · " + model_summary(row) if row["case"] == "live" else ""
+            print(root.name, row["size"], row["mode"], row["outcome"], row["review"] + details)
             count += 1
             if count == 20:
                 break
@@ -114,33 +130,62 @@ def main():
         review(directory / args.id, args)
         return 0
 
+    if args.command == "drive":
+        case = ("html" if args.report else "demo" if args.demo else "manual" if args.offline
+                else args.fixture or "live")
+        mode = "saved" if case == "html" else case if case in ("live", "demo") else "interactive"
+        result = attempt(directory, args, case, args.size or "desktop", mode)
+        return int(result in ("failed", "incomplete", "unresolved"))
+
+    if args.request is not None:
+        args.request = args.request.strip()
+        check(args.request and len(args.request.encode("utf-16-le")) <= 8000,
+              "Use a public request of 1 to 4,000 characters")
+        check(not getattr(args, "case", None), "Use --request without a named case or all")
     if args.command == "next":
         with (directory / "next.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             if (directory / "STOP").exists():
                 print("STOP found. No case started.")
                 return 0
-            step = next_step(directory)
+            mode = "codex" if args.offline else "codex-live"
+            step = next_step(directory, mode)
             if step is None:
                 return 0
-            cycle, index = divmod(step, len(CASES))
-            case = list(CASES)[index]
-            return int(attempt(directory, args, case, rotated(case, cycle), "codex", step) != "passed")
-
-    if args.command == "drive":
-        check(args.live == args.allow_billing, "Use --live and --allow-billing together only for an authorized paid test")
-        case = "html" if args.report else "live" if args.live else "demo" if args.demo else args.fixture
-        mode = "saved" if case == "html" else case if case in ("live", "demo") else "interactive"
-        result = attempt(directory, args, case, args.size or "desktop", mode)
-        return int(result in ("failed", "incomplete", "unresolved"))
+            if args.offline:
+                cycle, index = divmod(step, len(CASES))
+                case = list(CASES)[index]
+            else:
+                case, cycle = "live", step
+                args.prompt = args.request or CODEX_REQUESTS[step % len(CODEX_REQUESTS)]
+            result = attempt(directory, args, case, args.size or rotated(case, cycle), mode, step)
+            return int(result not in ("passed", "delivered"))
 
     check(args.cycles > 0, "Provide a positive number of cycles")
+    if args.case in CASES:
+        check(args.offline, f"{args.case} is scripted. Use run --offline {args.case}")
+    if not args.offline and args.case != "demo":
+        count = args.cycles * (len(REQUESTS) if args.case == "all" else 1)
+        index = 0
+        while args.forever or index < count:
+            if (directory / "STOP").exists():
+                print("STOP found. No more cases will start.")
+                return 0
+            args.prompt = args.request or REQUESTS[index % len(REQUESTS)]
+            if attempt(directory, args, "live", args.size or rotated("live", index), "live") != "delivered":
+                return 1
+            index += 1
+            if args.forever:
+                sleep(2)
+        return 0
+
+    args.case = args.case or "all"
     soak = args.forever or args.cycles > 1
-    check(not soak or args.case != "demo", "Use run all for repeated tests. The installed demo writes persistent operator logs.")
+    check(not soak or args.case != "demo", "Use run --offline for repeated scripted tests.")
     cycle = failures = 0
     while args.forever or cycle < args.cycles:
         for case in CASES if args.case == "all" else [args.case]:
-            if soak and (directory / "STOP").exists():
+            if (directory / "STOP").exists():
                 print("STOP found. No more cases will start.")
                 return int(bool(failures))
             size = args.size or rotated(case, cycle)

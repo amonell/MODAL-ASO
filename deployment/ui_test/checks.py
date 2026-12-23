@@ -26,10 +26,14 @@ def check_copy(info, *, demo=False):
         if demo:
             check("scripted demo" in row["why"] and "reply" in row["label"], "Missing demo instruction")
         else:
-            check(row["label"].endswith("?"), "The question has no clear ending")
+            check(row["label"].endswith("?") or re.match(
+                r"^(?:please )?(?:paste|enter|name|list|describe|provide|choose|select|share|specify)\b",
+                row["label"], re.I), "Expected a question or a direct instruction")
         check(2 <= len(re.split(r"(?<=[.!?])\s+", row["why"])) <= 3, "Expected two or three sentences")
         check(not re.search(r"\[.+?\]|\{.+?\}|/work/|tool_|\bundefined\b|\bnull\b|"
-                            r"This part of the design request is still open|Which option should I use for this step",
+                            r"proposed question|sandbox[_ ]analysis|the user|is blocking|"
+                            r"This part of the design request is still open|Which option should I use for this step|"
+                            r"Tell me which option to use for this step",
                             text, re.I), "Placeholder or generic fallback needs review")
 
 
@@ -120,14 +124,24 @@ def activity(visit):
     visit.capture("recovered-report")
 
 
-def exercise(visit, case):
+def report_end(visit):
+    page = visit.page
+    page.locator("#report").focus()
+    page.keyboard.press("End")
+    page.wait_for_function("""() => {
+      const doc = document.scrollingElement;
+      const report = document.getElementById('report').getBoundingClientRect();
+      return doc.scrollTop + innerHeight >= doc.scrollHeight - 1 &&
+             report.bottom > 0 && report.bottom <= innerHeight;
+    }""")
+    visit.capture("report-end")
+
+
+def check_entry(visit):
     page = visit.page
     loc = page.locator
-    prompt = PROMPTS.get(case, PROMPTS["manual"])
-    manual = case in ("manual", "decline", "cancel", "demo")
     expect(loc("#manual")).to_be_checked()
     expect(loc("#activity")).to_be_hidden()
-    w = page.viewport_size["width"]
     figure = loc("picture img")
     expect(figure).to_be_visible()
     check(figure.evaluate("""img => img.naturalWidth > 0 &&
@@ -135,6 +149,15 @@ def exercise(visit, case):
       Math.abs(img.height - img.width*img.naturalHeight/img.naturalWidth) < 2"""), "Wrong image or aspect ratio")
     check(loc("#submit").evaluate("e=>e.getBoundingClientRect().bottom<=innerHeight"), "Submit below first screen")
     visit.capture("entry")
+
+
+def exercise(visit, case):
+    page = visit.page
+    loc = page.locator
+    prompt = PROMPTS.get(case, PROMPTS["manual"])
+    manual = case in ("manual", "decline", "cancel", "demo")
+    w = page.viewport_size["width"]
+    check_entry(visit)
     loc("#request").fill(prompt)
     if case == "upload":
         with page.expect_file_chooser() as event:
@@ -261,15 +284,7 @@ def exercise(visit, case):
                       "Report does not reflect the approved subset or revision")
             else:
                 check("Candidate review" not in text, "Automatic mode incorrectly claimed approval")
-            loc("#report").focus()
-            page.keyboard.press("End")
-            page.wait_for_function("""() => {
-              const doc = document.scrollingElement;
-              const report = document.getElementById('report').getBoundingClientRect();
-              return doc.scrollTop + innerHeight >= doc.scrollHeight - 1 &&
-                     report.bottom > 0 && report.bottom <= innerHeight;
-            }""")
-            visit.capture("report-end")
+            report_end(visit)
             if not loc("#activity").is_visible():
                 loc("#toggle").click()
             lines = loc("#log p").all_inner_texts()

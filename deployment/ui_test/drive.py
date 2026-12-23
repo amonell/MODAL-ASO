@@ -10,6 +10,7 @@ from time import monotonic
 from playwright.sync_api import Error as BrowserError, TimeoutError as WaitExpired
 
 from .browser import SIZES, check, dimensions, safe
+from .checks import check_copy, report_end
 from .fixtures import sample_file
 
 HELP = """show | text CSS | fill CSS text | click CSS | key KEY | wait CSS | next
@@ -48,6 +49,8 @@ def act(visit, command):
         page.wait_for_timeout(180)
     elif verb == "reload":
         page.reload()
+        if not visit.saved:
+            page.locator("#status:visible, #submit:enabled, #alert:visible").first.wait_for()
     elif verb == "wait":
         page.locator(arg).first.wait_for()
     elif verb == "next":
@@ -93,13 +96,27 @@ def drive(visit, case):
     Thread(target=reader, daemon=True).start()
     deadline = monotonic() + 3600
     action = "show"
+    last_questions = None
     while True:
+        page = visit.page
         try:
             act(visit, action)
         except (BrowserError, ValueError, OSError, AssertionError) as exc:
             print(safe(str(exc))[:280])
+        if case == "live" and action.startswith(("click ", "key ")):
+            # Let the page finish its POST so the snapshot and the next
+            # command see the new round, not the one we just answered.
+            page.locator("#request[readonly]").wait_for(state="detached", timeout=65000)
         info = visit.capture("view")
-        page = visit.page
+        if case == "live":
+            questions = [(q["label"], q["why"]) for q in info["questions"]]
+            if questions and questions != last_questions:
+                try:
+                    check_copy(info)
+                except AssertionError as exc:
+                    visit.error(str(exc))
+                    print("Check this follow-up.", exc)
+            last_questions = questions
         controls = page.evaluate("""() => [...document.querySelectorAll(
             'button, textarea, input, select, summary')].filter(e => e.getClientRects().length && !e.closest('[inert]'))
             .slice(0,40).map(e => [e.id ? '#'+e.id : e.dataset.action || e.dataset.role || e.localName,
@@ -129,6 +146,8 @@ def drive(visit, case):
         if page.locator("#download").is_visible():
             if not (visit.root / "download.md").is_file():
                 visit.download()
+            if case == "live":
+                report_end(visit)
             return "delivered"
         if page.locator("#status").inner_text() == "Design request cancelled":
             return "cancelled"

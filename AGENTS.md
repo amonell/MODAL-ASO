@@ -10,4 +10,4 @@ Retain provider interruptions as pending observations. Never score them as losse
 
 ## Browser testing
 
-For Space UI testing, follow [the Codex browser review guide](docs/browser-testing.md). Use the offline `next` command for persistent sessions. Inspect the actual screenshots, explanations and report before recording a verdict. The automatic browser checks are separate from the 62-case scientific comparison. Browser testing does not authorize provider spending.
+For Space UI testing follow [the Codex browser review guide](docs/browser-testing.md). Use `./ui-test next` with an interactive terminal for persistent sessions. The default is the installed worker and real, billed model calls. Inspect the screenshots, explanations, submitted answers and downloaded report before recording a verdict. Verify the worker build and the model receipt against the browser run ID. Never substitute a fixture for a live run. Use `--offline` only for explicit scripted checks. Keep these tests separate from the 62-case scientific comparison.

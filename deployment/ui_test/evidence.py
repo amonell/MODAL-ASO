@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 from html import escape
 import json
+from pathlib import Path
 import re
 import shutil
 import subprocess
@@ -39,18 +40,63 @@ def create(directory, case, mode, size, step=None):
     return root, info
 
 
-def summarize(root, info):
+def receipt(root, info):
+    """Match a live UI submission to its own provider responses and worker delivery."""
     startup = root / "startup.log"
-    if startup.is_file() and info["mode"] in {"live", "demo"}:
-        session = re.search(r"Session ([0-9a-f]{12}) · Logs (.+)", startup.read_text())
-        if session:
-            info["pilot_session"] = session[1]
-            # The terminal pilot can be a different revision from this checkout.
-            from pathlib import Path
-            journal = Path(session[2])
-            if journal.is_file() and journal.name.endswith("-" + session[1] + ".jsonl"):
-                with journal.open() as stream:
-                    info["pilot_build"] = json.loads(stream.readline()).get("build")
+    if not startup.is_file():
+        return
+    session = re.search(r"^Session ([0-9a-f]{12}) · Logs (.+)$", startup.read_text(), re.M)
+    if not session:
+        return
+    info["pilot_session"] = session[1]
+    journal = Path(session[2])
+    if journal.is_symlink() or not journal.name.endswith("-" + session[1] + ".jsonl"):
+        return
+    with journal.open() as stream:
+        first = json.loads(stream.readline())
+        if (first.get("event") != "session_started" or first.get("session") != session[1]
+                or first.get("mode") != info["case"]):
+            return
+        info["pilot_build"] = first.get("build")
+        run = info.get("run")
+        if info["case"] != "live" or not run or not re.fullmatch("[0-9a-f]{12}", run):
+            return
+        events = [row for row in map(json.loads, stream)
+                  if row.get("session") == session[1] and row.get("run") == run]
+    kinds = [row.get("event") for row in events]
+    if not ("browser_submit" in kinds or "browser_upload" in kinds) or "claimed" not in kinds:
+        return
+    calls = [row for row in events if row["event"] == "provider"]
+    costs = [row["cost"] for row in calls if isinstance(row.get("cost"), (float, int))]
+    info["provider"] = dict(started=sum(r["status"] == "started" for r in calls),
+                            completed=sum(r["status"] == "completed" for r in calls),
+                            priced=len(costs), reported_usd=round(sum(costs), 10) if costs else None)
+    info["worker_result"] = next((e["status"] for e in events if e["event"] == "worker_result"), None)
+    info["worker_delivered"] = "delivered" in kinds
+
+
+def verified(info):
+    return (info.get("provider", {}).get("completed", 0) > 0 and info.get("worker_delivered")
+            and info.get("worker_result") == "complete")
+
+
+def model_summary(info):
+    provider = info.get("provider", {})
+    completed = provider.get("completed", 0)
+    cost = provider.get("reported_usd")
+    priced = provider.get("priced", 0)
+    return (f"{completed} completed model calls · "
+            + (f"USD {cost:g} reported for {priced} calls" if cost is not None else "cost unknown"))
+
+
+def summarize(root, info):
+    if info["case"] in {"live", "demo"} and "pilot_session" not in info:
+        try:
+            receipt(root, info)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            info["journal_error"] = "Unable to verify pilot journal"
+    if info["case"] == "live" and info["outcome"] in {"passed", "delivered"} and not verified(info):
+        info.update(outcome="unresolved", failure="Missing model response or worker delivery for this browser run")
     save(root / "result.json", info)
     links = []
     for name in ["result.json", "events.jsonl", "questions.json", *sorted(p.name for p in root.glob("source-*.json")),
@@ -67,6 +113,8 @@ def summarize(root, info):
                       f'<a href="{image.stem}.json">Layout and questions</a></p></section>')
     title = escape(f"{info['case']} · {info['size']} · {info['mode']}")
     result = escape(f"Browser {info['outcome']} · Codex review {info['review']} · {info.get('run', '')}")
+    if info["case"] == "live":
+        result += "<br>" + escape(model_summary(info))
     (root / "index.html").write_text(
         '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src \'self\'; style-src \'unsafe-inline\'">'
@@ -87,6 +135,8 @@ def review(root, args):
     if args.verdict == "pass":
         check(info["outcome"] in {"passed", "delivered", "inspected", "cancelled"},
               "A failed or incomplete attempt cannot be marked passed")
+        if info["case"] == "live":
+            check(verified(info), "A live pass requires a verified model response and delivered report")
     for item in (args.layout, args.copy, args.results):
         check(item.strip(), "Record a specific observation for each part of the review")
     with (root / "review.jsonl").open("a") as f:
@@ -102,10 +152,10 @@ def recent(directory):
             yield root, read(root)
 
 
-def next_step(directory):
+def next_step(directory, mode="codex"):
     """Advance the rotating matrix only after an explicit Codex verdict."""
     for root, row in recent(directory):
-        if row["mode"] == "codex":
+        if row["mode"] == mode:
             if row["outcome"] == "running":
                 # The caller holds next.lock. The prior owner can no longer
                 # finish this run, e.g. following a machine restart.

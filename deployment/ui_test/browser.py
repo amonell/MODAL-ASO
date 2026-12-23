@@ -211,9 +211,11 @@ class Visit:
                   label.nextElementSibling === why.previousElementSibling &&
                   e.getAttribute('aria-describedby') === (text('background')?'background ':'')+why.id &&
                   why.getBoundingClientRect().bottom <= e.getBoundingClientRect().top,
-                blank:e.value==='', required:e.required};
+                answer:e.value, blank:e.value==='', required:e.required};
             })};
         }""")
+        for question in info["questions"]:
+            question["answer"] = safe(question["answer"])
         if info["run"]:
             self.run = info["run"].removeprefix("Run ID ")
         info["screen"] = stem + ".png"
