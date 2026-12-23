@@ -263,6 +263,12 @@ def exercise(visit, case):
                 check("Candidate review" not in text, "Automatic mode incorrectly claimed approval")
             loc("#report").focus()
             page.keyboard.press("End")
+            page.wait_for_function("""() => {
+              const doc = document.scrollingElement;
+              const report = document.getElementById('report').getBoundingClientRect();
+              return doc.scrollTop + innerHeight >= doc.scrollHeight - 1 &&
+                     report.bottom > 0 && report.bottom <= innerHeight;
+            }""")
             visit.capture("report-end")
             if not loc("#activity").is_visible():
                 loc("#toggle").click()
