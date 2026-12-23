@@ -64,6 +64,10 @@ def execute(initial, send, receive, log):
         log.record("checking_runtime")
         from aso_agents.analysis_process import analysis_launcher, run_program
         from aso_agents.runtime_binaries import ensure_run_runtime
+        from shutil import which
+        if not which("awk"):
+            log.record("missing_awk")
+            raise RuntimeError("The isolated worker needs awk.")
         if not analysis_launcher() or ensure_run_runtime(install=False)["status"] != "ok":
             raise RuntimeError("Missing runtime or launcher")
         log.record("checking_references")

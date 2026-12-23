@@ -43,6 +43,10 @@ def controller(directory, data, budget, log_path=None):
     args, mount = namespace(sys.prefix, sys.base_prefix, network=True)
     for path in ("/etc/hosts", "/etc/nsswitch.conf", "/etc/resolv.conf", "/etc/ssl/certs"):
         mount(Path(path).resolve(), path)
+    # Debian's /usr/bin/awk links outside /usr. Expose just that runtime tool.
+    link = Path("/etc/alternatives/awk")
+    if link.exists():
+        mount(link.resolve(), link)
     for source in ("aso_agents", "agents.py", "aso_chemistry.py", "aso_molecule.py",
                    "aso_recipient_report.py", "run_goal_intake.py"):
         mount(ROOT / source, APP / source)

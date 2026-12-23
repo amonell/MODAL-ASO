@@ -82,6 +82,20 @@ def test_log_only_contains_known_tool_and_failure_labels(tmp_path):
     assert private not in log.path.read_text()
 
 
+def test_failed_step_keeps_only_known_diagnostics(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    log = journal.Journal.start(tmp_path, "live")
+    path = tmp_path / "runs/private-log"
+    path.parent.mkdir()
+    path.write_text("confidential\n/usr/bin/bash: line 5: awk: command not found")
+    activity.activity(log, {"type": "tool_result", "tool": "tool_run_steric_tiling", "result": {
+        "error": "failed", "status": "retryable_error", "attempt": 1,
+        "message": "snakemake_failed_rc_1", "log_path": str(path)}})
+    event = rows(log)[-1]
+    assert event["cause"] == "missing_awk" and event["attempt"] == event["returncode"] == 1 and event["retryable"]
+    assert "confidential" not in log.path.read_text() and str(path) not in log.path.read_text()
+
+
 def test_live_modes_refuse_missing_or_reused_project_key(tmp_path, monkeypatch):
     log = journal.Journal.start(tmp_path, "live")
     monkeypatch.setattr(sys.stdin, "isatty", lambda: False)

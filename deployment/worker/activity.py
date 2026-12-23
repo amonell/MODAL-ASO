@@ -1,5 +1,7 @@
 """Summarize CLI events without copying model-generated labels, messages or arguments."""
 from math import isfinite
+from pathlib import Path
+import re
 
 
 def provider_observer(log):
@@ -36,13 +38,48 @@ def known_tool(value):
     return value if isinstance(value, str) and value in names else "other"
 
 
+def failure_details(result):
+    """Record a small set of runtime diagnoses before temporary logs disappear."""
+    fields = {}
+    if type(result.get("attempt")) is int:
+        fields["attempt"] = result["attempt"]
+    if result.get("status") in ("fatal_error", "retryable_error"):
+        fields["retryable"] = result["status"] == "retryable_error"
+    match = re.fullmatch(r"snakemake_failed_rc_(-?\d{1,3})", str(result.get("message", "")))
+    if not match:
+        return fields
+    fields["returncode"] = int(match[1])
+    path = result.get("log_path")
+    if not isinstance(path, str):
+        return fields
+    try:
+        path = Path(path).resolve(strict=True)
+        if not path.is_relative_to(Path.cwd() / "runs") or not path.is_file():
+            return fields
+        with path.open("rb") as f:
+            f.seek(max(0, path.stat().st_size - 65536))
+            tail = f.read().decode("utf8", "replace")
+        for issue, pattern in (("missing_awk", "awk: command not found"),
+                               ("missing_executable", "command not found"),
+                               ("disk_full", "No space left on device"),
+                               ("out_of_memory", "Out of memory"),
+                               ("permission_denied", "Permission denied")):
+            if pattern in tail:
+                fields["cause"] = issue
+                break
+    except (OSError, RuntimeError, ValueError):
+        pass
+    return fields
+
+
 def activity(log, event):
     kind = event.get("type")
     if kind in ("tool_call", "tool_result", "tool_call_rejected"):
         result = event.get("result")
         failed = isinstance(result, dict) and (bool(result.get("error")) or
                                                result.get("status") in ("failed", "fatal", "error"))
-        log.record(kind, tool=known_tool(event.get("tool")), failed=failed or kind == "tool_call_rejected")
+        log.record(kind, tool=known_tool(event.get("tool")), failed=failed or kind == "tool_call_rejected",
+                   **(failure_details(result) if failed else {}))
     elif kind == "request_check" and event.get("stage"):
         from aso_agents.runtime_warnings import request_check_label
         if request_check_label(event):
