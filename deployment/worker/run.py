@@ -54,8 +54,12 @@ def execute(initial, send, receive, log):
     os.environ.update(ASO_LLM_PROVIDER="openrouter", OPENROUTER_MODEL=initial["model"],
                       OPENROUTER_ONLY_PROVIDERS=initial["endpoint"], OPENROUTER_PROVIDER_ORDER=initial["endpoint"],
                       OPENROUTER_REASONING_EFFORT="high", MODAL_ASO_DATA_DIR="/data",
-                      ASO_EVAL_BUDGET_FILE="/budget/plan.json", ASO_ANALYSIS_LAUNCHER="/app/isolate.py",
+                      ASO_ANALYSIS_LAUNCHER="/app/isolate.py",
                       MODAL_ASO_SKIP_RUNTIME_INSTALL="1")
+    if initial.get("no_budget"):
+        os.environ.pop("ASO_EVAL_BUDGET_FILE", None)
+    else:
+        os.environ["ASO_EVAL_BUDGET_FILE"] = "/budget/plan.json"
     if initial.get("check"):
         log.record("checking_runtime")
         from aso_agents.analysis_process import analysis_launcher, run_program

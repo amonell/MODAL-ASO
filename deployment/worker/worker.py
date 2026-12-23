@@ -38,7 +38,8 @@ def post(client, url, auth, data):
 @contextmanager
 def launch(state, data, private, *, check=False, log=journal.OFF):
     with TemporaryDirectory(dir=state) as tmp:
-        args = controller(Path(tmp), data, state / "budget", log.path)
+        plan_dir = None if private.get("no_budget") else state / "budget"
+        args = controller(Path(tmp), data, plan_dir, log.path)
         if log.path:
             private = {**private, "session": log.session, "run": log.run}
         with subprocess.Popen(args, env={}, text=True, encoding="utf8",
@@ -106,6 +107,10 @@ def ready(client, key, plan, log):
     with log.stage("project_key"):
         try:
             meta = get(client, router + "key", {"Authorization": "Bearer " + key})["data"]
+            if plan is None:
+                if meta.get("is_management_key") is not False or meta.get("is_provisioning_key") is True:
+                    raise budget.ProjectKeyError("key_type", "Use an OpenRouter inference key.")
+                return True
             funded = budget.validate_key(meta)
         except budget.ProjectKeyError as exc:
             log.record("project_key_policy", reason=exc.reason)
@@ -128,7 +133,7 @@ def ready(client, key, plan, log):
     return True
 
 
-def run_request(state, data, request, exchange, credentials, log):
+def run_request(state, data, request, exchange, credentials, log, *, no_budget=False):
     """Use the same isolated process for the terminal, local page and hosted Space."""
     with log.stage("request"):
         if not credentials:
@@ -145,11 +150,13 @@ def run_request(state, data, request, exchange, credentials, log):
                 sleep(0.5)
             return {"status": "timeout"}
         private = {"key": credentials[-1], "request": request}
+        if no_budget:
+            private["no_budget"] = True
         with launch(state, data, private, log=log) as proc:
             return serve(proc, exchange, credentials, log=log)
 
 
-def poll(client, state, data, check, worker_auth, credentials, log, *, local=False):
+def poll(client, state, data, check, worker_auth, credentials, log, *, local=False, no_budget=False):
     next_check = 0
     previous = None
     while True:
@@ -185,7 +192,7 @@ def poll(client, state, data, check, worker_auth, credentials, log, *, local=Fal
             elif exchange({"status": "running"}).get("cancel"):
                 result = {"status": "cancelled"}
             else:
-                result = run_request(state, data, claim["request"], exchange, credentials, job)
+                result = run_request(state, data, claim["request"], exchange, credentials, job, no_budget=no_budget)
             job.record("worker_result", status=result["status"])
             exchange(result)
             job.record("delivered")

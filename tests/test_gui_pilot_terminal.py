@@ -117,7 +117,7 @@ def test_key_diagnostics_distinguish_provider_and_policy(tmp_path, code, extra, 
 
     with httpx.Client(transport=httpx.MockTransport(metadata)) as client:
         with pytest.raises(budget.ProjectKeyError) as failure:
-            worker.ready(client, "private-key", None, log)
+            worker.ready(client, "private-key", tmp_path / "plan.json", log)
     assert failure.value.reason == expected
     if code != 200:
         assert rows(log)[-2]["http"] == code
@@ -177,3 +177,63 @@ def test_log_location_and_files_must_be_private(tmp_path):
     with pytest.raises(OSError):
         log.record("should_fail")
     assert "should_fail" not in original.read_text()
+
+
+def test_regular_key_from_private_file_does_not_execute_shell_or_log_credentials(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setenv("MODAL_PROJECT_OPENROUTER_KEY", "unrelated")
+    path = tmp_path / ".config/modal-aso/llm-credentials.env"
+    path.parent.mkdir(parents=True)
+    path.write_text(f"touch {tmp_path}/executed\nANTHROPIC_API_KEY=another\n"
+                    "export OPENROUTER_API_KEY='private-value' # active\n")
+    path.chmod(0o600)
+    log = journal.Journal.start(tmp_path, "live")
+    assert pilot.project_key(log, no_budget=True) == "private-value"
+    assert not (tmp_path / "executed").exists()
+    assert rows(log)[-1]["source"] == "credentials_file"
+    path.chmod(0o644)
+    with pytest.raises(SystemExit, match="0600"):
+        pilot.project_key(log, no_budget=True)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "env-value")
+    assert pilot.project_key(log, no_budget=True) == "env-value"
+    assert all(v not in log.path.read_text() for v in ("env-value", "private-value", "another", "unrelated"))
+
+
+@pytest.mark.parametrize("mode", ["ask", "live"])
+def test_uncapped_local_modes_use_normal_key_and_skip_plan(monkeypatch, tmp_path, mode):
+    from contextlib import contextmanager
+
+    log = journal.Journal.start(tmp_path, mode)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "existing-key")
+    monkeypatch.setattr(worker, "checked_worker", lambda *a: nullcontext(None))
+    monkeypatch.setattr(budget, "initialize", lambda *a: pytest.fail("Opened a spending plan"))
+    monkeypatch.setattr("builtins.input", lambda _: "test")
+    monkeypatch.setattr(local, "browser", lambda *a: nullcontext(("http://127.0.0.1", {})))
+    calls = []
+
+    def transport(req):
+        assert req.method == "GET" and req.url.path == "/api/v1/key"
+        assert req.headers["Authorization"] == "Bearer existing-key"
+        calls.append(True)
+        return httpx.Response(200, json={"data": {"is_management_key": False, "limit": None, "usage": 800}})
+
+    client = httpx.Client(transport=httpx.MockTransport(transport))
+    monkeypatch.setattr(httpx, "Client", lambda **kw: client)
+
+    @contextmanager
+    def launch(state, data, private, *, log):
+        assert private == dict(request="test", key="existing-key", no_budget=True)
+        yield None
+
+    monkeypatch.setattr(worker, "launch", launch)
+    monkeypatch.setattr(worker, "serve", lambda *a, **kw: {"status": "complete", "report": "Example"})
+
+    def poll(client, state, data, check, auth, credentials, log, *, local, no_budget):
+        assert local and no_budget and credentials == ("existing-key",)
+        assert check(log) == ("http://127.0.0.1", True)
+
+    monkeypatch.setattr(worker, "poll", poll)
+    pilot.run(SimpleNamespace(command=mode, demo=False, no_budget=True, data=None, port=0), tmp_path, log)
+    assert calls == [True] and not (tmp_path / "budget").exists()
+    assert "existing-key" not in log.path.read_text()

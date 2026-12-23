@@ -95,6 +95,19 @@ Leave API keys out of command arguments and request text. Avoid recording the
 terminal screen or piping its output to a file. The terminal displays private
 links, follow-ups and reports.
 
+### Use your own key locally
+
+Use `pilot live --no-budget` for the local browser or `pilot ask --no-budget`
+for the terminal. These commands use `OPENROUTER_API_KEY` from the environment
+or the literal assignment in `~/.config/modal-aso/llm-credentials.env` (mode
+0600). The worker reads that one setting without running the file. If neither
+source has a key, the terminal prompts for it privately.
+
+In this mode the local worker skips the $50 plan and leaves its ledger
+untouched. OpenRouter bills submitted requests to your usual account. This
+option applies only to the local browser and terminal. The hosted worker
+keeps its project spending limit.
+
 ### Find a problem after the session ends
 
 Keep the run ID shown in the browser or terminal. For a startup error use

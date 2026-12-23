@@ -177,7 +177,8 @@ def test_worker_rejects_wrong_space(change):
         worker.checked_host({**info, **change}, "owner/demo")
 
 
-def test_bridge_preserves_request_and_review_notice(monkeypatch, tmp_path):
+@pytest.mark.parametrize("no_budget", [True, False])
+def test_bridge_preserves_request_and_review_notice(monkeypatch, tmp_path, no_budget):
     from aso_agents import cli
 
     root = tmp_path / "runs" / "example"
@@ -187,11 +188,16 @@ def test_bridge_preserves_request_and_review_notice(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(run.os, "environ", {})
     prompt = "--provider openai"
-    inbox = iter([dict(key="fake", request=prompt, endpoint=budget.ENDPOINT, model=budget.MODEL),
+    inbox = iter([dict(key="fake", request=prompt, endpoint=budget.ENDPOINT, model=budget.MODEL,
+                       no_budget=no_budget),
                   {"answers": ["first"]}])
 
     def controller(argv, *, clarification_resolver, result_callback, event_callback):
         assert argv[-2:] == ["--", prompt]
+        assert run.os.environ.get("ASO_EVAL_BUDGET_FILE") == (None if no_budget else "/budget/plan.json")
+        if no_budget:
+            with evaluation_cost.generation_budget("openrouter", budget.MODEL) as hold:
+                assert hold is None
         assert event_callback({"type": "model_installation"}) is False
         assert clarification_resolver(questions=["Which?"], context={}) == [{"question": "Which?", "answer": "first"}]
         result_callback(dict(status="run_complete", run_dir=str(root),

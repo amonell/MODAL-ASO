@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import stat
 import sys
 from time import sleep
 
@@ -58,8 +59,42 @@ def logs(directory, identifier, follow):
         sleep(0.5)
 
 
-def project_key(log):
+def saved_key():
+    """Read just the literal OpenRouter assignment. Never execute the shell file."""
+    path = Path.home() / ".config/modal-aso/llm-credentials.env"
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return ""
+    with os.fdopen(fd, encoding="utf-8") as handle:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise SystemExit("Use a private credentials file owned by this account with mode 0600.")
+        for line in handle:
+            match = re.fullmatch(r"""\s*(?:export\s+)?OPENROUTER_API_KEY\s*=\s*"""
+                                 r"""(["']?)([A-Za-z0-9_.-]+)\1\s*(?:#.*)?""", line.strip())
+            if match:
+                return match[2]
+    return ""
+
+
+def project_key(log, *, no_budget=False):
     key = os.environ.get("MODAL_PROJECT_OPENROUTER_KEY", "").strip()
+    if no_budget:
+        key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+        source = "environment" if key else "credentials_file"
+        key = key or saved_key()
+        if key:
+            log.record("openrouter_key_loaded", source=source)
+            return key
+        if not sys.stdin.isatty():
+            log.record("project_key_missing")
+            raise SystemExit("Set OPENROUTER_API_KEY or save it in ~/.config/modal-aso/llm-credentials.env.")
+        key = getpass("Paste your OpenRouter key (hidden), or press Enter to cancel: ").strip()
+        if not key:
+            log.record("project_key_empty")
+            raise SystemExit("No key entered. Live mode cancelled.")
+        return key
     if not key:
         if not sys.stdin.isatty():
             log.record("project_key_missing")
@@ -79,7 +114,7 @@ def project_key(log):
     return key
 
 
-def interactive(state, data, key, check, log):
+def interactive(state, data, key, check, log, *, no_budget=False):
     job = log.request()
     print("Run ID", job.run, flush=True)
     request = input("Request: ").strip()
@@ -105,7 +140,7 @@ def interactive(state, data, key, check, log):
         if check(job):
             if key:
                 print("Working. Watch progress in a second terminal with ./pilot logs -f", job.run, flush=True)
-            result = worker.run_request(state, data, request, exchange, (key,) if key else (), job)
+            result = worker.run_request(state, data, request, exchange, (key,) if key else (), job, no_budget=no_budget)
         else:
             result = {"status": "paused"}
         job.record("worker_result", status=result["status"])
@@ -127,11 +162,15 @@ def safe_text(value):
 def run(args, state, log):
     mode = args.command
     demo = mode == "demo" or args.demo
+    no_budget = not demo and getattr(args, "no_budget", False)
     if demo:
         print("Scripted demo. No model calls or charges.", flush=True)
+    elif no_budget:
+        log.record("budget_disabled")
+        print("Using OpenRouter with no pilot spending cap. Only submit public data.", flush=True)
     elif mode in ("live", "ask"):
         print("Live pilot. Use public data only. Submitting a request spends project credits.", flush=True)
-    key = project_key(log) if not demo and mode in ("live", "ask") else None
+    key = project_key(log, no_budget=no_budget) if not demo and mode in ("live", "ask") else None
     if mode == "serve":
         required = ("MODAL_SPACE_ID", "MODAL_WORKER_TOKEN", "MODAL_SPACE_HF_TOKEN", "MODAL_PROJECT_OPENROUTER_KEY")
         missing = [name for name in required if not os.environ.get(name)]
@@ -145,17 +184,19 @@ def run(args, state, log):
         with httpx.Client(timeout=15, trust_env=False) as client:
             if mode == "serve":
                 return worker.connect(client, state, data, os.environ, log)
-            with log.stage("spending_plan", quiet=demo):
-                plan = None if demo else budget.initialize(state / "budget")
+            plan = None
+            if not demo and not no_budget:
+                with log.stage("spending_plan"):
+                    plan = budget.initialize(state / "budget")
 
             def check(job):
                 return demo or worker.ready(client, key, plan, job)
 
             if mode == "ask":
-                return interactive(state, data, key, check, log)
+                return interactive(state, data, key, check, log, no_budget=no_budget)
             with local.browser(args.port, demo, log) as (host, auth):
                 worker.poll(client, state, data, lambda job: (host, check(job)), auth,
-                            () if demo else (key,), log, local=True)
+                            () if demo else (key,), log, local=True, no_budget=no_budget)
 
 
 def main():
@@ -166,12 +207,15 @@ def main():
     parser.add_argument("--serve", action="store_true", help=argparse.SUPPRESS)
     commands = parser.add_subparsers(dest="command")
     commands.add_parser("check", help="Verify assets and isolation offline.")
-    for name, help_text in (("demo", "Local browser with scripted replies, free."),
-                            ("live", "Local browser using the dedicated project key.")):
-        browser = commands.add_parser(name, help=help_text)
+    demo = commands.add_parser("demo", help="Local browser with scripted replies, free.")
+    live = commands.add_parser("live", help="Local browser with OpenRouter.")
+    for browser in (demo, live):
         browser.add_argument("--port", type=int, default=7860)
     ask = commands.add_parser("ask", help="Enter one request and any follow-ups in this terminal.")
     ask.add_argument("--demo", action="store_true", help="Use scripted replies without a key.")
+    for command in (live, ask):
+        command.add_argument("--no-budget", action="store_true",
+                             help="Use the existing OpenRouter key without a local spending cap.")
     commands.add_parser("serve", help="Poll your existing private Hugging Face Space.")
     reader = commands.add_parser("logs", help="Show the latest session or a specific run ID.")
     reader.add_argument("id", nargs="?")

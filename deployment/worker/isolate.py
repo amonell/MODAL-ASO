@@ -54,7 +54,8 @@ def controller(directory, data, budget, log_path=None):
     # The installer can link model inputs to absolute locations under the data root.
     if data != Path("/data"):
         mount(data)
-    mount(budget, "/budget", writable=True)
+    if budget is not None:
+        mount(budget, "/budget", writable=True)
     mount(directory, WORK, writable=True)
     return args + ["--chdir", str(WORK), "--", sys.executable, "-B", "/app/run.py"]
 
