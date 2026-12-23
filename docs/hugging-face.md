@@ -308,3 +308,9 @@ worker process, private Space visibility, token permissions and network.
 key, project balance, price and local reservations. If a request disconnects,
 verify the prior charges before resubmitting. The pilot never replays an
 interrupted job automatically.
+
+## Test the interface with Codex
+
+The [browser testing guide](browser-testing.md) covers the offline Chrome suite,
+interactive browser controls and the review queue. Use the test environment
+separately from the installed worker. Test evidence stays on the local machine.

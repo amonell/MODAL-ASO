@@ -307,6 +307,18 @@ def test_numbered_scope_choices_stay_with_the_question(monkeypatch, tmp_path):
     assert "number" in message["questions"][1]
 
 
+def test_explanation_keeps_both_choices_without_adding_a_fourth_sentence():
+    question = "Should I limit the comparison?"
+    context = dict(reason="You said about four.",
+                   why_this_matters="A cap excludes extra entries. A preference permits alternatives.")
+    assert clarify.explain(question, context, "") == "You said about four. " + context["why_this_matters"]
+    context["recommendation"] = "You can choose a cap."
+    assert clarify.explain(question, context, "") == "You said about four. " + context["why_this_matters"]
+    context.pop("recommendation")
+    context["why_this_matters"] = "A cap excludes extra entries. Use ENST00000000001.3."
+    assert "ENST" not in clarify.explain(question, context, "")
+
+
 def test_transcript_context_rejects_mixed_versions_and_internal_suggestions():
     question = "For isoform 'TEST-201', should I use transcript ENST00000000002.4?"
     choice = dict(isoform_label="TEST-201", transcript_id="ENST00000000002.4", versioned_id="ENST00000000002.5",

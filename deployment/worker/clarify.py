@@ -90,7 +90,6 @@ _DECISIONS = [
 
 def explain(question, fields, request):
     reason = sentence(fields.get("reason")) or sentence(fields.get("context"))
-    effect = sentence(fields.get("why_this_matters"))
     suggestion = sentence(fields.get("recommendation"))
     default = (f"Your request leaves one decision open in “{question[:150]}”",
                "Tell me which option to use for this step or describe a different interpretation")
@@ -102,9 +101,13 @@ def explain(question, fields, request):
     # A recommendation shared by several decisions cannot select one of them.
     if _ACCESSION.search(suggestion):
         suggestion = ""
-    if _ACCESSION.search(effect):
-        effect = ""
-    parts = list(dict.fromkeys(s for s in (reason, suggestion, effect or impact) if s))
+    # The second sentence often describes the other choice. Keep both effects
+    # when there's room, without forwarding an unsupported transcript suggestion.
+    effects = re.split(r"(?<=[.!?])\s+", clean(fields.get("why_this_matters")))
+    effects = [s.rstrip(".!?") for s in effects[:2] if s and not _ACCESSION.search(s)]
+    if len(effects) == 2:
+        suggestion = ""  # Both consequences matter more than an optional recommendation.
+    parts = list(dict.fromkeys(s for s in (reason, suggestion, *(effects or [impact])) if s))
     if len(parts) == 1:
         parts.append("Confirm the intended choice or describe another interpretation")
     return ". ".join(parts) + "."
