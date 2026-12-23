@@ -77,7 +77,7 @@ def activity(log, event):
     if kind in ("tool_call", "tool_result", "tool_call_rejected"):
         result = event.get("result")
         failed = isinstance(result, dict) and (bool(result.get("error")) or
-                                               result.get("status") in ("failed", "fatal", "error"))
+                                               result.get("status") in ("failed", "fatal", "error", "fatal_error", "retryable_error"))
         log.record(kind, tool=known_tool(event.get("tool")), failed=failed or kind == "tool_call_rejected",
                    **(failure_details(result) if failed else {}))
     elif kind == "request_check" and event.get("stage"):

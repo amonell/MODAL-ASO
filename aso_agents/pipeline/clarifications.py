@@ -1581,7 +1581,7 @@ def _clarification_request_from_state(state: Dict[str, Any]) -> Optional[Dict[st
                 {"isoform_label": item.get("isoform_label"),
                  "transcript_id": item.get("suggested_transcript_id") or item.get("transcript_id"),
                  **{key: item[key] for key in ("lookup_source", "versioned_id", "display_name",
-                                               "evidence_summary", "evidence_refs", "confidence", "method")
+                                               "feature", "selection_reason", "is_default", "equal_matches", "confidence")
                     if item.get("lookup_source") and item.get(key) and not item.get("error")}}
                 for item in pending_transcript_confirmations[:8]
             ],

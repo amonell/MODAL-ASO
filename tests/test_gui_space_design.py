@@ -270,3 +270,41 @@ def test_original_artwork_is_not_recreated():
     assert 'maxlength="4000"' in html and "img-src 'self'" in html
     assert not any(label in html for label in ("Research question", "Private workspace", "Interpret a report",
                                                "Compare measurements", "Research use only"))
+
+
+def test_numbered_scope_choices_stay_with_the_question(monkeypatch, tmp_path):
+    from aso_agents import pipeline_tools
+    from aso_agents.pipeline import stage
+    goal = dict(gene_symbol="TEST", intent="splice_modulation", isoform_scope_source="resolver_inferred",
+                isoform_transcripts={"Product A": {}, "Product B": {}},
+                splice_isoform_objectives=[{"label": "Product A"}, {"label": "Product B"}])
+    monkeypatch.setattr(stage, "_goal_payload_context", lambda _: {"final_payload": {}, "structured_goal": goal})
+    context = pipeline_tools._clarification_request_from_state({"run_dir": str(tmp_path)})
+    message, _ = clarify.present(context["questions"], context, "Compare both products.")
+    assert "1) Product A" in message["background"] and "2) Product B" in message["background"]
+    assert len(set(message["explanations"])) == len(message["questions"]) == 2
+    assert "number" in message["questions"][1]
+
+
+def test_transcript_context_rejects_mixed_versions_and_internal_suggestions():
+    question = "For isoform 'TEST-201', should I use transcript ENST00000000002.4?"
+    choice = dict(isoform_label="TEST-201", transcript_id="ENST00000000002.4", versioned_id="ENST00000000002.5",
+                  display_name="TEST-201", lookup_source="Test catalog")
+    message, opened = clarify.present([question], dict(transcript_choices=[choice]), "TEST-201")
+    assert opened == {0} and "ENST" not in str(message)
+    question = "Which transcript should I use?"
+    fields = dict(recommendation="Use ENST00000000002.4.", why_this_matters="method=llm; raw=/work/private")
+    message, _ = clarify.present([question], fields, "Compare RNA forms.")
+    assert not any(s in str(message) for s in ("ENST", "method=", "/work"))
+
+
+def test_attachment_reader_accepts_validated_fixture_and_does_not_log_it(tmp_path):
+    pytest.importorskip("snapgene_reader")
+    from aso_agents.intake.snapgene import _detect_snapgene_paths
+    from aso_agents.snapgene_ingestion import load_snapgene_exons
+    path = tmp_path / ("upload-" + "a"*24 + ".dna")
+    path.write_bytes(protocol.decode_dna(upload()["attachment"]))
+    assert _detect_snapgene_paths(f'Attached SnapGene file: "{path}"') == [str(path)]
+    assert len(load_snapgene_exons(path)) == 1
+    message, _ = clarify.present(["Which file annotation?"], {"context": str(path)}, "Read the attachment.")
+    assert str(path) not in str(message)

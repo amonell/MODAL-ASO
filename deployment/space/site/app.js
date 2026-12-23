@@ -192,8 +192,9 @@ function questions(job) {
     message("background", "");
     return;
   }
-  if (round === job.round) return;
-  round = job.round;
+  const nextRound = job.round ?? JSON.stringify(job.questions);
+  if (round === nextRound) return;
+  round = nextRound;
   if (narrow.matches) panel(false);
   el("clarify").hidden = false;
   message("background", job.background || "");
@@ -205,7 +206,7 @@ function questions(job) {
     heading.textContent = "Why we’re asking";
     const why = document.createElement("p");
     why.id = "why" + i;
-    why.textContent = job.explanations[i] ||
+    why.textContent = job.explanations?.[i] ||
       "This part of the design request is still open. Describe the option to use or explain what you meant.";
     const answer = document.createElement("textarea");
     answer.required = true;
@@ -367,7 +368,7 @@ el("clarify").onsubmit = event => {
   const fields = Array.from(el("questions").querySelectorAll("textarea"));
   const empty = fields.find(field => !field.value.trim());
   if (empty) return empty.focus();
-  send("answer", {answers: fields.map(field => field.value.trim()), round});
+  send("answer", {answers: fields.map(field => field.value.trim()), round: Number.isInteger(round) ? round : undefined});
 };
 el("cancel").onclick = () => send("cancel");
 el("reset").onclick = () => {

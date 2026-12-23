@@ -3,7 +3,7 @@ import re
 
 
 _PRIVATE = re.compile(
-    r"[/\\{}<>\[\]=]|(?:sk-|hf_|bearer |api.?key|token:|password|credential|"
+    r"(?<!\w)/|[\\{}<>\[\]=]|(?:sk-|hf_|bearer |api.?key|token:|password|credential|"
     r"chain.of.thought|internal reasoning|tool_|reasoning:|confidence:|rationale:)|[ACGTN]{14}", re.I)
 _ACCESSION = re.compile(r"\b(?:ENS[A-Z]*T\d+|N[MR]_\d+|X[MR]_\d+)(?:\.\d+)?\b", re.I)
 
@@ -27,6 +27,9 @@ def transcript(question, choice, request):
     if not label:
         quoted = re.search(r"""[‘“"']([^’”"']{2,100})[’”"']""", question)
         label = clean(quoted[1]) if quoted else ""
+        if not label:
+            phrases = re.findall(r"\bfull[- ]length [A-Za-z0-9-]+\b", request, re.I)
+            label = clean(phrases[0], 100) if len(phrases) == 1 else ""
     if label and _ACCESSION.search(label):
         label = ""
     phrase = f"“{label}”" if label else "the requested RNA form"
@@ -34,21 +37,17 @@ def transcript(question, choice, request):
     tx = clean(choice.get("transcript_id"), 45)
     accession = clean(choice.get("versioned_id"), 55) or tx
     name = clean(choice.get("display_name"), 90)
-    verified = (source and tx and accession.split(".")[0] == tx.split(".")[0]
+    verified = (source and tx and _ACCESSION.fullmatch(tx) and accession.split(".")[0] == tx.split(".")[0]
+                and ("." not in tx or tx == accession)
                 and _ACCESSION.fullmatch(accession) and label
                 and choice.get("confidence") not in ("unverified", "unknown"))
     feature = sentence(choice.get("feature"))
     reason = sentence(choice.get("selection_reason"))
     if choice.get("is_default") is True:
         reason = "that source lists it as the default reference"
-    elif name and label.casefold() == name.casefold():
+    elif name and label.casefold() == name.casefold() and name.casefold() in request.casefold():
         feature = "that exact transcript name"
         reason = "its annotated name matches the name you gave"
-    elif not feature and choice.get("evidence_refs") and choice.get("method") not in ("fallback", "auto"):
-        evidence = sentence(choice.get("evidence_summary"))
-        if evidence and (label.casefold() in evidence.casefold() or tx in evidence):
-            feature = "this annotation"
-            reason = evidence
     if verified and feature and reason:
         record = f"{name} ({accession})" if name else accession
         multiple = choice.get("equal_matches") is True
@@ -62,9 +61,9 @@ def transcript(question, choice, request):
         return (question, f"{meaning}. I suggested {name or accession} because {reason}. "
                 "Choosing it limits the analysis to that transcript.", False)
     # Use an exon number only if it was actually supplied in this round.
-    exon = re.search(r"\bexon \d+[a-z]?\b", f"{question} {request}", re.I)
-    if exon and re.search(r"full[- ]length|inclusion|retain", f"{label} {question}", re.I):
-        subject = f"retaining {exon[0]}"
+    exons = set(re.findall(r"\bexon \d+[a-z]?\b", f"{question} {request}".lower()))
+    if len(exons) == 1 and re.search(r"full[- ]length|inclusion|retain", f"{label} {question}", re.I):
+        subject = f"retaining {exons.pop()}"
     else:
         subject = "a feature shared by several RNA forms"
     return (f"What do you mean by {phrase}?",
@@ -96,18 +95,52 @@ def explain(question, fields, request):
     default = (f"Your request leaves one decision open in “{question[:150]}”",
                "Tell me which option to use for this step or describe a different interpretation")
     missing, impact = next(((a, b) for pattern, a, b in _DECISIONS if re.search(pattern, question, re.I)), default)
-    if not reason:
+    if not reason or _ACCESSION.search(reason):
         phrase = next((s for s in re.findall(r"""[“"']([^”"']{2,90})[”"']""", question)
                        if s in request and clean(s)), "")
         reason = missing + (f" for “{phrase}”" if phrase else "")
     # A recommendation shared by several decisions cannot select one of them.
     if _ACCESSION.search(suggestion):
         suggestion = ""
-    return ". ".join(dict.fromkeys(s for s in (reason, suggestion, effect or impact) if s)) + "."
+    if _ACCESSION.search(effect):
+        effect = ""
+    parts = list(dict.fromkeys(s for s in (reason, suggestion, effect or impact) if s))
+    if len(parts) == 1:
+        parts.append("Confirm the intended choice or describe another interpretation")
+    return ". ".join(parts) + "."
+
+
+def scope_questions(context):
+    """Keep the actual numbered alternatives from the resolver's two-part question."""
+    raw = str(context.get("context") or "").partition("Inferred objectives: ")[2]
+    choices = []
+    for entry in raw.split(" | "):
+        option = clean(entry, 150)
+        if re.match(r"^\d+\) ", option) and "not shown" not in option:
+            choices.append(option)
+    options = "\n".join(choices[:6])
+    second = ("Which goal should come first? Give its number, or say to keep all goals together."
+              if options else "Which RNA form and change should come first, or should I keep all goals together?")
+    result = {
+        "status": "question",
+        "questions": ["Should I prioritize one goal or consider them together?", second],
+        "explanations": [
+            "I found several possible goals for the RNA forms in your request. "
+            "Choosing one puts it first when comparing candidates, while keeping them together weighs all the goals.",
+            "The order in which the goals appear does not tell me which matters most. "
+            "Your answer identifies the priority or confirms that I should consider the goals together.",
+        ],
+    }
+    if options:
+        result["background"] = "I found these possible goals in your request.\n" + options
+    return result
 
 
 def present(questions, context, request):
     context = context if isinstance(context, dict) else {}
+    if (context.get("kind") == "isoform_scope" and len(questions) == 2
+            and "primary-objective mode" in questions[1]):
+        return scope_questions(context), set()
     rows = context.get("transcript_choices") or []
     choices = rows if isinstance(rows, list) and len(rows) == len(questions) else []
     details = context.get("question_details")
@@ -125,7 +158,7 @@ def present(questions, context, request):
             choice = {}  # Never transfer a suggestion to a different question.
         if (choice or context.get("kind") == "isoform_transcript_confirmation"
                 or (_ACCESSION.search(question) and re.search("suggest|use |confirm|accept|prefer", question, re.I))):
-            question, why, opened = transcript(question, choice, request)
+            question, why, opened = transcript(question, choice, request + " " + clean(context.get("context")))
             if opened:
                 open_choices.add(index)
         else:
