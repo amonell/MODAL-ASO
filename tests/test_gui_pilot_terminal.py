@@ -10,7 +10,7 @@ import httpx
 import pytest
 
 from aso_agents import telemetry
-from deployment.worker import activity, journal, local, pilot, worker
+from deployment.worker import activity, budget, journal, local, pilot, worker
 
 
 def rows(log):
@@ -86,14 +86,45 @@ def test_live_modes_refuse_missing_or_reused_project_key(tmp_path, monkeypatch):
     log = journal.Journal.start(tmp_path, "live")
     monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
     monkeypatch.delenv("MODAL_PROJECT_OPENROUTER_KEY", raising=False)
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit, match="MODAL_PROJECT_OPENROUTER_KEY"):
         pilot.project_key(log)
+    assert rows(log)[-1]["event"] == "project_key_missing"
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(pilot, "getpass", lambda prompt: "  ")
+    with pytest.raises(SystemExit, match="No key entered"):
+        pilot.project_key(log)
+    assert rows(log)[-1]["event"] == "project_key_empty"
     monkeypatch.setenv("OPENROUTER_API_KEY", "shared-secret")
     monkeypatch.setenv("MODAL_PROJECT_OPENROUTER_KEY", "shared-secret")
-    with pytest.raises(SystemExit):
+    with pytest.raises(SystemExit, match="matches OPENROUTER_API_KEY"):
         pilot.project_key(log)
-    assert rows(log)[-1]["event"] == "dedicated_key_required"
+    assert rows(log)[-1]["event"] == "project_key_reused"
     assert "shared-secret" not in log.path.read_text()
+
+
+@pytest.mark.parametrize("code,extra,expected", [
+    (401, {}, "rejected"), (403, {}, "rejected"), (503, {}, "unavailable"),
+    (200, {"limit": None}, "wrong_limit"), (200, {"limit_reset": "monthly"}, "reset_policy"),
+    (200, {"is_management_key": True}, "key_type"),
+])
+def test_key_diagnostics_distinguish_provider_and_policy(tmp_path, code, extra, expected):
+    log = journal.Journal.start(tmp_path, "live")
+
+    def metadata(req):
+        assert req.method == "GET" and req.url.path == "/api/v1/key"
+        data = dict(is_management_key=False, limit=50, limit_reset=None, label="private-label")
+        return httpx.Response(code, json={"data": {**data, **extra}})
+
+    with httpx.Client(transport=httpx.MockTransport(metadata)) as client:
+        with pytest.raises(budget.ProjectKeyError) as failure:
+            worker.ready(client, "private-key", None, log)
+    assert failure.value.reason == expected
+    if code != 200:
+        assert rows(log)[-2]["http"] == code
+    else:
+        assert rows(log)[-2]["reason"] == expected
+    for value in ("private-key", "private-label"):
+        assert value not in log.path.read_text() and value not in str(failure.value)
 
 
 def test_live_ask_rechecks_before_dispatch_without_falling_back(tmp_path, monkeypatch):

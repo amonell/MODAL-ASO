@@ -60,11 +60,22 @@ def logs(directory, identifier, follow):
 
 def project_key(log):
     key = os.environ.get("MODAL_PROJECT_OPENROUTER_KEY", "").strip()
-    if not key and sys.stdin.isatty():
-        key = getpass("Dedicated $50 OpenRouter project key (hidden): ").strip()
-    if not key or key == os.environ.get("OPENROUTER_API_KEY"):
-        log.record("dedicated_key_required")
-        raise SystemExit("Use a separate $50 OpenRouter key with no reset. Run the demo without a key.")
+    if not key:
+        if not sys.stdin.isatty():
+            log.record("project_key_missing")
+            raise SystemExit("No pilot key found. Set MODAL_PROJECT_OPENROUTER_KEY or start in an interactive terminal.")
+        print("Live mode uses a separate key to keep pilot spending apart from benchmarks.\n"
+              "Create one at https://openrouter.ai/settings/keys with a $50 total limit and no reset.\n"
+              "The $50 is a spending cap. Checking the key makes no model call.", flush=True)
+        key = getpass("Paste the pilot key here (input hidden), or press Enter to cancel: ").strip()
+        if not key:
+            log.record("project_key_empty")
+            raise SystemExit("No key entered. Live mode cancelled before contacting OpenRouter. "
+                             "Use ./pilot demo for a free preview.")
+    if key == os.environ.get("OPENROUTER_API_KEY", "").strip():
+        log.record("project_key_reused")
+        raise SystemExit("The supplied key matches OPENROUTER_API_KEY. Create a separate pilot key at "
+                         "https://openrouter.ai/settings/keys with a $50 total limit and no reset.")
     return key
 
 
@@ -190,6 +201,9 @@ def main():
     except SystemExit:
         log.record("session_stopped")
         raise
+    except budget.ProjectKeyError as exc:
+        log.record("session_stopped")
+        raise SystemExit(str(exc)) from None
     except Exception as exc:
         log.error("session", exc)
         if isinstance(exc, BlockingIOError):

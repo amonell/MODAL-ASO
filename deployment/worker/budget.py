@@ -30,17 +30,30 @@ def validate_catalog(model):
         raise ValueError("Verify the provider route and spending plan before enabling requests.")
 
 
+class ProjectKeyError(ValueError):
+    """Only fixed operator instructions are safe to display in the terminal."""
+
+    def __init__(self, reason, message):
+        super().__init__(message)
+        self.reason = reason
+
+
 def validate_key(info):
     def amount(v):
         if type(v) not in (int, float, Decimal) or not Decimal(str(v)).is_finite():
-            raise ValueError("A verified project limit is required.")
+            raise ProjectKeyError("unverified_balance", "OpenRouter did not return a verifiable balance or limit.")
         return Decimal(str(v))
 
-    if (info.get("limit_reset", "unknown") is not None or info.get("is_management_key") is not False
+    if (info.get("is_management_key") is not False
             or info.get("is_provisioning_key") is True or info.get("is_free_tier") is True
-            or amount(info.get("limit")) != CEILING
             or amount(info.get("byok_usage", 0)) != 0):
-        raise ValueError("Use a dedicated inference key with the exact project cap and no reset.")
+        raise ProjectKeyError("key_type", "Use a dedicated OpenRouter inference key for this paid pilot.")
+    if info.get("limit") is None or amount(info["limit"]) != CEILING:
+        raise ProjectKeyError("wrong_limit", "Set the pilot key's spending limit to $50 at "
+                              "https://openrouter.ai/settings/keys.")
+    if info.get("limit_reset", "unknown") is not None:
+        raise ProjectKeyError("reset_policy", "The pilot requires a lifetime limit. Turn off the key's automatic "
+                              "reset at https://openrouter.ai/settings/keys.")
     return min(amount(info.get("limit_remaining")), CEILING - amount(info.get("usage"))) >= RESERVE
 
 

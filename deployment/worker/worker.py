@@ -10,6 +10,8 @@ import subprocess
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 
+import httpx
+
 if __package__:
     from . import budget, journal
     from .isolate import controller
@@ -102,8 +104,20 @@ def get(client, url, headers=None):
 def ready(client, key, plan, log):
     router = "https://openrouter.ai/api/v1/"
     with log.stage("project_key"):
-        meta = get(client, router + "key", {"Authorization": "Bearer " + key})["data"]
-        funded = budget.validate_key(meta)
+        try:
+            meta = get(client, router + "key", {"Authorization": "Bearer " + key})["data"]
+            funded = budget.validate_key(meta)
+        except budget.ProjectKeyError as exc:
+            log.record("project_key_policy", reason=exc.reason)
+            raise
+        except httpx.HTTPStatusError as exc:
+            code = exc.response.status_code
+            log.record("project_key_http", http=code)
+            if code in (401, 403):
+                raise budget.ProjectKeyError("rejected", f"OpenRouter rejected the pilot key (HTTP {code}). "
+                                             "Check that you copied the full active key.") from None
+            raise budget.ProjectKeyError("unavailable", f"OpenRouter could not verify the key (HTTP {code}). "
+                                         "Try again later.") from None
     with log.stage("local_budget"):
         available = budget.available(plan)
     if not funded or not available:

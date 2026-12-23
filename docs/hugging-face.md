@@ -86,7 +86,11 @@ Use **Ctrl+C** to stop. Add `--port 7861` to either browser command if port
 to yourself. A restart creates a new link. Local launches need no Hugging Face
 account. Live modes use the same spending plan and isolated worker as the hosted
 Space. Set up the dedicated key below before using either live mode. If
-`MODAL_PROJECT_OPENROUTER_KEY` is unset, enter the key at the hidden prompt.
+`MODAL_PROJECT_OPENROUTER_KEY` is unset, paste the pilot key at the hidden prompt
+and press Enter. The terminal shows no characters during entry. An empty entry
+cancels before contacting OpenRouter. The pilot leaves the regular
+`OPENROUTER_API_KEY` and the CLI credentials file alone. The $50 is a total
+spending ceiling. The key check sends no model request.
 Leave API keys out of command arguments and request text. Avoid recording the
 terminal screen or piping its output to a file. The terminal displays private
 links, follow-ups and reports.
