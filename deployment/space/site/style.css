@@ -1,54 +1,145 @@
-:root{color-scheme:light;--ink:#153b3a;--sub:#506865;--green:#096e61;--line:#d2e0dc;--paper:#f4f8f6}
-*{box-sizing:border-box}
-[hidden]{display:none!important}
-body{font:16px/1.5 system-ui,sans-serif;margin:0;color:var(--ink);background:var(--paper)}
-.wrap{max-width:1000px;width:91%;margin:auto}
-header{border-bottom:1px solid var(--line);background:white}
-.bar,.intro,.row,.brand,.samples,nav{display:flex;align-items:center;gap:1rem}
-.row,.bar,.intro{justify-content:space-between}
-.bar{min-height:74px}
-.brand{gap:.65rem;font-size:1.2rem;letter-spacing:-.03em}
-.brand svg{width:36px;color:var(--green);fill:#de924d}
-nav{gap:1.55rem}
-a{font-size:.9rem;color:var(--sub);text-decoration:none}
-a:hover{text-decoration:underline}
-.intro{padding:3.25rem 0 2.25rem}
-.label{font:700 .77rem/1.5 ui-monospace,monospace;color:var(--green);text-transform:uppercase;letter-spacing:.12em}
-.ribbon{width:28%;flex:none}
-h1{font-size:clamp(2rem,4.5vw,3.35rem);line-height:1.12;letter-spacing:-.055em;margin:.55rem 0 .95rem;font-weight:650}
-p{margin:0;color:var(--sub)}
-.intro p{font-size:1.08rem;max-width:585px}
-.panel{background:white;padding:clamp(1.15rem,3.2vw,2.15rem);border:1px solid var(--line);border-radius:19px;box-shadow:0 10px 32px #17473f09}
-label,h2{display:block;font-weight:650;font-size:1.15rem;letter-spacing:-.02em;margin:0;overflow-wrap:anywhere}
-.state{font-size:.85rem;color:var(--sub);display:flex;align-items:center;gap:.5rem}
-.state:before{content:'';height:8px;width:8px;border-radius:50%;background:#a7b3b1}
-.state.ready:before{background:#168276;box-shadow:0 0 0 4px #e4f6ef}
-textarea{display:block;width:100%;border:1px solid #b1c8c2;border-radius:11px;padding:1rem 1.1rem;margin:.95rem 0;resize:vertical;color:var(--ink);background:#fbfdfc;font:inherit;min-height:7em}
-textarea::placeholder{color:#687e7c}
-.samples{flex-wrap:wrap;font-size:.86rem;color:var(--sub);gap:.6rem}
-button{font:600 .9rem/1.45 system-ui,sans-serif;cursor:pointer;padding:.58rem 1rem;border:1px solid #b9d3ca;color:var(--green);background:white;border-radius:9px}
-button:hover:not(:disabled){background:#eaf5f0}
-:focus-visible{outline:3px solid #35a195;outline-offset:3px}
-.samples button{font-weight:500;font-size:.85rem;border-radius:2em;padding:.35rem .87rem}
-.action{border-top:1px solid var(--line);margin-top:1.6rem;padding-top:1.35rem;gap:2.2rem}
-.action p,footer{font-size:.88rem;max-width:635px}
-.primary{padding:.82rem 1.3rem;border:0;background:var(--green);color:white;flex:none;font-size:.96rem}
-.primary span{margin-left:.6rem}
-.primary:hover:not(:disabled){background:#13594f}
-button:disabled{background:#e4ece9;color:#57726d;cursor:default}
-footer{margin:1.35rem 0 2rem;color:var(--sub)}
-.notice:empty{display:none}
-#demo{margin:0 0 1rem}
-#run{font-family:ui-monospace,monospace;font-size:.9rem;color:var(--sub)}
-.notice,#alert{color:#735225;background:#fff7e9;border-radius:8px;padding:.7rem 1rem;font-size:.9rem;margin-top:1.15rem}
-#alert{margin:1rem 0}
-#detail,#questions,#results{margin:1.25rem 0}
-#work p{max-width:68ch}
-pre{white-space:pre-wrap;max-height:55vh;overflow:auto;overflow-wrap:anywhere;background:var(--paper);border-radius:10px;padding:1rem;font:15px/1.55 ui-monospace,monospace}
-@media(max-width:740px){
-  .ribbon{display:none}.intro{padding:2rem 0 1.65rem}.intro p{font-size:1rem}
-  .row{flex-direction:column;align-items:start;gap:.7rem}.primary{width:100%}
-  .samples span{flex-basis:100%}.bar{min-height:64px;gap:.4rem}.brand{font-size:1rem;gap:.35rem}.brand svg{width:27px}
-  nav{gap:.7rem}nav a{font-size:.8rem}nav a:first-child{display:none}
-  .action{margin-top:1.1rem;gap:1rem}textarea{padding:.7rem}.state{margin-left:.25rem}
+:root {
+  color-scheme: light;
+  font-family: Geist, -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif;
+  color: #141414;
+  background: white;
+  --muted: #606060;
+  --line: #e5e5e5;
+  --mono: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+}
+* {box-sizing: border-box}
+[hidden] {display: none !important}
+body, h1, h2, p, pre {margin: 0}
+body {font-size: 14px; line-height: 1.55}
+.wrap {width: min(960px, 100% - 64px); margin: auto}
+header {border-bottom: 1px solid var(--line)}
+.bar, nav, .row, button {display: flex; align-items: center}
+.bar, .row {justify-content: space-between; gap: 12px}
+.bar {height: 64px}
+.bar strong {font-size: 19px; font-weight: 600; letter-spacing: -.65px}
+nav {gap: 24px}
+a {text-decoration: none; color: var(--muted); white-space: nowrap}
+a:hover {color: black; text-decoration: underline; text-underline-offset: 4px}
+a span {font-size: 13px}
+main {padding: 32px 0 52px}
+h1, h2 {font-weight: 600; line-height: 1.35; letter-spacing: -.035em}
+h1 {font-size: 21px}
+h2 {font-size: 16px; letter-spacing: -.02em}
+button {
+  background: white; color: inherit; border: 1px solid transparent;
+  padding: 0 12px; height: 38px; font: inherit; font-weight: 500;
+  border-radius: 7px; gap: 7px; justify-content: center; cursor: pointer;
+}
+button:hover:enabled {background: #f5f5f5}
+button:disabled {cursor: default; color: var(--muted)}
+:focus-visible {outline: 2px solid #141414; outline-offset: 3px}
+button svg {width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round}
+.primary {background: #101010; color: white; padding: 0 16px}
+.primary:enabled:hover {background: #323232}
+.primary:disabled {background: #eaeaea; color: #636363}
+.secondary, #toggle {border-color: #d9d9d9}
+#entry {display: flex; flex-direction: column; gap: 26px}
+picture, picture img {display: block; width: 100%; height: auto}
+#availability, #file-limit, #run, #activity-state, #truncated, #size {font-size: 13px; color: var(--muted)}
+#availability {display: flex; align-items: center; gap: 7px}
+#availability::before {content: ""; width: 7px; height: 7px; border-radius: 50%; background: #aaa}
+#availability.ready::before {background: #292929}
+#composer {
+  margin-top: 12px; padding: 15px 12px 12px; border: 1px solid #ccc;
+  border-radius: 10px; box-shadow: 0 2px 4px #00000006;
+}
+#composer:focus-within {border-color: #444; box-shadow: 0 0 0 2px #0000000c}
+#composer.drag {outline: 2px dashed #222; outline-offset: 3px}
+textarea {
+  display: block; font: inherit; line-height: 1.5; font-size: 16px; width: 100%;
+  border: 1px solid #ccc; border-radius: 8px; color: inherit; padding: 10px 12px; resize: vertical;
+}
+textarea::placeholder {color: #747474; opacity: 1}
+#request {border: 0; outline: 0; padding: 0 5px; min-height: 96px; resize: none}
+.tools {margin-top: 14px; gap: 9px}
+#attach {padding: 0 5px; margin-left: -1px}
+#submit {margin-left: auto}
+#attachment {margin: 12px 4px 0; display: flex; gap: 10px; align-items: center}
+#filename {white-space: nowrap; text-overflow: ellipsis; overflow: hidden}
+#size {white-space: nowrap}
+#remove, #undo {height: 28px; padding: 0 5px; text-decoration: underline; text-underline-offset: 3px}
+#notice, #demo, #detail, #background {color: var(--muted)}
+#notice, #file-error {margin-top: 10px}
+#alert, .problem {color: #962b21}
+#alert, #demo {margin-bottom: 20px}
+#examples .row {min-height: 28px; margin-bottom: 8px}
+.example {
+  width: 100%; height: auto; padding: 14px 0; text-align: left;
+  border: 0; border-top: 1px solid var(--line); border-radius: 0;
+  justify-content: space-between; gap: 24px; font-weight: 400; color: #404040;
+  overflow-wrap: anywhere;
+}
+.example:last-child {border-bottom: 1px solid var(--line)}
+.example::after {content: "↖"; color: #737373; font-size: 18px; flex: none}
+.example:enabled:hover {background: #fafafa; color: #101010}
+#work {display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 42px; align-items: start}
+#work.closed {grid-template-columns: minmax(0, 1fr)}
+#main-run {overflow-wrap: anywhere; min-width: 0; padding-top: 6px}
+#detail, #run {margin-top: 8px}
+#run {font-family: var(--mono)}
+#submitted, #clarify {margin-top: 24px; border-top: 1px solid var(--line); padding-top: 22px}
+#prompt, pre {white-space: pre-wrap; margin-top: 10px; overflow-wrap: anywhere}
+#prompt {font-size: 16px; max-height: 12em; overflow-y: auto}
+#cancel, #reset, #download, #answer {margin-top: 22px}
+#answer {display: inline-flex}
+#background {margin-bottom: 18px}
+#questions label {display: block; font-size: 16px; font-weight: 600; margin-bottom: 10px; scroll-margin: 24px}
+#questions label:not(:first-child) {margin-top: 24px}
+#questions p {color: #505050; margin: 3px 0 12px}
+#questions strong {font-weight: 600}
+pre {font: 14px/1.6 var(--mono); padding: 16px 0}
+#activity {
+  position: sticky; top: 24px; display: flex; flex-direction: column; background: white;
+  height: min(660px, 100dvh - 128px); min-height: 270px;
+  border: 1px solid #dedede; border-radius: 10px; overflow: hidden;
+}
+#activity .row {padding: 9px 12px 9px 18px; border-bottom: 1px solid var(--line)}
+#collapse {width: 34px; height: 34px; padding: 0; color: var(--muted)}
+#scroll {
+  flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  overflow-anchor: none; padding: 18px; outline-offset: -3px;
+}
+#log {font: 14px/1.5 var(--mono); color: #393939; overflow-wrap: anywhere}
+#log p, #truncated {margin: 0 0 14px}
+#log p:last-child {color: #101010}
+#dots {height: 18px; display: flex; align-items: center; gap: 5px}
+#dots i {width: 5px; height: 5px; background: #252525; border-radius: 50%; animation: pulse 1.2s infinite ease-in-out}
+#dots i:nth-child(2) {animation-delay: .15s}
+#dots i:nth-child(3) {animation-delay: .3s}
+@keyframes pulse {0%, 70%, 100% {opacity: .25} 35% {opacity: 1}}
+@media (prefers-reduced-motion: reduce) {#dots i {animation: none}}
+#jump {position: absolute; bottom: 54px; left: 50%; transform: translateX(-50%); white-space: nowrap; box-shadow: 0 1px 5px #0001}
+#activity-state {border-top: 1px solid var(--line); padding: 11px 18px}
+#shade {position: fixed; inset: 0; background: #0003}
+@media (max-width: 800px) {
+  #work {display: block}
+  #activity {position: fixed; inset: 0 0 0 auto; width: min(370px, 92vw); height: 100dvh; border-radius: 0; border: 0}
+  body.drawer {overflow: hidden}
+}
+@media (max-width: 640px) {
+  .wrap {width: calc(100% - 36px)}
+  main {padding-top: 24px}
+  .bar {height: 58px}
+  .bar strong {font-size: 17px}
+  nav {font-size: 13px; gap: 14px}
+  nav span {display: none}
+  h1 {font-size: 19px}
+  #availability {font-size: 12px; gap: 5px}
+  #entry {gap: 21px}
+  picture {order: 3}
+  #composer {padding: 12px 10px 10px}
+  .tools {gap: 2px; flex-wrap: wrap}
+  #file-limit {order: 3; width: 100%; font-size: 12px; margin: 4px 0 0 4px}
+  #submit {padding: 0 11px}
+  .example {gap: 10px; padding: 12px 0}
+  .example::after {align-self: flex-start}
+}
+@media (max-width: 360px) {
+  #submit svg, #attach svg {display: none}
+  .tools button {padding: 0 7px}
 }

@@ -2,12 +2,14 @@
 import json
 import os
 from pathlib import Path
+import re
 import sys
 
 if __package__:
-    from . import activity, journal
+    from . import activity, clarify, journal
 else:
     import activity
+    import clarify
     import journal
 
 
@@ -103,16 +105,25 @@ def execute(initial, send, receive, log):
     from aso_agents.cli import _run
     from aso_agents.telemetry import provider_events
 
-    def clarify(*, questions, context):
-        send({"status": "question", "questions": questions})
-        answers = receive()["answers"]
-        return [{"question": q, "answer": a} for q, a in zip(questions, answers, strict=True)]
+    request = initial["request"]
+    path = initial.get("upload_path")
+    if path:
+        from aso_agents.intake.snapgene import _detect_snapgene_paths
+        if not re.fullmatch(r"/work/upload-[a-f0-9]{24}\.dna", path):
+            raise ValueError("Invalid staged attachment")
+        request += f'\n\nAttached SnapGene file: "{path}"'
+        if path not in _detect_snapgene_paths(request):
+            raise ValueError("The worker could not open the attachment")
+        log.record("attachment_received")
+
+    def resolve(*, questions, context):
+        return clarify.resolve(questions, context, initial["request"], send, receive)
 
     result = {}
     try:
         with provider_events(activity.provider_observer(log)):
-            _run(["--output-dir", "/work/runs", "--", initial["request"]], clarification_resolver=clarify,
-                 result_callback=result.update, event_callback=lambda event: activity.activity(log, event))
+            _run(["--output-dir", "/work/runs", "--", request], clarification_resolver=resolve,
+                 result_callback=result.update, event_callback=activity.relay(log, send))
     except SystemExit:
         if not result:
             raise

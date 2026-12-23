@@ -812,6 +812,16 @@ def _resolve_isoform_transcripts(
         description = str(tx_record.get("description") or "").strip()
         if display_name:
             item["display_name"] = display_name
+        # Carry lookup provenance with this candidate, without exposing a local path.
+        if not error and tx_record in transcripts:
+            source = "Ensembl"
+            if tx_record.get("reference_source") == "local_gtf":
+                release = re.search(r"gencode[._-](vM?\d+)\b",
+                                    str(tx_record.get("reference_annotation") or ""), re.I)
+                source = f"GENCODE {release[1]}" if release else "the local transcript annotation"
+            item["lookup_source"] = source
+            if tx_record.get("versioned_id"):
+                item["versioned_id"] = tx_record["versioned_id"]
         if description:
             item["description"] = description
         if rationale:

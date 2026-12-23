@@ -3,7 +3,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --disable-pip-version-check --no-cache-dir -r requirements.txt && useradd -m -u 1000 space
-COPY --chown=space:space server.py .
+COPY --chown=space:space server.py protocol.py ./
 COPY --chown=space:space site/ site/
 USER space
 EXPOSE 7860

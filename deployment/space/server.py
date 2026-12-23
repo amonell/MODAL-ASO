@@ -1,4 +1,6 @@
 """Private, single-worker Space. Only the outbound worker can run an analysis."""
+import asyncio
+from collections import deque
 from dataclasses import dataclass, field
 import json
 import os
@@ -9,9 +11,15 @@ from time import monotonic
 
 from starlette.applications import Starlette
 from starlette.exceptions import HTTPException
-from starlette.responses import JSONResponse
+from starlette.responses import FileResponse, JSONResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
+
+
+if __package__:
+    from .protocol import MAX_ENCODED, MAX_HISTORY, UploadError, decode_dna, public_line
+else:
+    from protocol import MAX_ENCODED, MAX_HISTORY, UploadError, decode_dna, public_line
 
 
 @dataclass
@@ -22,6 +30,11 @@ class Job:
     state: str = "waiting"
     questions: list = field(default_factory=list)
     answers: list = field(default_factory=list)
+    attachment: str = ""
+    history: deque = field(default_factory=lambda: deque(maxlen=MAX_HISTORY))
+    round_id: int = 0
+    explanations: list = field(default_factory=list)
+    background: str = ""
     report: str = ""
     changed: float = field(default_factory=monotonic)
 
@@ -52,12 +65,19 @@ class Desk:
         self.jobs = {key: row for key, row in self.jobs.items()
                      if key == self.active or now - row.changed < 3600}
 
+    @staticmethod
+    def close_questions(job):
+        job.answers = []
+        job.questions = []
+        job.explanations = []
+        job.background = ""
+
     def finish(self, state, report=""):
         job = self.jobs[self.active]
         job.state, job.report, job.changed = state, report, monotonic()
         job.request = ""
-        job.answers.clear()
-        job.questions.clear()
+        job.attachment = ""
+        self.close_questions(job)
         self.active = None
         self.last_seen = None
 
@@ -69,18 +89,32 @@ class Desk:
                                "ready" if self.ready else "paused")}
         key = data.get("key")
         require(isinstance(key, str) and re.fullmatch("[a-f0-9]{64}", key))
-        if action == "submit" and key not in self.jobs:
+        after = data.get("after", 0)
+        require(type(after) is int and after >= 0)
+        if action in ("submit", "upload") and key not in self.jobs:
             require(available and self.ready, 503)
             require(self.active is None, 409)
             require(text(data.get("request"), 4000))
+            attachment = ""
+            if action == "upload":
+                name = data.get("filename")
+                if (not text(name, 255) or not name.lower().endswith(".dna") or
+                        not name.isprintable() or "/" in name or "\\" in name):
+                    raise UploadError("Choose a SnapGene file with a .dna extension.")
+                attachment = data.get("attachment")
+                decode_dna(attachment)
+            else:
+                require("attachment" not in data and "filename" not in data)
             if len(self.jobs) >= 24:
                 self.jobs.pop(next(iter(self.jobs)))
-            self.jobs[key] = Job(data["request"].strip())
+            self.jobs[key] = Job(data["request"].strip(), attachment=attachment)
             self.active = key
         require(key in self.jobs, 404)
         job = self.jobs[key]
         if action == "answer":
             require(job.state == "question", 409)
+            if job.explanations or "round" in data:
+                require(type(data.get("round")) is int and data["round"] == job.round_id, 409)
             answers = data.get("answers")
             require(isinstance(answers, list) and len(answers) == len(job.questions)
                     and all(text(a, 2000) for a in answers))
@@ -92,7 +126,14 @@ class Desk:
                 job.state = "stopping"
         view = {"status": job.state, "run": job.run, "questions": job.questions if job.state == "question" else [],
                 "report": job.report}
-        if key == self.active and job.state == "running":
+        if key == self.active:
+            view["request"] = job.request
+        if job.history:
+            view["activity"] = [item for item in job.history if item["id"] > after]
+            view["first_id"] = job.history[0]["id"]
+        if job.state == "question":
+            view.update(round=job.round_id, explanations=job.explanations, background=job.background)
+        if key == self.active and job.state in ("running", "question", "answered", "stopping"):
             view["elapsed"] = int(monotonic() - job.changed)
             view["heartbeat"] = int(monotonic() - self.last_seen)
         return view
@@ -112,7 +153,10 @@ class Desk:
                 return {}
             job = self.jobs[self.active]
             job.state = "running"
-            return {"ticket": job.ticket, "request": job.request, "run": job.run}
+            claim = {"ticket": job.ticket, "request": job.request, "run": job.run}
+            if job.attachment:
+                claim["attachment"], job.attachment = job.attachment, ""
+            return claim
 
         job = self.jobs.get(self.active)
         require(job and job.ticket == data["ticket"], 409)
@@ -130,20 +174,36 @@ class Desk:
                     self.ready = False
                     self.last_seen = monotonic()
             return {}
-        require(status in ("running", "question"))
+        require(status in ("running", "question", "progress"))
         if job.state == "stopping":
             return {"cancel": True}
+        if status == "progress":
+            event_id, line = data.get("id"), data.get("line")
+            last = job.history[-1]["id"] if job.history else 0
+            require(type(event_id) is int and 1 <= event_id <= last + 1 and public_line(line))
+            if event_id == last + 1:
+                require(job.state == "running", 409)
+                job.history.append({"id": event_id, "line": line})
+            return {}
         if status == "question":
             questions = data.get("questions")
+            explanations = data.get("explanations", [])
+            background = data.get("background", "")
             require(isinstance(questions, list) and 1 <= len(questions) <= 12
                     and all(text(q, 2000) for q in questions))
+            require(isinstance(explanations, list) and ("explanations" not in data or
+                    (len(explanations) == len(questions) and all(text(e, 1600) for e in explanations))))
+            require(background == "" or text(background, 1200))
             if job.state == "running":
                 job.questions, job.state = questions, "question"
-            require(questions == job.questions, 409)
+                job.explanations, job.background = explanations, background
+                job.round_id += 1
+            require((questions, explanations, background) == (job.questions, job.explanations, job.background), 409)
             if job.state == "answered":
                 return {"answers": job.answers}
         elif job.state == "answered":
-            job.questions, job.answers, job.state = [], [], "running"
+            self.close_questions(job)
+            job.state = "running"
         return {}
 
 
@@ -157,27 +217,48 @@ def create_app(token, *, demo=False, observe=None):
             require(len(token) >= 32 and secrets.compare_digest(
                 token.encode(), request.headers.get("x-worker-token", "").encode()), 403)
         else:
-            require(action in {"availability", "submit", "status", "cancel", "answer"}, 404)
+            require(action in {"availability", "submit", "upload", "status", "cancel", "answer"}, 404)
             require(request.headers.get("x-modal-aso") == "1", 403)
         require(request.headers.get("content-type") == "application/json", 415)
+        limit = 3_100_000 if worker else 120_000 + (MAX_ENCODED if action == "upload" else 0)
         body = bytearray()
         async for chunk in request.stream():
-            require(len(body) + len(chunk) <= (3_100_000 if worker else 120_000), 413)
+            require(len(body) + len(chunk) <= limit, 413)
             body.extend(chunk)
         try:
             data = json.loads(body)
         except (ValueError, RecursionError):
             raise HTTPException(400) from None
         require(isinstance(data, dict))
-        result = desk.worker(data) if worker else desk.browser(action, data)
+        if action == "upload":
+            attachment = data.get("attachment")
+            require(len(body) - (len(attachment) if isinstance(attachment, str) else 0) <= 120_000, 413)
+        try:
+            result = desk.worker(data) if worker else desk.browser(action, data)
+        except UploadError as error:
+            return JSONResponse({"problem": str(error)}, status_code=422, headers={"Cache-Control": "no-store"})
+        if action == "upload" and result["status"] == "waiting":
+            # Release an unclaimed upload even if the browser and worker both disappear.
+            asyncio.get_running_loop().call_later(91, desk.expire)
         if not worker:
             if demo:
                 result["demo"] = True
-            if observe and action in ("submit", "answer", "cancel"):
+            if observe and action in ("submit", "upload", "answer", "cancel"):
                 observe(action, result["run"], result["status"])
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
+    site = Path(__file__).with_name("site")
+
+    async def artwork(request):
+        name = request.url.path.rsplit("/", 1)[-1]
+        path = site / name
+        if not path.is_file():
+            path = site.parents[2] / "docs/assets" / name
+        return FileResponse(path, media_type="image/png")
+
     return Starlette(routes=[
+        Route("/mechanisms.png", artwork),
+        Route("/mechanisms-mobile.png", artwork),
         Route("/api/{action}", exchange, methods=["POST"]),
         Mount("/", app=StaticFiles(directory=Path(__file__).with_name("site"), html=True)),
     ])

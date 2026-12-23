@@ -1,6 +1,6 @@
 # Run a private MODAL-ASO Space
 
-A lab member opens a private browser page, writes a research question, answers any
+A lab member opens a private browser page, enters a design request, answers any
 follow-up questions and downloads a Markdown report. The pilot handles one request
 at a time. It uses the normal MODAL-ASO command line on a Linux machine with human
 references and SpliceTransformer. The Space hosts the page and relays messages.
@@ -8,15 +8,57 @@ The Linux worker contacts the Space over HTTPS, so the lab does not need to expo
 a port or upload reference data.
 
 Use this setup with **trusted collaborators and public research data only**.
-Requests and answers pass through Hugging Face and can reach OpenRouter and the
+Requests, attachments and answers pass through Hugging Face and can reach OpenRouter and the
 model provider. Keep patient data, confidential sequences and credentials out of
-the form. Review the results before using them. This pilot has no uploads, file
+the form. Review the results before using them. This pilot has no file
 browser, local artifact downloads, mouse models or GPU services. Use the
 [local interface](installation.md#optional-browser-interface) for full run folders.
 
+## Submit a design request
+
+Enter the target and intended RNA outcome in **Design request** (up to 4,000
+characters). Each example copies its exact text into the editable field and
+keeps your attachment. Use **Undo** to restore your draft. Only **Submit
+request** starts a run.
+
+Optionally choose **Attach file** or drop one SnapGene `.dna` file of up to
+**5 MiB** into the field. Use **Remove** or **Replace file** before submitting.
+The existing reader needs DNA, file metadata and at least one feature whose
+name starts with `Exon`. If validation fails, correct the file and resubmit
+the same draft. You can also remove it and submit text alone.
+
+The upload endpoint checks the file extension, size, SnapGene header, sequence
+and annotation packets. Its JSON body allows the base64 representation of
+5 MiB plus the usual 120,000 bytes for request fields. Other browser requests
+keep their original 120,000-byte limit. Only the authenticated worker can
+claim the bytes. The Space drops them on claim, cancellation or expiry. The
+worker checks them again, creates a randomly named file inside the isolated
+job folder and passes it to normal file intake. The file is removed with the
+folder on success, cancellation, timeout or failure. The demo checks the file
+format but does not analyze the attachment.
+
+## Follow a run
+
+**Activity** shows the worker's public terminal messages in order. The dots
+mean the worker is processing. They pause for a question or a lost connection.
+Scroll up to read older lines and choose **Jump to latest** to follow new ones.
+You can collapse Activity or open it from the **Activity** button on a phone.
+The Space keeps the latest 512 messages per job. Refreshing the same tab
+restores that history and pending questions. The browser keeps the recovery
+key and, for local live sessions, the access token in session storage. It
+does not save files, drafts or answers there.
+
+Each follow-up has a **Why we’re asking** explanation above the answer field.
+It describes the decision, what prompted it and how the answer affects the run.
+A supported transcript suggestion identifies the record and its source.
+If the lookup cannot justify a choice, describe the feature or reference
+you meant in your own words. No answer is preselected. Polling preserves
+typed answers, but refreshing discards unsent edits. Choose **Submit answers**
+to continue. Activity remains available with the report until **New request**.
+
 ## Preview without spending credits
 
-Run these commands in a Git checkout. The export reads nine files from the current
+Run these commands in a Git checkout. The export reads twelve files from the current
 commit. It excludes uncommitted edits, the worker, local settings, logs and data.
 
 ```bash
@@ -119,7 +161,10 @@ charge. For billing use the project ledger and provider account.
 
 The timeline includes UTC timestamps, elapsed times, checks, known tool names,
 provider retry codes, reported token counts and costs when available, and
-delivery status. It omits prompts, answers, report contents, credentials, raw
+delivery status. A failed workflow can also record its attempt, exit code and
+a recognized cause such as a missing executable. Delivery confirms receipt of
+the final status, including failures. Only a completed run returns a report.
+The log omits prompts, answers, upload names and contents, report contents, credentials, raw
 error messages and HTTP bodies. Logs persist until the owner removes them.
 Browser actions and HTTP failures are recorded by the local browser server.
 For the hosted Space the worker sees jobs only after it claims them. A browser
@@ -199,7 +244,8 @@ check for abandoned temporary folders before restarting. Preserve the budget.
 
 ## Update or recover
 
-Wait for an idle worker before an update. A GitHub merge leaves this deployment
+Wait for an idle worker before an update. Update the worker and Space together
+so both support attachments, activity and question context. A GitHub merge leaves this deployment
 unchanged. To change the browser app, rerun the publish command from the
 reviewed commit. Hugging Face [rebuilds and restarts](https://huggingface.co/docs/hub/spaces-overview)
 the Space on each new commit. To change the harness, stop the worker, update the

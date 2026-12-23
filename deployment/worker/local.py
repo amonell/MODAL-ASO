@@ -60,7 +60,7 @@ def local_app(config, log):
         headers = Headers(scope=scope)
         path = scope["path"]
         action = path.removeprefix("/api/")
-        if action not in ("worker", "submit", "availability", "status", "answer", "cancel"):
+        if action not in ("worker", "submit", "upload", "availability", "status", "answer", "cancel"):
             action = "other"
 
         async def respond(message):

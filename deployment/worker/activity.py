@@ -124,3 +124,57 @@ def outcome(log, result):
                       "fatal", "failed", "error", "in_progress"):
         status = "unknown"
     log.record("cli_result", status=status, **fields)
+
+
+# Only public progress formats emitted by shortlist_review and safeguard_review.
+# Tool output, warnings, provider messages and arbitrary progress text stay private.
+_SCOPE = r"(?:shared rules for splice sites|individual splice-site pairs)"
+_SUBJECT = r"for (?:the empty shortlist|ASOs? \d+(?:–\d+)? of \d+)"
+_PROGRESS = re.compile(
+    rf"Checking {_SCOPE} in [\d,]+ batches\."
+    rf"|Processed [\d,]+ of [\d,]+ batches for {_SCOPE}\. Decisions available for [\d,]+ of [\d,]+ checks\."
+    r"|Reviewing [\d,]+ ASOs for the shortlist in \d+ batches\."
+    r"|Shortlist review: [\d,]+ of [\d,]+ ASOs reviewed \(\d+ of \d+ batches\)\."
+    r"|Comparing [\d,]+ shortlist finalists\."
+    rf"|(?:Drafting the explanation|Evidence check \d+) {_SUBJECT}\."
+    rf"|Revising the explanation {_SUBJECT} (?:after evidence check \d+|before the first evidence check)\."
+    r"|Reviewing \d+ additional ASOs needed for the requested panel\."
+    r"|Skipping model-based shortlist review; retaining the provisional panel\."
+    r"|Expanding the recommendation review to the complete library\."
+    r"|Reconsidering panel choices using the detailed evidence findings\."
+    r"|Shortlist review complete: \d+ ASOs recommended after reviewing [\d,]+ candidates\."
+    r"|OligoAI is ready\. Predicting gapmer efficacy\."
+)
+
+
+def relay(log, send):
+    """Use the terminal's vocabulary and repeat policy, scoped to one job."""
+    from aso_agents.intake.terminal import _cli_message_for_tool
+    from aso_agents.runtime_warnings import request_check_label
+    counts = {}
+    previous = None
+
+    def handle(event):
+        nonlocal previous
+        activity(log, event)
+        kind = event.get("type")
+        line = None
+        if kind == "tool_call":
+            name = str(event.get("tool") or "").strip()
+            counts[name] = counts.get(name, 0) + 1
+            line = _cli_message_for_tool(name, counts[name])
+            if line and line == previous and name != "tool_execute_route_goal":
+                return False
+            if line:
+                previous = line
+        elif kind == "request_check":
+            line = request_check_label(event)
+        elif kind == "progress":
+            value = str(event.get("message") or "").strip()
+            if len(value) <= 240 and _PROGRESS.fullmatch(value):
+                line = value
+        if line:
+            send({"status": "progress", "line": line})
+        return False  # In particular, never approve runtime installation.
+
+    return handle

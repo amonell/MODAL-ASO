@@ -123,10 +123,17 @@ def interactive(state, data, key, check, log, *, no_budget=False):
         raise SystemExit("Enter a request between 1 and 4,000 characters.")
 
     def exchange(message):
+        if message["status"] == "progress":
+            print(safe_text(message["line"]), flush=True)
         if message["status"] == "question":
+            if message.get("background"):
+                print(safe_text(message["background"]))
             answers = []
-            for question in message["questions"]:
+            for i, question in enumerate(message["questions"]):
                 print(safe_text(question))
+                if message.get("explanations"):
+                    print("Why we’re asking")
+                    print(safe_text(message["explanations"][i]))
                 answer = input("Answer: ").strip()
                 if not answer or len(answer) > 2000 or "\x00" in answer:
                     job.record("invalid_answer")
