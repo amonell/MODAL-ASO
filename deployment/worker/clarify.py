@@ -6,6 +6,8 @@ _PRIVATE = re.compile(
     r"(?<!\w)/|[\\{}<>\[\]=]|(?:sk-|hf_|bearer |api.?key|token:|password|credential|"
     r"chain.of.thought|internal reasoning|tool_|reasoning:|confidence:|rationale:)|[ACGTN]{14}", re.I)
 _ACCESSION = re.compile(r"\b(?:ENS[A-Z]*T\d+|N[MR]_\d+|X[MR]_\d+)(?:\.\d+)?\b", re.I)
+_LOCAL_FILE = re.compile(r"\b(?:(?:readable|local|absolute|file|directory) paths?|"
+                         r"upload(?:ing)?|attach(?:ing)? (?:the|your|a) file)\b", re.I)
 _INTERNAL = re.compile(
     r"\b(?:the user|proposed questions?|blocking (?:question|clarification|input)|"
     r"(?:question|input|clarification)s?(?: #?\d+)? (?:is |are )?blocking|sandbox[_ ]analysis|"
@@ -26,7 +28,21 @@ def clean(value, limit=340):
 
 def explanation_text(value):
     value = clean(value)
-    return "" if _INTERNAL.search(value) else value
+    return "" if _INTERNAL.search(value) or _LOCAL_FILE.search(value) else value
+
+
+def browser_question(original):
+    """Keep the resolver's question identity, but only offer actions this form supports."""
+    question = clean(original, 2000)
+    if not _LOCAL_FILE.search(question):
+        return question
+    without_aside = re.sub(r"\s*\([^()]*\)", lambda match: "" if _LOCAL_FILE.search(match[0])
+                           else match[0], question).strip()
+    if not _LOCAL_FILE.search(without_aside) and re.search(r"\b(?:entries|column|rows|values|data|list)\b",
+                                                           without_aside, re.I):
+        return re.sub(r"^(?:please )?(?:provide|share|supply|send|give) ", "Please paste ",
+                      without_aside, flags=re.I)
+    return "Can you paste the relevant text here, or describe which information is unavailable?"
 
 
 def sentence(value):
@@ -98,15 +114,28 @@ _DECISIONS = [
     (r"denominator|which .*(?:count towards?|included? in (?:the )?total)",
      "The percentage depends on which entries you include in the total",
      "I’ll divide the count by the size of the group you choose"),
-    (r"(?:status|local)[- ](?:letters?|codes?|key)|(?:letters?|codes?) .*(?:mean|indicate|mark|stand for)",
+    (r"\b(?:symbols?|codes?|letters?|labels?)\b.*\b(?:means?|indicate|mark|stand for|represent)\b|"
+     r"\b(?:define|definitions?|meanings?|key for)\b.*\b(?:symbols?|codes?|letters?|labels?)\b",
+     "The same code can have different meanings in different reports",
+     "Your definitions determine which entries I count in each category"),
+    (r"(?:status|local)[- ](?:letters?|codes?|key)",
      "The same code can mean different things in different reports",
      "Tell me how to read the codes so I can count only the entries that match your definition"),
     (r"status (?:list|column|entries)|list of (?:the )?statuses|(?:paste|send|supply|provide).*\bstatuses\b",
      "I need the status of each entry to count the results",
-     "Include one status per entry, even when several entries have the same status"),
-    (r"\b(?:paste|provide|share|supply|send|enter|give)\b.*\b(?:column|values|numbers|numeric data)\b",
+     "Include one status per entry and mark any blanks so each row counts once"),
+    (r"\b(?:sum|add(?:ing)?|total)\b.*\b(?:mean|average)\b|\b(?:mean|average)\b.*\b(?:sum|add|total)\b",
+     "A total and an average answer different questions",
+     "I can add the entries or divide their sum by the number of values"),
+    (r"\b(?:paste|provide|share|supply|send|enter|give)\b.*\b(?:numeric|numbers|measurements?)\b",
      "I need the values you want me to analyze",
      "Mark any missing entries so I can tell them apart from zeros in the calculation"),
+    (r"\b(?:paste|provide|share|supply|send|enter|give)\b.*\b(?:column|values|entries|symbols?)\b",
+     "I need the entries in their original order",
+     "Mark each blank explicitly so I can keep it separate from the recorded values"),
+    (r"paste the relevant text here",
+     "This form cannot open a file on your computer",
+     "Pasting the relevant text lets me check it here"),
     (r"\b(?:paste|provide|share|supply|send|enter|give)\b.*\b(?:rows|table|data)\b",
      "I need the entries you want me to analyze",
      "Include the column names so I can match each value to the right field"),
@@ -226,6 +255,7 @@ def present(questions, context, request):
             if opened:
                 open_choices.add(index)
         else:
+            question = browser_question(question)
             fields = context if len(questions) == 1 else {}
             if isinstance(details, list):
                 fields = next((row for row in details if isinstance(row, dict)

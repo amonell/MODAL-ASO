@@ -27,13 +27,14 @@ def check_copy(info, *, demo=False):
             check("scripted demo" in row["why"] and "reply" in row["label"], "Missing demo instruction")
         else:
             check(row["label"].endswith("?") or re.match(
-                r"^(?:please )?(?:paste|enter|name|list|describe|provide|choose|select|share|specify|supply|send|give|confirm|type)\b",
+                r"^(?:please )?(?:paste|enter|name|list|describe|define|provide|choose|select|share|specify|supply|send|give|confirm|type)\b",
                 row["label"], re.I), "Expected a question or a direct instruction")
         check(2 <= len(re.split(r"(?<=[.!?])\s+", row["why"])) <= 3, "Expected two or three sentences")
         check(not re.search(r"\[.+?\]|\{.+?\}|/work/|tool_|\bundefined\b|\bnull\b|"
                             r"proposed question|sandbox[_ ]analysis|the user|is blocking|user-local|configured public|"
                             r"This part of the design request is still open|Which option should I use for this step|"
-                            r"Tell me which option to use for this step|I need this detail to apply your request",
+                            r"Tell me which option to use for this step|I need this detail to apply your request|"
+                            r"\b(?:local|readable|absolute|file) path\b|upload (?:the|a|your) file",
                             text, re.I), "Placeholder or generic fallback needs review")
 
 

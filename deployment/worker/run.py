@@ -70,7 +70,7 @@ def execute(initial, send, receive, log):
                       OPENROUTER_ONLY_PROVIDERS=initial["endpoint"], OPENROUTER_PROVIDER_ORDER=initial["endpoint"],
                       OPENROUTER_REASONING_EFFORT="high", MODAL_ASO_DATA_DIR="/data",
                       ASO_ANALYSIS_LAUNCHER="/app/isolate.py",
-                      MODAL_ASO_SKIP_RUNTIME_INSTALL="1")
+                      MODAL_ASO_SKIP_RUNTIME_INSTALL="1", MODAL_ASO_SPACE_QUESTIONS="1")
     if initial.get("no_budget"):
         os.environ.pop("ASO_EVAL_BUDGET_FILE", None)
     else:

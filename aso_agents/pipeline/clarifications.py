@@ -1818,6 +1818,10 @@ def _pending_clarification_request_from_state(
         "restart_stage": str(clarification.get("restart_stage") or "resolution").strip().lower() or "resolution",
         "questions": pending_questions,
     }
+    details = [item for item in clarification.get("question_details") or []
+               if isinstance(item, dict) and item.get("question") in pending_questions]
+    if details:
+        payload["question_details"] = deepcopy(details)
     for field in ("context", "why_this_matters", "recommendation"):
         text = str(clarification.get(field) or "").strip()
         if text:
@@ -1846,6 +1850,11 @@ def _update_goal_intake_clarification_from_payload(
     )
     clarification["requested_at"] = run_state._timestamp()
     clarification["questions_count"] = len(intake_questions)
+    clarification.pop("question_details", None)
+    details = [item for item in final_payload.get("question_details") or []
+               if isinstance(item, dict) and item.get("question") in intake_questions]
+    if details:
+        clarification["question_details"] = deepcopy(details)
     requirements = [
         deepcopy(item)
         for item in final_payload.get("clarification_requirements", [])

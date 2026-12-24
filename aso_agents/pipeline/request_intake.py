@@ -460,6 +460,8 @@ def tool_parse_goal_request(
     if request_status != "ready":
         final_payload["status"] = "need_clarification"
         final_payload["questions"] = request_questions
+        if isinstance(request_parse_out.get("question_details"), list):
+            final_payload["question_details"] = deepcopy(request_parse_out["question_details"])
         if isinstance(request_parse_out.get("clarification_requirements"), list):
             final_payload["clarification_requirements"] = deepcopy(
                 request_parse_out["clarification_requirements"]
@@ -563,7 +565,7 @@ def tool_parse_goal_request(
                 else:
                     final_payload["status"] = "need_clarification"
                     final_payload["questions"] = _normalize_questions_input(audited.get("questions"))
-                    for key in ("reason", "clarification_requirements"):
+                    for key in ("reason", "clarification_requirements", "question_details"):
                         if key in audited:
                             final_payload[key] = deepcopy(audited[key])
             final_payload["structured_goal"] = structured_goal

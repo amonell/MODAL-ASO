@@ -1108,8 +1108,18 @@ def _run_answer_web_retrieval(
 
 
 async def _run_request_workbench_agent_once(prompt: str) -> Dict[str, Any]:
+    agent = request_workbench_agent
+    if os.environ.get("MODAL_ASO_SPACE_QUESTIONS") == "1":
+        from copy import copy
+        agent = copy(agent)
+        agent.instructions += (
+            "\nThe person answering is using a web form with text fields. Ask short, direct questions. "
+            "For missing report entries, ask them to paste the entries into the field. "
+            "They cannot attach another file mid-run or grant access through a local file path. "
+            "Ask only for details still missing after their latest reply."
+        )
     return await _run_schema_validated_agent_once(
-        agent=request_workbench_agent,
+        agent=agent,
         prompt=prompt,
         schema=REQUEST_WORKBENCH_OUTPUT_SCHEMA,
         error_prefix="request_workbench_agent",

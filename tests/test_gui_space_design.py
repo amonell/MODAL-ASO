@@ -193,6 +193,64 @@ def test_followups_distinguish_input_from_counting_rules(questions, words):
         assert 2 <= len(why.split(". ")) <= 3
 
 
+def test_web_questions_keep_the_original_reply_key_and_avoid_local_file_paths():
+    original = ["Please provide the entries of the status column, including blank cells "
+                "(a readable file path or the pasted values are both fine).",
+                "Please define what each symbol in this column means."]
+    messages = []
+    answers = clarify.resolve(original, {}, "Count the statuses.", messages.append,
+                              lambda: {"answers": ["A B", "A is ready, B is waiting"]})
+    message, = messages
+    assert message["questions"][0].startswith("Please paste the entries")
+    assert "file path" not in str(message) and "zeros" not in str(message)
+    assert "blank" in message["explanations"][0] and "definitions" in message["explanations"][1]
+    assert [row["question"] for row in answers] == original
+    message, _ = clarify.present(["Can you upload the file or give a local path?"],
+                                 {"context": "Upload your file."}, "Check this column.")
+    assert "paste" in message["questions"][0] and "cannot open" in message["explanations"][0]
+    assert "local path" not in str(message)
+
+
+def test_live_question_details_are_bound_by_reviewed_index_and_cleared_each_round(monkeypatch):
+    from aso_agents.pipeline import clarifications, model_calls, planning_agents
+    monkeypatch.setenv("MODAL_ASO_SPACE_QUESTIONS", "1")
+    questions = ["Please provide the marks.", "Which format?", "What do the marks mean?"]
+    plan = dict(status="need_clarification", questions=questions, request_envelope=None)
+
+    async def review(**kwargs):
+        schema = kwargs["schema"]
+        assert "question_details" in schema["required"]
+        assert "local file path" in kwargs["agent"].instructions
+        return dict(blocking_question_indexes=[2, 0], additional_blocking_questions=[],
+                    question_details=[
+                        dict(question_index=2, reason="The marks are team codes.",
+                             why_this_matters="Their meaning sets the categories."),
+                        dict(question_index=1, reason="Unused.", why_this_matters="Unused."),
+                        dict(question_index=0, reason="Your table was empty.",
+                             why_this_matters="Each mark supplies one observation.")],
+                    reason="I need your marks and their definitions.")
+
+    monkeypatch.setattr(model_calls, "_run_schema_validated_agent_once", review)
+    first = asyncio.run(planning_agents._review_request_clarifications_if_needed("Count the marks.", plan))
+    assert first["questions"] == questions[::2]
+    state = {}
+    def show(payload):
+        pending = payload["questions"]
+        clarifications._update_goal_intake_clarification_from_payload(state, payload, pending)
+        context = clarifications._pending_clarification_request_from_state({"clarification": state}, pending)
+        return clarify.present(pending, context, "Count the marks.")[0]
+    message = show(first)
+    assert message["explanations"] == ["Your table was empty. Each mark supplies one observation.",
+                                       "The marks are team codes. Their meaning sets the categories."]
+    assert "Unused" not in str(message)
+    later = show(dict(questions=questions[::2], reason="The marks have changed."))
+    assert "question_details" not in state and "team codes" not in str(later)
+    monkeypatch.delenv("MODAL_ASO_SPACE_QUESTIONS")
+    schema = model_calls._request_clarification_review_schema(3)
+    assert not planning_agents._space_question_instructions(schema, questions)
+    assert "question_details" not in schema["properties"]
+
+
 def test_worker_reads_bursts_and_stages_a_random_private_file(tmp_path, monkeypatch):
     def controller(directory, data, plan, log_path):
         files = list(directory.iterdir())

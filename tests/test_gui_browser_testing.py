@@ -229,14 +229,19 @@ def test_report_preview_is_safe_scrollable_and_download_matches_after_reset(tmp_
         assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
         assert page.locator(".table-scroll").first.evaluate("e => e.scrollWidth <= e.clientWidth")
         assert page.locator(".table-scroll").last.evaluate("e => e.scrollWidth > e.clientWidth")
-        summary = "| Team | Numerator | Denominator | Percentage |\n|---|---|---|---|\n| North | 2 | 5 | 40% |"
+        summary = ("| Comparison | Number retained | Rows counted | Percent retained |\n"
+                   "|---|---|---|---|\n| Retained out of requested | 12 | 18 | 66.7% |")
         page.evaluate("text => renderReport(document.getElementById('report'), text)", summary)
         cell = page.locator("#report td").last
-        assert cell.get_attribute("data-label") == "Percentage"
+        assert cell.get_attribute("data-label") == "Percent retained"
         assert cell.evaluate("e => getComputedStyle(e).display") == "grid"
         assert page.locator(".table-scroll").evaluate("e => e.scrollWidth <= e.clientWidth")
         page.set_viewport_size({"width": 1280, "height": 720})
         assert cell.evaluate("e => getComputedStyle(e).display") == "table-cell"
+        page.locator("#report").evaluate("e => e.style.width = '538px'")
+        assert page.locator(".table-scroll").evaluate("e => e.scrollWidth <= e.clientWidth")
+        assert cell.evaluate("e => getComputedStyle(e).whiteSpace") == "nowrap"
+        page.locator("#report").evaluate("e => e.style.removeProperty('width')")
         page.evaluate("text => renderReport(document.getElementById('report'), text)", raw)
         assert visit.download() == raw
         page.click("#reset")
@@ -257,6 +262,9 @@ def test_bad_explanations_and_private_tokens_are_detected():
     paste = dict(row, label="Please paste the column.", why="I need the values. Mark missing entries clearly.")
     check_copy(dict(body, questions=[paste]))
     check_copy(dict(body, questions=[dict(paste, label="Please supply the column.")]))
+    check_copy(dict(body, questions=[dict(paste, label="Please define the symbols.")]))
+    with pytest.raises(AssertionError, match="needs review"):
+        check_copy(dict(body, questions=[dict(paste, label="Please supply the file path.")]))
     with pytest.raises(AssertionError, match="needs review"):
         check_copy(dict(body, questions=[dict(paste, why="The proposed question is blocking. Please fill it in.")]))
     with pytest.raises(AssertionError, match="Reused"):

@@ -110,7 +110,8 @@ pre {font: 14px/1.6 var(--mono); padding: 16px 0}
 #report th, #report td {min-width: min(7ch, 22vw); padding: 9px 10px; vertical-align: top; overflow-wrap: normal; word-break: normal}
 #report th {background: #f7f7f7; font-weight: 600}
 #report td {border-top: 1px solid var(--line)}
-#report .numeric {text-align: right; white-space: nowrap}
+#report .numeric {text-align: right}
+#report td.numeric {white-space: nowrap}
 @container (max-width: 475px) {
   #report .wide, #report .wide tbody, #report .wide tr {display: block}
   #report .wide thead {position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden}
