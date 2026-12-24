@@ -56,6 +56,31 @@ def test_question_uses_installed_field_meanings_without_an_external_lookup(tmp_p
     assert "off_target_exact_count_unit" in report_field_definitions()["Off-target counts"]
 
 
+def test_question_forwards_only_active_user_answers_to_writer(tmp_path, monkeypatch):
+    original = "Count the finished entries. Ask me first about the labels."
+    path, _ = make_task(tmp_path, "answer_question", original, [])
+    state = json.loads(path.read_text())
+    reply = dict(question="Which label means finished?", answer="Use green.", answer_source="external_user")
+    state["clarification_qa_history"] = [
+        dict(reply, answer="Old mapping"), dict(reply, answer=original, request_effect="replace"),
+        dict(reply, answer="Controller guess", answer_source="controller"), reply,
+    ]
+    state["clarification_history"] = [
+        {"answers": [dict(reply, answer=value)]} for value in ("Old mapping", original, "Use green.")
+    ]
+    path.write_text(json.dumps(state))
+    calls = []
+
+    def answer(payload):
+        calls.append(payload)
+        return {"answer_summary": "One entry.", "markdown": "One entry."}
+
+    monkeypatch.setattr(pipeline_request_tools, "_run_workbench_response_sync", answer)
+    assert pipeline.tool_answer_question(str(path))["status"] == "ok"
+    assert calls[0]["request_text"] == original
+    assert calls[0]["clarification_history"] == [reply]
+
+
 def test_public_report_guide_and_installed_field_definitions_agree():
     from aso_agents.reporting_contracts import report_field_definitions
 

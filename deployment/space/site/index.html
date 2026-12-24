@@ -5,9 +5,10 @@
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <title>Design request · Modal ASO</title>
-  <link rel="stylesheet" href="style.css?v=3">
+  <link rel="stylesheet" href="style.css?v=4">
   <script src="review.js?v=3" defer></script>
-  <script src="app.js?v=3" defer></script>
+  <script src="report.js?v=4" defer></script>
+  <script src="app.js?v=4" defer></script>
 </head>
 <body>
 <header>
@@ -143,7 +144,8 @@
       </form>
       <section id="results" hidden>
         <button class="primary" id="download">Download report</button>
-        <pre id="report" tabindex="0" aria-label="Report"></pre>
+        <article id="report" tabindex="0" aria-label="Report"></article>
+        <details id="source"><summary>View original Markdown</summary><pre id="report-source"></pre></details>
       </section>
       <button class="secondary" id="cancel">Cancel request</button>
       <button class="secondary" id="reset" hidden>New request</button>

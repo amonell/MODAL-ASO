@@ -36,8 +36,10 @@ def report_field_definitions() -> Dict[str, str]:
     """
     return {
         "Missing and numeric values": (
-            f"{MISSING_RESULT_RULE} A reported zero is a numeric result for that field. It cannot "
-            "fill another missing measurement."
+            f"{MISSING_RESULT_RULE} A reported zero is a numeric result for that field when the "
+            "record confirms a measurement. A displayed zero may be rounded or a placeholder. "
+            "The display alone cannot establish an exact zero or a completed check. Verify the "
+            "status and precision before counting it. It cannot fill another missing measurement."
         ),
         "Off-target counts": (
             "A reported zero means the search recorded no qualifying hits in that category "

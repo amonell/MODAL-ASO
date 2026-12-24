@@ -156,6 +156,39 @@ def test_only_real_cli_messages_are_relayed():
                                         "Comparing 9 shortlist finalists.", "Writing the report."]
 
 
+def test_calculation_progress_repeats_only_after_a_new_step():
+    out = []
+    handle = activity.relay(journal.OFF, out.append)
+    for stage in ("analysis_program", "analysis_program", None, "analysis_execute", "analysis_contract_review",
+                  "analysis_program_repair", "analysis_execute", "private"):
+        handle({"type": "request_check", "stage": stage, "message": "Private input"})
+    assert [x["line"] for x in out] == [
+        "Preparing the calculation", "Running the calculation", "Checking the results against your request",
+        "Correcting the calculation", "Running the calculation"]
+
+
+def test_standalone_report_does_not_direct_readers_to_internal_files():
+    from deployment.worker.run import standalone_text
+    link = "https://example.org/sandbox_result.json"
+    text = standalone_text("Count 5. Data in \x60sandbox/sandbox_result.json\x60. " + link)
+    assert text.startswith("Count 5. Data in an internal record") and text.endswith(link)
+    assert "sandbox/" not in text
+
+
+@pytest.mark.parametrize("questions,words", [
+    (["What do the status letters mean?", "Which entries form the denominator?"], ["code", "divide"]),
+    (["Should duplicate rows count twice?", "Group by team?"], ["repetition", "group"]),
+    (["Please supply the row labels.", "Please provide the summary count."], ["label", "summary"]),
+    (["Which mean change, per-row or 'before' versus 'after'?", "Paste the status list."], ["pairs", "status"]),
+])
+def test_followups_distinguish_input_from_counting_rules(questions, words):
+    msg, _ = clarify.present(questions, dict(context="Question 0 is blocking the request."), "Read 'before'.")
+    assert "background" not in msg
+    for why, word in zip(msg["explanations"], words, strict=True):
+        assert word in why and "blocking" not in why and "before" not in why
+        assert 2 <= len(why.split(". ")) <= 3
+
+
 def test_worker_reads_bursts_and_stages_a_random_private_file(tmp_path, monkeypatch):
     def controller(directory, data, plan, log_path):
         files = list(directory.iterdir())

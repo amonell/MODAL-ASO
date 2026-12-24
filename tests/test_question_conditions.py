@@ -122,6 +122,37 @@ def test_reviewer_cannot_omit_the_condition_check_or_modify_good_fields(monkeypa
     assert "evaluation_assessments" in workbench_response_agent.instructions
 
 
+def test_reasking_for_an_answer_triggers_a_bounded_rewrite_and_fresh_review(monkeypatch):
+    replies = [{"question": "Which rows count?", "answer": "Use the archived rows."}]
+    source = dict(SOURCE, clarification_history=replies)
+    audit = review("none", "", "", "")
+    schema = question_audit_schema(DRAFT, has_replies=True)
+    assert _json_schema_validation_errors(audit, schema)
+    assert not _json_schema_validation_errors(dict(audit, reply_check="applied"), schema)
+    drafts = ["Please tell me which rows count.", "The archived rows have two entries."]
+    seen = []
+
+    async def run(agent, **kwargs):
+        payload = json.loads(kwargs["input"].split("\n\nOriginal input:\n")[-1])
+        if payload.get("context_encoding"):
+            payload = decode_response_context(payload)
+        assert payload.get("source", payload)["clarification_history"] == replies
+        if agent.name == evaluation_evidence_audit_agent.name:
+            seen.append(payload["draft_response"]["markdown"])
+            result = dict(audit, reply_check="needs_revision" if len(seen) == 1 else "applied")
+        else:
+            assert agent.name == workbench_response_agent.name
+            if seen:
+                assert "clarification_history" in str(payload["contract_errors"])
+            result = dict(DRAFT, markdown=drafts[len(seen)], answer_summary=drafts[len(seen)])
+        return SimpleNamespace(final_output=json.dumps(result))
+
+    monkeypatch.setattr(Runner, "run", run)
+    result = pipeline._run_workbench_response_sync(source)
+    assert seen == drafts and result["markdown"] == drafts[1]
+    assert result["native_consistency_review"]["reply_check"] == "applied"
+
+
 def test_inconsistent_dispositions_and_repeated_fields_are_rejected():
     ordinary = review("none", "", "", "")
     stated = review("stated", CLAIM, "original")

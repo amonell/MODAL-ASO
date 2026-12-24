@@ -117,6 +117,14 @@ image viewer to inspect the named PNG before deciding the next action.
 For example, send the following commands one at a time. Read each response.
 Only paste the sample column when the model asks for it. Repeat `next` while
 the worker is running. Use `download` once the report appears, then `quit`.
+You can also click **New request** after verifying the download. The runner
+checks that the saved bytes still match this run. Check that the formatted
+preview agrees with **View original Markdown**, especially on a phone.
+
+For a cancellation test, wait for a live follow-up, click **Cancel** and
+wait for the cancelled screen. Record the cancellation in your review.
+The runner checks the model response, browser cancellation and worker
+acknowledgement for the same run. A cancelled run never counts as a report.
 
 ```text
 fill #request Can you count the non-missing values in my ASO report and give their mean? Ask me for the column first.

@@ -119,21 +119,30 @@ def _clarification_evidence_refs(item: Any) -> List[str]:
     )
 
 
-def _clarification_qa_history(state: Dict[str, Any]) -> List[Dict[str, Any]]:
+def _clarification_qa_history(state: Dict[str, Any], *, active_only=False) -> List[Dict[str, Any]]:
     pairs = {}
     for key, item in request_replies(state):
+        effect = str(item.get("request_effect") or "").strip().lower()
+        if active_only and key in pairs:
+            pairs[key] = pairs.pop(key)
         pair = pairs.setdefault(key, {"question": key[0], "answer": key[1]})
         if item.get("answer_source") == "external_user":
             pair["answer_source"] = "external_user"
         elif item.get("answer_source") == "api":
             pair.setdefault("answer_source", "api")
-        effect = str(item.get("request_effect") or "").strip().lower()
         if effect in {"augment", "replace", "close"}:
             pair["request_effect"] = effect
         refs = _clarification_evidence_refs(item)
         if refs:
             pair["evidence_refs"] = list(dict.fromkeys(pair.get("evidence_refs", []) + refs))
-    return list(pairs.values())
+    history = list(pairs.values())
+    if active_only:
+        # The saved rounds mirror the applied history without request_effect.
+        # Merge them first so a mirror can't restore a superseded answer.
+        start = next((i + 1 for i in reversed(range(len(history)))
+                      if history[i].get("request_effect") in {"replace", "close"}), 0)
+        return [item for item in history[start:] if item["answer"]]
+    return history
 
 
 def _clarification_question_mentions_target_context(question: Any) -> bool:

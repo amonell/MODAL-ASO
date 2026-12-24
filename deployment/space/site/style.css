@@ -96,6 +96,22 @@ textarea::placeholder {color: #747474; opacity: 1}
 #questions p {color: #505050; margin: 3px 0 12px}
 #questions strong {font-weight: 600}
 pre {font: 14px/1.6 var(--mono); padding: 16px 0}
+#report {margin: 26px 0 20px; font-size: 16px; line-height: 1.6}
+#report > * {margin: 0 0 14px}
+#report :is(h2,h3,h4) {margin-top: 24px; line-height: 1.35; font-weight: 600}
+#report h2 {font-size: 20px}
+#report h3 {font-size: 18px}
+#report h4 {font-size: 16px}
+#report ul {padding-left: 22px}
+#report p {white-space: pre-wrap}
+#report code {font: .9em var(--mono); background: #f6f6f6; padding: 1px 3px; border-radius: 3px}
+#report .table-scroll {overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; outline-offset: -2px}
+#report table {border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; text-align: left}
+#report th, #report td {min-width: min(7ch, 22vw); padding: 9px 10px; vertical-align: top; overflow-wrap: normal; word-break: normal}
+#report th {background: #f7f7f7; font-weight: 600}
+#report td {border-top: 1px solid var(--line)}
+#report .numeric {text-align: right; white-space: nowrap}
+#source summary {width: fit-content; color: var(--muted); cursor: pointer}
 #activity {
   position: sticky; top: 24px; display: flex; flex-direction: column; background: white;
   height: min(660px, 100dvh - 128px); min-height: 270px;

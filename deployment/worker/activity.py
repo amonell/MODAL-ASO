@@ -167,10 +167,6 @@ def relay(log, send):
                 from aso_agents.design_review import current
                 if current():
                     line = "Preparing the candidate list for your review."
-            if line and line == previous and name != "tool_execute_route_goal":
-                return False
-            if line:
-                previous = line
         elif kind == "request_check":
             line = request_check_label(event)
         elif kind == "progress":
@@ -178,6 +174,9 @@ def relay(log, send):
             if len(value) <= 240 and _PROGRESS.fullmatch(value):
                 line = value
         if line:
+            if line == previous and event.get("tool") != "tool_execute_route_goal":
+                return False
+            previous = line
             send({"status": "progress", "line": line})
         return False  # In particular, never approve runtime installation.
 

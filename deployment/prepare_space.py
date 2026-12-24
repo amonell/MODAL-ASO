@@ -7,7 +7,7 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 ARTWORK = ("site/mechanisms.png", "site/mechanisms-mobile.png")
 FILES = ("README.md", "Dockerfile", ".dockerignore", "requirements.txt", "server.py", "protocol.py",
-         "site/index.html", "site/style.css", "site/app.js", "site/review.js", *ARTWORK, "LICENSE")
+         "site/index.html", "site/style.css", "site/app.js", "site/review.js", "site/report.js", *ARTWORK, "LICENSE")
 
 
 def snapshot(root=ROOT):

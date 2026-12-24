@@ -223,8 +223,15 @@ function questions(job) {
   });
   el("answer0").focus({preventScroll:true});
   const label = el("questions").firstElementChild;
-  if (el("answer0").getBoundingClientRect().bottom > innerHeight || label.getBoundingClientRect().top < 0)
+  const last = job.questions.length === 1 ? el("answer") : el("answer0");
+  const top = label.getBoundingClientRect().top;
+  const bottom = last.getBoundingClientRect().bottom;
+  if (top < 0) {
     label.scrollIntoView({block:"start"});
+  } else if (bottom > innerHeight - 16) {
+    // Keep the prompt visible when the whole decision needs only a small nudge.
+    window.scrollBy(0, Math.min(top - 16, bottom - innerHeight + 16));
+  }
 }
 
 function show(job) {
@@ -256,7 +263,10 @@ function show(job) {
   el("cancel").hidden = !active || status === "stopping";
   el("reset").hidden = active;
   el("results").hidden = status !== "complete";
-  if (status === "complete") el("report").textContent = job.report;
+  if (status === "complete") {
+    el("report-source").textContent = job.report;
+    renderReport(el("report"), job.report);
+  }
   const running = status === "running" && !reconnecting;
   const elapsed = Math.floor(job.elapsed / 60) + "m " + job.elapsed % 60 + "s";
   activity(job, running, running ? "Running · " + elapsed : status === "question" ? "Waiting for your answer" : title);
@@ -397,7 +407,7 @@ el("reset").onclick = () => {
 };
 el("download").onclick = () => {
   const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob([el("report").textContent], {type:"text/plain;charset=utf-8"}));
+  link.href = URL.createObjectURL(new Blob([el("report-source").textContent], {type:"text/plain;charset=utf-8"}));
   link.download = "MODAL-ASO-report.md";
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 5000);

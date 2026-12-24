@@ -159,7 +159,7 @@ def main():
                 case, cycle = "live", step
                 args.prompt = args.request or CODEX_REQUESTS[step % len(CODEX_REQUESTS)]
             result = attempt(directory, args, case, args.size or rotated(case, cycle), mode, step)
-            return int(result not in ("passed", "delivered"))
+            return int(result not in ("passed", "delivered", "cancelled"))
 
     check(args.cycles > 0, "Provide a positive number of cycles")
     if args.case in CASES:

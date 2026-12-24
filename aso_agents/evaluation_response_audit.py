@@ -86,7 +86,7 @@ def _question_texts(response):
     return texts
 
 
-def question_audit_schema(response):
+def question_audit_schema(response, *, has_replies=False):
     schema = response_audit_schema(response)
     fields = {
         "response_path": {"type": "string", "enum": [p[0] for p in _question_texts(response).values()]},
@@ -99,6 +99,11 @@ def question_audit_schema(response):
         "type": "object", "properties": fields, "required": list(fields), "additionalProperties": False,
     }}
     schema["required"].append("conditions")
+    if has_replies:
+        schema["properties"]["reply_check"] = {
+            "type": "string", "enum": ["applied", "unrelated", "needs_revision"],
+        }
+        schema["required"].append("reply_check")
     return schema
 
 

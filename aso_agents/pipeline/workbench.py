@@ -416,7 +416,8 @@ async def _compose_workbench_response_batch(payload: Dict[str, Any], *, archive=
                         raise RuntimeError('Native chemical correction broke response contract: '
                                            + '; '.join(errors))
             review_attempts += 1
-            audit_schema = question_audit_schema(response) if guided_question else response_audit_schema(response)
+            audit_schema = (question_audit_schema(response, has_replies=bool(payload.get("clarification_history")))
+                            if guided_question else response_audit_schema(response))
             audit_agent = planning_agents._agent_with_strict_output_schema(
                 reviewer, schema_name='aso_evaluation_evidence_consistency', schema=audit_schema)
             audit_input = ({"source": payload, "draft_response": response} if guided_question
@@ -441,7 +442,15 @@ async def _compose_workbench_response_batch(payload: Dict[str, Any], *, archive=
             if guided_question:
                 audit = {**audit, "findings": question_findings(audit, response)}
             findings = response_audit_repair_findings(audit, response, payload)
-            if findings:
+            if guided_question and audit.get('reply_check') == 'needs_revision':
+                # A changed interpretation can affect the entire calculation.
+                # Use the bounded full-response retry, then review both fields again.
+                errors = [
+                    "Recalculate from the request and the latest applicable answers in clarification_history. "
+                    "Use the supplied information directly in both fields. Do not ask for it again."
+                ]
+                errors.extend('Evidence consistency finding: ' + json.dumps(f, ensure_ascii=False) for f in findings)
+            elif findings:
                 next_repair_findings = findings
                 errors = ['Evidence consistency finding: ' + json.dumps(finding, ensure_ascii=False) for finding in findings]
             else:
@@ -570,6 +579,8 @@ async def _compose_workbench_response_batch(payload: Dict[str, Any], *, archive=
                     response, payload, attempts=review_attempts, model=str(evaluation_evidence_audit_agent.model))
                 if guided_question:
                     response['native_consistency_review']['conditions'] = audit['conditions']
+                    if payload.get("clarification_history"):
+                        response['native_consistency_review']['reply_check'] = audit['reply_check']
                 response['native_consistency_review']['orientation_audit_packets'] = len(
                     orientation_packets if payload.get('task_type') == 'evaluate_existing_aso_set' else [])
                 response['native_consistency_review']['chemical_position_audit_packets'] = len(chemical_packets)
@@ -603,7 +614,7 @@ async def _compose_workbench_response_batch(payload: Dict[str, Any], *, archive=
         else:
             if delivery_schema:
                 correction['output_schema'] = delivery_schema
-            correction['instruction'] = 'Correct only the listed serialization or citation errors in the preceding response. Preserve evidence, row identities and biological uncertainty. Return the complete response.'
+            correction['instruction'] = 'Correct the listed errors in the preceding response. Preserve evidence, row identities and biological uncertainty. Return the complete response.'
         prompt = render_response_context(correction)
 
 
@@ -660,12 +671,14 @@ async def _run_sandbox_analysis_agent_once(payload: Dict[str, Any]) -> Dict[str,
             return {"python_code": "", "error": repair}
         return apply_program_repair(repair_context.get("previous_plan") or {}, code, repair)
     from ..sandbox_analysis_agent import design_workbook_analysis_agent
+    from ..runtime_warnings import request_check
     agent = design_workbook_analysis_agent if payload.get("source_bound_design_workbooks") else sandbox_analysis_agent
-    result = await Runner.run(
-        agent,
-        input=json.dumps(payload, ensure_ascii=False, indent=2),
-        max_steps=4,
-    )
+    with request_check("analysis_program", retry=False):
+        result = await Runner.run(
+            agent,
+            input=json.dumps(payload, ensure_ascii=False, indent=2),
+            max_steps=4,
+        )
     return clarification_rules._parse_llm_json_object(result.final_output, "sandbox_analysis_agent")
 
 

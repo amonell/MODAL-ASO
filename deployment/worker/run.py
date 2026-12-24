@@ -17,8 +17,13 @@ else:
 def standalone_text(text):
     # These links belong to the CLI's run directory. Only the Markdown file
     # crosses the worker boundary. Retain the label and flag the missing file.
-    return re.sub(r"(?m)^- \[(.+)\]\(<artifacts/deliverables/[0-9a-f]{64}/[^>\n]+>\)$",
+    text = re.sub(r"(?m)^- \[(.+)\]\(<artifacts/deliverables/[0-9a-f]{64}/[^>\n]+>\)$",
                   r"- \1 (separate file unavailable in the Space download)", text)
+    internal = r"(?:sandbox_result\.json|sandbox_summary\.md|declared_inputs\.json)"
+    path = rf"(?:[\w.-]+/)*{internal}"
+    text = re.sub(rf"\[([^\]\n]+)\]\(<?{path}>?\)", r"\1", text)
+    return re.sub(rf"(?<![\w./:-])\x60?{path}\x60?(?![\w/-]|\.\w)",
+                  "an internal record (unavailable in the Space download)", text)
 
 
 def deliver(result, log=journal.OFF):

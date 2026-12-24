@@ -52,6 +52,11 @@ def emit_progress(message: str) -> None:
 # The same closed vocabulary drives terminal and app status. Never use model
 # output, user text, validation errors or file names as an activity label.
 _REQUEST_CHECKS = {
+    "analysis_program": "Preparing the calculation",
+    "analysis_execute": "Running the calculation",
+    "analysis_program_repair": "Correcting the calculation",
+    "analysis_contract_review": "Checking the results against your request",
+    "evaluation_evidence_consistency_review": "Checking the report against the supplied information",
     "request_workbench_agent": "Organizing the requested tasks",
     "request_clarification_review_agent": "Checking whether more information is needed",
     "request_execution_completeness_review_agent": "Checking that every requested task is covered",

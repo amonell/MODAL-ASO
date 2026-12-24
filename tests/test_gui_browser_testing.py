@@ -163,6 +163,83 @@ def test_live_pass_requires_matched_model_receipt(tmp_path, missing):
         assert evidence.next_step(tmp_path, "codex-live") == 1
 
 
+@pytest.mark.parametrize("fault", ["", "cancel", "worker", "late-call", "download"])
+def test_live_cancel_requires_a_confirmed_stop_in_the_same_run(tmp_path, fault):
+    root = attempt(tmp_path, 1, "codex-live", "cancelled")
+    info = evidence.read(root)
+    session, run = "0123456789ab", "ff0011001100"
+    info.update(case="live", run=run)
+    log = root / f"pilot-{session}.jsonl"
+    (root / "startup.log").write_text(f"Session {session} · Logs {log}\n")
+    rows = [dict(event="session_started", mode="live"), dict(event="browser_submit"),
+            dict(event="claimed"), dict(event="provider", status="completed"),
+            dict(event="browser_cancel", status="stopping", run="another" if fault == "cancel" else run),
+            dict(event="worker_result", status="failed" if fault == "worker" else "cancelled"),
+            dict(event="delivered")]
+    if fault == "late-call":
+        rows.append(dict(event="provider", status="started"))
+    if fault == "download":
+        (root / "download.md").write_text("Unexpected report")
+    log.write_text("".join(json.dumps(dict(session=session, run=run) | row) + "\n" for row in rows))
+    evidence.summarize(root, info)
+    if fault:
+        assert info["outcome"] == "unresolved"
+        with pytest.raises(AssertionError):
+            rate(root, "pass")
+    else:
+        assert info["outcome"] == "cancelled" and info["worker_result"] == "cancelled"
+        rate(root, "pass")
+
+
+def test_report_preview_is_safe_scrollable_and_download_matches_after_reset(tmp_path):
+    import shutil
+    from deployment.ui_test.browser import ROOT, Visit, chrome
+    if not (shutil.which("google-chrome") or shutil.which("chromium")):
+        pytest.skip("Needs a local Chromium browser")
+    site = ROOT / "deployment/space/site"
+    raw = ("# Observations\n\n| Status | Count | Share |\n| --- | --- | --- |\n"
+           "| Done | 2 | 40% |\n| Pending | 2 | 40% |\n| Skipped | 1 | 20% |\n\n"
+           "## More results\n| Name | Explanation |\n|---|---|\n"
+           "| Team \\| one | " + "long" * 100 + " |\n\n"
+           "- **Note** <img src=x onerror=alert(1)> [link](javascript:alert(1))\n"
+           "\x60\x60\x60\n| literal |\n|---|\n\x60\x60\x60\n")
+    with chrome() as browser:
+        visit = Visit(browser, tmp_path, "small")
+        page = visit.new_page()
+
+        def local(route):
+            file = route.request.url.removeprefix("http://space/").split("?")[0]
+            if file == "api/availability":
+                route.fulfill(json={"status": "ready"})
+            elif file in ("index.html", "app.js", "review.js", "report.js", "style.css"):
+                route.fulfill(path=site/file)
+            else:
+                route.abort()
+
+        page.route("**/*", local)
+        page.goto("http://space/index.html")
+        visit.run = "aa0011001100"
+        page.evaluate("job => show(job)", dict(status="complete", run=visit.run, report=raw))
+        assert page.locator("#report table").count() == 2
+        assert page.locator("#report th").first.inner_text() == "Status"
+        assert page.locator("#report td").all_inner_texts()[:3] == ["Done", "2", "40%"]
+        assert page.locator("#report td").all_inner_texts()[-2] == "Team | one"
+        assert not page.locator("#report img, #report a, #report script").count()
+        assert page.locator("#report pre").inner_text().startswith("| literal |")
+        assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+        assert page.locator(".table-scroll").first.evaluate("e => e.scrollWidth <= e.clientWidth")
+        assert page.locator(".table-scroll").last.evaluate("e => e.scrollWidth > e.clientWidth")
+        assert visit.download() == raw
+        page.click("#reset")
+        page.locator("#request").wait_for()
+        assert visit.has_verified_download()
+        visit.run = "aa0011001101"
+        assert not visit.has_verified_download()
+        visit.run = "aa0011001100"
+        (tmp_path / "download.md").write_text("changed")
+        assert not visit.has_verified_download()
+
+
 def test_bad_explanations_and_private_tokens_are_detected():
     row = dict(field="answer0", linked=True, required=True, blank=True, label="Which entry?",
                why="There are two entries. Choose one for the comparison.")
@@ -170,6 +247,7 @@ def test_bad_explanations_and_private_tokens_are_detected():
     check_copy(body)
     paste = dict(row, label="Please paste the column.", why="I need the values. Mark missing entries clearly.")
     check_copy(dict(body, questions=[paste]))
+    check_copy(dict(body, questions=[dict(paste, label="Please supply the column.")]))
     with pytest.raises(AssertionError, match="needs review"):
         check_copy(dict(body, questions=[dict(paste, why="The proposed question is blocking. Please fill it in.")]))
     with pytest.raises(AssertionError, match="Reused"):

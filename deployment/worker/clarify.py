@@ -7,8 +7,9 @@ _PRIVATE = re.compile(
     r"chain.of.thought|internal reasoning|tool_|reasoning:|confidence:|rationale:)|[ACGTN]{14}", re.I)
 _ACCESSION = re.compile(r"\b(?:ENS[A-Z]*T\d+|N[MR]_\d+|X[MR]_\d+)(?:\.\d+)?\b", re.I)
 _INTERNAL = re.compile(
-    r"\b(?:the user|proposed question|blocking (?:question|clarification|input)|"
-    r"(?:question|input|clarification) is blocking|sandbox[_ ]analysis|"
+    r"\b(?:the user|proposed questions?|blocking (?:question|clarification|input)|"
+    r"(?:question|input|clarification)s?(?: #?\d+)? (?:is |are )?blocking|sandbox[_ ]analysis|"
+    r"no recorded clarification|request evidence|could not be parsed|clarification[_ ]history|"
     r"request[_ ](?:envelope|workbench)|task[_ ](?:graph|id)|need_clarification)\b", re.I)
 
 
@@ -82,6 +83,30 @@ def transcript(question, choice, request):
 
 # A question without a supplied explanation still needs a concrete consequence.
 _DECISIONS = [
+    (r"mean change|per[- ]row (?:change|difference)|paired (?:rows|values|observations)",
+     "There are two ways to compare the averages when a row has a missing value",
+     "Using pairs keeps only rows with both values. Averaging each column separately uses every available value"),
+    (r"duplicate|repeated (?:identical )?(?:rows|entries)|counted (?:separately|only once)",
+     "A repeated row can be a separate entry or a copy of an earlier one",
+     "Your answer determines whether each repetition adds to the count or counts just once"),
+    (r"group (?:the )?(?:counts|results)|group(?:ed)? by|overall .*\b(?:by|per)\b",
+     "A single total can hide differences between groups",
+     "I can combine all entries or calculate a separate result for each group"),
+    (r"denominator|which .*(?:count towards?|included? in (?:the )?total)",
+     "The percentage depends on which entries you include in the total",
+     "I’ll divide the count by the size of the group you choose"),
+    (r"(?:status|local) (?:letters?|codes?|key)|(?:letters?|codes?) .*(?:mean|indicate|mark|stand for)",
+     "The same code can mean different things in different reports",
+     "Tell me how to read the codes so I can count only the entries that match your definition"),
+    (r"summary (?:count|total)|(?:count|total) (?:in|from) the summary",
+     "I need the number shown in the summary to check it against the rows",
+     "I’ll compare the two totals and report any difference"),
+    (r"(?:paste|provide|supply|share|send|give).*\brow[- ]labels?\b",
+     "I need a label for each row you want counted",
+     "Keep repeated labels in the list so I can include each row in the total"),
+    (r"status (?:list|column|entries)|list of (?:the )?statuses",
+     "I need the status of each entry to count the results",
+     "Include one status per entry, even when several entries have the same status"),
     (r"\b(?:paste|provide|share|supply|send|enter|give)\b.*\b(?:column|values|numbers|numeric data)\b",
      "I need the values you want me to analyze",
      "Mark any missing entries so I can tell them apart from zeros in the calculation"),
@@ -109,13 +134,11 @@ _DECISIONS = [
 def explain(question, fields, request):
     reason = sentence(fields.get("reason")) or sentence(fields.get("context"))
     suggestion = sentence(fields.get("recommendation"))
-    default = (f"Your request leaves one decision open in “{question[:150]}”",
-               "Tell me which option to use for this step or describe a different interpretation")
+    default = ("I need this detail to apply your request without making an assumption",
+               "Describe what to include or leave out so I can use the right information")
     missing, impact = next(((a, b) for pattern, a, b in _DECISIONS if re.search(pattern, question, re.I)), default)
     if not reason or _ACCESSION.search(reason):
-        phrase = next((s for s in re.findall(r"""[“"']([^”"']{2,90})[”"']""", question)
-                       if s in request and clean(s)), "")
-        reason = missing + (f" for “{phrase}”" if phrase else "")
+        reason = missing
     # A recommendation shared by several decisions cannot select one of them.
     if _ACCESSION.search(suggestion):
         suggestion = ""

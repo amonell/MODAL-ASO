@@ -283,7 +283,7 @@ def test_review_controls_offline_browser():
             file = route.request.url.removeprefix("http://space/").split("?")[0]
             if file == "api/availability":
                 route.fulfill(json={"status":"ready","reviews":True})
-            elif file in ("index.html","app.js","review.js","style.css"):
+            elif file in ("index.html","app.js","review.js","report.js","style.css"):
                 route.fulfill(path=site/file)
             else:
                 route.abort()

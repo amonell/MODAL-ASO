@@ -106,9 +106,14 @@ you meant in your own words. No answer is preselected. Polling preserves
 typed answers, but refreshing discards unsent edits. Choose **Submit answers**
 to continue. Activity remains available with the report until **New request**.
 
+Reports open with headings, lists and tables. Scroll inside wide tables to
+read the remaining columns. **View original Markdown** shows exactly what
+**Download report** saves. The preview never loads images or runs HTML from
+the report. Save a copy before starting a new request.
+
 ## Preview without spending credits
 
-Run these commands in a Git checkout. The export reads thirteen files from the current
+Run these commands in a Git checkout. The export reads fourteen files from the current
 commit. It excludes uncommitted edits, the worker, local settings, logs and data.
 
 ```bash

@@ -93,6 +93,12 @@ _RESULT_MEANINGS = (
 
 _QUESTION_RULES = (
     "- If the task is answer_question, answer the actual question rather than describing the system.\n"
+    "- Read clarification_history together with the request. These are the user's replies, in order. "
+    "Use the latest applicable answer for each decision, including definitions, data and counting rules. "
+    "A reply fulfills the original instruction to ask first. Apply it directly, without asking again, "
+    "attributing the choice to an assumption or making the result conditional on confirmation.\n"
+    "- Explain only the requested fields. Avoid unrelated examples, double negatives and internal field "
+    "names. Distinguish display precision from exact values and give the denominator for counts.\n"
     "- For questions about MODAL-ASO outputs, use relevant installed_report_definitions as the local "
     "authority for field meanings. A specific run's settings, values and reasons require its own "
     "records. If asked how a setting matters, name a concrete setting and explain its effect in "
@@ -324,6 +330,11 @@ def question_role(agent, *, reviewing=False):
         role.instructions = _RECORD_CONTEXT + _CHECK_FACTS + _CHECK_FINDINGS + (
             "\nReturn findings for concrete factual errors. Check conditions for each distinct "
             "answer_summary and markdown. If the text is identical, check answer_summary once. "
+            "When the schema requires reply_check, compare both fields against the original request "
+            "and every user answer in source.clarification_history. The latest applicable reply controls. "
+            "Choose needs_revision if a reply was ignored, used incorrectly, treated as hypothetical, "
+            "or requested again. Choose applied if the result uses the replies correctly, or unrelated "
+            "only if none affects the answer. Check displayed precision and counting rules. "
             "Use only the response paths listed in the schema. "
             "For each claim that depends on a condition in an installed definition, quote the "
             "claim and give its JSON Pointer under /installed_report_definitions/ including spaces as written. "

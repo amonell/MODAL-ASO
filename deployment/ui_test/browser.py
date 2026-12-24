@@ -119,6 +119,7 @@ class Visit:
         self.saved = False
         self.page = None
         self.run = ""
+        self.verified_download = None
 
     def log(self, step, **fields):
         with (self.root / "events.jsonl").open("a") as f:
@@ -237,6 +238,9 @@ class Visit:
     def download(self):
         report = self.page.locator("#report")
         report.wait_for()
+        check(report.inner_text().strip(), "Empty report preview")
+        source = self.page.locator("#report-source")
+        original = source.text_content() if source.count() else report.text_content()
         with self.page.expect_download() as event:
             self.page.locator("#download").click()
         download = event.value
@@ -244,6 +248,13 @@ class Visit:
         download.save_as(file)
         data = file.read_bytes()
         check(download.suggested_filename == "MODAL-ASO-report.md", "Unexpected download name")
-        check(data.strip() and data == report.text_content().encode(), "Download differs from displayed report")
-        self.log("download verified", bytes=len(data), sha256=hashlib.sha256(data).hexdigest())
+        check(data.strip() and data == original.encode(), "Download differs from original report")
+        digest = hashlib.sha256(data).hexdigest()
+        self.verified_download = (self.run, digest)
+        self.log("download verified", bytes=len(data), sha256=digest)
         return data.decode()
+
+    def has_verified_download(self):
+        file = self.root / "download.md"
+        return (self.verified_download is not None and file.is_file()
+                and self.verified_download == (self.run, hashlib.sha256(file.read_bytes()).hexdigest()))

@@ -31,7 +31,7 @@ def test_worker_and_browser_do_not_share_tokens():
     async def check():
         transport = httpx.ASGITransport(app=server.create_app(TOKEN))
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            for file in ["", "style.css", "app.js", "review.js", "mechanisms.png", "mechanisms-mobile.png"]:
+            for file in ["", "style.css", "app.js", "review.js", "report.js", "mechanisms.png", "mechanisms-mobile.png"]:
                 assert (await client.get("/" + file)).status_code == 200
             assert (await client.get("/server.py")).status_code == 404
             assert (await client.post("/api/submit", json={})).status_code == 403

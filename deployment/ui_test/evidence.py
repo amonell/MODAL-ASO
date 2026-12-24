@@ -73,9 +73,20 @@ def receipt(root, info):
                             priced=len(costs), reported_usd=round(sum(costs), 10) if costs else None)
     info["worker_result"] = next((e["status"] for e in events if e["event"] == "worker_result"), None)
     info["worker_delivered"] = "delivered" in kinds
+    if info.get("outcome") == "cancelled":
+        cancel = next((i for i, row in enumerate(events)
+                       if row["event"] == "browser_cancel" and row.get("status") == "stopping"), None)
+        info["cancel_verified"] = bool(
+            cancel is not None and "worker_result" in kinds and "delivered" in kinds
+            and kinds.index("claimed") < cancel < kinds.index("worker_result") < kinds.index("delivered")
+            and info["worker_result"] == "cancelled" and kinds.count("worker_result") == 1
+            and not (root / "download.md").exists()
+            and not any(e["event"] == "provider" and e.get("status") == "started" for e in events[cancel:]))
 
 
 def verified(info):
+    if info.get("outcome") == "cancelled":
+        return info.get("cancel_verified") and info.get("provider", {}).get("completed", 0) > 0
     return (info.get("provider", {}).get("completed", 0) > 0 and info.get("worker_delivered")
             and info.get("worker_result") == "complete")
 
@@ -97,6 +108,8 @@ def summarize(root, info):
             info["journal_error"] = "Unable to verify pilot journal"
     if info["case"] == "live" and info["outcome"] in {"passed", "delivered"} and not verified(info):
         info.update(outcome="unresolved", failure="Missing model response or worker delivery for this browser run")
+    if info["case"] == "live" and info["outcome"] == "cancelled" and not verified(info):
+        info.update(outcome="unresolved", failure="Missing model response or confirmed browser cancellation")
     save(root / "result.json", info)
     links = []
     for name in ["result.json", "events.jsonl", "questions.json", *sorted(p.name for p in root.glob("source-*.json")),
@@ -136,7 +149,7 @@ def review(root, args):
         check(info["outcome"] in {"passed", "delivered", "inspected", "cancelled"},
               "A failed or incomplete attempt cannot be marked passed")
         if info["case"] == "live":
-            check(verified(info), "A live pass requires a verified model response and delivered report")
+            check(verified(info), "A live pass requires a verified model response and delivery or cancellation")
     for item in (args.layout, args.copy, args.results):
         check(item.strip(), "Record a specific observation for each part of the review")
     with (root / "review.jsonl").open("a") as f:

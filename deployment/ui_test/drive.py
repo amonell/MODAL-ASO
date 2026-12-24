@@ -144,7 +144,7 @@ def drive(visit, case):
         return "inspected"
     if visit.submitted and page.locator("#reset").is_visible():
         if page.locator("#download").is_visible():
-            if not (visit.root / "download.md").is_file():
+            if not visit.has_verified_download():
                 visit.download()
             if case == "live":
                 report_end(visit)
@@ -152,4 +152,8 @@ def drive(visit, case):
         if page.locator("#status").inner_text() == "Design request cancelled":
             return "cancelled"
         return "unresolved"
+    if (visit.submitted and visit.run and page.locator("#request").is_visible()
+            and visit.has_verified_download()):
+        # New request cleared the screen after we verified this run's download.
+        return "delivered"
     return "incomplete"
