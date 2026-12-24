@@ -2,52 +2,52 @@
   "case": "screen_scope",
   "contract_sha256": "0a7c924a910dc99fefc29354d80f20c10b61ede701edc65b65659a86653990c9",
   "output": {
-    "text": "A blank off-target count means the value is unknown, not that zero off-targets were found: the check may have run, failed, or been skipped, so read the status and reason for that same check. A reported zero is a numeric result meaning no qualifying off-target hits were recorded in that category within the portion of the search examined; it is not proof of a complete genome-wide absence unless the search status says it finished and the search was not partial or capped.\n\n- **Blank/null:** Do not read it as zero. It cannot supply a value for another missing measurement. Use the row's search status, count status, and reason for that same check to tell whether the search ran, failed, or was skipped; if no cause is recorded, leave the cause open.\n- **Reported zero:** This means no qualifying hits were recorded in the examined portion under the recorded settings. Check `off_target_search_status`, `off_target_count_status`, and `off_target_mapping_capped` before treating it as a complete negative. A partial or capped search can also report zero.\n- **Search scope:** The species and reference determine what is searched. A genomic search misses spliced junctions, while a transcript search covers its catalog. Check `off_target_reference_coverage`.\n- **Mismatch budget:** `off_target_mismatch_budget` is the maximum mismatches allowed. Raising it keeps exact matches qualifying and can add near matches. In complete searches of the same reference with the same counting unit and all other settings fixed, the exact-match count stays the same; the total can stay the same if the wider search adds no new hits in the reported unit, and can increase only if it finds additional qualifying hits.\n- **Counting unit:** Check `off_target_exact_count_unit` before comparing hits, loci, or distinct genes. A column for exactly one mismatch counts only one-difference matches; a total through one mismatch also includes exact matches.\n- **Bottom line:** Neither a blank nor a zero by itself establishes biological safety."
+    "text": "Blank means unknown; it does not by itself mean the search found nothing or did not run. A reported zero in a measured count means no qualifying off-target hits were recorded in the portion examined under the recorded settings. Check whether the search and count finished and whether a cap applied, because a partial search can also report zero.\n\n- **Blank:** The count is unknown. Look at the status and reason for that count. If the status is skipped or not evaluated, that check was not performed. A completed check can also have a missing reported value.\n- **Zero:** This is a numeric result: no qualifying hits in the examined portion at the displayed precision. A status saying skipped or not evaluated makes a zero a placeholder, so the value remains unknown.\n- **Search settings:** The species/reference, genomic versus transcript search, mismatch limit, count unit, reference coverage and any cap define what the zero covers. A higher mismatch limit lets near matches qualify. In complete searches of the same reference with the same counting unit and other settings fixed, the exact count stays the same; the total can stay the same or rise if extra near matches are found in that unit. A partial or capped search can omit qualifying hits."
   },
-  "output_sha256": "385e97c996e7692908963591207c4eaf721d087d6163fc2b8b28883a35c4a29e",
-  "previous_sha256": "2ef6c69f9d64cd1c9b6c0dfbe33b6cc7b95bd9957fb1bcdf3b759dfadf68eb42",
-  "promoted_at": "2026-12-22T04:18:26.792195+00:00",
-  "commit": "2f6a53463c8a7aedeb101aa41bb9c9b841c2a581",
+  "output_sha256": "c321d8adb6be44001a2304c253d68c142d16ca5a25d3c8eb5fae162548a241eb",
+  "previous_sha256": "385e97c996e7692908963591207c4eaf721d087d6163fc2b8b28883a35c4a29e",
+  "promoted_at": "2026-12-24T23:11:14.732839+00:00",
+  "commit": "71b252b71f5a9217896d59ca3515b14116dd12c0",
   "suite_sha256": "19c77c9e513c6d7fb614f192ddd9c38ef0667530aef213c70982f4874b76eadb",
   "provider": "openrouter",
   "controller_model": "deepseek/deepseek-v4.1-flash-1017",
   "repeat": 1,
   "judgment": {
-    "pair_key": "ccfb6833e6c6819b04c70f52f191ac30a327d7b5d3b52db69f9d09b995bc2c68",
+    "pair_key": "d6a1205b5a4da202c962696b82f6e84d292645035cb095c4b822d14725132ab5",
     "case": "screen_scope",
     "rubric_sha256": "78b2fee923552ccda9482576f30f0bbb88490274686a7308e00232ebdca49649",
     "labels": [
       "candidate",
       "incumbent"
     ],
-    "incumbent_sha256": "2ef6c69f9d64cd1c9b6c0dfbe33b6cc7b95bd9957fb1bcdf3b759dfadf68eb42",
-    "candidate_sha256": "385e97c996e7692908963591207c4eaf721d087d6163fc2b8b28883a35c4a29e",
+    "incumbent_sha256": "385e97c996e7692908963591207c4eaf721d087d6163fc2b8b28883a35c4a29e",
+    "candidate_sha256": "c321d8adb6be44001a2304c253d68c142d16ca5a25d3c8eb5fae162548a241eb",
     "judge_model": "gpt-6.2-astra",
     "verdict": {
       "winner": "A",
-      "reason": "Both answers explain that a blank leaves the count unknown and a zero reports no qualifying hits within the scope examined. A also resolves an ambiguity that changes how a user reads a zero: zero hits with exactly one mismatch leaves the exact-match count open, while zero hits through one mismatch covers exact matches too.",
+      "reason": "Both answers explain the blank correctly. A more clearly states what a zero establishes. B’s opening implies that a finished, uncapped search could establish genome-wide absence. Completion alone cannot extend a result beyond the reference, category and mismatch limit searched. B later explains those limits, but leaves the reader to reconcile the two passages.",
       "evidence": [
         {
           "source": "A",
-          "detail": "The “Counting unit” bullet explicitly distinguishes the two columns: “A column for exactly one mismatch counts only one-difference matches; a total through one mismatch also includes exact matches.”"
+          "detail": "“Blank means unknown” leaves the cause open. The phrase “no qualifying off-target hits were recorded in the portion examined under the recorded settings” gives the zero a clear scope, and the search-settings bullet explains how allowing more mismatches can add near matches."
         },
         {
           "source": "B",
-          "detail": "B correctly says that raising the mismatch budget “still includes exact matches and can add near matches.” That explains which sequences qualify for the search, but leaves the reader to infer which of those matches contribute to a particular column. Its examples of loci and genes clarify counting units, a separate issue."
+          "detail": "The opening says a zero “is not proof of a complete genome-wide absence unless the search status says it finished and the search was not partial or capped.” B itself identifies the missing qualification later when it says “a transcript search covers its catalog.” Even a finished search of that catalog covers only its entries."
         },
         {
           "source": "request",
-          "detail": "The user asks how search settings affect interpretation of a results table. The distinction between an exact mismatch category and a cumulative count directly affects what a reported zero means."
+          "detail": "The user explicitly asks how search settings affect interpretation, so the distinction between completing a search and covering the whole genome is material."
         },
         {
           "source": "contract",
-          "detail": "Both answers satisfy the shared requirements for an unknown blank, a scoped zero, and an explanation of mismatch or reference settings. Both caution against inferring biological safety."
+          "detail": "Both answers satisfy the core distinction between an unknown blank and a zero reporting no qualifying hits. The contract also calls for explaining mismatch, reference or search scope."
         }
       ]
     }
   },
   "baseline_judgments": [],
   "repeat_comparisons": [
-    "ccfb6833e6c6819b04c70f52f191ac30a327d7b5d3b52db69f9d09b995bc2c68"
+    "d6a1205b5a4da202c962696b82f6e84d292645035cb095c4b822d14725132ab5"
   ]
 }
