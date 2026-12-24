@@ -6,6 +6,7 @@ import os
 from contextvars import ContextVar
 from copy import copy, deepcopy
 from dataclasses import replace as dataclass_replace
+from itertools import combinations
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from . import (
@@ -87,9 +88,9 @@ def _space_question_instructions(schema, questions):
         "Use its original question_index. Explain the shared need once in the overall reason. "
         "Leave each field's reason empty unless it adds a distinct ambiguity or source. "
         "In why_this_matters, give each field a different sentence of at most 15 words. "
-        "Name its role directly. For comparisons, name the difference each input reveals. "
-        "Distinguish what appears only in one input from what appears only in the other. "
-        "Avoid generic references like 'this field' or 'the other list'. Never assume chronology. "
+        "Write in the first person. For comparisons, explain what establishes the reference, "
+        "then how you will check the next input against it. Never assume chronology. "
+        "Each sentence should teach something different even with the field names removed. "
         "For choices, explain what each option includes or excludes. Skip guesses and filler."
     )
 
@@ -175,15 +176,21 @@ async def _review_request_clarifications_if_needed(
                 _cleared_question_check.set(key)
                 return deepcopy(planned)
 
+    # Allow one wording repair. A style issue must not block a valid request.
+    retried_copy = False
+
     def check_explanations(payload):
+        nonlocal retried_copy
         errors = model_calls._json_schema_validation_errors(payload, schema)
-        if errors:
+        if errors or retried_copy:
             return errors
         kept = payload["blocking_question_indexes"]
-        uses = [" ".join(d["why_this_matters"].casefold().split()).rstrip(".!?")
+        uses = [d["why_this_matters"].casefold().strip().rstrip(".!?").split()
                 for d in payload["question_details"] if d["question_index"] in kept]
-        if len(set(uses)) != len(uses) or "" in uses:
-            return ["$.question_details: give each answer a distinct purpose in why_this_matters"]
+        if any(a == b or (len(a) == len(b) >= 6 and sum(x != y for x, y in zip(a, b)) == 1)
+               for a, b in combinations(uses, 2)):
+            retried_copy = True
+            return ["$.question_details: explain each field's distinct purpose without swapping a single word"]
         return []
 
     review = await model_calls._run_schema_validated_agent_once(

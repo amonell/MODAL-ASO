@@ -263,7 +263,7 @@ def test_live_question_details_are_bound_by_reviewed_index_and_cleared_each_roun
         assert "question_details" in schema["required"]
         assert "local file path" in kwargs["agent"].instructions
         assert "original entries" in kwargs["agent"].instructions
-        assert "name the difference each input reveals" in kwargs["agent"].instructions
+        assert "what establishes the reference" in kwargs["agent"].instructions
         details = [
             dict(question_index=2, reason="The marks are team codes.", why_this_matters="Their meaning sets the categories."),
             dict(question_index=1, reason="Unused.", why_this_matters="Unused."),
@@ -274,8 +274,11 @@ def test_live_question_details_are_bound_by_reviewed_index_and_cleared_each_roun
         validate = kwargs["contract_validator"]
         assert not validate(result)
         assert validate(dict(result, question_details=[{}]))
-        repeated = dict(details[2], why_this_matters="THEIR meaning sets the categories!")
-        assert "distinct purpose" in validate(dict(result, question_details=[details[0], repeated]))[0]
+        repeated = dict(result, question_details=[
+            dict(d, why_this_matters=f"I will count the entries unique to version {i}.")
+            for i, d in enumerate((details[0], details[2]))])
+        assert "distinct purpose" in validate(repeated)[0]
+        assert not validate(repeated) and validate({})
         return result
 
     monkeypatch.setattr(model_calls, "_run_schema_validated_agent_once", review)
