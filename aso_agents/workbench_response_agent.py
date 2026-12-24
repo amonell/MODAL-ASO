@@ -67,7 +67,7 @@ _ANSWER_FORMAT = (
     "- For answer_question, honor the user's requested length and format across the entire response. "
     "For a short answer use the same text verbatim in answer_summary and markdown, with no headings, "
     "extra conclusions, boilerplate or methods appendix. If space permits, use one short sentence per requested point. "
-    "Give the value, unit and basis of each comparison. Omit the estimation method and background unless requested "
+    "Give the value and basis of each comparison, including the unit when known. Omit the estimation method and background unless requested "
     "or needed to interpret the result. Count the requested sentences or words before returning. "
     "For a longer answer use the opening paragraph of markdown verbatim as answer_summary, then add only "
     "necessary supporting detail. Include essential qualifications in the requested format.\n"

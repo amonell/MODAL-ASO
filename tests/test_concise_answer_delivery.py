@@ -86,6 +86,7 @@ def test_short_question_preserves_length_request_sources_and_links_on_each_clien
         assert "Return only the requested items" in instructions
         assert "reader's requested language" in instructions and "one useful point" in instructions
         assert "in the final language" in instructions
+        assert "Leave unlabeled quantities without a unit" in instructions
         assert "no new observations qualify" in instructions
         assert "both searches must be complete" in instructions
         assert "same reference, counting unit and other settings" in instructions
