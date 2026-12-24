@@ -101,12 +101,6 @@ _DECISIONS = [
     (r"(?:status|local)[- ](?:letters?|codes?|key)|(?:letters?|codes?) .*(?:mean|indicate|mark|stand for)",
      "The same code can mean different things in different reports",
      "Tell me how to read the codes so I can count only the entries that match your definition"),
-    (r"summary (?:count|total)|(?:count|total) (?:in|from) the summary",
-     "I need the number shown in the summary to check it against the rows",
-     "I’ll compare the two totals and report any difference"),
-    (r"(?:paste|provide|supply|share|send|give).*\brow[- ]labels?\b",
-     "I need a label for each row you want counted",
-     "Keep repeated labels in the list so I can include each row in the total"),
     (r"status (?:list|column|entries)|list of (?:the )?statuses|(?:paste|send|supply|provide).*\bstatuses\b",
      "I need the status of each entry to count the results",
      "Include one status per entry, even when several entries have the same status"),
@@ -134,12 +128,35 @@ _DECISIONS = [
 ]
 
 
+_COUNT_INPUT = re.compile(
+    r"\b(?P<rows>row[- ](?:labels?|names?|ids?|identifiers?)|list of (?:displayed )?(?:rows|labels))\b"
+    r"|\b(?P<total>summary[- ](?:count|total|number)|(?:count|total|number) (?:shown |listed )?"
+    r"(?:in|from|on) (?:the )?summary|reported (?:count|total))\b", re.I)
+
+
+def decision(question):
+    # The same question may mention both sides of a comparison. Read the
+    # object of the instruction before any explanation of what it is for.
+    action = re.search(r"\b(?:paste|provide|supply|share|send|enter|give|list|type)\b", question, re.I)
+    subject = question[action.end():] if action else question
+    match = _COUNT_INPUT.search(subject)
+    if match and (action or re.search(r"\b(?:what|which|how many)\b", question, re.I)):
+        if match["rows"]:
+            return ("I need a label for each row you want counted",
+                    "Keep repeated labels in the list so I can include each row in the total")
+        return ("I need the number shown in the summary to check it against the rows",
+                "I’ll compare the two totals and report any difference")
+    for pattern, reason, impact in _DECISIONS:
+        if re.search(pattern, question, re.I):
+            return reason, impact
+    return ("I need this detail to apply your request without making an assumption",
+            "Describe what to include or leave out so I can use the right information")
+
+
 def explain(question, fields, request):
     reason = sentence(fields.get("reason")) or sentence(fields.get("context"))
     suggestion = sentence(fields.get("recommendation"))
-    default = ("I need this detail to apply your request without making an assumption",
-               "Describe what to include or leave out so I can use the right information")
-    missing, impact = next(((a, b) for pattern, a, b in _DECISIONS if re.search(pattern, question, re.I)), default)
+    missing, impact = decision(question)
     if not reason or _ACCESSION.search(reason):
         reason = missing
     # A recommendation shared by several decisions cannot select one of them.

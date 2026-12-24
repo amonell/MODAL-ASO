@@ -50,6 +50,12 @@ def test_null_draft_is_legal_only_for_a_nonready_response():
     assert pipeline._request_workbench_contract_errors(malformed)
 
 
+def test_planner_allows_a_question_only_pause_for_missing_pasted_data():
+    from aso_agents.request_workbench_agent import request_workbench_agent
+    assert "need_clarification with request_envelope=null" in request_workbench_agent.instructions
+    assert "request_envelope only for out_of_scope" not in request_workbench_agent.instructions
+
+
 def test_needed_question_reaches_the_user_without_constructing_a_graph(monkeypatch):
     async def plan(_prompt):
         return pending()

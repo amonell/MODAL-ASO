@@ -27,7 +27,7 @@ def check_copy(info, *, demo=False):
             check("scripted demo" in row["why"] and "reply" in row["label"], "Missing demo instruction")
         else:
             check(row["label"].endswith("?") or re.match(
-                r"^(?:please )?(?:paste|enter|name|list|describe|provide|choose|select|share|specify|supply|send|give|confirm)\b",
+                r"^(?:please )?(?:paste|enter|name|list|describe|provide|choose|select|share|specify|supply|send|give|confirm|type)\b",
                 row["label"], re.I), "Expected a question or a direct instruction")
         check(2 <= len(re.split(r"(?<=[.!?])\s+", row["why"])) <= 3, "Expected two or three sentences")
         check(not re.search(r"\[.+?\]|\{.+?\}|/work/|tool_|\bundefined\b|\bnull\b|"

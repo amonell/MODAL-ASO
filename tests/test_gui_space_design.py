@@ -179,6 +179,10 @@ def test_standalone_report_does_not_direct_readers_to_internal_files():
     (["What do the status letters mean?", "Which entries form the denominator?"], ["code", "divide"]),
     (["Should duplicate rows count twice?", "Group by team?"], ["repetition", "group"]),
     (["Please supply the row labels.", "Please provide the summary count."], ["label", "summary"]),
+    (["Please paste the list of row labels that the summary count is supposed to cover.",
+      "Please paste the summary count value shown in the report."], ["label", "summary"]),
+    (["Give the summary count to compare with the row labels.",
+      "To verify the summary count, please share your row IDs."], ["summary", "label"]),
     (["Which mean change, per-row or 'before' versus 'after'?", "Paste the status list."], ["pairs", "status"]),
 ])
 def test_followups_distinguish_input_from_counting_rules(questions, words):
