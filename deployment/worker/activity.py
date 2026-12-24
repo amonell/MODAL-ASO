@@ -131,12 +131,13 @@ def outcome(log, result):
     log.record("cli_result", status=status, **fields)
 
 
-# Only public progress formats emitted by shortlist_review and safeguard_review.
+# Only fixed public progress formats can enter Activity.
 # Tool output, warnings, provider messages and arbitrary progress text stay private.
 _SCOPE = r"(?:shared rules for splice sites|individual splice-site pairs)"
 _SUBJECT = r"for (?:the empty shortlist|ASOs? \d+(?:–\d+)? of \d+)"
 _PROGRESS = re.compile(
-    rf"Checking {_SCOPE} in [\d,]+ batches\."
+    r"The model service (?:is busy|did not respond)\. Retrying(?: in about [0-9]{1,5} seconds)?\."
+    rf"|Checking {_SCOPE} in [\d,]+ batches\."
     rf"|Processed [\d,]+ of [\d,]+ batches for {_SCOPE}\. Decisions available for [\d,]+ of [\d,]+ checks\."
     r"|Reviewing [\d,]+ ASOs for the shortlist in \d+ batches\."
     r"|Shortlist review: [\d,]+ of [\d,]+ ASOs reviewed \(\d+ of \d+ batches\)\."

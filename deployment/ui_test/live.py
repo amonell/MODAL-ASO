@@ -1,6 +1,5 @@
 """Exercise the installed pilot through its normal form and decision controls."""
 import sys
-from time import monotonic
 
 from playwright.sync_api import expect
 
@@ -42,10 +41,8 @@ def live_request(visit, request):
     loc("#submit").click()
     expect(loc("#prompt")).to_have_text(request, timeout=20000)
     loc("#run").wait_for()
-    submitted = visit.capture("submitted")
+    visit.capture("submitted")
     print(f"Run {visit.run} · waiting for the worker", flush=True)
-    previous = (submitted["status"], 0, "")
-    changed = monotonic()
     while True:
         if loc("#reset").is_visible():
             expect(loc("#dots")).to_be_hidden()
@@ -64,17 +61,6 @@ def live_request(visit, request):
                 print("No interactive terminal. Ending the attempt without answering or approving.")
                 return "incomplete"
             return drive(visit, "live")
-        # Ignore the elapsed-time label and routine heartbeats.
-        current = (loc("#status").inner_text(), loc("#log p").count(), loc("#log").text_content()[-200:])
-        if previous != current:
-            if current[0] != previous[0] or (not previous[1] and current[1]):
-                visit.capture("progress")
-            previous, changed = current, monotonic()
-            print(safe(f"{visit.run} · {current[0]} · {current[1]} activity lines"), flush=True)
-        if monotonic() - changed > 240:
-            visit.capture("stalled")
-            print("No visible progress for four minutes. Stopping this attempt. Check the worker log.")
-            if loc("#cancel").is_visible():
-                loc("#cancel").click()
+        if visit.progress.observe(visit):
             return "unresolved"
         page.wait_for_timeout(600)

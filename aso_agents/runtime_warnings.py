@@ -49,6 +49,19 @@ def emit_progress(message: str) -> None:
         handler({"type": "progress", "message": message})
 
 
+def model_retry_notice(http, wait):
+    """Only trusted status and timing fields can reach the progress channel."""
+    from math import ceil, isfinite
+    if not (handler := _handler.get()):
+        return
+    line = ("The model service is busy." if http == 429 else "The model service did not respond.")
+    if type(wait) in (int, float) and 1 < wait < 86400 and isfinite(wait):
+        line += f" Retrying in about {ceil(wait)} seconds."
+    else:
+        line += " Retrying."
+    handler({"type": "progress", "message": line})
+
+
 # The same closed vocabulary drives terminal and app status. Never use model
 # output, user text, validation errors or file names as an activity label.
 _REQUEST_CHECKS = {

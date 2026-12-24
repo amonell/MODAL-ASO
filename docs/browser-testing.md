@@ -201,9 +201,14 @@ review sessions. Keep the private evidence directory out of Git and hosting.
 
 ## Live logs and privacy
 
-Automatic live checks stop after four minutes without a change in visible
-status or activity. Inspect the journal before retrying. The worker may still
-have been active. The interactive console uses its own idle timer. Each tab
+Live browser checks watch for progress before and after a follow-up.
+The runner records changes in status and activity count, and saves up to
+12 additional progress screenshots per attempt. If the worker shows no
+progress for four minutes, the runner requests cancellation and saves the
+last screen for investigation. Reading a question or reviewing a decision
+pauses this timer. The interactive console still has its separate idle timer.
+Inspect the journal before retrying. The worker may still have been active.
+Each tab
 allows only one accepted submission. Check provider interruptions separately
 from report quality. No live evidence is removed by the offline cleanup.
 

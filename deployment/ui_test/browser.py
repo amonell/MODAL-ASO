@@ -110,6 +110,49 @@ def dimensions(size):
     return dict(width=w, height=h)
 
 
+class LiveProgress:
+    """Watch actual Space activity, even when its drawer is collapsed."""
+
+    def __init__(self):
+        self.previous = None
+        self.last_snapshot = None
+        self.changed = None
+        self.captures = 0
+
+    def observe(self, visit):
+        page = visit.page
+        current = page.evaluate("""() => {
+          const visible = id => document.getElementById(id)?.getClientRects().length;
+          if (!visible('cancel') || visible('answer0') || visible('review') || visible('reset')) return null;
+          const log = document.getElementById('log');
+          return [document.getElementById('status').innerText, log.childElementCount,
+                  log.lastElementChild?.textContent || ''];
+        }""")
+        if not current:
+            self.previous = self.changed = None
+            return False
+        now = monotonic()
+        if current != self.previous:
+            status, count, _ = current
+            visit.log("progress", status=safe(status), lines=count)
+            if self.captures < 12 and (not self.previous or status != self.previous[0]
+                                       or (count and not self.previous[1]) or now - self.last_snapshot >= 25):
+                visit.capture("progress")
+                self.last_snapshot = now
+                self.captures += 1
+            self.previous, self.changed = current, now
+            print(safe(f"{visit.run} · {status} · {count} activity lines"), flush=True)
+        if now - self.changed < 240:
+            return False
+        visit.capture("stalled")
+        print("No visible progress for four minutes. Stopping this attempt. Check the worker log.")
+        if page.locator("#cancel").is_visible() and not page.locator("#answer0:visible, #review:visible").count():
+            if page.locator("#main-run[inert]").count():
+                page.keyboard.press("Escape")
+            page.locator("#cancel").click()
+        return True
+
+
 class Visit:
     def __init__(self, browser, root, size):
         self.root, self.browser, self.size = root, browser, size
@@ -120,6 +163,7 @@ class Visit:
         self.page = None
         self.run = ""
         self.verified_download = None
+        self.progress = LiveProgress()
 
     def log(self, step, **fields):
         with (self.root / "events.jsonl").open("a") as f:

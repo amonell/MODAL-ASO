@@ -1139,6 +1139,8 @@ async def _run_request_workbench_agent_once(prompt: str) -> Dict[str, Any]:
         agent.instructions += (
             "\nThe person answering is using a web form with text fields. Ask short, direct questions. "
             "For missing report entries, ask them to paste the entries into the field. "
+            "Do not request extra columns, identifiers, labels or formatting unless the task needs them. "
+            "Keep each question to a single direct instruction or question. "
             "They cannot attach another file mid-run or grant access through a local file path. "
             "Ask only for details still missing after their latest reply."
         )

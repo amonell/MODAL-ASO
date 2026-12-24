@@ -96,6 +96,8 @@ def drive(visit, case):
     Thread(target=reader, daemon=True).start()
     deadline = monotonic() + 3600
     action = "show"
+    if case == "live":
+        visit.progress.previous = None  # Start fresh when leaving a user decision.
     last_questions = None
     while True:
         page = visit.page
@@ -126,6 +128,7 @@ def drive(visit, case):
                          ensure_ascii=False)))
         print(safe(page.locator("body").inner_text())[:1700], flush=True)
         idle = min(deadline, monotonic() + 900)
+        check_at = 0
         # Playwright dispatches route callbacks on this thread. Keep the tab
         # polling while Codex reads the screenshot or considers an answer.
         while monotonic() < idle:
@@ -133,6 +136,10 @@ def drive(visit, case):
                 command = commands.get_nowait()
                 break
             except Empty:
+                if case == "live" and visit.submitted and monotonic() >= check_at:
+                    if visit.progress.observe(visit):
+                        return "unresolved"
+                    check_at = monotonic() + .6
                 page.wait_for_timeout(150)
         else:
             print("Idle or session timeout. Closing the private browser.")

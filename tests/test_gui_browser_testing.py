@@ -191,6 +191,42 @@ def test_live_cancel_requires_a_confirmed_stop_in_the_same_run(tmp_path, fault):
         rate(root, "pass")
 
 
+def test_live_timer_pauses_for_decisions_and_records_progress_after_answers(tmp_path, monkeypatch):
+    import shutil
+    from deployment.ui_test import browser as runner
+    if not (shutil.which("google-chrome") or shutil.which("chromium")):
+        pytest.skip("Needs a local Chromium browser")
+    with runner.chrome() as browser:
+        visit = runner.Visit(browser, tmp_path, "small")
+        page = visit.new_page()
+        page.set_content("""
+            <span id="status">Running</span><span id="clock">0</span>
+            <div id="log" hidden><p>Starting</p></div>
+            <section id="review" hidden>Review</section>
+            <button id="answer0" hidden>Answer</button>
+            <button id="cancel" onclick="this.innerText='Stopped'">Cancel</button>""")
+        def tick(now):
+            monkeypatch.setattr(runner, "monotonic", lambda: now)
+            return visit.progress.observe(visit)
+        assert not tick(0)
+        page.evaluate("document.getElementById('answer0').hidden = false")
+        assert not tick(500)
+        page.evaluate("document.getElementById('answer0').hidden = true")
+        assert not tick(501)
+        page.evaluate("document.getElementById('review').hidden = false")
+        assert not tick(1000)
+        page.evaluate("document.getElementById('review').hidden = true")
+        assert not tick(1001)
+        for i in range(15):
+            page.evaluate("document.getElementById('log').append(document.createElement('p'))")
+            assert not tick(1100 + i * 30)
+        assert len(visit.shots) == 12
+        page.evaluate("document.getElementById('clock').innerText = '4m'")
+        assert not tick(1759)
+        assert tick(1760)
+        assert visit.shots[-1].endswith("-stalled") and page.locator("#cancel").inner_text() == "Stopped"
+
+
 def test_report_preview_is_safe_scrollable_and_download_matches_after_reset(tmp_path):
     import shutil
     from deployment.ui_test.browser import ROOT, Visit, chrome
