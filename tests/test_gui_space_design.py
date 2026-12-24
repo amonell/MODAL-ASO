@@ -263,6 +263,7 @@ def test_live_question_details_are_bound_by_reviewed_index_and_cleared_each_roun
         assert "local file path" in kwargs["agent"].instructions
         assert "original entries" in kwargs["agent"].instructions
         assert "one sentence about how you will use it" in kwargs["agent"].instructions
+        assert "what each input lets you check against the other" in kwargs["agent"].instructions
         return dict(blocking_question_indexes=[2, 0], additional_blocking_questions=[],
                     question_details=[
                         dict(question_index=2, reason="The marks are team codes.",
