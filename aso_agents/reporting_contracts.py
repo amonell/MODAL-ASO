@@ -21,6 +21,15 @@ WEIGHTED_SCORE_RULE = (
 )
 
 
+RESTRICTED_ANSWER_FORMAT = (
+    "When the reader asks for only a list, value, fraction or table, that format takes precedence "
+    "over default prose and explanations. Return only the requested items in the specified order. "
+    "Keep supporting inputs, arithmetic, nonmatching items and methods out of the visible answer "
+    "unless requested or essential to avoid a misleading result. Preserve literal labels and leading zeros. "
+    "Corrections to the data do not cancel the original format instructions.\n"
+)
+
+
 MISSING_RESULT_RULE = (
     "A blank or null field leaves the value unknown. A check can finish and its result can still "
     "be missing from the report. Use the status and reason for that same check to determine whether "

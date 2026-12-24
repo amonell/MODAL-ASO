@@ -83,6 +83,7 @@ def test_short_question_preserves_length_request_sources_and_links_on_each_clien
         assert "link the relevant words" in instructions and "evidence_refs" in instructions
         assert "what stays the same" in instructions
         assert "population it is divided by" in instructions
+        assert "Return only the requested items" in instructions
         assert "no new observations qualify" in instructions
         assert "both searches must be complete" in instructions
         assert "same reference, counting unit and other settings" in instructions
@@ -92,6 +93,12 @@ def test_short_question_preserves_length_request_sources_and_links_on_each_clien
         assert "fraction of transcripts" in definitions["Exon inclusion"]
         assert "starting value as its denominator" in definitions["Exon inclusion"]
         assert "total can stay the same" in definitions["Search scope"]
+
+
+def test_computed_and_direct_reports_share_format_constraints():
+    from aso_agents.sandbox_analysis_agent import ANALYSIS_REQUEST_SCOPE_RULES
+    from aso_agents.reporting_contracts import RESTRICTED_ANSWER_FORMAT
+    assert RESTRICTED_ANSWER_FORMAT in ANALYSIS_REQUEST_SCOPE_RULES
 
 
 def test_short_answer_checks_the_summary_even_when_the_body_is_correct(monkeypatch):

@@ -1,5 +1,5 @@
 from aso_agents.model_defaults import DEFAULT_MODEL
-from aso_agents.reporting_contracts import MISSING_RESULT_RULE
+from aso_agents.reporting_contracts import MISSING_RESULT_RULE, RESTRICTED_ANSWER_FORMAT
 import os
 from typing import Optional
 
@@ -54,6 +54,7 @@ ANALYSIS_REQUEST_SCOPE_RULES = (
     "For a supplied record ID, check that text before asking for an attachment. "
     "For a short answer without a requested export, put the answer in sandbox_summary.md and its "
     "supporting data in sandbox_result.json. These internal records do not require a spreadsheet. "
+    f"{RESTRICTED_ANSWER_FORMAT}"
     "Keep the reader's summary self-contained. Omit internal filenames and commentary about unrequested exports. "
     "Table validation applies to actual tables. It does not require creating one for a prose answer. "
     "Honor requests to disclose absent evidence by stating what is missing and which conclusions "

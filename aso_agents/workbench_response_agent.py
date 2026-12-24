@@ -1,5 +1,5 @@
 from aso_agents.model_defaults import DEFAULT_MODEL
-from aso_agents.reporting_contracts import MISSING_RESULT_RULE
+from aso_agents.reporting_contracts import MISSING_RESULT_RULE, RESTRICTED_ANSWER_FORMAT
 from copy import copy
 import os
 from typing import Optional
@@ -92,6 +92,7 @@ _RESULT_MEANINGS = (
 )
 
 _QUESTION_RULES = (
+    f"- {RESTRICTED_ANSWER_FORMAT}"
     "- If the task is answer_question, answer the actual question rather than describing the system.\n"
     "- Read clarification_history together with the request. These are the user's replies, in order. "
     "Use the latest applicable answer for each decision, including definitions, data and counting rules. "
