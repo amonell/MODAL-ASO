@@ -88,9 +88,11 @@ def _space_question_instructions(schema, questions):
         "Keep each sentence under 20 words. Start with the request, missing input or ambiguity. "
         "Avoid 'you have not' and blame. Only mention information required for this task. "
         "In reason, name the specific detail missing or ambiguous in their request or reply. "
-        "In why_this_matters, explain what changes with their answer. For alternatives say what "
-        "each includes, excludes or does in everyday terms. Do not just repeat option names or "
-        "say the result will change. Use a separate short sentence per choice if helpful. Give different explanations "
+        "In why_this_matters, name the specific decision the answer enables. For a request to paste "
+        "data, use one sentence about how you will use it. Do not imply that changing an input "
+        "necessarily changes the result. Omit generic claims about different results. "
+        "For alternatives say what each includes, excludes or does in everyday terms. "
+        "Use a separate short sentence per choice if helpful. Give different explanations "
         "for different fields. Omit guesses, defaults, recommendations and repeated background."
     )
 
