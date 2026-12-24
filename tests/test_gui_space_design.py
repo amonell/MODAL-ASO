@@ -246,6 +246,7 @@ def test_space_prompts_collect_related_definitions_without_changing_cli(monkeypa
     monkeypatch.delenv("MODAL_ASO_SPACE_QUESTIONS")
     asyncio.run(model_calls._run_request_workbench_agent_once("My text"))
     assert "symbol key belongs in one field" in seen[0] and "independent inputs separate" in seen[0]
+    assert "explicit marker" in seen[0] and "Never ask for blank lines" in seen[0]
     assert seen[1] == agent.instructions == original
 
 

@@ -252,19 +252,13 @@ def test_live_timer_pauses_for_decisions_and_records_progress_after_answers(tmp_
         assert visit.shots[-1].endswith("-stalled") and page.locator("#cancel").inner_text() == "Stopped"
 
 
-def test_report_preview_is_safe_scrollable_and_download_matches_after_reset(tmp_path):
+@pytest.fixture
+def space_visit(tmp_path):
     import shutil
     from deployment.ui_test.browser import ROOT, Visit, chrome
-    from deployment.ui_test.checks import report_end
     if not (shutil.which("google-chrome") or shutil.which("chromium")):
         pytest.skip("Needs a local Chromium browser")
     site = ROOT / "deployment/space/site"
-    raw = ("# Observations\n\n| Status | Count | Share |\n| --- | --- | --- |\n"
-           "| Done | 2 | 40% |\n| Pending | 2 | 40% |\n| Skipped | 1 | 20% |\n\n"
-           "## More results\n| Name | Explanation |\n|---|---|\n"
-           "| Team \\| one | " + "long" * 100 + " |\n\n"
-           "- **Note** <img src=x onerror=alert(1)> [link](javascript:alert(1))\n"
-           "\x60\x60\x60\n| literal |\n|---|\n\x60\x60\x60\n")
     with chrome() as browser:
         visit = Visit(browser, tmp_path, "small")
         page = visit.new_page()
@@ -281,52 +275,96 @@ def test_report_preview_is_safe_scrollable_and_download_matches_after_reset(tmp_
         page.route("**/*", local)
         page.goto("http://space/index.html")
         visit.run = "aa0011001100"
-        page.evaluate("job => show(job)", dict(status="complete", run=visit.run, report=raw))
-        assert page.locator("#report table").count() == 2
-        assert page.locator("#report th").first.inner_text() == "Status"
-        assert page.locator("#report td").all_inner_texts()[:3] == ["Done", "2", "40%"]
-        assert page.locator("#report td").all_inner_texts()[-2] == "Team | one"
-        assert not page.locator("#report img, #report a, #report script").count()
-        assert page.locator("#report pre").inner_text().startswith("| literal |")
-        assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
-        assert page.locator(".table-scroll").first.evaluate("e => e.scrollWidth <= e.clientWidth")
-        assert page.locator(".table-scroll").last.evaluate("e => e.scrollWidth > e.clientWidth")
-        summary = ("| Comparison | Number retained | Rows counted | Percent retained |\n"
-                   "|---|---|---|---|\n| Retained out of requested | 12 | 18 | 66.7% |")
-        page.evaluate("text => renderReport(document.getElementById('report'), text)", summary)
-        cell = page.locator("#report td").last
-        assert cell.get_attribute("data-label") == "Percent retained"
-        assert cell.evaluate("e => getComputedStyle(e).display") == "grid"
-        assert page.locator(".table-scroll").evaluate("e => e.scrollWidth <= e.clientWidth")
-        page.set_viewport_size({"width": 1280, "height": 720})
-        assert cell.evaluate("e => getComputedStyle(e).display") == "table-cell"
-        page.locator("#report").evaluate("e => e.style.width = '538px'")
-        assert page.locator(".table-scroll").evaluate("e => e.scrollWidth <= e.clientWidth")
-        assert cell.evaluate("e => getComputedStyle(e).whiteSpace") == "nowrap"
-        page.locator("#report").evaluate("e => e.style.removeProperty('width')")
-        page.evaluate("text => renderReport(document.getElementById('report'), text)", raw)
-        page.set_viewport_size({"width": 390, "height": 844})
-        page.locator("#source summary").click()
-        page.locator("#toggle").click()
-        assert page.locator("#main-run[inert]").count()
-        assert visit.download() == raw
-        assert page.locator("#activity").is_hidden()
-        assert page.locator("#source[open]").count()
-        report_end(visit)
-        assert page.locator("#report-source").is_hidden()
-        page.locator("#reset").scroll_into_view_if_needed()
-        assert page.evaluate("window.scrollY > 0")
-        page.click("#reset")
-        page.locator("#request").wait_for()
-        page.wait_for_load_state()
-        assert page.evaluate("window.scrollY") == 0
-        assert page.locator("#submit").bounding_box()["y"] < 844
-        assert visit.has_verified_download()
-        visit.run = "aa0011001101"
-        assert not visit.has_verified_download()
-        visit.run = "aa0011001100"
-        (tmp_path / "download.md").write_text("changed")
-        assert not visit.has_verified_download()
+        yield visit
+
+
+def test_pasted_reply_shows_five_rows_and_warns_only_on_trimmed_lines(space_visit):
+    page = space_visit.page
+    job = dict(status="question", run=space_visit.run, round=1,
+               questions=["Please paste the column.", "Which groups?"],
+               explanations=["The column is missing. It determines the count.",
+                             "Two groups are shown. Confirm which ones to count."],
+               background="Only the rows shown will count.")
+    page.evaluate("job => show(job)", job)
+    field = page.locator("#answer0")
+    short = field.bounding_box()["height"]
+    field.fill("0\n\n6\n3\n-1")
+    assert field.bounding_box()["height"] > short
+    assert field.evaluate("e => e.scrollHeight <= e.clientHeight")
+    note = page.locator("#edge-note0")
+    assert note.is_hidden()
+    for value in ["\n0\n1", "0\n1\n  "]:
+        field.fill(value)
+        page.evaluate("job => show(job)", job)
+        assert field.input_value() == value
+        assert note.is_visible() and page.locator("#edge-note1").is_hidden()
+        assert "removed" in note.inner_text()
+        assert all(q["linked"] for q in space_visit.capture("note")["questions"])
+    field.fill("missing\n0\n1\nmissing")
+    assert note.is_hidden() and field.get_attribute("aria-describedby") == "background why0"
+    field.fill("1\n" * 250 + "0")
+    assert field.evaluate("e => e.clientHeight < e.scrollHeight && e.clientHeight <= innerHeight * 0.36")
+    assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+    page.evaluate("job => show(job)", dict(job, round=2))
+    assert field.input_value() == "" and note.is_hidden()
+
+
+def test_report_preview_is_safe_scrollable_and_download_matches_after_reset(space_visit, tmp_path):
+    from deployment.ui_test.checks import report_end
+    visit = space_visit
+    page = visit.page
+    raw = ("# Observations\n\n| Status | Count | Share |\n| --- | --- | --- |\n"
+           "| Done | 2 | 40% |\n| Pending | 2 | 40% |\n| Skipped | 1 | 20% |\n\n"
+           "## More results\n| Name | Explanation |\n|---|---|\n"
+           "| Team \\| one | " + "long" * 100 + " |\n\n"
+           "- **Note** <img src=x onerror=alert(1)> [link](javascript:alert(1))\n"
+           "\x60\x60\x60\n| literal |\n|---|\n\x60\x60\x60\n")
+    page.evaluate("job => show(job)", dict(status="complete", run=visit.run, report=raw))
+    assert page.locator("#report table").count() == 2
+    assert page.locator("#report th").first.inner_text() == "Status"
+    assert page.locator("#report td").all_inner_texts()[:3] == ["Done", "2", "40%"]
+    assert page.locator("#report td").all_inner_texts()[-2] == "Team | one"
+    assert not page.locator("#report img, #report a, #report script").count()
+    assert page.locator("#report pre").inner_text().startswith("| literal |")
+    assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+    assert page.locator(".table-scroll").first.evaluate("e => e.scrollWidth <= e.clientWidth")
+    assert page.locator(".table-scroll").last.evaluate("e => e.scrollWidth > e.clientWidth")
+    summary = ("| Comparison | Number retained | Rows counted | Percent retained |\n"
+               "|---|---|---|---|\n| Retained out of requested | 12 | 18 | 66.7% |")
+    page.evaluate("text => renderReport(document.getElementById('report'), text)", summary)
+    cell = page.locator("#report td").last
+    assert cell.get_attribute("data-label") == "Percent retained"
+    assert cell.evaluate("e => getComputedStyle(e).display") == "grid"
+    assert page.locator(".table-scroll").evaluate("e => e.scrollWidth <= e.clientWidth")
+    page.set_viewport_size({"width": 1280, "height": 720})
+    assert cell.evaluate("e => getComputedStyle(e).display") == "table-cell"
+    page.locator("#report").evaluate("e => e.style.width = '538px'")
+    assert page.locator(".table-scroll").evaluate("e => e.scrollWidth <= e.clientWidth")
+    assert cell.evaluate("e => getComputedStyle(e).whiteSpace") == "nowrap"
+    page.locator("#report").evaluate("e => e.style.removeProperty('width')")
+    page.evaluate("text => renderReport(document.getElementById('report'), text)", raw)
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.locator("#source summary").click()
+    page.locator("#toggle").click()
+    assert page.locator("#main-run[inert]").count()
+    assert visit.download() == raw
+    assert page.locator("#activity").is_hidden()
+    assert page.locator("#source[open]").count()
+    report_end(visit)
+    assert page.locator("#report-source").is_hidden()
+    page.locator("#reset").scroll_into_view_if_needed()
+    assert page.evaluate("window.scrollY > 0")
+    page.click("#reset")
+    page.locator("#request").wait_for()
+    page.wait_for_load_state()
+    assert page.evaluate("window.scrollY") == 0
+    assert page.locator("#submit").bounding_box()["y"] < 844
+    assert visit.has_verified_download()
+    visit.run = "aa0011001101"
+    assert not visit.has_verified_download()
+    visit.run = "aa0011001100"
+    (tmp_path / "download.md").write_text("changed")
+    assert not visit.has_verified_download()
 
 
 def test_bad_explanations_and_private_tokens_are_detected():

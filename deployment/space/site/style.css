@@ -95,6 +95,8 @@ textarea::placeholder {color: #747474; opacity: 1}
 #questions label:not(:first-child) {margin-top: 24px}
 #questions p {color: #505050; margin: 3px 0 12px}
 #questions strong {font-weight: 600}
+#questions textarea {min-height: 70px; max-height: min(36vh, 262px); field-sizing: content}
+#questions .edge-note {margin-top: 8px}
 pre {font: 14px/1.6 var(--mono); padding: 16px 0}
 #report {margin: 26px 0 20px; font-size: 16px; line-height: 1.6; container-type: inline-size}
 #report > * {margin: 0 0 14px}

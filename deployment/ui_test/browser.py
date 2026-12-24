@@ -257,11 +257,14 @@ class Visit:
             background: text('background'), request: text('prompt'),
             questions: fields.map(e => {
               const label = e.labels[0], why = e.previousElementSibling;
+              const note = e.nextElementSibling;
+              const help = [text('background') && 'background', why.id,
+                            note?.matches('.edge-note') && shown(note) && note.id].filter(Boolean);
               return {field:e.id, label:label?.innerText, why:why?.innerText,
                 linked:shown(label) && shown(why) && shown(why.previousElementSibling) &&
                   why.previousElementSibling.innerText === 'Why we’re asking' &&
                   label.nextElementSibling === why.previousElementSibling &&
-                  e.getAttribute('aria-describedby') === (text('background')?'background ':'')+why.id &&
+                  e.getAttribute('aria-describedby') === help.join(' ') &&
                   why.getBoundingClientRect().bottom <= e.getBoundingClientRect().top,
                 answer:e.value, blank:e.value==='', required:e.required};
             })};

@@ -218,8 +218,19 @@ function questions(job) {
     answer.rows = 2;
     answer.autocomplete = "off";
     answer.id = label.htmlFor = "answer" + i;
-    answer.setAttribute("aria-describedby", (job.background ? "background " : "") + why.id);
-    el("questions").append(label, heading, why, answer);
+    const help = (job.background ? "background " : "") + why.id;
+    answer.setAttribute("aria-describedby", help);
+    const note = document.createElement("p");
+    note.id = "edge-note" + i;
+    note.className = "edge-note";
+    note.hidden = true;
+    note.setAttribute("role", "status");
+    answer.oninput = () => {
+      const edge = /^[ \t]*\n|\n[ \t]*$/.test(answer.value);
+      message(note.id, edge ? "Empty lines at the start or end are removed. To count a missing row, mark it with a word such as “missing”." : "");
+      answer.setAttribute("aria-describedby", edge ? help + " " + note.id : help);
+    };
+    el("questions").append(label, heading, why, answer, note);
   });
   el("answer0").focus({preventScroll:true});
   const label = el("questions").firstElementChild;

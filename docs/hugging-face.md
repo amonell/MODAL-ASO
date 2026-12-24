@@ -104,6 +104,8 @@ Each follow-up has a **Why we’re asking** explanation above the answer field.
 It describes the decision, what prompted it and how the answer affects the run.
 Related definitions can go in a single answer. When reading a report, paste
 the missing entries in the order requested and mark empty cells explicitly.
+Use the marker from the report or write “missing” on its own line. The form
+warns when an empty line at either end would be removed on submission.
 The browser cannot open a file from a path you type. Check the wording of
 each field before answering a later question. It may ask you to correct
 just one part of an earlier reply.
