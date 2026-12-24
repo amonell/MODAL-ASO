@@ -22,6 +22,11 @@ WEIGHTED_SCORE_RULE = (
 
 
 RESTRICTED_ANSWER_FORMAT = (
+    "Use the reader's requested language. For brief or plain-language answers, lead with the "
+    "direct answer. Aim for 12 to 18 words per sentence in languages with spaces. Use fewer "
+    "when possible. Keep one useful point per sentence. Prefer the requested distinction and "
+    "the next check over a list of hypothetical causes. Do not restate the conclusion. "
+    "Keep essential qualifications. Respect any explicit word or sentence limits. "
     "When the reader asks for only a list, value, fraction or table, that format takes precedence "
     "over default prose and explanations. Return only the requested items in the specified order. "
     "Keep supporting inputs, arithmetic, nonmatching items and methods out of the visible answer "

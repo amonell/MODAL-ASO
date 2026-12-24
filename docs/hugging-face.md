@@ -90,6 +90,8 @@ not change the downstream screening criteria.
 **Activity** shows the worker's public terminal messages in order. The dots
 mean the worker is processing. They pause for a question, a review or a lost connection.
 Scroll up to read older lines and choose **Jump to latest** to follow new ones.
+An automatic retry can show an estimated wait if the model service is busy.
+The worker keeps the original request. You do not need to submit it again.
 You can collapse Activity or open it from the **Activity** button on a phone.
 The Space keeps the latest 512 messages per job. Refreshing the same tab
 restores that history, pending questions and the current review. Polling
@@ -100,6 +102,11 @@ does not save files, drafts, candidate lists, notes or answers there.
 
 Each follow-up has a **Why we’re asking** explanation above the answer field.
 It describes the decision, what prompted it and how the answer affects the run.
+Related definitions can go in a single answer. When reading a report, paste
+the missing entries in the order requested and mark empty cells explicitly.
+The browser cannot open a file from a path you type. Check the wording of
+each field before answering a later question. It may ask you to correct
+just one part of an earlier reply.
 A supported transcript suggestion identifies the record and its source.
 If the lookup cannot justify a choice, describe the feature or reference
 you meant in your own words. No answer is preselected. Polling preserves
