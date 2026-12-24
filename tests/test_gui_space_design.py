@@ -264,14 +264,19 @@ def test_live_question_details_are_bound_by_reviewed_index_and_cleared_each_roun
         assert "local file path" in kwargs["agent"].instructions
         assert "original entries" in kwargs["agent"].instructions
         assert "name the difference each input reveals" in kwargs["agent"].instructions
-        return dict(blocking_question_indexes=[2, 0], additional_blocking_questions=[],
-                    question_details=[
-                        dict(question_index=2, reason="The marks are team codes.",
-                             why_this_matters="Their meaning sets the categories."),
-                        dict(question_index=1, reason="Unused.", why_this_matters="Unused."),
-                        dict(question_index=0, reason="",
-                             why_this_matters="Each mark supplies one observation.")],
-                    reason="I need your marks and their definitions.")
+        details = [
+            dict(question_index=2, reason="The marks are team codes.", why_this_matters="Their meaning sets the categories."),
+            dict(question_index=1, reason="Unused.", why_this_matters="Unused."),
+            dict(question_index=0, reason="", why_this_matters="Each mark supplies one observation."),
+        ]
+        result = dict(blocking_question_indexes=[2, 0], additional_blocking_questions=[],
+                      question_details=details, reason="I need your marks and their definitions.")
+        validate = kwargs["contract_validator"]
+        assert not validate(result)
+        assert validate(dict(result, question_details=[{}]))
+        repeated = dict(details[2], why_this_matters="THEIR meaning sets the categories!")
+        assert "distinct purpose" in validate(dict(result, question_details=[details[0], repeated]))[0]
+        return result
 
     monkeypatch.setattr(model_calls, "_run_schema_validated_agent_once", review)
     first = asyncio.run(planning_agents._review_request_clarifications_if_needed("Count the marks.", plan))

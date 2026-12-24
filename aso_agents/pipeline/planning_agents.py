@@ -86,8 +86,10 @@ def _space_question_instructions(schema, questions):
         " Return one question_details entry for each index you keep, or [] for none. "
         "Use its original question_index. Explain the shared need once in the overall reason. "
         "Leave each field's reason empty unless it adds a distinct ambiguity or source. "
-        "In why_this_matters, say how you will use that answer in one short sentence. "
-        "For comparisons, name the difference each input reveals. Avoid assuming a time order. "
+        "In why_this_matters, give each field a different sentence of at most 15 words. "
+        "Name its role directly. For comparisons, name the difference each input reveals. "
+        "Distinguish what appears only in one input from what appears only in the other. "
+        "Avoid generic references like 'this field' or 'the other list'. Never assume chronology. "
         "For choices, explain what each option includes or excludes. Skip guesses and filler."
     )
 
@@ -172,11 +174,24 @@ async def _review_request_clarifications_if_needed(
             if key == cleared:
                 _cleared_question_check.set(key)
                 return deepcopy(planned)
+
+    def check_explanations(payload):
+        errors = model_calls._json_schema_validation_errors(payload, schema)
+        if errors:
+            return errors
+        kept = payload["blocking_question_indexes"]
+        uses = [" ".join(d["why_this_matters"].casefold().split()).rstrip(".!?")
+                for d in payload["question_details"] if d["question_index"] in kept]
+        if len(set(uses)) != len(uses) or "" in uses:
+            return ["$.question_details: give each answer a distinct purpose in why_this_matters"]
+        return []
+
     review = await model_calls._run_schema_validated_agent_once(
         agent=agent,
         prompt=review_prompt,
         schema=schema,
         error_prefix="request_clarification_review_agent",
+        contract_validator=check_explanations if field_instructions and questions else None,
     )
     if str(review.get("error") or "").strip():
         return review
