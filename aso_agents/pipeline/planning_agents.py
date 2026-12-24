@@ -85,10 +85,11 @@ def _space_question_instructions(schema, questions):
     schema["required"].append("question_details")
     return instructions + (
         " Return one question_details entry for each index you keep, or [] for none. "
-        "Use its original question_index. Explain the shared need once in the overall reason. "
+        "Use its original question_index. In the overall reason, give the shared goal and any "
+        "common input instructions once, in one short sentence. "
         "Leave each field's reason empty unless it adds a distinct ambiguity or source. "
         "In why_this_matters, give each field a different sentence of at most 15 words. "
-        "Write in the first person. For comparisons, explain what establishes the reference, "
+        "Start with the action you will take. For comparisons, explain what establishes the reference, "
         "then how you will check the next input against it. Never assume chronology. "
         "Each sentence should teach something different even with the field names removed. "
         "For choices, explain what each option includes or excludes. Skip guesses and filler."

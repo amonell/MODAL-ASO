@@ -1149,9 +1149,8 @@ async def _run_request_workbench_agent_once(prompt: str) -> Dict[str, Any]:
             "belongs in one field. Name the items together and ask for their meanings and any "
             "required category in that field. Do not ask again for information it will supply. "
             "Keep independent inputs separate, especially when the reader asks for separate questions. "
-            "Keep each question to one direct sentence with essential input instructions. "
-            "When the requested output needs labels for multiple lists, explain how to separate "
-            "each list's name from the entries so a heading is never mistaken for a data row. "
+            "Use a short question or command per field. Put common formatting instructions only "
+            "in the overall reason. If list names are required, distinguish each list's name from the entries. "
             "They cannot attach another file mid-run or grant access through a local file path. "
             "Ask only for details still missing after their latest reply."
         )
