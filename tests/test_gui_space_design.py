@@ -248,6 +248,7 @@ def test_space_prompts_collect_related_definitions_without_changing_cli(monkeypa
     assert "symbol key belongs in one field" in seen[0] and "independent inputs separate" in seen[0]
     assert "explicit marker" in seen[0] and "Never ask for blank lines" in seen[0]
     assert "original observations" in seen[0] and "independent total to check" in seen[0]
+    assert "each list's name from the entries" in seen[0]
     assert seen[1] == agent.instructions == original
 
 
