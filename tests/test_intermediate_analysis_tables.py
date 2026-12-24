@@ -47,6 +47,7 @@ def test_intermediate_computed_population_keeps_its_own_rows(tmp_path, suffix):
         readonly_outputs=[native], source_tables=[native], max_attempts=1)
     assert result["ok"], result
     assert "| derived | 5 |" in result["summary"] and "native-row" not in result["summary"]
+    assert "Calculated values" in result["summary"] and "exported rows" not in result["summary"]
     assert native.read_text() == "candidate,sequence\nnative-row,ACGT\n"
     receipt, = result["result"]["report_table_rendering"]
     assert receipt["row_count"] == 1 and receipt["source_path"] in previews[0]["output_paths"]
@@ -82,6 +83,7 @@ def test_standalone_computed_table_discloses_previews_and_ranks(tmp_path, declar
     render_report_tables({"report_tables": [{"id": "rows", "source_path": str(source), **declaration}]},
                          [], summary, computed_tables=[source], required=True)
     assert expected in summary.read_text()
+    assert "exported rows" not in summary.read_text()
 
 
 def test_computed_workbook_without_upstream_table_is_rendered(tmp_path):
