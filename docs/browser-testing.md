@@ -206,13 +206,13 @@ review sessions. Keep the private evidence directory out of Git and hosting.
 
 Live browser checks watch for progress before and after a follow-up.
 The runner records changes in status and activity count, and saves up to
-12 additional progress screenshots per attempt. If the worker shows no
-progress for four minutes, the runner requests cancellation and saves the
-last screen for investigation. Reading a question or reviewing a decision
+12 additional progress screenshots per attempt. If four minutes pass without
+a new worker step, the runner requests cancellation, saves the last screen
+and marks the attempt unresolved. It records provider retries and reconnects
+without restarting this timer. Reading a question or reviewing a decision
 pauses this timer. The interactive console still has its separate idle timer.
 Inspect the journal before retrying. The worker may still have been active.
-Each tab
-allows only one accepted submission. Check provider interruptions separately
+Each tab allows only one accepted submission. Check provider interruptions separately
 from report quality. No live evidence is removed by the offline cleanup.
 
 The local installation isolates the browser test worker on its own port and

@@ -236,6 +236,17 @@ def test_live_timer_pauses_for_decisions_and_records_progress_after_answers(tmp_
             assert not tick(1100 + i * 30)
         assert len(visit.shots) == 12
         page.evaluate("document.getElementById('clock').innerText = '4m'")
+        for t, line in [(1590, "The model service is busy. Retrying in about 61 seconds."),
+                        (1651, "The model service did not respond. Retrying.")]:
+            page.evaluate("""text => {
+                const p = document.createElement('p');
+                p.textContent = text;
+                document.getElementById('log').append(p);
+            }""", line)
+            assert not tick(t)
+        page.evaluate("document.getElementById('status').innerText = 'Reconnecting'")
+        assert not tick(1725)
+        page.evaluate("document.getElementById('status').innerText = 'Running'")
         assert not tick(1759)
         assert tick(1760)
         assert visit.shots[-1].endswith("-stalled") and page.locator("#cancel").inner_text() == "Stopped"
