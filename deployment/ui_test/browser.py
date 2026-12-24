@@ -295,7 +295,7 @@ class Visit:
         check(data.strip() and data == original.encode(), "Download differs from original report")
         digest = hashlib.sha256(data).hexdigest()
         self.verified_download = (self.run, digest)
-        self.log("download verified", bytes=len(data), sha256=digest)
+        self.log("download verified", run=self.run, bytes=len(data), sha256=digest)
         return data.decode()
 
     def has_verified_download(self):

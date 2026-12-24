@@ -61,6 +61,9 @@ There is no automatic resubmission or fallback to scripted answers.
    Open `index.html` in the printed directory to see the screenshots in order.
    A live delivery requires a matching pilot session, UI submission, worker
    claim, completed model response, worker delivery and byte-for-byte download.
+   The runner checks the saved report's length and SHA-256 digest against the
+   original browser download again when you record a pass. Keep the original
+   file in the evidence directory and edit a copy if needed.
    Checking an API key alone never counts. The provider section records the
    number of responses and the sum of available charges. Missing prices remain
    unknown. For a failure, inspect the last screen, events and worker journal.

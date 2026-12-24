@@ -1,6 +1,7 @@
 """The optional Space UI test tool keeps paid runs and Codex judgments explicit."""
 import argparse
 import json
+import hashlib
 import sys
 
 import pytest
@@ -130,7 +131,8 @@ def test_no_automatic_paid_retry_or_fallback(tmp_path, monkeypatch):
             pytest.fail("Unexpected server")
 
 
-@pytest.mark.parametrize("missing", ["", "mode", "journal", "response", "session", "run", "delivery", "claim", "submit"])
+@pytest.mark.parametrize("missing", ["", "mode", "journal", "response", "session", "run", "delivery", "claim",
+                                     "submit", "download", "digest", "other_tab", "wrong_size", "browser_log"])
 def test_live_pass_requires_matched_model_receipt(tmp_path, missing):
     root = attempt(tmp_path, 1, "codex-live", "delivered")
     info = evidence.read(root)
@@ -150,6 +152,14 @@ def test_live_pass_requires_matched_model_receipt(tmp_path, missing):
         rows.append(dict(event="delivered"))
     if missing != "journal":
         log.write_text("".join(json.dumps(dict(session=session, run=run) | row) + "\n" for row in rows))
+    content = b"Report\n"
+    if missing != "download":
+        (root / "download.md").write_bytes(content)
+    event = dict(step="download verified", bytes=len(content) if missing != "wrong_size" else 1,
+                 run="ee0011001100" if missing == "other_tab" else run,
+                 sha256=hashlib.sha256(b"changed" if missing == "digest" else content).hexdigest())
+    if missing != "browser_log":
+        (root / "events.jsonl").write_text(json.dumps(event) + "\n")
     evidence.summarize(root, info)
     if missing:
         assert evidence.read(root)["outcome"] == "unresolved"
@@ -159,6 +169,10 @@ def test_live_pass_requires_matched_model_receipt(tmp_path, missing):
         assert info["provider"] == dict(started=1, completed=1, priced=1, reported_usd=0.005)
         assert info["pilot_build"] == "abcdef0"
         assert info["outcome"] == "delivered"
+        (root / "download.md").write_bytes(b"Edited\n")
+        with pytest.raises(AssertionError):
+            rate(root, "pass")
+        (root / "download.md").write_bytes(content)
         rate(root, "pass")
         assert evidence.next_step(tmp_path, "codex-live") == 1
 

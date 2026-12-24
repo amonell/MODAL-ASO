@@ -1,6 +1,7 @@
 """Separate browser assertions from Codex's reading of screenshots and report text."""
 from datetime import datetime, timezone
 from html import escape
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -40,6 +41,28 @@ def create(directory, case, mode, size, step=None):
     return root, info
 
 
+def matching_download(root, run):
+    """Recheck the saved Markdown against this browser's original byte comparison."""
+    report = root / "download.md"
+    journal = root / "events.jsonl"
+    if (not run or report.is_symlink() or journal.is_symlink() or not journal.is_file()
+            or not report.is_file() or not 0 < report.stat().st_size <= 2_000_000):
+        return False
+    data = report.read_bytes()
+    last = None
+    current = None
+    with journal.open() as stream:
+        for line in stream:
+            event = json.loads(line)
+            if event.get("step") == "capture" and event.get("run"):
+                current = event["run"]
+            if event.get("step") == "download verified":
+                # Older receipts used the run from the preceding screenshot.
+                last = event if event.get("run", current) == run else None
+    return bool(last and data.strip() and len(data) == last.get("bytes")
+                and hashlib.sha256(data).hexdigest() == last.get("sha256"))
+
+
 def receipt(root, info):
     """Match a live UI submission to its own provider responses and worker delivery."""
     startup = root / "startup.log"
@@ -73,6 +96,8 @@ def receipt(root, info):
                             priced=len(costs), reported_usd=round(sum(costs), 10) if costs else None)
     info["worker_result"] = next((e["status"] for e in events if e["event"] == "worker_result"), None)
     info["worker_delivered"] = "delivered" in kinds
+    if info["worker_result"] == "complete":
+        info["download_verified"] = matching_download(root, run)
     if info.get("outcome") == "cancelled":
         cancel = next((i for i, row in enumerate(events)
                        if row["event"] == "browser_cancel" and row.get("status") == "stopping"), None)
@@ -88,6 +113,7 @@ def verified(info):
     if info.get("outcome") == "cancelled":
         return info.get("cancel_verified") and info.get("provider", {}).get("completed", 0) > 0
     return (info.get("provider", {}).get("completed", 0) > 0 and info.get("worker_delivered")
+            and info.get("download_verified") is True
             and info.get("worker_result") == "complete")
 
 
@@ -107,7 +133,7 @@ def summarize(root, info):
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             info["journal_error"] = "Unable to verify pilot journal"
     if info["case"] == "live" and info["outcome"] in {"passed", "delivered"} and not verified(info):
-        info.update(outcome="unresolved", failure="Missing model response or worker delivery for this browser run")
+        info.update(outcome="unresolved", failure="Missing model response, delivery or matching download for this browser run")
     if info["case"] == "live" and info["outcome"] == "cancelled" and not verified(info):
         info.update(outcome="unresolved", failure="Missing model response or confirmed browser cancellation")
     save(root / "result.json", info)
@@ -149,6 +175,10 @@ def review(root, args):
         check(info["outcome"] in {"passed", "delivered", "inspected", "cancelled"},
               "A failed or incomplete attempt cannot be marked passed")
         if info["case"] == "live":
+            if info["outcome"] == "cancelled":
+                check(not (root / "download.md").exists(), "Cancelled run has an unexpected download")
+            else:
+                info["download_verified"] = matching_download(root, info.get("run"))
             check(verified(info), "A live pass requires a verified model response and delivery or cancellation")
     for item in (args.layout, args.copy, args.results):
         check(item.strip(), "Record a specific observation for each part of the review")
