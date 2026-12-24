@@ -106,7 +106,7 @@ def transcript(question, choice, request):
 # A question without a supplied explanation still needs a concrete consequence.
 _DECISIONS = [
     (r"mean change|per[- ]row (?:change|difference)|paired (?:rows|values|observations)",
-     "There are two ways to compare the averages when a row has a missing value",
+     "A change in the average can be calculated in two ways",
      "Using pairs keeps only rows with both values. Averaging each column separately uses every available value"),
     (r"duplicate|repeated (?:identical )?(?:rows|entries)|counted (?:separately|only once)",
      "A repeated row can be a separate entry or a copy of an earlier one",
@@ -166,6 +166,18 @@ _COUNT_INPUT = re.compile(
     r"(?:in|from|on) (?:the )?summary|reported (?:count|total))\b", re.I)
 
 
+def comparison_explanation(question, request):
+    """Explain a named two-way choice without asserting the two results differ."""
+    paired = re.search(r"\b(?:matched|paired|complete)[- ](?:rows?|pairs?)\b|\bper[- ]row\b", question, re.I)
+    columns = re.search(r"\bcolumn[- ](?:means?|averages?)\b|\b(?:mean|average)s? (?:of|for) (?:each|both) columns?\b",
+                        question, re.I)
+    if (paired and columns and re.search(r"\bor\b", question, re.I)
+            and re.search(r"\b(?:missing|blank|unreported|NA)\b", request, re.I)):
+        return ("Missing values can change which rows contribute to the comparison. "
+                "Using pairs keeps only rows with both values. "
+                "Averaging each column separately uses every available value in that column.")
+
+
 def decision(question):
     # The same question may mention both sides of a comparison. Read the
     # object of the instruction before any explanation of what it is for.
@@ -186,6 +198,9 @@ def decision(question):
 
 
 def explain(question, fields, request):
+    comparison = comparison_explanation(question, request)
+    if comparison and not fields.get("recommendation"):
+        return comparison
     reason = sentence(fields.get("reason")) or sentence(fields.get("context"))
     suggestion = sentence(fields.get("recommendation"))
     missing, impact = decision(question)

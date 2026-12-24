@@ -193,6 +193,16 @@ def test_followups_distinguish_input_from_counting_rules(questions, words):
         assert 2 <= len(why.split(". ")) <= 3
 
 
+def test_choice_explains_the_observations_used_by_each_method():
+    question = "Use the mean of matched-row differences or the difference in column means?"
+    vague = {"reason": "The choice is ambiguous.", "why_this_matters": "The result changes."}
+    text = clarify.explain(question, vague, "NA means missing.")
+    assert "both values" in text and "every available value" in text and "result changes" not in text
+    assert len(text.split(". ")) == 3
+    assert clarify.comparison_explanation("Which column means?", "Missing values.") is None
+    assert clarify.comparison_explanation(question, "Compare totals.") is None
+
+
 def test_web_questions_keep_the_original_reply_key_and_avoid_local_file_paths():
     original = ["Please provide the entries of the status column, including blank cells "
                 "(a readable file path or the pasted values are both fine).",
