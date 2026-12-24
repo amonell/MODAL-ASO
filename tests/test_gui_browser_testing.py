@@ -229,6 +229,15 @@ def test_report_preview_is_safe_scrollable_and_download_matches_after_reset(tmp_
         assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
         assert page.locator(".table-scroll").first.evaluate("e => e.scrollWidth <= e.clientWidth")
         assert page.locator(".table-scroll").last.evaluate("e => e.scrollWidth > e.clientWidth")
+        summary = "| Team | Numerator | Denominator | Percentage |\n|---|---|---|---|\n| North | 2 | 5 | 40% |"
+        page.evaluate("text => renderReport(document.getElementById('report'), text)", summary)
+        cell = page.locator("#report td").last
+        assert cell.get_attribute("data-label") == "Percentage"
+        assert cell.evaluate("e => getComputedStyle(e).display") == "grid"
+        assert page.locator(".table-scroll").evaluate("e => e.scrollWidth <= e.clientWidth")
+        page.set_viewport_size({"width": 1280, "height": 720})
+        assert cell.evaluate("e => getComputedStyle(e).display") == "table-cell"
+        page.evaluate("text => renderReport(document.getElementById('report'), text)", raw)
         assert visit.download() == raw
         page.click("#reset")
         page.locator("#request").wait_for()

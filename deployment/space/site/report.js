@@ -47,6 +47,9 @@ function renderReport(target, source) {
     box.setAttribute("role", "region");
     box.setAttribute("aria-label", "Report table. Scroll horizontally for more columns.");
     const grid = add(box, "table");
+    // Short summary tables remain grids. Wider records need a label next
+    // to each value when the report column is narrower than a phone.
+    if (header.length > 3 && header.every(Boolean)) grid.className = "wide";
     const numeric = header.map((_, j) => rows.length && rows.every(row =>
       /^[+\-−]?[\d,.]+(?:%|\/\d+)?$/.test(row[j])));
     function row(section, values, tag) {
@@ -54,8 +57,9 @@ function renderReport(target, source) {
       values.forEach((value, j) => {
         const cell = add(tr, tag);
         if (tag === "th") cell.scope = "col";
+        else if (grid.className === "wide") cell.dataset.label = grid.tHead.rows[0].cells[j].textContent;
         if (numeric[j]) cell.className = "numeric";
-        inline(cell, value);
+        inline(tag === "td" && grid.className === "wide" ? add(cell, "span") : cell, value);
       });
     }
     row(add(grid, "thead"), header, "th");

@@ -367,6 +367,9 @@ def test_missing_table_inputs_get_instructions_instead_of_internal_review_notes(
     useful = "The copy you pasted only has headers."
     assert clarify.explain(first, {"reason": useful}, "").startswith(useful)
     assert "sandbox" not in clarify.explain("Which species?", {"reason": internal}, "")
+    audit = "The status-letter mapping depends on user-local facts absent from a configured public source."
+    why = clarify.explain("What does each status letter mean?", {"reason": audit}, "")
+    assert "code" in why and "user-local" not in why
 
 
 def test_transcript_context_rejects_mixed_versions_and_internal_suggestions():

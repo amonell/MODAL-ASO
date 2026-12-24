@@ -10,6 +10,9 @@ _INTERNAL = re.compile(
     r"\b(?:the user|proposed questions?|blocking (?:question|clarification|input)|"
     r"(?:question|input|clarification)s?(?: #?\d+)? (?:is |are )?blocking|sandbox[_ ]analysis|"
     r"no recorded clarification|request evidence|could not be parsed|clarification[_ ]history|"
+    r"user[- ](?:local|specific|supplied) (?:facts?|choices?|information|inputs?)|"
+    r"configured (?:public|reference)|(?:canonical|platform) (?:execution|capabilit\w+)|"
+    r"(?:question|input) (?:index|#?\d+)|(?:non[- ]?)?blocking (?:requirement|issue|decision)|"
     r"request[_ ](?:envelope|workbench)|task[_ ](?:graph|id)|need_clarification)\b", re.I)
 
 
@@ -95,7 +98,7 @@ _DECISIONS = [
     (r"denominator|which .*(?:count towards?|included? in (?:the )?total)",
      "The percentage depends on which entries you include in the total",
      "I’ll divide the count by the size of the group you choose"),
-    (r"(?:status|local) (?:letters?|codes?|key)|(?:letters?|codes?) .*(?:mean|indicate|mark|stand for)",
+    (r"(?:status|local)[- ](?:letters?|codes?|key)|(?:letters?|codes?) .*(?:mean|indicate|mark|stand for)",
      "The same code can mean different things in different reports",
      "Tell me how to read the codes so I can count only the entries that match your definition"),
     (r"summary (?:count|total)|(?:count|total) (?:in|from) the summary",
@@ -104,7 +107,7 @@ _DECISIONS = [
     (r"(?:paste|provide|supply|share|send|give).*\brow[- ]labels?\b",
      "I need a label for each row you want counted",
      "Keep repeated labels in the list so I can include each row in the total"),
-    (r"status (?:list|column|entries)|list of (?:the )?statuses",
+    (r"status (?:list|column|entries)|list of (?:the )?statuses|(?:paste|send|supply|provide).*\bstatuses\b",
      "I need the status of each entry to count the results",
      "Include one status per entry, even when several entries have the same status"),
     (r"\b(?:paste|provide|share|supply|send|enter|give)\b.*\b(?:column|values|numbers|numeric data)\b",

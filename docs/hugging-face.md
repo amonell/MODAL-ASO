@@ -106,8 +106,9 @@ you meant in your own words. No answer is preselected. Polling preserves
 typed answers, but refreshing discards unsent edits. Choose **Submit answers**
 to continue. Activity remains available with the report until **New request**.
 
-Reports open with headings, lists and tables. Scroll inside wide tables to
-read the remaining columns. **View original Markdown** shows exactly what
+Reports open with headings, lists and tables. On a narrow screen, tables with
+four or more columns show each value beside its label. You can scroll within
+tables that still need extra space. **View original Markdown** shows exactly what
 **Download report** saves. The preview never loads images or runs HTML from
 the report. Save a copy before starting a new request.
 

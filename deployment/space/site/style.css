@@ -87,7 +87,7 @@ textarea::placeholder {color: #747474; opacity: 1}
 #run {font-family: var(--mono)}
 #submitted, #clarify {margin-top: 24px; border-top: 1px solid var(--line); padding-top: 22px}
 #prompt, pre {white-space: pre-wrap; margin-top: 10px; overflow-wrap: anywhere}
-#prompt {font-size: 16px; max-height: 12em; overflow-y: auto}
+#prompt {font-size: 16px; max-height: 18.6em; overflow-y: auto}
 #cancel, #reset, #download, #answer {margin-top: 22px}
 #answer {display: inline-flex}
 #background {margin-bottom: 18px; white-space: pre-line}
@@ -96,7 +96,7 @@ textarea::placeholder {color: #747474; opacity: 1}
 #questions p {color: #505050; margin: 3px 0 12px}
 #questions strong {font-weight: 600}
 pre {font: 14px/1.6 var(--mono); padding: 16px 0}
-#report {margin: 26px 0 20px; font-size: 16px; line-height: 1.6}
+#report {margin: 26px 0 20px; font-size: 16px; line-height: 1.6; container-type: inline-size}
 #report > * {margin: 0 0 14px}
 #report :is(h2,h3,h4) {margin-top: 24px; line-height: 1.35; font-weight: 600}
 #report h2 {font-size: 20px}
@@ -111,6 +111,17 @@ pre {font: 14px/1.6 var(--mono); padding: 16px 0}
 #report th {background: #f7f7f7; font-weight: 600}
 #report td {border-top: 1px solid var(--line)}
 #report .numeric {text-align: right; white-space: nowrap}
+@container (max-width: 475px) {
+  #report .wide, #report .wide tbody, #report .wide tr {display: block}
+  #report .wide thead {position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden}
+  #report .wide tr {padding: 8px 0}
+  #report .wide tr + tr {border-top: 1px solid var(--line)}
+  #report .wide td {
+    display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 12px;
+    padding: 4px 12px; border: 0; text-align: left; white-space: normal; overflow-wrap: anywhere;
+  }
+  #report .wide td::before {content: attr(data-label); color: var(--muted); font-weight: 600}
+}
 #source summary {width: fit-content; color: var(--muted); cursor: pointer}
 #activity {
   position: sticky; top: 24px; display: flex; flex-direction: column; background: white;
