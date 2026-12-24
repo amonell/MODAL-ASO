@@ -223,7 +223,9 @@ async def _review_request_clarifications_if_needed(
                     details.append({"question": questions[index], "reason": matches[0]["reason"],
                                     "why_this_matters": matches[0]["why_this_matters"]})
             for item in clarification_requirements:
-                if item["question"] not in retained and item["reason"] != INPUT_REASON:
+                if (item["question"] in filtered_questions and item["question"] not in retained
+                        and item["reason"] != INPUT_REASON
+                        and not any(row["question"] == item["question"] for row in details)):
                     details.append({"question": item["question"], "reason": item["reason"]})
             if details:
                 filtered["question_details"] = details

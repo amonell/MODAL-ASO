@@ -45,6 +45,11 @@ def failure_details(result):
         fields["attempt"] = result["attempt"]
     if result.get("status") in ("fatal_error", "retryable_error"):
         fields["retryable"] = result["status"] == "retryable_error"
+    if result.get("error") in ("request_workbench_invalid_output", "request_workbench_model_failed",
+                               "tool_parse_goal_failed", "request_graph_verification_failed"):
+        fields["cause"] = result["error"]
+        if isinstance(result.get("validation_errors"), list):
+            fields["validation_errors"] = len(result["validation_errors"])
     match = re.fullmatch(r"snakemake_failed_rc_(-?\d{1,3})", str(result.get("message", "")))
     if not match:
         return fields

@@ -233,6 +233,15 @@ def test_live_question_details_are_bound_by_reviewed_index_and_cleared_each_roun
     monkeypatch.setattr(model_calls, "_run_schema_validated_agent_once", review)
     first = asyncio.run(planning_agents._review_request_clarifications_if_needed("Count the marks.", plan))
     assert first["questions"] == questions[::2]
+    def validation(payload):
+        return model_calls._request_parse_contract_errors(payload, reused_envelope_preseed=False)
+    assert not validation(first)
+    assert model_calls._request_workbench_contract_errors(first)
+    detail = first["question_details"][0]
+    assert validation(dict(first, question_details=[detail, detail]))
+    assert validation(dict(first, question_details=[dict(detail, question="Old question?")]))
+    assert validation(dict(first, question_details=[dict(detail, extra=True)]))
+    assert validation(dict(first, unexpected=True))
     state = {}
     def show(payload):
         pending = payload["questions"]

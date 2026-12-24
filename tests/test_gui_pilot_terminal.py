@@ -93,6 +93,11 @@ def test_failed_step_keeps_only_known_diagnostics(tmp_path, monkeypatch):
         "message": "snakemake_failed_rc_1", "log_path": str(path)}})
     event = rows(log)[-1]
     assert event["cause"] == "missing_awk" and event["attempt"] == event["returncode"] == 1 and event["retryable"]
+    activity.activity(log, {"type": "tool_result", "tool": "tool_parse_goal_request", "result": {
+        "error": "request_workbench_invalid_output", "status": "fatal_error",
+        "validation_errors": ["confidential", "confidential"]}})
+    event = rows(log)[-1]
+    assert event["cause"] == "request_workbench_invalid_output" and event["validation_errors"] == 2
     assert "confidential" not in log.path.read_text() and str(path) not in log.path.read_text()
 
 

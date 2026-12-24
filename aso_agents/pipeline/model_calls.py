@@ -175,6 +175,30 @@ def _request_parse_contract_errors(
     reused_envelope_preseed: bool,
 ) -> List[str]:
     if not reused_envelope_preseed:
+        # The reviewer attaches field help after the workbench has returned.
+        # Validate it separately. The planner cannot supply its own review.
+        if isinstance(payload, dict) and "question_details" in payload:
+            draft = dict(payload)
+            details = draft.pop("question_details")
+            errors = _request_workbench_contract_errors(draft)
+            if errors:
+                return errors
+            if draft.get("status") != "need_clarification":
+                return ["$.question_details: only valid for pending questions"]
+            questions = draft["questions"]
+            detail_schema = {
+                "type": "array", "maxItems": len(questions),
+                "items": {"type": "object", "additionalProperties": False,
+                          "required": ["question", "reason"],
+                          "properties": {"question": {"type": "string", "enum": questions},
+                                         "reason": {"type": "string", "minLength": 1},
+                                         "why_this_matters": {"type": "string", "minLength": 1}}},
+            }
+            if not Draft202012Validator(detail_schema).is_valid(details):
+                return ["$.question_details: expected explanations for current questions"]
+            if len({item["question"] for item in details}) != len(details):
+                return ["$.question_details: repeated explanation for one question"]
+            return []
         return _request_workbench_contract_errors(payload)
     if not isinstance(payload, dict):
         return ["$: expected an internal request-parse object"]
