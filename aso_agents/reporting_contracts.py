@@ -36,7 +36,9 @@ RESTRICTED_ANSWER_FORMAT = (
 
 
 MISSING_RESULT_RULE = (
-    "A blank or null field leaves the value unknown. A check can finish and its result can still "
+    "A blank or null field leaves the value unknown. A blank alone says nothing about whether "
+    "the check ran. A status of skipped or not evaluated means that check was not performed. "
+    "A check can finish and its result can still "
     "be missing from the report. Use the status and reason for that same check to determine whether "
     "it ran, failed or was skipped. If the record gives no cause, leave the cause open."
 )

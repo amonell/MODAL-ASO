@@ -106,6 +106,7 @@ def test_execution_and_result_availability_are_distinct_in_every_report_role():
     definition = report_field_definitions()["Missing and numeric values"]
     assert MISSING_RESULT_RULE in definition
     assert "result can still be missing" in MISSING_RESULT_RULE
+    assert "skipped or not evaluated means that check was not performed" in MISSING_RESULT_RULE
     assert "status and reason for that same check" in MISSING_RESULT_RULE
     assert "reported zero is a numeric result" in definition
     for role in (workbench_response_agent, report_explainer_agent, evaluation_evidence_audit_agent,
