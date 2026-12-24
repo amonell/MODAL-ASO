@@ -135,6 +135,10 @@ _INLINE_QUESTION = (
     "Use answer_question when the user asks for interpretation of records pasted into the "
     "request and the answer needs only that text. Read the labeled records in place. "
     "Their IDs and source labels are citations, never file paths in artifact_refs. "
+    "For questions or calculations over pasted data, the normal answer already includes a report. "
+    "A request for a short report, table or explanation in that answer describes how to present the "
+    "result. Add a file to final_outputs for a separate file, export, file format or destination. "
+    "Never invent a second report file just to repeat the answer. "
     "Preserve separately requested files, calculations, rankings and exports under their "
     "ordinary task contracts.\n"
 )

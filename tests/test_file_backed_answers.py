@@ -81,6 +81,13 @@ def test_question_forwards_only_active_user_answers_to_writer(tmp_path, monkeypa
     assert calls[0]["clarification_history"] == [reply]
 
 
+def test_inline_report_instructions_preserve_separate_exports():
+    from aso_agents.request_workbench_agent import request_workbench_agent
+    instructions = request_workbench_agent.instructions
+    assert "Never invent a second report file" in instructions
+    assert "Preserve separately requested files" in instructions
+
+
 def test_public_report_guide_and_installed_field_definitions_agree():
     from aso_agents.reporting_contracts import report_field_definitions
 
