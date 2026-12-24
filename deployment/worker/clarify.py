@@ -22,6 +22,9 @@ def clean(value, limit=340):
     if not isinstance(value, str):
         return ""
     value = re.sub(r"/work/upload-[a-f0-9]{24}\.dna", "the attached SnapGene file", value)
+    # A literal missing-value marker is a typing instruction. Only translate
+    # known markers, leaving other placeholders and private data blocked.
+    value = re.sub(r"\[(blank|missing|empty|N/?A)\]", r"“\1”", value, flags=re.I)
     value = " ".join(value.split())
     return value if len(value) <= limit and value.isprintable() and not _PRIVATE.search(value) else ""
 

@@ -211,6 +211,16 @@ def test_web_questions_keep_the_original_reply_key_and_avoid_local_file_paths():
     assert "local path" not in str(message)
 
 
+def test_question_with_an_explicit_blank_marker_remains_actionable():
+    q = "Please paste the entries, writing [blank] for each empty row."
+    message, _ = clarify.present([q], {"reason": "The report contains empty rows."}, "Count rows.")
+    assert message["questions"] == ["Please paste the entries, writing “blank” for each empty row."]
+    assert not clarify.clean("Please paste [transcript] here.")
+    assert not clarify.clean("Enter [blank] or /work/private.txt")
+    assert not clarify.clean("Enter [missing] and password")
+    assert not clarify.clean("Use [blank] plus {{value}}")
+
+
 def test_live_question_details_are_bound_by_reviewed_index_and_cleared_each_round(monkeypatch):
     from aso_agents.pipeline import clarifications, model_calls, planning_agents
     monkeypatch.setenv("MODAL_ASO_SPACE_QUESTIONS", "1")

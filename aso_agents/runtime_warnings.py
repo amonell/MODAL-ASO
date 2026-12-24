@@ -61,6 +61,9 @@ _REQUEST_CHECKS = {
     "request_clarification_review_agent": "Checking whether more information is needed",
     "request_execution_completeness_review_agent": "Checking that every requested task is covered",
     "request_graph_review_agent": "Checking the inputs and order of the requested tasks",
+    "request_graph_coverage": "Checking that each step has the information it needs",
+    "request_graph_evidence": "Rechecking the details against your original request",
+    "request_graph_adjudication": "Checking whether the proposed changes are needed",
     "design_goal_synthesis_agent": "Preparing the design plan",
     "goal_contract_audit_agent": "Checking the plan against your request",
     "resolved_target_consistency_agent": "Checking the target details",
@@ -81,10 +84,25 @@ def request_check_label(event: dict[str, Any]) -> str | None:
     return label
 
 
+_graph_stage = ContextVar("request_graph_stage", default="request_graph_review_agent")
+
+
+@contextmanager
+def graph_review_stage(stage: str) -> Iterator[None]:
+    """Identify the current review without changing its model inputs or error codes."""
+    token = _graph_stage.set(stage)
+    try:
+        yield
+    finally:
+        _graph_stage.reset(token)
+
+
 @contextmanager
 def request_check(stage: str, *, retry: bool) -> Iterator[None]:
     """Announce a nested request check only to the current run's UI."""
     handler = _handler.get()
+    if stage == "request_graph_review_agent":
+        stage = _graph_stage.get()
     if handler is None or stage not in _REQUEST_CHECKS:
         yield
         return

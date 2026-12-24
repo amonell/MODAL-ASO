@@ -42,6 +42,7 @@ from aso_agents.structured_outputs import (
     DESIGN_GOAL_SYNTHESIS_OUTPUT_SCHEMA, GOAL_CONTRACT_AUDIT_OUTPUT_SCHEMA,
     REQUEST_GRAPH_REVIEW_OUTPUT_SCHEMA, strict_json_text_format,
 )
+from aso_agents.runtime_warnings import graph_review_stage
 
 
 def _compact_request_execution_validation(
@@ -80,6 +81,7 @@ def _space_question_instructions(schema, questions):
     return instructions + (
         " Return one question_details entry for each index you keep, or [] for none. "
         "Use its original question_index. Write two short sentences addressed to the reader. "
+        "Start with the request, missing input or ambiguity. Avoid 'you have not' and blame. "
         "In reason, name the specific detail missing or ambiguous in their request or reply. "
         "In why_this_matters, explain what changes with their answer. Give different explanations "
         "for different fields. Omit guesses, defaults, recommendations and repeated background."
@@ -1659,16 +1661,16 @@ async def _verify_request_plan(
             _request_graph_review_prompt(decision_evidence, envelope),
             _request_graph_operation_coverage_review_prompt(decision_evidence, envelope),
         )):
-            review = await _run_request_graph_review_agent_once(
-                review_prompt,
-            )
+            with graph_review_stage("request_graph_coverage" if review_index else "request_graph_review_agent"):
+                review = await _run_request_graph_review_agent_once(review_prompt)
             if str(review.get("error") or "").strip():
                 return review
             evidence_errors = _request_graph_review_evidence_errors(review, decision_evidence)
             if evidence_errors and review_index == 0:
-                review = await _run_request_graph_review_agent_once(
-                    _request_graph_review_retry_prompt(review_prompt, review, evidence_errors)
-                )
+                with graph_review_stage("request_graph_evidence"):
+                    review = await _run_request_graph_review_agent_once(
+                        _request_graph_review_retry_prompt(review_prompt, review, evidence_errors)
+                    )
                 if str(review.get("error") or "").strip():
                     return review
                 evidence_errors = _request_graph_review_evidence_errors(review, decision_evidence)
@@ -1678,9 +1680,10 @@ async def _verify_request_plan(
                     "reason": "; ".join(evidence_errors),
                 }
             if str(review.get("status") or "").strip().lower() != "valid":
-                review = await _run_request_graph_review_adjudicator_once(
-                    _request_graph_review_adjudication_prompt(review_prompt, review)
-                )
+                with graph_review_stage("request_graph_adjudication"):
+                    review = await _run_request_graph_review_adjudicator_once(
+                        _request_graph_review_adjudication_prompt(review_prompt, review)
+                    )
                 if str(review.get("error") or "").strip():
                     return review
                 evidence_errors = _request_graph_review_evidence_errors(review, decision_evidence)

@@ -60,6 +60,24 @@ def test_fixed_statuses_clear_and_mark_retries_without_changing_requests(monkeyp
     assert request_check_label(events[1]) is None
 
 
+def test_graph_checks_are_distinct_and_restore_the_default_after_errors():
+    from aso_agents.runtime_warnings import graph_review_stage, request_check, request_check_label
+    events = []
+    with warning_handler(events.append):
+        for name in ("request_graph_coverage", "request_graph_adjudication", "request_graph_evidence"):
+            with pytest.raises(ValueError), graph_review_stage(name):
+                with request_check("request_graph_review_agent", retry=False):
+                    raise ValueError("private cause")
+        with request_check("request_graph_review_agent", retry=False):
+            pass
+        with graph_review_stage("some private stage"), request_check("request_graph_review_agent", retry=False):
+            pass
+    labels = [request_check_label(event) for event in events if event["stage"]]
+    assert len(labels) == len(set(labels)) == 4
+    assert labels[-1] == "Checking the inputs and order of the requested tasks"
+    assert "private" not in repr(events)
+
+
 def test_unknown_steps_are_quiet_and_cannot_inject_messages(monkeypatch, capsys):
     events = []
     exercise(monkeypatch, "some private step", events.append, ['{"answer":4}'])
