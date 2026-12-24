@@ -221,6 +221,24 @@ def test_question_with_an_explicit_blank_marker_remains_actionable():
     assert not clarify.clean("Use [blank] plus {{value}}")
 
 
+def test_space_prompts_collect_related_definitions_without_changing_cli(monkeypatch):
+    from aso_agents.pipeline import model_calls
+    agent = model_calls.request_workbench_agent
+    original = agent.instructions
+    seen = []
+    async def ask(**kwargs):
+        seen.append(kwargs["agent"].instructions)
+        assert kwargs["prompt"] == "My text"
+        return {}
+    monkeypatch.setattr(model_calls, "_run_schema_validated_agent_once", ask)
+    monkeypatch.setenv("MODAL_ASO_SPACE_QUESTIONS", "1")
+    asyncio.run(model_calls._run_request_workbench_agent_once("My text"))
+    monkeypatch.delenv("MODAL_ASO_SPACE_QUESTIONS")
+    asyncio.run(model_calls._run_request_workbench_agent_once("My text"))
+    assert "symbol key belongs in one field" in seen[0] and "independent inputs separate" in seen[0]
+    assert seen[1] == agent.instructions == original
+
+
 def test_live_question_details_are_bound_by_reviewed_index_and_cleared_each_round(monkeypatch):
     from aso_agents.pipeline import clarifications, model_calls, planning_agents
     monkeypatch.setenv("MODAL_ASO_SPACE_QUESTIONS", "1")

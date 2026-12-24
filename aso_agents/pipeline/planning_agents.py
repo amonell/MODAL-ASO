@@ -63,6 +63,8 @@ def _space_question_instructions(schema, questions):
     instructions = (
         "\nThese questions appear above separate text fields in a browser. Ask for pasted text, "
         "never an upload or a local file path. Give each additional question its own reason "
+        "and avoid questions already answered by another field. Treat a set of related definitions "
+        "as one key unless separate fields are requested. Write "
         "in plain language. Explain what is missing and which choice or result depends on it. "
         "Avoid technical terms and references to the review process."
     )
