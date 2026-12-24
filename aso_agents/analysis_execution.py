@@ -388,7 +388,9 @@ def execute_analysis_program(
                     'keep supporting values in the result JSON. When a table is needed for '
                     'the requested report or a downstream task, write the derived CSV, TSV '
                     'or XLSX inside this fresh directory and declare '
-                    'their exact paths in report_tables. They support the analysis summary '
+                    'their exact paths in report_tables. For a table-only answer, write only '
+                    'the {{table:ID}} marker in sandbox_summary.md. The host inserts the table. '
+                    'Do not also write out the rows. Computed tables support the analysis summary '
                     'and downstream handoff; they do not replace requested final deliverables. '
                     'The host preserves and clears this directory before each execution. '
                     'Never reuse a previous attempt directory or overwrite a read-only source.',

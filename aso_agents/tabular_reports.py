@@ -372,8 +372,10 @@ def render_report_tables(result, required_outputs, summary_path, *, required=Fal
     tables = dict(export_tables)
     if computed_tables and (export_tables or workbook_exports):
         raise ValueError("Intermediate computed tables cannot replace views of requested tabular outputs.")
+    computed_paths = set()
     for source in computed_tables:
         path = Path(source).resolve()
+        computed_paths.add(path)
         if path.suffix.lower() in {".csv", ".tsv"}:
             tables[str(path)] = path
         elif path.suffix.lower() == ".xlsx":
@@ -647,13 +649,20 @@ def render_report_tables(result, required_outputs, summary_path, *, required=Fal
         lines = ["| " + " | ".join(cell(column) for column in columns) + " |",
                  "| " + " | ".join("---" for _ in columns) + " |"]
         lines.extend("| " + " | ".join(cell(row[column]) for column in columns) + " |" for row in shown)
-        lines.extend(["", f"Shown: {len(shown)} of {len(rows)} exported rows. " +
-                      ("Ordered by the recorded numeric rank; missing ranks remain unranked." if rank_column else "Recorded source order; no additional ranking.")])
         marker = "{{table:" + view_id + "}}"
         if not any(marker in text for text in texts.values()):
             raise ValueError("Missing report-table marker: " + marker)
+        # A complete inline answer has no separate export to describe. Keep
+        # provenance in the receipt, and disclose any truncation or ordering.
+        inline = (Path(path_key) in computed_paths and not outputs
+                  and rank_column is None and len(shown) == len(rows))
+        table = "\n".join(lines)
+        note = (f"\n\nShown: {len(shown)} of {len(rows)} exported rows. " +
+                ("Ordered by the recorded numeric rank; missing ranks remain unranked."
+                 if rank_column else "Recorded source order; no additional ranking."))
         for destination, text in list(texts.items()):
-            texts[destination] = text.replace(marker, "\n".join(lines))
+            standalone = inline and text.strip() == marker
+            texts[destination] = text.replace(marker, table if standalone else table + note)
         declared.add(key)
         receipt = {"id": view_id, "source_path": path_key, "declared_source_path": declared_source,
                          "source_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
