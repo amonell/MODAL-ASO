@@ -127,6 +127,12 @@ def activity(visit):
 
 def report_end(visit):
     page = visit.page
+    # A reader may finish inspecting the Markdown or the mobile Activity
+    # drawer just before quitting. End must reach the rendered report.
+    if page.locator("#main-run[inert]").count():
+        page.keyboard.press("Escape")
+    if page.locator("#source[open]").count():
+        page.locator("#source summary").click()
     page.locator("#report").focus()
     page.keyboard.press("End")
     page.wait_for_function("""() => {
@@ -299,6 +305,8 @@ def exercise(visit, case):
     expect(loc("#submit")).to_be_enabled(timeout=10000)
     expect(loc("#log p")).to_have_count(0)
     expect(loc("#request")).to_have_value("")
+    check(page.evaluate("window.scrollY === 0"), "New request retained the previous scroll position")
+    visit.capture("new-request")
     if case == "manual":
         review_html(visit, visit.root / "runs/example/report.html")
     check(not visit.errors, "Browser errors or layout overflow. See events.jsonl")

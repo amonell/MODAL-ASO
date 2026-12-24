@@ -403,6 +403,9 @@ el("clarify").onsubmit = event => {
 el("cancel").onclick = () => send("cancel");
 el("reset").onclick = () => {
   releaseDraft();
+  // A reload would otherwise restore the bottom of a long report over the
+  // new request form. Leave normal same-tab recovery alone.
+  window.scrollTo(0, 0);
   location.reload();
 };
 el("download").onclick = () => {

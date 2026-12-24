@@ -287,6 +287,8 @@ class Visit:
         return info
 
     def download(self):
+        if self.page.locator("#main-run[inert]").count():
+            self.page.keyboard.press("Escape")
         report = self.page.locator("#report")
         report.wait_for()
         check(report.inner_text().strip(), "Empty report preview")

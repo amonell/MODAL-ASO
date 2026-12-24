@@ -255,6 +255,7 @@ def test_live_timer_pauses_for_decisions_and_records_progress_after_answers(tmp_
 def test_report_preview_is_safe_scrollable_and_download_matches_after_reset(tmp_path):
     import shutil
     from deployment.ui_test.browser import ROOT, Visit, chrome
+    from deployment.ui_test.checks import report_end
     if not (shutil.which("google-chrome") or shutil.which("chromium")):
         pytest.skip("Needs a local Chromium browser")
     site = ROOT / "deployment/space/site"
@@ -304,9 +305,22 @@ def test_report_preview_is_safe_scrollable_and_download_matches_after_reset(tmp_
         assert cell.evaluate("e => getComputedStyle(e).whiteSpace") == "nowrap"
         page.locator("#report").evaluate("e => e.style.removeProperty('width')")
         page.evaluate("text => renderReport(document.getElementById('report'), text)", raw)
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.locator("#source summary").click()
+        page.locator("#toggle").click()
+        assert page.locator("#main-run[inert]").count()
         assert visit.download() == raw
+        assert page.locator("#activity").is_hidden()
+        assert page.locator("#source[open]").count()
+        report_end(visit)
+        assert page.locator("#report-source").is_hidden()
+        page.locator("#reset").scroll_into_view_if_needed()
+        assert page.evaluate("window.scrollY > 0")
         page.click("#reset")
         page.locator("#request").wait_for()
+        page.wait_for_load_state()
+        assert page.evaluate("window.scrollY") == 0
+        assert page.locator("#submit").bounding_box()["y"] < 844
         assert visit.has_verified_download()
         visit.run = "aa0011001101"
         assert not visit.has_verified_download()
