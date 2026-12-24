@@ -117,7 +117,7 @@ pre {font: 14px/1.6 var(--mono); padding: 16px 0}
   #report .wide tr {padding: 8px 0}
   #report .wide tr + tr {border-top: 1px solid var(--line)}
   #report .wide td {
-    display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 12px;
+    display: grid; grid-template-columns: minmax(13ch, 43%) minmax(0, 1fr); gap: 12px;
     padding: 4px 12px; border: 0; text-align: left; white-space: normal; overflow-wrap: anywhere;
   }
   #report .wide td::before {content: attr(data-label); color: var(--muted); font-weight: 600}
