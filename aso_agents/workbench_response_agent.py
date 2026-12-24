@@ -359,7 +359,12 @@ def question_role(agent, *, reviewing=False):
         role.instructions = _RECORD_CONTEXT + _ANSWER_FORMAT + _RESULT_MEANINGS + _QUESTION_RULES + (
             "Keep the conditions from each definition with the conclusion they support. "
             "If space is tight, omit the optional comparison. Retain the qualifications on any "
-            "comparison the user requested. Preserve links and source identifiers. Return JSON only."
+            "comparison the user requested. Preserve links and source identifiers. "
+            "For a plain-language reply, write directly in the requested language. Do not translate "
+            "a long technical definition. Replace each idea with a short everyday phrase. "
+            "For a short sentence request, remove repeated subjects, redundant caveats, lists of "
+            "possible causes and clauses after semicolons. Recheck the wording and sentence count "
+            "in the final language before copying the same answer to both fields. Return JSON only."
         )
     return role
 
