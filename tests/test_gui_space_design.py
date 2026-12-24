@@ -263,14 +263,13 @@ def test_live_question_details_are_bound_by_reviewed_index_and_cleared_each_roun
         assert "question_details" in schema["required"]
         assert "local file path" in kwargs["agent"].instructions
         assert "original entries" in kwargs["agent"].instructions
-        assert "one sentence about how you will use it" in kwargs["agent"].instructions
-        assert "what each input lets you check against the other" in kwargs["agent"].instructions
+        assert "name the difference each input reveals" in kwargs["agent"].instructions
         return dict(blocking_question_indexes=[2, 0], additional_blocking_questions=[],
                     question_details=[
                         dict(question_index=2, reason="The marks are team codes.",
                              why_this_matters="Their meaning sets the categories."),
                         dict(question_index=1, reason="Unused.", why_this_matters="Unused."),
-                        dict(question_index=0, reason="Your table was empty.",
+                        dict(question_index=0, reason="",
                              why_this_matters="Each mark supplies one observation.")],
                     reason="I need your marks and their definitions.")
 
@@ -293,7 +292,8 @@ def test_live_question_details_are_bound_by_reviewed_index_and_cleared_each_roun
         context = clarifications._pending_clarification_request_from_state({"clarification": state}, pending)
         return clarify.present(pending, context, "Count the marks.")[0]
     message = show(first)
-    assert message["explanations"] == ["Your table was empty. Each mark supplies one observation.",
+    assert message["background"] == "I need your marks and their definitions."
+    assert message["explanations"] == ["Each mark supplies one observation.",
                                        "The marks are team codes. Their meaning sets the categories."]
     assert "Unused" not in str(message)
     later = show(dict(questions=questions[::2], reason="The marks have changed."))

@@ -77,23 +77,18 @@ def _space_question_instructions(schema, questions):
         "items": {"type": "object", "additionalProperties": False,
                   "properties": {
                       "question_index": {"type": "integer", "enum": list(range(len(questions)))},
-                      "reason": {"type": "string", "minLength": 1, "maxLength": 280},
+                      "reason": {"type": "string", "maxLength": 280},
                       "why_this_matters": {"type": "string", "minLength": 1, "maxLength": 280}},
                   "required": ["question_index", "reason", "why_this_matters"]},
     }
     schema["required"].append("question_details")
     return instructions + (
         " Return one question_details entry for each index you keep, or [] for none. "
-        "Use its original question_index. Write two short sentences addressed to the reader. "
-        "Use everyday verbs and aim for 10 to 15 words per sentence. In reason, connect a missing "
-        "detail or ambiguity to a specific part of the reader's request. Avoid blaming the reader. "
-        "In why_this_matters, explain the next decision in the first person. For pasted data, use "
-        "one sentence about how you will use it. In a comparison, describe what each input lets "
-        "you check against the other. Avoid circular phrases, mirrored explanations and claims "
-        "that changing an input necessarily changes the result. "
-        "For alternatives say what each includes, excludes or does in everyday terms. "
-        "Use a separate short sentence per choice if helpful. Give different explanations "
-        "for different fields. Omit guesses, defaults, recommendations and repeated background."
+        "Use its original question_index. Explain the shared need once in the overall reason. "
+        "Leave each field's reason empty unless it adds a distinct ambiguity or source. "
+        "In why_this_matters, say how you will use that answer in one short sentence. "
+        "For comparisons, name the difference each input reveals. Avoid assuming a time order. "
+        "For choices, explain what each option includes or excludes. Skip guesses and filler."
     )
 
 
@@ -231,7 +226,8 @@ async def _review_request_clarifications_if_needed(
                 matches = [item for item in review.get("question_details", [])
                            if item.get("question_index") == index]
                 if len(matches) == 1:
-                    details.append({"question": questions[index], "reason": matches[0]["reason"],
+                    details.append({"question": questions[index],
+                                    "reason": matches[0]["reason"].strip() or review["reason"],
                                     "why_this_matters": matches[0]["why_this_matters"]})
             for item in clarification_requirements:
                 if (item["question"] in filtered_questions and item["question"] not in retained

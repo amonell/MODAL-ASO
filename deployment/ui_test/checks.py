@@ -29,7 +29,9 @@ def check_copy(info, *, demo=False):
             check(row["label"].endswith("?") or re.match(
                 r"^(?:please )?(?:paste|enter|name|list|describe|define|provide|choose|select|share|specify|supply|send|give|confirm|type)\b",
                 row["label"], re.I), "Expected a question or a direct instruction")
-        check(2 <= len(re.split(r"(?<=[.!?])\s+", row["why"])) <= 3, "Expected two or three sentences")
+        minimum = 1 if info.get("background") else 2
+        check(row["why"].strip() and minimum <= len(re.split(r"(?<=[.!?])\s+", row["why"])) <= 3,
+              "Explain the decision and include context when none is shared")
         check(not re.search(r"\[.+?\]|\{.+?\}|/work/|tool_|\bundefined\b|\bnull\b|"
                             r"proposed question|sandbox[_ ]analysis|the user|is blocking|user-local|configured public|"
                             r"This part of the design request is still open|Which option should I use for this step|"

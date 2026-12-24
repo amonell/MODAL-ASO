@@ -372,6 +372,10 @@ def test_bad_explanations_and_private_tokens_are_detected():
                why="There are two entries. Choose one for the comparison.")
     body = dict(questions=[row], focus="answer0")
     check_copy(body)
+    short = dict(row, why="I’ll use this entry as the reference.")
+    check_copy(dict(body, background="Two entries have the same name.", questions=[short]))
+    with pytest.raises(AssertionError):
+        check_copy(dict(body, background="Two entries have the same name.", questions=[dict(row, why="")]))
     paste = dict(row, label="Please paste the column.", why="I need the values. Mark missing entries clearly.")
     check_copy(dict(body, questions=[paste]))
     check_copy(dict(body, questions=[dict(paste, label="Please supply the column.")]))

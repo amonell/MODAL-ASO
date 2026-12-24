@@ -101,7 +101,7 @@ key and, for local live sessions, the access token in session storage. It
 does not save files, drafts, candidate lists, notes or answers there.
 
 Each follow-up has a **Why we’re asking** explanation above the answer field.
-It describes the decision, what prompted it and how the answer affects the run.
+Related questions share one introduction. Each field explains how its answer will be used.
 Related definitions can go in a single answer. When reading a report, paste
 the missing entries in the order requested and mark empty cells explicitly.
 Use the marker from the report or write “missing” on its own line. The form

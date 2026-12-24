@@ -197,7 +197,7 @@ def decision(question):
             "Describe what to include or leave out so I can use the right information")
 
 
-def explain(question, fields, request):
+def explain(question, fields, request, *, shared=()):
     comparison = comparison_explanation(question, request)
     if comparison and not fields.get("recommendation"):
         return comparison
@@ -215,10 +215,11 @@ def explain(question, fields, request):
     effects = [s.rstrip(".!?") for s in effects[:2] if s and not _ACCESSION.search(s)]
     if len(effects) == 2:
         suggestion = ""  # Both consequences matter more than an optional recommendation.
-    parts = list(dict.fromkeys(s for s in (reason, suggestion, *(effects or [impact])) if s))
-    if len(parts) == 1:
-        parts.append("Confirm the intended choice or describe another interpretation")
-    return ". ".join(parts) + "."
+    parts = dict.fromkeys(s for s in (reason, suggestion, *(effects or [impact])) if s)
+    specific = [s for s in parts if s + "." not in shared]
+    if not shared and len(specific) == 1 and impact not in specific:
+        specific.append(impact)
+    return ". ".join(specific or [impact]) + "."
 
 
 def scope_questions(context):
@@ -278,7 +279,7 @@ def present(questions, context, request):
             if isinstance(details, list):
                 fields = next((row for row in details if isinstance(row, dict)
                                and row.get("question") == original), fields)
-            why = explain(question, fields, request)
+            why = explain(question, fields, request, shared=shared[:3])
         shown.append(question)
         explanations.append(why)
     message = {"status": "question", "questions": shown, "explanations": explanations}
