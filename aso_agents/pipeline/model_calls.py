@@ -1139,6 +1139,9 @@ async def _run_request_workbench_agent_once(prompt: str) -> Dict[str, Any]:
         agent.instructions += (
             "\nThe person answering is using a web form with text fields. Ask short, direct questions. "
             "For missing report entries, ask them to paste the entries into the field. "
+            "Ask for the original observations in the form the reader has. Do not require them to "
+            "count, group or calculate results you can derive. Ask for a separate reported result "
+            "only when needed as an input, such as an independent total to check. "
             "When rows can be empty, ask for an explicit marker for each missing row. "
             "Keep any marker the reader supplied. Never ask for blank lines as they can be trimmed. "
             "Do not request extra columns, identifiers, labels or formatting unless the task needs them. "

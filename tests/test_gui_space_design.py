@@ -247,6 +247,7 @@ def test_space_prompts_collect_related_definitions_without_changing_cli(monkeypa
     asyncio.run(model_calls._run_request_workbench_agent_once("My text"))
     assert "symbol key belongs in one field" in seen[0] and "independent inputs separate" in seen[0]
     assert "explicit marker" in seen[0] and "Never ask for blank lines" in seen[0]
+    assert "original observations" in seen[0] and "independent total to check" in seen[0]
     assert seen[1] == agent.instructions == original
 
 
@@ -260,6 +261,7 @@ def test_live_question_details_are_bound_by_reviewed_index_and_cleared_each_roun
         schema = kwargs["schema"]
         assert "question_details" in schema["required"]
         assert "local file path" in kwargs["agent"].instructions
+        assert "original entries" in kwargs["agent"].instructions
         return dict(blocking_question_indexes=[2, 0], additional_blocking_questions=[],
                     question_details=[
                         dict(question_index=2, reason="The marks are team codes.",

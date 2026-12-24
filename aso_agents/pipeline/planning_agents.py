@@ -64,7 +64,9 @@ def _space_question_instructions(schema, questions):
         "\nThese questions appear above separate text fields in a browser. Ask for pasted text, "
         "never an upload or a local file path. Give each additional question its own reason "
         "and avoid questions already answered by another field. Treat a set of related definitions "
-        "as one key unless separate fields are requested. Write "
+        "as one key unless separate fields are requested. Ask for original entries when they "
+        "suffice. Do not require the reader to calculate a count or other summary first. "
+        "Distinguish a separately reported figure they want checked from a figure you can compute. Write "
         "in plain language. Explain what is missing and which choice or result depends on it. "
         "Avoid technical terms and references to the review process."
     )
