@@ -489,6 +489,7 @@ def tool_answer_question(state_path: str) -> Dict[str, Any]:
             "task_type": "answer_question",
             "installed_report_definitions": report_field_definitions(),
             "request_text": request_text,
+            "clarification_history": clarification_rules._clarification_qa_history(state, active_only=True),
             "request_summary": response_meta.get("request_summary"),
             "artifact_context": artifact_context,
             "request_envelope": response_request_envelope,
@@ -614,6 +615,7 @@ def tool_analyze_artifact(state_path: str) -> Dict[str, Any]:
             {
                 "task_type": "analyze_artifact",
                 "request_text": response_meta.get("request_text"),
+                "clarification_history": clarification_rules._clarification_qa_history(state, active_only=True),
                 "parent_request_text": response_meta.get("parent_request_text"),
                 "request_summary": response_meta.get("request_summary"),
                 "artifact_context": artifact_context,
@@ -1421,7 +1423,7 @@ def _execute_sandbox_analysis(
                            request_envelope=deepcopy(response_request_envelope))
     if retrieval_context and retrieval_context.get("used"):
         declared_inputs["retrieval_context"] = retrieval_context
-    clarification_history = clarification_rules._clarification_qa_history(state)
+    clarification_history = clarification_rules._clarification_qa_history(state, active_only=True)
     if clarification_history:
         declared_inputs["clarification_history"] = clarification_history
     from ..analysis_input_paths import write_analysis_manifest

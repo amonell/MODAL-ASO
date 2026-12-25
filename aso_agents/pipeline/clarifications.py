@@ -119,21 +119,30 @@ def _clarification_evidence_refs(item: Any) -> List[str]:
     )
 
 
-def _clarification_qa_history(state: Dict[str, Any]) -> List[Dict[str, Any]]:
+def _clarification_qa_history(state: Dict[str, Any], *, active_only=False) -> List[Dict[str, Any]]:
     pairs = {}
     for key, item in request_replies(state):
+        effect = str(item.get("request_effect") or "").strip().lower()
+        if active_only and key in pairs:
+            pairs[key] = pairs.pop(key)
         pair = pairs.setdefault(key, {"question": key[0], "answer": key[1]})
         if item.get("answer_source") == "external_user":
             pair["answer_source"] = "external_user"
         elif item.get("answer_source") == "api":
             pair.setdefault("answer_source", "api")
-        effect = str(item.get("request_effect") or "").strip().lower()
         if effect in {"augment", "replace", "close"}:
             pair["request_effect"] = effect
         refs = _clarification_evidence_refs(item)
         if refs:
             pair["evidence_refs"] = list(dict.fromkeys(pair.get("evidence_refs", []) + refs))
-    return list(pairs.values())
+    history = list(pairs.values())
+    if active_only:
+        # The saved rounds mirror the applied history without request_effect.
+        # Merge them first so a mirror can't restore a superseded answer.
+        start = next((i + 1 for i in reversed(range(len(history)))
+                      if history[i].get("request_effect") in {"replace", "close"}), 0)
+        return [item for item in history[start:] if item["answer"]]
+    return history
 
 
 def _clarification_question_mentions_target_context(question: Any) -> bool:
@@ -1579,7 +1588,10 @@ def _clarification_request_from_state(state: Dict[str, Any]) -> Optional[Dict[st
             "kind": "isoform_transcript_confirmation",
             "transcript_choices": [
                 {"isoform_label": item.get("isoform_label"),
-                 "transcript_id": item.get("suggested_transcript_id") or item.get("transcript_id")}
+                 "transcript_id": item.get("suggested_transcript_id") or item.get("transcript_id"),
+                 **{key: item[key] for key in ("lookup_source", "versioned_id", "display_name",
+                                               "feature", "selection_reason", "is_default", "equal_matches", "confidence")
+                    if item.get("lookup_source") and item.get(key) and not item.get("error")}}
                 for item in pending_transcript_confirmations[:8]
             ],
             "reason": "Transcript resolution found one or more auto-matched isoform transcripts that need your confirmation before continuation.",
@@ -1806,6 +1818,10 @@ def _pending_clarification_request_from_state(
         "restart_stage": str(clarification.get("restart_stage") or "resolution").strip().lower() or "resolution",
         "questions": pending_questions,
     }
+    details = [item for item in clarification.get("question_details") or []
+               if isinstance(item, dict) and item.get("question") in pending_questions]
+    if details:
+        payload["question_details"] = deepcopy(details)
     for field in ("context", "why_this_matters", "recommendation"):
         text = str(clarification.get(field) or "").strip()
         if text:
@@ -1834,6 +1850,11 @@ def _update_goal_intake_clarification_from_payload(
     )
     clarification["requested_at"] = run_state._timestamp()
     clarification["questions_count"] = len(intake_questions)
+    clarification.pop("question_details", None)
+    details = [item for item in final_payload.get("question_details") or []
+               if isinstance(item, dict) and item.get("question") in intake_questions]
+    if details:
+        clarification["question_details"] = deepcopy(details)
     requirements = [
         deepcopy(item)
         for item in final_payload.get("clarification_requirements", [])

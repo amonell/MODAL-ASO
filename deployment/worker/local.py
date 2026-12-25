@@ -29,7 +29,9 @@ def browser(port, demo, log):
                 server.stdin.write((json.dumps(config) + "\n").encode())
                 server.stdin.flush()
                 print("Open this link on this machine. Press Ctrl+C here to stop.", flush=True)
-                print(host + ("/#pilot=" + access if access else "/"), flush=True)
+                # A reused loopback port can still have the previous release's
+                # HTML cached. Keep the access token exclusively in the fragment.
+                print(host + "/?ui=3" + ("#pilot=" + access if access else ""), flush=True)
                 yield host, {"X-Worker-Token": token}
             finally:
                 server.stdin.close()
@@ -60,7 +62,7 @@ def local_app(config, log):
         headers = Headers(scope=scope)
         path = scope["path"]
         action = path.removeprefix("/api/")
-        if action not in ("worker", "submit", "availability", "status", "answer", "cancel"):
+        if action not in ("worker", "submit", "upload", "availability", "status", "answer", "decide", "cancel"):
             action = "other"
 
         async def respond(message):

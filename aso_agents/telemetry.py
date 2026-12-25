@@ -470,6 +470,10 @@ def fail_llm_call(
 ) -> None:
     """Record a failed call and allowlisted metadata, excluding raw messages."""
 
+    if status == "transport_retry":
+        from .runtime_warnings import model_retry_notice
+        retry = transport_details or {}
+        model_retry_notice(retry.get("status_code"), retry.get("cooldown_seconds"))
     if observer := _PROVIDER_EVENTS.get():
         details = transport_details or {}
         observer(status, error=error_type, reason=details.get("provider_reason"),

@@ -1,5 +1,5 @@
 from aso_agents.model_defaults import DEFAULT_MODEL
-from aso_agents.reporting_contracts import MISSING_RESULT_RULE
+from aso_agents.reporting_contracts import MISSING_RESULT_RULE, RESTRICTED_ANSWER_FORMAT
 from copy import copy
 import os
 from typing import Optional
@@ -67,7 +67,7 @@ _ANSWER_FORMAT = (
     "- For answer_question, honor the user's requested length and format across the entire response. "
     "For a short answer use the same text verbatim in answer_summary and markdown, with no headings, "
     "extra conclusions, boilerplate or methods appendix. If space permits, use one short sentence per requested point. "
-    "Give the value, unit and basis of each comparison. Omit the estimation method and background unless requested "
+    "Give the value and basis of each comparison, including the unit when known. Omit the estimation method and background unless requested "
     "or needed to interpret the result. Count the requested sentences or words before returning. "
     "For a longer answer use the opening paragraph of markdown verbatim as answer_summary, then add only "
     "necessary supporting detail. Include essential qualifications in the requested format.\n"
@@ -92,7 +92,17 @@ _RESULT_MEANINGS = (
 )
 
 _QUESTION_RULES = (
+    f"- {RESTRICTED_ANSWER_FORMAT}"
     "- If the task is answer_question, answer the actual question rather than describing the system.\n"
+    "- Read clarification_history together with the request. These are the user's replies, in order. "
+    "Use the latest applicable answer for each decision, including definitions, data and counting rules. "
+    "A reply fulfills the original instruction to ask first. Apply it directly, without asking again, "
+    "attributing the choice to an assumption or making the result conditional on confirmation.\n"
+    "- Explain only the requested fields. Avoid unrelated examples, double negatives and internal field "
+    "names. Give the denominator for fractions. For short answers put one idea in each sentence. "
+    "State the practical consequence of a status instead of repeating its name. "
+    "Explain rounding directly when a displayed value cannot establish the exact value. "
+    "Keep the same concise text in both fields when the user asks for one short answer.\n"
     "- For questions about MODAL-ASO outputs, use relevant installed_report_definitions as the local "
     "authority for field meanings. A specific run's settings, values and reasons require its own "
     "records. If asked how a setting matters, name a concrete setting and explain its effect in "
@@ -324,9 +334,17 @@ def question_role(agent, *, reviewing=False):
         role.instructions = _RECORD_CONTEXT + _CHECK_FACTS + _CHECK_FINDINGS + (
             "\nReturn findings for concrete factual errors. Check conditions for each distinct "
             "answer_summary and markdown. If the text is identical, check answer_summary once. "
+            "When the schema requires reply_check, compare both fields against the original request "
+            "and every user answer in source.clarification_history. The latest applicable reply controls. "
+            "Choose needs_revision if a reply was ignored, used incorrectly, treated as hypothetical, "
+            "or requested again. Choose applied if the result uses the replies correctly, or unrelated "
+            "only if none affects the answer. Check displayed precision and counting rules. "
             "Use only the response paths listed in the schema. "
             "For each claim that depends on a condition in an installed definition, quote the "
+            "shortest exact passage that identifies the "
             "claim and give its JSON Pointer under /installed_report_definitions/ including spaces as written. "
+            "A limit on what the display proves stands on its own. Do not require confirmation of a "
+            "measurement to explain that rounding is possible or that a result is unknown. "
             "Use one entry per claim and definition. Consider an exception to the claim. "
             "Would the claim still hold if a required assumption changed? For a comparison of "
             "observed counts, check completeness and what else is held constant. "
@@ -341,7 +359,18 @@ def question_role(agent, *, reviewing=False):
         role.instructions = _RECORD_CONTEXT + _ANSWER_FORMAT + _RESULT_MEANINGS + _QUESTION_RULES + (
             "Keep the conditions from each definition with the conclusion they support. "
             "If space is tight, omit the optional comparison. Retain the qualifications on any "
-            "comparison the user requested. Preserve links and source identifiers. Return JSON only."
+            "comparison the user requested. Preserve links and source identifiers. "
+            "For a plain-language reply, write directly in the requested language. Do not translate "
+            "a long technical definition. Use natural, familiar words in that language throughout, "
+            "including ordinary terms for interface actions. Retain original identifiers, units and "
+            "verbatim labels where necessary to recognize them. When comparing states, state what "
+            "each one establishes separately. Only discuss properties relevant to the question. "
+            "Use the field definitions to verify the answer, without listing unrelated examples "
+            "or other possible display formats. "
+            "Replace each idea with a short everyday phrase. "
+            "For a short sentence request, remove repeated subjects, redundant caveats, lists of "
+            "possible causes and clauses after semicolons. Recheck the wording and sentence count "
+            "in the final language before copying the same answer to both fields. Return JSON only."
         )
     return role
 

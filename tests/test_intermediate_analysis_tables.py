@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from aso_agents.analysis_execution import execute_analysis_program
+from aso_agents.tabular_reports import render_report_tables
 
 
 def table_program(path, *, suffix="xlsx", value=5, append=""):
@@ -46,11 +47,43 @@ def test_intermediate_computed_population_keeps_its_own_rows(tmp_path, suffix):
         readonly_outputs=[native], source_tables=[native], max_attempts=1)
     assert result["ok"], result
     assert "| derived | 5 |" in result["summary"] and "native-row" not in result["summary"]
+    assert "Calculated values" in result["summary"] and "exported rows" not in result["summary"]
     assert native.read_text() == "candidate,sequence\nnative-row,ACGT\n"
     receipt, = result["result"]["report_table_rendering"]
     assert receipt["row_count"] == 1 and receipt["source_path"] in previews[0]["output_paths"]
     assert Path(receipt["source_path"]).is_relative_to(tmp_path / "computed_tables")
     assert result["attempts"][0]["required_outputs"] == []
+
+
+@pytest.mark.parametrize("suffix", ["csv", "tsv", "xlsx"])
+def test_standalone_computed_table_has_no_export_footer(tmp_path, suffix):
+    def generate(payload):
+        options = payload["execution_contract"]["report_table_views"]
+        root = Path(options["computed_table_directory"])
+        code = table_program(root / ("values." + suffix), suffix=suffix)
+        return {"python_code": code.replace("Calculated values", "")}
+    result = execute_analysis_program(directory=tmp_path, payload={"require_tabular_report_views": True},
+        generate=generate, required_outputs=[], max_attempts=1)
+    assert result["ok"], result
+    assert result["summary"].strip() == "| id | value |\n| --- | --- |\n| derived | 5 |"
+    view, = result["result"]["report_table_rendering"]
+    assert view["row_count"] == view["shown_rows"] == 1
+    assert view["source_sha256"] and view["rank_column"] is None
+
+
+@pytest.mark.parametrize("declaration,expected", [
+    ({"preview_limit": 1}, "Shown: 1 of 2"),
+    ({"rank_column": "rank"}, "Ordered by the recorded numeric rank"),
+])
+def test_standalone_computed_table_discloses_previews_and_ranks(tmp_path, declaration, expected):
+    source = tmp_path / "rows.csv"
+    source.write_text("label,rank\nA,2\nB,1\n")
+    summary = tmp_path / "summary.md"
+    summary.write_text("{{table:rows}}")
+    render_report_tables({"report_tables": [{"id": "rows", "source_path": str(source), **declaration}]},
+                         [], summary, computed_tables=[source], required=True)
+    assert expected in summary.read_text()
+    assert "exported rows" not in summary.read_text()
 
 
 def test_computed_workbook_without_upstream_table_is_rendered(tmp_path):

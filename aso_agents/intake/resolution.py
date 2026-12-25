@@ -812,6 +812,23 @@ def _resolve_isoform_transcripts(
         description = str(tx_record.get("description") or "").strip()
         if display_name:
             item["display_name"] = display_name
+        # Carry lookup provenance with this candidate, without exposing a local path.
+        if not error and tx_record in transcripts:
+            source = "Ensembl"
+            if tx_record.get("reference_source") == "local_gtf" or tx_record.get("reference_annotation"):
+                release = re.search(r"gencode[._-](vM?\d+)\b",
+                                    str(tx_record.get("reference_annotation") or ""), re.I)
+                source = f"GENCODE {release[1]}" if release else "the local transcript annotation"
+            item["lookup_source"] = source
+            item["versioned_id"] = _transcript_reference_identity(tx_record).get("versioned_id") or tx_id
+            # Only annotate an explicit match to the requested feature. Neither
+            # MANE nor canonical status by itself establishes a default.
+            for flag, feature in (("is_mane_select", "MANE Select"), ("is_canonical", "canonical")):
+                if tx_record.get(flag) is True and re.search(rf"\b{feature}\b", isoform_label, re.I):
+                    item["feature"] = f"the {feature} transcript"
+                    item["selection_reason"] = f"its {feature} label matches the feature you named"
+                    item["equal_matches"] = sum(t.get(flag) is True for t in transcripts) > 1
+                    break
         if description:
             item["description"] = description
         if rationale:

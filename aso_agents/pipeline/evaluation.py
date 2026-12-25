@@ -136,6 +136,11 @@ def _evaluate_existing_asos_payload(
         except Exception:
             genome = None
 
+    from ..design_review import current
+    if reviewer := current():
+        reviewer.plan(run_dir, eval_goal, supplied=True)
+        provided_asos = reviewer.choose(provided_asos, title="ASOs for evaluation")
+
     patient_reference_fasta = None
     patient_ref_payload = eval_goal.get("patient_reference") if isinstance(eval_goal.get("patient_reference"), dict) else None
     if isinstance(patient_ref_payload, dict):

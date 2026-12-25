@@ -31,7 +31,7 @@ def test_worker_and_browser_do_not_share_tokens():
     async def check():
         transport = httpx.ASGITransport(app=server.create_app(TOKEN))
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            for file in ["", "style.css", "app.js"]:
+            for file in ["", "style.css", "app.js", "review.js", "report.js", "mechanisms.png", "mechanisms-mobile.png"]:
                 assert (await client.get("/" + file)).status_code == 200
             assert (await client.get("/server.py")).status_code == 404
             assert (await client.post("/api/submit", json={})).status_code == 403
@@ -44,7 +44,8 @@ def test_worker_and_browser_do_not_share_tokens():
             assert response.headers["cache-control"] == "no-store"
             run_id = response.json()["run"]
             assert len(run_id) == 12
-            assert response.json() == {"status": "waiting", "questions": [], "report": "", "run": run_id}
+            assert response.json() == {"status": "waiting", "questions": [], "report": "", "run": run_id,
+                                       "request": "Test"}
             claim = (await client.post("/api/worker", headers=auth, json=body)).json()
             assert claim["ticket"] != KEY and claim["request"] == "Test"
             assert claim["run"] == run_id
@@ -177,6 +178,16 @@ def test_worker_rejects_wrong_space(change):
         worker.checked_host({**info, **change}, "owner/demo")
 
 
+def test_standalone_report_marks_files_left_inside_the_worker():
+    text = ("## Results\n\nA count of 3.\n\n## Requested output files\n\n"
+            f"- [Summary](<artifacts/deliverables/{'1'*64}/summary.md>)\n"
+            "- [Read more](https://example.org/guide)\n")
+    result = run.standalone_text(text)
+    assert "Summary (separate file unavailable" in result and "artifacts/" not in result
+    assert "A count of 3." in result and "[Read more](https://example.org/guide)" in result
+    assert run.standalone_text(result) == result
+
+
 @pytest.mark.parametrize("no_budget", [True, False])
 def test_bridge_preserves_request_and_review_notice(monkeypatch, tmp_path, no_budget):
     from aso_agents import cli
@@ -206,7 +217,8 @@ def test_bridge_preserves_request_and_review_notice(monkeypatch, tmp_path, no_bu
     monkeypatch.setattr(cli, "_run", controller)
     sent = []
     run.main(sent.append, inbox.__next__)
-    assert sent == [dict(status="question", questions=["Which?"]),
+    assert sent[0]["explanations"][0]
+    assert sent == [dict(status="question", questions=["Which?"], explanations=sent[0]["explanations"]),
                     dict(status="complete", report="Provisional only.\n\n## Example\na.csv")]
     assert run.deliver({"status": "interrupted"}) == {"status": "paused"}
     report.unlink()
@@ -264,7 +276,7 @@ def test_private_worker_rechecks_budget_and_separates_credentials(monkeypatch, t
         assert b"pilot-key" not in req.content
         data = json.loads(req.content)
         claims.append(data)
-        if data == {"ready": True}:
+        if data == {"ready": True, "reviews": True}:
             return httpx.Response(200, json={"ticket": "worker-only", "request": "Read this"})
         assert data["ticket"] == "worker-only"
         if data["status"] in ("paused", "complete"):
@@ -298,8 +310,12 @@ def test_export_uses_only_named_committed_files_and_a_private_destination(tmp_pa
     subprocess.run(["git", "init", "--quiet", str(tmp_path)], check=True)
     root = tmp_path / "deployment/space"
     (root / "site").mkdir(parents=True)
+    (tmp_path / "docs/assets").mkdir(parents=True)
     for name in prepare_space.FILES:
-        ((tmp_path if name == "LICENSE" else root) / name).write_text(name)
+        if name in prepare_space.ARTWORK:
+            (tmp_path / "docs/assets" / Path(name).name).write_text(name)
+        else:
+            ((tmp_path if name == "LICENSE" else root) / name).write_text(name)
     (root / "operator.log").write_text("local only")
     subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
     subprocess.run(["git", "-c", "user.name=test", "-c", "user.email=test@example.org",

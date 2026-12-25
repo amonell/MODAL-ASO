@@ -16,6 +16,7 @@ from typing import Callable
 from aso_agents.artifact_io import file_sha256, write_json
 from aso_agents.delimited_tables import open_table
 from aso_agents.provider_recovery import INTERRUPTION_SIGNALS, ProviderInterruption
+from aso_agents.runtime_warnings import request_check
 
 
 def _inexact_decimal_boundary_lines(code: str) -> list[int]:
@@ -387,7 +388,9 @@ def execute_analysis_program(
                     'keep supporting values in the result JSON. When a table is needed for '
                     'the requested report or a downstream task, write the derived CSV, TSV '
                     'or XLSX inside this fresh directory and declare '
-                    'their exact paths in report_tables. They support the analysis summary '
+                    'their exact paths in report_tables. For a table-only answer, write only '
+                    'the {{table:ID}} marker in sandbox_summary.md. The host inserts the table. '
+                    'Do not also write out the rows. Computed tables support the analysis summary '
                     'and downstream handoff; they do not replace requested final deliverables. '
                     'The host preserves and clears this directory before each execution. '
                     'Never reuse a previous attempt directory or overwrite a read-only source.',
@@ -496,9 +499,10 @@ def execute_analysis_program(
                 'required_outputs': [str(p) for p in required_outputs],
                 'previous_output_archives': archived_outputs,
             }, indent=2))
-            process = run_program([sys.executable, str(Path(__file__).with_name("analysis_runtime.py")),
-                str(code_path.resolve()), str(diagnostic_path.resolve())], directory=directory,
-                timeout=timeout_seconds, stdout_path=local / 'stdout.log', stderr_path=local / 'stderr.log')
+            with request_check("analysis_execute", retry=attempt > 1):
+                process = run_program([sys.executable, str(Path(__file__).with_name("analysis_runtime.py")),
+                    str(code_path.resolve()), str(diagnostic_path.resolve())], directory=directory,
+                    timeout=timeout_seconds, stdout_path=local / 'stdout.log', stderr_path=local / 'stderr.log')
             stdout, stderr, exit_code = process.stdout, process.stderr, process.returncode
             if exit_code:
                 raise ValueError(f'Analysis program exited {exit_code}: {stderr[-6000:]}')
@@ -513,12 +517,22 @@ def execute_analysis_program(
                     _withhold_unfinished_exports(original_exports, local)
                     pending_exports = None
                     from .inline_records import missing_marker_is_present
+                    inline_replies = (manifest and manifest["clarification_history"]
+                                      and not manifest["artifact_refs"] and not manifest["provided_input_files"]
+                                      and (payload.get("declared_inputs") or {}).get("clarification_history"))
                     if (not retried_pasted_input and attempt < regular_last_attempt
-                            and missing_marker_is_present(outcome, manifest, payload.get('request_text'))):
+                            and (inline_replies or missing_marker_is_present(outcome, manifest, payload.get('request_text')))):
                         # Use one remaining repair, keeping both the question and
                         # normal review. A second question goes to the user.
                         input_recheck = outcome
                         retried_pasted_input = True
+                        if inline_replies:
+                            raise ValueError(
+                                "Check the original request and the replies before asking again. "
+                                "In declared_inputs.json read the top-level request_text and each "
+                                "question and answer in the top-level clarification_history list. "
+                                "Apply the latest relevant answers. If a detail is still missing, ask only for it."
+                            )
                         raise ValueError(
                             "The record prefix reported missing occurs in the original request. "
                             "Read the top-level request_text string in declared_inputs.json. "

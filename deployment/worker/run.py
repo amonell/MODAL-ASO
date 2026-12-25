@@ -1,14 +1,29 @@
 """Bridge one private job to the normal MODAL-ASO CLI, inside the job namespace."""
 import json
+from contextlib import nullcontext
 import os
 from pathlib import Path
+import re
 import sys
 
 if __package__:
-    from . import activity, journal
+    from . import activity, clarify, journal
 else:
     import activity
+    import clarify
     import journal
+
+
+def standalone_text(text):
+    # These links belong to the CLI's run directory. Only the Markdown file
+    # crosses the worker boundary. Retain the label and flag the missing file.
+    text = re.sub(r"(?m)^- \[(.+)\]\(<artifacts/deliverables/[0-9a-f]{64}/[^>\n]+>\)$",
+                  r"- \1 (separate file unavailable in the Space download)", text)
+    internal = r"(?:sandbox_result\.json|sandbox_summary\.md|declared_inputs\.json)"
+    path = rf"(?:[\w.-]+/)*{internal}"
+    text = re.sub(rf"\[([^\]\n]+)\]\(<?{path}>?\)", r"\1", text)
+    return re.sub(rf"(?<![\w./:-])\x60?{path}\x60?(?![\w/-]|\.\w)",
+                  "an internal record (unavailable in the Space download)", text)
 
 
 def deliver(result, log=journal.OFF):
@@ -28,7 +43,7 @@ def deliver(result, log=journal.OFF):
         log.record("report_unavailable", exists=report.is_file(), symlink=report.is_symlink(),
                    oversized=report.is_file() and report.stat().st_size > 500000)
         return {"status": "failed"}
-    text = report.read_text(encoding="utf8").replace(str(root) + "/", "")
+    text = standalone_text(report.read_text(encoding="utf8").replace(str(root) + "/", ""))
     if not text.strip():
         log.record("report_empty")
         return {"status": "failed"}
@@ -55,7 +70,7 @@ def execute(initial, send, receive, log):
                       OPENROUTER_ONLY_PROVIDERS=initial["endpoint"], OPENROUTER_PROVIDER_ORDER=initial["endpoint"],
                       OPENROUTER_REASONING_EFFORT="high", MODAL_ASO_DATA_DIR="/data",
                       ASO_ANALYSIS_LAUNCHER="/app/isolate.py",
-                      MODAL_ASO_SKIP_RUNTIME_INSTALL="1")
+                      MODAL_ASO_SKIP_RUNTIME_INSTALL="1", MODAL_ASO_SPACE_QUESTIONS="1")
     if initial.get("no_budget"):
         os.environ.pop("ASO_EVAL_BUDGET_FILE", None)
     else:
@@ -103,21 +118,74 @@ def execute(initial, send, receive, log):
     from aso_agents.cli import _run
     from aso_agents.telemetry import provider_events
 
-    def clarify(*, questions, context):
-        send({"status": "question", "questions": questions})
-        answers = receive()["answers"]
-        return [{"question": q, "answer": a} for q, a in zip(questions, answers, strict=True)]
+    request = initial["request"]
+    path = initial.get("upload_path")
+    if path:
+        from aso_agents.intake.snapgene import _detect_snapgene_paths
+        if not re.fullmatch(r"/work/upload-[a-f0-9]{24}\.dna", path):
+            raise ValueError("Invalid staged attachment")
+        request += f'\n\nAttached SnapGene file: "{path}"'
+        if path not in _detect_snapgene_paths(request):
+            raise ValueError("The worker could not open the attachment")
+        log.record("attachment_received")
 
-    result = {}
-    try:
-        with provider_events(activity.provider_observer(log)):
-            _run(["--output-dir", "/work/runs", "--", initial["request"]], clarification_resolver=clarify,
-                 result_callback=result.update, event_callback=lambda event: activity.activity(log, event))
-    except SystemExit:
-        if not result:
-            raise
-    activity.outcome(log, result)
-    send(deliver(result, log))
+    from aso_agents.design_review import ReviewStop, isolated_review
+    history = []
+
+    def resolve(*, questions, context):
+        answers = clarify.resolve(questions, context, initial["request"], send, receive)
+        history.extend(item["question"] + " " + item["answer"] for item in answers)
+        return answers
+
+    def approve(review):
+        send({"status": "review", "review": review})
+        decision = receive()["decision"]
+        if decision["action"] == "approve":
+            if review["kind"] == "plan":
+                line = "Design plan approved."
+            elif review["first"] + len(review["rows"]) == review["total"]:
+                from base64 import b64decode
+                count = review["retained"] + sum(byte.bit_count() for byte in b64decode(decision["selection"]))
+                log.record("candidates_approved", count=count, total=review["total"])
+                line = f"Approved {count:,} of {review['total']:,} candidates for screening."
+            else:
+                line = "Selection saved. Preparing the next set for review."
+            send({"status": "progress", "line": line})
+        return decision
+
+    revision = 0
+    while True:
+        result = {}
+        output = "/work/runs" + (f"/revision-{revision}" if revision else "")
+        prompt = request
+        if revision:
+            prompt += "\n\nUser clarifications and revisions in order. The latest change takes precedence.\n"
+            prompt += "\n".join(history)
+        try:
+            with (isolated_review(approve) if initial.get("reviews") else nullcontext()) as reviewer:
+                with provider_events(activity.provider_observer(log)):
+                    _run(["--output-dir", output, "--", prompt], clarification_resolver=resolve,
+                         result_callback=result.update, event_callback=activity.relay(log, send))
+        except ReviewStop as stop:
+            if stop.action != "revise" or not stop.note.strip():
+                send({"status": "cancelled" if stop.action == "deny" else "failed"})
+                return
+            history.append("Requested change: " + stop.note)
+            revision += 1
+            log.record("plan_revision", count=revision)
+            send({"status": "progress", "line": "Preparing a new plan with your changes."})
+            continue
+        except SystemExit:
+            if not result:
+                raise
+        activity.outcome(log, result)
+        delivered = deliver(result, log)
+        if reviewer and delivered["status"] == "complete":
+            delivered["report"] = reviewer.summary() + delivered["report"]
+            if len(delivered["report"]) > 500000:
+                delivered = {"status": "failed"}
+        send(delivered)
+        return
 
 
 if __name__ == "__main__":

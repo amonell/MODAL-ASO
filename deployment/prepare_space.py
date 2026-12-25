@@ -5,8 +5,9 @@ from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-FILES = ("README.md", "Dockerfile", ".dockerignore", "requirements.txt", "server.py",
-         "site/index.html", "site/style.css", "site/app.js", "LICENSE")
+ARTWORK = ("site/mechanisms.png", "site/mechanisms-mobile.png")
+FILES = ("README.md", "Dockerfile", ".dockerignore", "requirements.txt", "server.py", "protocol.py",
+         "site/index.html", "site/style.css", "site/app.js", "site/review.js", "site/report.js", *ARTWORK, "LICENSE")
 
 
 def snapshot(root=ROOT):
@@ -17,6 +18,8 @@ def snapshot(root=ROOT):
     content = {}
     for name in FILES:
         path = "deployment/space/" + name if name != "LICENSE" else name
+        if name in ARTWORK:
+            path = "docs/assets/" + Path(name).name
         if not git("ls-tree", revision, "--", path).startswith(b"100644 blob "):
             raise ValueError(f"Expected a committed, regular file at {path}.")
         content[name] = git("show", f"{revision}:{path}")

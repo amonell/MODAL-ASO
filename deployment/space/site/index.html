@@ -3,63 +3,170 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
-  <title>MODAL-ASO · Research workspace</title>
-  <link rel="stylesheet" href="style.css">
-  <script src="app.js" defer></script>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; script-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+  <title>Design request · Modal ASO</title>
+  <link rel="stylesheet" href="style.css?v=8">
+  <script src="review.js?v=3" defer></script>
+  <script src="report.js?v=5" defer></script>
+  <script src="app.js?v=6" defer></script>
 </head>
 <body>
 <header>
   <div class="wrap bar">
-    <strong class="brand"><svg viewBox="0 0 38 33" aria-hidden="true"><path d="M2 28 11 6l9 22 8-22 8 22" fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round"/><circle cx="11" cy="6" r="4.5"/><circle cx="28" cy="6" r="4.5"/></svg>MODAL-ASO</strong>
-    <nav><a href="https://github.com/amonell/MODAL-ASO/blob/main/docs/outputs.md" target="_blank" rel="noreferrer">Report guide ↗</a>
-    <a href="https://github.com/amonell/MODAL-ASO" target="_blank" rel="noreferrer">GitHub ↗</a></nav>
+    <strong>Modal ASO</strong>
+    <nav aria-label="Resources">
+      <a href="https://github.com/amonell/MODAL-ASO/blob/main/docs/outputs.md" target="_blank" rel="noreferrer">Report guide <span aria-hidden="true">↗</span></a>
+      <a href="https://github.com/amonell/MODAL-ASO" target="_blank" rel="noreferrer">GitHub <span aria-hidden="true">↗</span></a>
+    </nav>
   </div>
 </header>
 <main class="wrap">
-  <section class="intro">
-    <div>
-      <span class="label">Private workspace</span>
-      <h1>Explore an ASO request</h1>
-      <p>Describe your research question. MODAL-ASO checks the request, asks for missing details and prepares a report.</p>
-    </div>
-    <svg class="ribbon" viewBox="0 0 296 122" fill="none" aria-hidden="true">
-      <path d="M4 83Q34 118 75 76T142 28T211 79T291 69" stroke="#84b8b1" stroke-width="5" stroke-linecap="round" stroke-dasharray="1 11"/>
-      <path d="M13 58Q36 92 68 57T137 8T217 56T287 46" stroke="#08796e" stroke-width="8" stroke-linecap="round" stroke-dasharray="1 11"/>
-      <path d="m62 67 8 10m1-19 9 10m-1-19 9 10m-1-19 9 10m-1-19 9 10m-1-18 9 11m1-17 8 11m3-15 5 11m6-12 1 11m10-10-3 11m13-7-5 10m15-5-6 10m15-4-7 10m15-3-8 10m16-2-8 10m16-1-8 10" stroke="#da843c" stroke-width="3.5" stroke-linecap="round"/>
-      <path d="M5 105h49m12 0h98m12 0h102" stroke="#aecbc6" stroke-width="1.4"/>
-      <rect x="12" y="99" width="36" height="12" rx="2" fill="#87bab1"/><rect x="114" y="99" width="58" height="12" rx="2" fill="#0e776b"/><rect x="210" y="99" width="36" height="12" rx="2" fill="#87bab1"/>
-    </svg>
-  </section>
-  <p id="demo" class="notice" hidden>Local demo · Replies are scripted. No model is connected and no credits are used.</p>
-  <div id="alert" role="alert" hidden></div>
-  <section class="panel" id="entry">
+  <p id="demo" hidden>Demo mode · Practice reviews with a fixed example. No model runs or credits are used.</p>
+  <p id="alert" role="alert" hidden></p>
+  <section id="entry" aria-labelledby="heading">
+    <picture>
+      <source media="(max-width: 640px)" srcset="mechanisms-mobile.png" width="260">
+      <img src="mechanisms.png" width="560" alt="Three ASO mechanisms. RNase H cleavage, splice switching and steric blocking.">
+    </picture>
     <form id="compose">
-      <div class="row"><label for="request">Research question</label><span class="state" id="availability" role="status">Checking availability</span></div>
-      <textarea id="request" maxlength="4000" required rows="6" placeholder="Describe the target, species, intended change and anything you want preserved. You can also ask about an existing result."></textarea>
-      <div class="samples"><span>Try an example</span>
-        <button type="button" data-prompt="Explain the difference between a prediction that was skipped and a measured change of zero in a MODAL-ASO report.">Interpret a report</button>
-        <button type="button" data-prompt="I have measurements from two runs. What information do you need to check whether their results can be compared?">Compare measurements</button>
+      <div class="row">
+        <h1 id="heading"><label for="request">Design request</label></h1>
+        <span id="availability" role="status">Checking availability</span>
       </div>
-      <p class="notice" id="notice"></p>
-      <div class="row action">
-        <p id="privacy">Requests use shared project credits and go to OpenRouter. Use public research data only. Leave out private sequences, credentials and patient information.</p>
-        <button class="primary" id="submit" disabled>Submit request <span>→</span></button>
+      <p id="notice" hidden></p>
+      <div id="composer">
+        <textarea id="request" required rows="3" maxlength="4000" placeholder="Describe the target and intended RNA outcome." aria-describedby="file-limit"></textarea>
+        <div id="attachment" hidden>
+          <span id="filename"></span><span id="size"></span>
+          <button type="button" id="remove">Remove</button>
+        </div>
+        <p class="problem" id="file-error" role="alert" hidden></p>
+        <div class="row tools">
+          <input type="file" id="picker" accept=".dna" hidden>
+          <button type="button" id="attach" aria-describedby="file-limit file-error">
+            <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="m20 11-8.1 8.1a6 6 0 0 1-8.5-8.5l8.2-8.1a4 4 0 0 1 5.7 5.7l-8.2 8.1a2 2 0 0 1-2.8-2.8L14 6"/></svg>
+            <span id="attach-text">Attach file</span>
+          </button>
+          <span id="file-limit">.dna · 5 MiB max</span>
+          <button id="submit" class="primary" disabled><span id="submit-text">Submit request</span>
+            <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
+          </button>
+        </div>
+      </div>
+      <div id="mode">
+        <label><input type="checkbox" id="manual" checked autocomplete="off" aria-describedby="mode-hint"> Review before proceeding</label>
+        <span id="mode-hint">Approve the plan and choose which candidates to evaluate.</span>
       </div>
     </form>
+    <section id="examples" aria-labelledby="example-heading">
+      <div class="row">
+        <h2 id="example-heading">Example requests</h2>
+        <button type="button" id="undo" hidden>Undo</button>
+      </div>
+      <button type="button" class="example">Design four RNase-H-active gapmers to knock down human DUSP6 transcript ENST00000279488.8 on GRCh38, using GENCODE v42.</button>
+      <button type="button" class="example">Design a panel of four steric splice-switching ASOs for human FUS transcript ENST00000254108.12 on GRCh38, using GENCODE v42 to favor exon 7 exclusion.</button>
+      <button type="button" class="example">Design four distinct 20-nt fully 2-prime-MOE phosphorothioate steric ASOs, without a DNA gap, for human EIF4E transcript ENST00000450253.7 on GRCh38, using GENCODE v42 to sterically interfere with translation initiation.</button>
+    </section>
   </section>
-  <section class="panel" id="work" hidden>
-    <div class="row"><h2 id="status" role="status"></h2><button id="cancel">Cancel request</button></div>
-    <p id="detail"></p>
-    <p id="run" hidden></p>
-    <form id="clarify" hidden><div id="questions"></div><button class="primary">Continue request →</button></form>
-    <div id="results" hidden>
-      <pre id="report"></pre>
-      <button class="primary" id="download">Download report (.md)</button>
-    </div>
-    <button id="reset" hidden>New request</button>
-  </section>
-  <footer>Research use only. Review predictions and their limitations before drawing conclusions.</footer>
+  <div id="work" hidden>
+    <section id="main-run" aria-labelledby="status">
+      <div class="row">
+        <h1 id="status" role="status" tabindex="-1"></h1>
+        <button id="toggle" aria-controls="activity" aria-expanded="false">Activity</button>
+      </div>
+      <p id="detail"></p>
+      <p id="run"></p>
+      <section id="review" hidden aria-labelledby="status">
+        <dl id="plan"></dl>
+        <div id="picking" hidden>
+          <div class="row selection">
+            <h2 id="group"></h2>
+            <strong id="counts" role="status"></strong>
+          </div>
+          <p id="batch"></p>
+          <figure id="binding">
+            <figcaption>
+              <span id="axis"></span>
+              <span><i></i>Selected <i></i>Excluded</span>
+            </figcaption>
+            <div id="plot"></div>
+            <p id="position"></p>
+          </figure>
+          <p id="unmapped">Binding positions aren’t known yet. Only the selected entries will be mapped and evaluated.</p>
+          <div id="filters">
+            <label id="find-label">Find a candidate<input id="find" type="search" placeholder="Name or sequence" autocomplete="off"></label>
+            <label>From<input id="from" type="number" min="1" placeholder="Start" inputmode="numeric"></label>
+            <label>To<input id="to" type="number" min="1" placeholder="End" inputmode="numeric"></label>
+            <label>Min GC %<input id="low" type="number" min="0" max="100" step="any" placeholder="0"></label>
+            <label>Max GC %<input id="high" type="number" min="0" max="100" step="any" placeholder="100"></label>
+            <button id="clear">Clear filters</button>
+          </div>
+          <div class="row match">
+            <span id="matched"></span>
+            <button class="secondary" id="keep">Keep only matches</button>
+            <button id="restore">Select all</button>
+          </div>
+          <p id="filter-hint">Filters change the view. Use Keep only matches to exclude the rest.</p>
+          <div id="listing" role="group" aria-label="Candidate selection" aria-describedby="filter-hint">
+            <div class="candidate" id="columns">
+              <input type="checkbox" id="page-all" aria-label="Select or clear this page">
+              <span>Candidate</span><span id="seq-title">ASO sequence · 5′ to 3′</span><span id="site-title">Binding site</span><span id="gc-title">GC %</span>
+            </div>
+            <div id="items"></div>
+          </div>
+          <div class="row pages">
+            <p id="shown"></p>
+            <button id="back" class="secondary" aria-label="Previous page">←</button>
+            <button id="next" class="secondary" aria-label="Next page">→</button>
+          </div>
+        </div>
+        <div id="decisions">
+          <div id="reason" hidden>
+            <label for="change">What should change?</label>
+            <textarea id="change" rows="2" maxlength="2000" autocomplete="off" aria-describedby="change-hint"></textarea>
+            <p id="change-hint"></p>
+          </div>
+          <div class="row">
+            <button id="deny">Decline</button>
+            <button id="revise" class="secondary">Request changes</button>
+            <button id="approve" class="primary">Approve plan</button>
+          </div>
+        </div>
+      </section>
+      <section id="submitted" hidden>
+        <h2>Design request</h2>
+        <p id="prompt"></p>
+      </section>
+      <form id="clarify" hidden>
+        <p id="background" hidden></p>
+        <div id="questions"></div>
+        <button id="answer" class="primary">Submit answers</button>
+      </form>
+      <section id="results" hidden>
+        <button class="primary" id="download">Download report</button>
+        <article id="report" tabindex="0" aria-label="Report"></article>
+        <details id="source"><summary>View original Markdown</summary><pre id="report-source"></pre></details>
+      </section>
+      <button class="secondary" id="cancel">Cancel request</button>
+      <button class="secondary" id="reset" hidden>New request</button>
+    </section>
+    <div id="shade" hidden></div>
+    <aside id="activity" aria-labelledby="activity-title" hidden>
+      <div class="row">
+        <h2 id="activity-title">Activity</h2>
+        <button id="collapse" aria-label="Collapse activity">
+          <svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg>
+        </button>
+      </div>
+      <div id="scroll" tabindex="0" aria-label="Activity history">
+        <p id="truncated" hidden>Showing the latest activity.</p>
+        <div id="log" role="log" aria-labelledby="activity-title" aria-live="polite" aria-relevant="additions"></div>
+        <div id="dots" aria-hidden="true" hidden><i></i><i></i><i></i></div>
+      </div>
+      <button id="jump" class="secondary" hidden>Jump to latest ↓</button>
+      <p id="activity-state"></p>
+    </aside>
+  </div>
 </main>
 </body>
 </html>

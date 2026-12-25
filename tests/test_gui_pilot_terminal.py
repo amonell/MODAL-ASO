@@ -62,6 +62,21 @@ def test_provider_attempts_are_observed_without_tracing_or_request_changes(tmp_p
     assert private not in log.path.read_text()
 
 
+def test_retry_waits_are_visible_without_forwarding_model_or_server_text(tmp_path):
+    from aso_agents.runtime_warnings import warning_handler
+    log = journal.Journal.start(tmp_path, "ask").request()
+    sent = []
+    with warning_handler(activity.relay(log, sent.append)):
+        for status, wait in ((429, 15.48), (429, 30.07), (503, "private")):
+            telemetry.fail_llm_call(None, status="transport_retry", error_type="private",
+                                    transport_details={"status_code": status, "cooldown_seconds": wait})
+    assert [message["line"] for message in sent] == [
+        "The model service is busy. Retrying in about 16 seconds.",
+        "The model service is busy. Retrying in about 31 seconds.",
+        "The model service did not respond. Retrying."]
+    assert "private" not in log.path.read_text()
+
+
 def test_log_only_contains_known_tool_and_failure_labels(tmp_path):
     log = journal.Journal.start(tmp_path, "check").request()
     private = "PrivateHeading"
@@ -93,6 +108,11 @@ def test_failed_step_keeps_only_known_diagnostics(tmp_path, monkeypatch):
         "message": "snakemake_failed_rc_1", "log_path": str(path)}})
     event = rows(log)[-1]
     assert event["cause"] == "missing_awk" and event["attempt"] == event["returncode"] == 1 and event["retryable"]
+    activity.activity(log, {"type": "tool_result", "tool": "tool_parse_goal_request", "result": {
+        "error": "request_workbench_invalid_output", "status": "fatal_error",
+        "validation_errors": ["confidential", "confidential"]}})
+    event = rows(log)[-1]
+    assert event["cause"] == "request_workbench_invalid_output" and event["validation_errors"] == 2
     assert "confidential" not in log.path.read_text() and str(path) not in log.path.read_text()
 
 

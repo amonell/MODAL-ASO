@@ -32,9 +32,11 @@ def paused(outcome, export=None):
 
 
 def run(
-    tmp_path, generate, text=TEXT, sources=None, attempts=3, outputs=(), in_memory=None, review=None
+    tmp_path, generate, text=TEXT, sources=None, attempts=3, outputs=(), in_memory=None, review=None, replies=None
 ):
     manifest = {"request_text": text, "artifact_refs": sources or []}
+    if replies:
+        manifest["clarification_history"] = replies
     (tmp_path / "declared_inputs.json").write_text(json.dumps(manifest))
     return execute_analysis_program(
         directory=tmp_path,
@@ -48,6 +50,17 @@ def run(
         review_program=review,
         allow_input_clarification=True,
     )
+
+
+@pytest.mark.parametrize("sources,attempts", [([], 2), (["separate.csv"], 1)])
+def test_inline_reply_rechecked_at_most_once_and_new_question_preserved(tmp_path, sources, attempts):
+    replies = [dict(question="Which label?", answer="Green means done.")]
+    outcome = dict(PAUSE, question="Which day should I count?", reason="The day is missing.")
+    result = run(tmp_path, lambda _: paused(outcome), sources=sources, replies=replies, text="Count green.")
+    assert result["clarification"] == outcome
+    assert len(result["attempts"]) == attempts
+    if not sources:
+        assert result["attempts"][0]["input_recheck"] == outcome
 
 
 def test_retry_uses_the_same_source_and_still_reviews_the_completed_work(tmp_path):

@@ -709,7 +709,7 @@ def _task_scoped_response_metadata(
     text_parts: List[str] = []
     if single_task_scope and parent_text:
         text_parts.append(parent_text)
-    if label:
+    if label and label not in text_parts:
         text_parts.append(label)
     for field in ("question", "prompt", "query", "instruction", "analysis_instruction", "target_context"):
         value = context.get(field)

@@ -482,6 +482,15 @@ def _prepare_execution_stage(
         return {"status": "fatal_error", "error": "missing_run_dir_in_state"}
     run_dir = run_dir.strip()
     state_path = run_controller._relocate_agentic_state_into_run_dir(state, state_path, run_dir)
+    from ..design_review import current
+    if current() and tool_name in {
+        "tool_derive_exploratory_steric_regions",
+        "tool_build_gapmer_regions", "tool_build_steric_regions", "tool_emit_tiling_config",
+        "tool_run_gapmer_tiling", "tool_run_steric_tiling",
+    }:
+        goal = tiling_tools._load_goal_context_from_run_dir(run_dir)["structured_goal"]
+        if goal:
+            current().plan(run_dir, goal)
     if tool_name in {"tool_build_report_payload", "tool_write_markdown_report"}:
         context = tiling_tools._load_goal_context_from_run_dir(run_dir)
         from ..design_delivery import unexecuted_design_branches

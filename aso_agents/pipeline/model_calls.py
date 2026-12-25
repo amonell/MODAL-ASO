@@ -175,6 +175,30 @@ def _request_parse_contract_errors(
     reused_envelope_preseed: bool,
 ) -> List[str]:
     if not reused_envelope_preseed:
+        # The reviewer attaches field help after the workbench has returned.
+        # Validate it separately. The planner cannot supply its own review.
+        if isinstance(payload, dict) and "question_details" in payload:
+            draft = dict(payload)
+            details = draft.pop("question_details")
+            errors = _request_workbench_contract_errors(draft)
+            if errors:
+                return errors
+            if draft.get("status") != "need_clarification":
+                return ["$.question_details: only valid for pending questions"]
+            questions = draft["questions"]
+            detail_schema = {
+                "type": "array", "maxItems": len(questions),
+                "items": {"type": "object", "additionalProperties": False,
+                          "required": ["question", "reason"],
+                          "properties": {"question": {"type": "string", "enum": questions},
+                                         "reason": {"type": "string", "minLength": 1},
+                                         "why_this_matters": {"type": "string", "minLength": 1}}},
+            }
+            if not Draft202012Validator(detail_schema).is_valid(details):
+                return ["$.question_details: expected explanations for current questions"]
+            if len({item["question"] for item in details}) != len(details):
+                return ["$.question_details: repeated explanation for one question"]
+            return []
         return _request_workbench_contract_errors(payload)
     if not isinstance(payload, dict):
         return ["$: expected an internal request-parse object"]
@@ -1108,8 +1132,30 @@ def _run_answer_web_retrieval(
 
 
 async def _run_request_workbench_agent_once(prompt: str) -> Dict[str, Any]:
+    agent = request_workbench_agent
+    if os.environ.get("MODAL_ASO_SPACE_QUESTIONS") == "1":
+        from copy import copy
+        agent = copy(agent)
+        agent.instructions += (
+            "\nThe person answering is using a web form with text fields. Ask short, direct questions. "
+            "For missing report entries, ask them to paste the entries into the field. "
+            "Ask for the original observations in the form the reader has. Do not require them to "
+            "count, group or calculate results you can derive. Ask for a separate reported result "
+            "only when needed as an input, such as an independent total to check. "
+            "When rows can be empty, ask for an explicit marker for each missing row. "
+            "Keep any marker the reader supplied. Never ask for blank lines as they can be trimmed. "
+            "Do not request extra columns, identifiers, labels or formatting unless the task needs them. "
+            "Use one field per independent decision. A list, group of related values or symbol key "
+            "belongs in one field. Name the items together and ask for their meanings and any "
+            "required category in that field. Do not ask again for information it will supply. "
+            "Keep independent inputs separate, especially when the reader asks for separate questions. "
+            "Use a short question or command per field. Put common formatting instructions only "
+            "in the overall reason. If list names are required, distinguish each list's name from the entries. "
+            "They cannot attach another file mid-run or grant access through a local file path. "
+            "Ask only for details still missing after their latest reply."
+        )
     return await _run_schema_validated_agent_once(
-        agent=request_workbench_agent,
+        agent=agent,
         prompt=prompt,
         schema=REQUEST_WORKBENCH_OUTPUT_SCHEMA,
         error_prefix="request_workbench_agent",

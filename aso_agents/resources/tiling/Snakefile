@@ -112,12 +112,16 @@ rule tile:
         python {params.script:q} -b {input.region:q} -f {input.genome:q} {params.conservation_args} -o {params.output_folder:q} --length {params.tile_len}
         """
 
+# One group, one BED. A reviewed run always consumes the approved file,
+# even on retries. The tile rule only produces the unreviewed preview.
+TILE_INPUT = config.get("APPROVED_TILES") or os.path.join(OUTPUT_FOLDER, "pipeline_outputs", "{sample}.fasta.gz")
+
 rule map:
     """
     Map ordinary queries and retain repetitive queries for uncapped recovery.
     """
     input:
-        tiles=os.path.join(OUTPUT_FOLDER, "pipeline_outputs", "{sample}.fasta.gz"),
+        tiles=TILE_INPUT,
     output:
         tempfile=temp(os.path.join(OUTPUT_FOLDER, "pipeline_outputs", "{sample}.mapped.sam.tmp")),
         mapped=os.path.join(OUTPUT_FOLDER, "pipeline_outputs", "{sample}.mapped.sam"),
@@ -148,7 +152,7 @@ rule map_secondary:
     Map near matches and retain repetitive queries for uncapped recovery.
     """
     input:
-        tiles=os.path.join(OUTPUT_FOLDER, "pipeline_outputs", "{sample}.fasta.gz"),
+        tiles=TILE_INPUT,
     output:
         mapped=os.path.join(OUTPUT_FOLDER, "pipeline_outputs", "{sample}.mapped_secondary.bam"),
         sam=os.path.join(OUTPUT_FOLDER, "pipeline_outputs", "{sample}.mapped_near.sam"),
@@ -229,7 +233,7 @@ rule convert_to_seq:
     maps sequences
     """
     input:
-        queries=os.path.join(OUTPUT_FOLDER, "pipeline_outputs", "{sample}.fasta.gz"),
+        queries=TILE_INPUT,
         mapped=os.path.join(OUTPUT_FOLDER, "pipeline_outputs", "{sample}.mapped.sam"),
         exact_unaligned=os.path.join(OUTPUT_FOLDER, "pipeline_outputs", "{sample}.exact_unaligned.fasta"),
         near_mapped=os.path.join(OUTPUT_FOLDER, "pipeline_outputs", "{sample}.mapped_near.sam"),

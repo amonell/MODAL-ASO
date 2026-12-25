@@ -21,8 +21,26 @@ WEIGHTED_SCORE_RULE = (
 )
 
 
+RESTRICTED_ANSWER_FORMAT = (
+    "Use the reader's requested language. For brief or plain-language answers, lead with the "
+    "direct answer. Aim for 12 to 18 words per sentence in languages with spaces. Use fewer "
+    "when possible. Keep one useful point per sentence. Prefer the requested distinction and "
+    "the next check over a list of hypothetical causes. Do not restate the conclusion. "
+    "Keep essential qualifications. Respect any explicit word or sentence limits. "
+    "Use only measurement units supplied in the input or established by the calculation. "
+    "Leave unlabeled quantities without a unit. Never assume points or percentages. "
+    "When the reader asks for only a list, value, fraction or table, that format takes precedence "
+    "over default prose and explanations. Return only the requested items in the specified order. "
+    "Keep supporting inputs, arithmetic, nonmatching items and methods out of the visible answer "
+    "unless requested or essential to avoid a misleading result. Preserve literal labels and leading zeros. "
+    "Corrections to the data do not cancel the original format instructions.\n"
+)
+
+
 MISSING_RESULT_RULE = (
-    "A blank or null field leaves the value unknown. A check can finish and its result can still "
+    "A blank or null field leaves the value unknown. A blank alone says nothing about whether "
+    "the check ran. A status of skipped or not evaluated means that check was not performed. "
+    "A check can finish and its result can still "
     "be missing from the report. Use the status and reason for that same check to determine whether "
     "it ran, failed or was skipped. If the record gives no cause, leave the cause open."
 )
@@ -36,8 +54,11 @@ def report_field_definitions() -> Dict[str, str]:
     """
     return {
         "Missing and numeric values": (
-            f"{MISSING_RESULT_RULE} A reported zero is a numeric result for that field. It cannot "
-            "fill another missing measurement."
+            f"{MISSING_RESULT_RULE} A displayed zero can be a small value rounded for display. "
+            "Check the unrounded value to tell whether it is exactly zero. For a measured field, a "
+            "reported zero is a numeric result at the precision shown. The number alone cannot tell "
+            "you whether the check finished. A skipped or unevaluated field remains unknown even if "
+            "it displays a zero as a placeholder."
         ),
         "Off-target counts": (
             "A reported zero means the search recorded no qualifying hits in that category "

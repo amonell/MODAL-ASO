@@ -85,6 +85,10 @@ def normalize_isoform_transcript_confirmation_items(raw: Any) -> List[Dict[str, 
             "decision",
             "transcript_id",
             "suggested_transcript_id",
+            "lookup_source",
+            "versioned_id",
+            "feature",
+            "selection_reason",
             "method",
             "confidence",
             "rationale",
@@ -102,6 +106,9 @@ def normalize_isoform_transcript_confirmation_items(raw: Any) -> List[Dict[str, 
             text = str(value).strip()
             if text:
                 item[field] = text
+        for field in ("is_default", "equal_matches"):
+            if entry.get(field) is True:
+                item[field] = True
         evidence_refs = entry.get("evidence_refs")
         if isinstance(evidence_refs, list):
             refs = list(

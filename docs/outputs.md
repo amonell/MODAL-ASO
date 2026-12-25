@@ -156,7 +156,7 @@ If the reviewer finds an error or a missing condition, the software asks for a c
 
 ### Missing and numeric values
 
-A blank or null field leaves the value unknown. A check can finish and its result can still be missing from the report. Use the status and reason for that same check to determine whether it ran, failed or was skipped. If the record gives no cause, leave the cause open. A reported zero is a numeric result for that field. It cannot fill another missing measurement.
+A blank or null field leaves the value unknown. A blank alone says nothing about whether the check ran. A status of skipped or not evaluated means that check was not performed. A check can finish and its result can still be missing from the report. Use the status and reason for that same check to determine whether it ran, failed or was skipped. If the record gives no cause, leave the cause open. A displayed zero can be a small value rounded for display. Check the unrounded value to tell whether it is exactly zero. For a measured field, a reported zero is a numeric result at the precision shown. The number alone cannot tell you whether the check finished. A skipped or unevaluated field remains unknown even if it displays a zero as a placeholder.
 
 ### Off-target counts
 

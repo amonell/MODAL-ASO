@@ -224,6 +224,7 @@ def submit_clarification_answers(
     if str(clarification.get("kind") or "").strip().lower() == "isoform_scope":
         clarification["isoform_scope_confirmed"] = True
     clarification["pending_apply"] = True
+    clarification.pop("question_details", None)
     clarification["last_answers"] = normalized_answers
     clarification["last_answer_summary"] = (answer_summary or "").strip()
     clarification["answered_at"] = run_state._timestamp()

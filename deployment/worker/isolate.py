@@ -50,7 +50,7 @@ def controller(directory, data, budget, log_path=None):
     for source in ("aso_agents", "agents.py", "aso_chemistry.py", "aso_molecule.py",
                    "aso_recipient_report.py", "run_goal_intake.py"):
         mount(ROOT / source, APP / source)
-    for name in ("isolate.py", "run.py", "journal.py", "activity.py"):
+    for name in ("isolate.py", "run.py", "journal.py", "activity.py", "clarify.py"):
         mount(HERE / name, APP / name)
     if log_path is not None:
         mount(log_path, "/pilot.jsonl", writable=True)

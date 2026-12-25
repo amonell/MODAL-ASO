@@ -1,9 +1,14 @@
 *
 !Dockerfile
 !server.py
+!protocol.py
 !requirements.txt
 !site/
 site/*
 !site/index.html
 !site/app.js
+!site/review.js
+!site/report.js
 !site/style.css
+!site/mechanisms.png
+!site/mechanisms-mobile.png

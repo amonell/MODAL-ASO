@@ -3,6 +3,9 @@ from contextlib import contextmanager
 from decimal import Decimal
 import fcntl
 import json
+import os
+import secrets
+import sys
 from pathlib import Path
 import re
 import selectors
@@ -13,9 +16,12 @@ from time import monotonic, sleep
 import httpx
 
 if __package__:
+    from ..space.protocol import UploadError, decode_dna, public_line, valid_review
     from . import budget, journal
     from .isolate import controller
 else:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "space"))
+    from protocol import UploadError, decode_dna, public_line, valid_review
     import budget
     import journal
     from isolate import controller
@@ -38,6 +44,15 @@ def post(client, url, auth, data):
 @contextmanager
 def launch(state, data, private, *, check=False, log=journal.OFF):
     with TemporaryDirectory(dir=state) as tmp:
+        private = dict(private)
+        if "attachment" in private:
+            data_bytes = decode_dna(private.pop("attachment"))
+            filename = f"upload-{secrets.token_hex(12)}.dna"
+            with (Path(tmp) / filename).open("xb") as handle:
+                handle.write(data_bytes)
+            del data_bytes
+            private["upload_path"] = "/work/" + filename
+            log.record("attachment_staged")
         plan_dir = None if private.get("no_budget") else state / "budget"
         args = controller(Path(tmp), data, plan_dir, log.path)
         if log.path:
@@ -60,23 +75,52 @@ def write(proc, value):
 
 
 def serve(proc, exchange, credentials, *, timeout=3600, log=journal.OFF):
-    """Poll for cancellation and let the controller wait for explicit clarifications."""
+    """Keep polling for cancellation while the controller waits for answers or decisions."""
     deadline = monotonic() + timeout
     message = {"status": "running"}
+    # Read the pipe directly. TextIOWrapper.readline can buffer the next question
+    # behind a progress line, leaving the selector blocked until the timeout.
+    buffer = bytearray()
+    sequence = 0
     with selectors.DefaultSelector() as events:
         events.register(proc.stdout, selectors.EVENT_READ)
         while monotonic() < deadline:
-            if events.select(timeout=min(3, max(0, deadline - monotonic()))):
-                raw = proc.stdout.readline(3_100_000)
-                if not raw.endswith("\n"):
-                    log.record("controller_pipe_closed", returncode=proc.poll(), truncated=bool(raw))
+            if b"\n" not in buffer and events.select(timeout=min(3, max(0, deadline - monotonic()))):
+                chunk = os.read(proc.stdout.fileno(), 65536)
+                if not chunk or len(buffer) + len(chunk) > 3_100_000 + 65536:
+                    log.record("controller_pipe_closed", returncode=proc.poll(), truncated=bool(buffer))
+                    return {"status": "failed"}
+                buffer.extend(chunk)
+                if b"\n" not in buffer:
+                    continue
+            if b"\n" in buffer:
+                raw, _, buffer = buffer.partition(b"\n")
+                if len(raw) > 3_100_000:
                     return {"status": "failed"}
                 message = json.loads(raw)
-                if any(secret and secret in raw for secret in credentials):
+                if any(secret and secret.encode() in raw for secret in credentials):
                     log.record("credential_blocked")
                     return {"status": "failed"}
-                if message.get("status") in ("failed", "paused", "complete", "out_of_scope"):
+                if message.get("status") == "progress":
+                    if public_line(message.get("line")):
+                        sequence += 1
+                        if exchange({"status": "progress", "id": sequence, "line": message["line"]}).get("cancel"):
+                            return {"status": "cancelled"}
+                    message = {"status": "running"}
+                    continue
+                if message.get("status") in ("failed", "paused", "complete", "out_of_scope", "cancelled"):
                     return message
+                if message.get("status") == "review":
+                    if not valid_review(message.get("review")):
+                        log.record("invalid_review")
+                        return {"status": "failed"}
+                    response = exchange(message)
+                    if response.get("cancel"):
+                        return {"status": "cancelled"}
+                    log.record("review_requested", count=len(message["review"].get("rows", [])))
+                    message = {"status": "review_wait", "round": response["round"]}
+                    del raw
+                    continue
                 if message.get("status") != "question":
                     log.record("bad_controller_message")
                     return {"status": "failed"}
@@ -86,12 +130,16 @@ def serve(proc, exchange, credentials, *, timeout=3600, log=journal.OFF):
                 return {"status": "cancelled"}
             if monotonic() >= deadline:
                 break
-            if "answers" in response:
-                log.record("clarification_received")
-                write(proc, response)
+            if "answers" in response or "decision" in response:
+                choice = response.get("decision", {}).get("action")
+                if choice == "deny":
+                    log.record("review_denied")
+                    return {"status": "cancelled"}
+                log.record("review_received" if choice else "clarification_received")
                 message = {"status": "running"}
                 if exchange(message).get("cancel"):
                     return {"status": "cancelled"}
+                write(proc, response)
     log.record("request_timeout", seconds=timeout)
     return {"status": "timeout"}
 
@@ -133,23 +181,65 @@ def ready(client, key, plan, log):
     return True
 
 
-def run_request(state, data, request, exchange, credentials, log, *, no_budget=False):
+def demo_reviews(exchange, deadline):
+    """Exercise the same decisions without interpreting the request or the attachment."""
+    plan = {"kind": "plan", "fields": [["Example", "Review a fictional transcript and practice narrowing the list."],
+            ["Next step", "This demo uses sample positions. No analysis will run."]]}
+    candidates = dict(kind="candidates", title="Demo candidates", profile="Illustrative positions only",
+                      axis="Sample transcript · cDNA", first=0, total=48, retained=0,
+                      exons=[[1, 92, "1"], [93, 196, "2"], [197, 307, "3"], [308, 400, "4"]],
+                      rows=[[f"Demo {i+1}", 8*i+1, 8*i+18, "", None] for i in range(48)])
+    index = 0
+    while index < 2:
+        response = exchange({"status": "review", "review": (plan, candidates)[index]})
+        if response.get("cancel"):
+            return "cancelled"
+        while monotonic() < deadline:
+            reply = exchange({"status": "review_wait", "round": response["round"]})
+            if reply.get("cancel"):
+                return "cancelled"
+            if "decision" in reply:
+                break
+            sleep(0.5)
+        else:
+            return "timeout"
+        action = reply["decision"]["action"]
+        if action == "deny" or exchange({"status": "running"}).get("cancel"):
+            return "cancelled"
+        index = index + 1 if action == "approve" else 0
+
+
+def run_request(state, data, request, exchange, credentials, log, *, no_budget=False, attachment=None, reviews=False):
     """Use the same isolated process for the terminal, local page and hosted Space."""
     with log.stage("request"):
         if not credentials:
-            log.record("clarification_requested", count=1)
+            if attachment is not None:
+                decode_dna(attachment)
+                log.record("demo_attachment_checked")
             deadline = monotonic() + 3600
+            if reviews:
+                stopped = demo_reviews(exchange, deadline)
+                if stopped:
+                    return {"status": stopped}
+            log.record("clarification_requested", count=1)
             while monotonic() < deadline:
-                answer = exchange({"status": "question", "questions": ["Demo only. Type any reply to test the handoff."]})
+                answer = exchange({"status": "question", "questions": ["Type any reply to test the handoff."],
+                                   "explanations": ["This is a scripted demo. Your reply tests the follow-up form and releases the sample report."]})
                 if answer.get("cancel"):
                     return {"status": "cancelled"}
                 if answer.get("answers"):
                     log.record("clarification_received")
+                    if exchange({"status": "running"}).get("cancel"):
+                        return {"status": "cancelled"}
                     return {"status": "complete", "report": "Demo complete. The pilot received your request and reply. "
                             "This is a scripted example. No model ran and no credits were used."}
                 sleep(0.5)
             return {"status": "timeout"}
         private = {"key": credentials[-1], "request": request}
+        if reviews:
+            private["reviews"] = True
+        if attachment is not None:
+            private["attachment"] = attachment
         if no_budget:
             private["no_budget"] = True
         with launch(state, data, private, log=log) as proc:
@@ -164,7 +254,7 @@ def poll(client, state, data, check, worker_auth, credentials, log, *, local=Fal
             host, accepting = check(log)
             next_check = monotonic() + 60
         with log.stage("worker_poll", quiet=True):
-            claim = post(client, host, worker_auth, {"ready": accepting})
+            claim = post(client, host, worker_auth, {"ready": accepting, "reviews": True})
         if previous != accepting:
             previous = accepting
             status = "ready" if accepting else "paused"
@@ -187,12 +277,20 @@ def poll(client, state, data, check, worker_auth, credentials, log, *, local=Fal
             if checked != host:
                 job.record("space_host_changed")
                 raise ValueError("Space host changed.")
+            attachment = claim.pop("attachment", None)
             if not accepting:
                 result = {"status": "paused"}
             elif exchange({"status": "running"}).get("cancel"):
                 result = {"status": "cancelled"}
             else:
-                result = run_request(state, data, claim["request"], exchange, credentials, job, no_budget=no_budget)
+                try:
+                    result = run_request(state, data, claim["request"], exchange, credentials, job,
+                                         no_budget=no_budget, attachment=attachment, reviews=claim.get("reviews") is True)
+                except UploadError:
+                    job.record("invalid_attachment")
+                    result = {"status": "failed"}
+
+            del attachment
             job.record("worker_result", status=result["status"])
             exchange(result)
             job.record("delivered")
