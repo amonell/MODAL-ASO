@@ -55,6 +55,78 @@ in a second namespace without network access, provider keys, reference mounts
 or the spending record. These checks complement host resource limits and access
 controls. Keep the pilot private.
 
+## Run from a terminal
+
+With the worker environment active, use this shortcut from the checkout.
+The browser commands need the Space dependencies in the same environment.
+The terminal demo can run without reference files or a key.
+
+```bash
+uv pip install -r deployment/space/requirements.txt
+pilot() {
+  python -B deployment/worker/pilot.py --data "$PILOT/data" --state "$PILOT/state" "$@"
+}
+pilot ask --demo
+```
+
+| Command | What happens |
+| --- | --- |
+| `pilot ask --demo` | Test one request, follow-up and scripted reply in the terminal. |
+| `pilot demo` | Open the local address printed by the terminal. The browser uses scripted replies. |
+| `pilot check` | Verify the worker offline and exit. |
+| `pilot ask` | Enter one live request, answer questions and read the report in the terminal. |
+| `pilot live` | Open the private link printed by the terminal for live browser requests on this machine. |
+| `pilot serve` | Connect to an existing private Space with the four worker settings below. |
+| `pilot logs` | Read the most recent session. |
+| `pilot logs -f` | Follow events in a second terminal. Set the same `PILOT` directory and define the shortcut there first. |
+| `pilot logs RUN_ID` | Replace `RUN_ID` with the 12-character request or session ID, including after a restart. |
+
+Use **Ctrl+C** to stop. Add `--port 7861` to either browser command if port
+7860 is busy. A browser session binds to `127.0.0.1`. Keep its private link
+to yourself. A restart creates a new link. Local launches need no Hugging Face
+account. Live modes use the same spending plan and isolated worker as the hosted
+Space. Set up the dedicated key below before using either live mode. If
+`MODAL_PROJECT_OPENROUTER_KEY` is unset, paste the pilot key at the hidden prompt
+and press Enter. The terminal shows no characters during entry. An empty entry
+cancels before contacting OpenRouter. The pilot leaves the regular
+`OPENROUTER_API_KEY` and the CLI credentials file alone. The $50 is a total
+spending ceiling. The key check sends no model request.
+Leave API keys out of command arguments and request text. Avoid recording the
+terminal screen or piping its output to a file. The terminal displays private
+links, follow-ups and reports.
+
+### Use your own key locally
+
+Use `pilot live --no-budget` for the local browser or `pilot ask --no-budget`
+for the terminal. These commands use `OPENROUTER_API_KEY` from the environment
+or the literal assignment in `~/.config/modal-aso/llm-credentials.env` (mode
+0600). The worker reads that one setting without running the file. If neither
+source has a key, the terminal prompts for it privately.
+
+In this mode the local worker skips the $50 plan and leaves its ledger
+untouched. OpenRouter bills submitted requests to your usual account. This
+option applies only to the local browser and terminal. The hosted worker
+keeps its project spending limit.
+
+### Find a problem after the session ends
+
+Keep the run ID shown in the browser or terminal. For a startup error use
+the session ID. Each launch writes a private file under `$PILOT/state/logs/`.
+Match the last step before a stop to the next error, interruption or timeout.
+An interrupted model step can end before dispatch. A provider event marked
+`started` records the start of an attempt, without confirming receipt or a
+charge. For billing use the project ledger and provider account.
+
+The timeline includes UTC timestamps, elapsed times, checks, known tool names,
+provider retry codes, reported token counts and costs when available, and
+delivery status. It omits prompts, answers, report contents, credentials, raw
+error messages and HTTP bodies. Logs persist until the owner removes them.
+Browser actions and HTTP failures are recorded by the local browser server.
+For the hosted Space the worker sees jobs only after it claims them. A browser
+failure before the request reaches the server can leave no log. In that case,
+record the approximate time, the button you clicked and the visible error.
+Keep logs private. They stay outside the Space export.
+
 ## Set the project limit once
 
 Create a dedicated inference key in [OpenRouter](https://openrouter.ai/settings/keys).

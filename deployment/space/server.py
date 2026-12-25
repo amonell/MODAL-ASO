@@ -18,6 +18,7 @@ from starlette.staticfiles import StaticFiles
 class Job:
     request: str
     ticket: str = field(default_factory=lambda: secrets.token_hex(32))
+    run: str = field(default_factory=lambda: secrets.token_hex(6))
     state: str = "waiting"
     questions: list = field(default_factory=list)
     answers: list = field(default_factory=list)
@@ -89,7 +90,7 @@ class Desk:
                 self.finish("cancelled")
             else:
                 job.state = "stopping"
-        view = {"status": job.state, "questions": job.questions if job.state == "question" else [],
+        view = {"status": job.state, "run": job.run, "questions": job.questions if job.state == "question" else [],
                 "report": job.report}
         if key == self.active and job.state == "running":
             view["elapsed"] = int(monotonic() - job.changed)
@@ -111,7 +112,7 @@ class Desk:
                 return {}
             job = self.jobs[self.active]
             job.state = "running"
-            return {"ticket": job.ticket, "request": job.request}
+            return {"ticket": job.ticket, "request": job.request, "run": job.run}
 
         job = self.jobs.get(self.active)
         require(job and job.ticket == data["ticket"], 409)
@@ -146,7 +147,7 @@ class Desk:
         return {}
 
 
-def create_app(token):
+def create_app(token, *, demo=False, observe=None):
     desk = Desk()
 
     async def exchange(request):
@@ -169,6 +170,11 @@ def create_app(token):
             raise HTTPException(400) from None
         require(isinstance(data, dict))
         result = desk.worker(data) if worker else desk.browser(action, data)
+        if not worker:
+            if demo:
+                result["demo"] = True
+            if observe and action in ("submit", "answer", "cancel"):
+                observe(action, result["run"], result["status"])
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
     return Starlette(routes=[

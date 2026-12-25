@@ -42,9 +42,12 @@ def test_worker_and_browser_do_not_share_tokens():
             headers = {"X-Modal-ASO": "1"}
             response = await client.post("/api/submit", headers=headers, json={"key": KEY, "request": "Test"})
             assert response.headers["cache-control"] == "no-store"
-            assert response.json() == {"status": "waiting", "questions": [], "report": ""}
+            run_id = response.json()["run"]
+            assert len(run_id) == 12
+            assert response.json() == {"status": "waiting", "questions": [], "report": "", "run": run_id}
             claim = (await client.post("/api/worker", headers=auth, json=body)).json()
             assert claim["ticket"] != KEY and claim["request"] == "Test"
+            assert claim["run"] == run_id
             assert (await client.post("/api/status", headers=headers, json={"key": claim["ticket"]})).status_code == 404
             assert (await client.post("/api/cancel", headers=headers, content="x")).status_code == 415
             for data in [[], {"key": 42}, {"key": "a" * 63}]:
@@ -102,7 +105,8 @@ def test_cancel_wins_race_with_completion():
     desk.browser("cancel", {"key": KEY})
     assert desk.worker({"ticket": claim["ticket"], "status": "running"}) == {"cancel": True}
     desk.worker({"ticket": claim["ticket"], "status": "complete", "report": "late"})
-    assert desk.browser("status", {"key": KEY}) == {"status": "cancelled", "report": "", "questions": []}
+    assert desk.browser("status", {"key": KEY}) == {
+        "status": "cancelled", "report": "", "questions": [], "run": claim["run"]}
 
 
 def test_worker_disconnect_expires_job_and_refuses_late_reply(monkeypatch):
@@ -173,7 +177,8 @@ def test_worker_rejects_wrong_space(change):
         worker.checked_host({**info, **change}, "owner/demo")
 
 
-def test_bridge_preserves_request_and_review_notice(monkeypatch, tmp_path):
+@pytest.mark.parametrize("no_budget", [True, False])
+def test_bridge_preserves_request_and_review_notice(monkeypatch, tmp_path, no_budget):
     from aso_agents import cli
 
     root = tmp_path / "runs" / "example"
@@ -183,11 +188,16 @@ def test_bridge_preserves_request_and_review_notice(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(run.os, "environ", {})
     prompt = "--provider openai"
-    inbox = iter([dict(key="fake", request=prompt, endpoint=budget.ENDPOINT, model=budget.MODEL),
+    inbox = iter([dict(key="fake", request=prompt, endpoint=budget.ENDPOINT, model=budget.MODEL,
+                       no_budget=no_budget),
                   {"answers": ["first"]}])
 
     def controller(argv, *, clarification_resolver, result_callback, event_callback):
         assert argv[-2:] == ["--", prompt]
+        assert run.os.environ.get("ASO_EVAL_BUDGET_FILE") == (None if no_budget else "/budget/plan.json")
+        if no_budget:
+            with evaluation_cost.generation_budget("openrouter", budget.MODEL) as hold:
+                assert hold is None
         assert event_callback({"type": "model_installation"}) is False
         assert clarification_resolver(questions=["Which?"], context={}) == [{"question": "Which?", "answer": "first"}]
         result_callback(dict(status="run_complete", run_dir=str(root),
@@ -262,7 +272,7 @@ def test_private_worker_rechecks_budget_and_separates_credentials(monkeypatch, t
         return httpx.Response(200, json={})
 
     @contextmanager
-    def offline_job(state, data, private):
+    def offline_job(state, data, private, *, log):
         assert len(key_checks) == 2
         launches.append(private)
         with subprocess.Popen([sys.executable, "-c",
